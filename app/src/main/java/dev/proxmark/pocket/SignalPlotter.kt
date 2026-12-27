@@ -116,12 +116,16 @@ fun LiveTuneCard(
     state: LiveTuneState,
     onResetPeak: () -> Unit,
     onDismiss: () -> Unit,
+    hapticRadarEnabled: Boolean = true,
+    onToggleHapticRadar: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val volts = state.latestMv / 1000.0
     val peakVolts = state.peakMv / 1000.0
     val scaleMaxMv = max(state.peakMv, if (state.band == "HF") 30_000 else 45_000).coerceAtLeast(1000)
     val fraction = (state.latestMv.toFloat() / scaleMaxMv.toFloat()).coerceIn(0f, 1f)
+    val dropMv = (state.peakMv - state.latestMv).coerceAtLeast(0)
+    val couplingActive = state.active && state.peakMv >= 4_000 && dropMv >= 1_500
     val gaugeColor = when {
         fraction >= 0.55f -> Color(0xFF2E9E5B)
         fraction >= 0.25f -> Color(0xFFE09F1F)
@@ -141,6 +145,18 @@ fun LiveTuneCard(
                     style = typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
+                if (onToggleHapticRadar != null) {
+                    TextButton(
+                        onClick = onToggleHapticRadar,
+                        contentPadding = PaddingValues(horizontal = 6.dp)
+                    ) {
+                        Text(
+                            if (hapticRadarEnabled) "Haptic ON" else "Haptic OFF",
+                            fontSize = 11.sp,
+                            color = if (hapticRadarEnabled) colorScheme.primary else colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 TextButton(
                     onClick = onResetPeak,
                     contentPadding = PaddingValues(horizontal = 8.dp)
@@ -151,6 +167,14 @@ fun LiveTuneCard(
                         contentPadding = PaddingValues(horizontal = 8.dp)
                     ) { Text("Hide", fontSize = 12.sp) }
                 }
+            }
+            if (couplingActive) {
+                Text(
+                    String.format(Locale.US, "Tag coupling detected: -%.2f V drop", dropMv / 1000.0),
+                    style = typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.primary
+                )
             }
             Row(
                 Modifier.fillMaxWidth(),

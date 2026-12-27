@@ -153,13 +153,27 @@ internal fun GuidedWorkflowSection(
         }
     }
 
+    val localCtx = LocalContext.current
+    // Live multi-core ARM NEON stage HUD during autopwn / hardnested / loclass
+    model.autopwnStage?.let { stage ->
+        Spacer(Modifier.height(10.dp))
+        AutopwnStageCard(
+            state = stage,
+            cancelRequested = model.cancelRequested,
+            onStop = model::cancel,
+            onForceReset = model::forceDisconnect
+        )
+    }
+
     // Live RF Tune Gauge / LF Oscilloscope / Trace Timeline if active
     model.liveTune?.let { tuneState ->
         Spacer(Modifier.height(10.dp))
         LiveTuneCard(
             state = tuneState,
             onResetPeak = model::resetLiveTunePeak,
-            onDismiss = model::dismissLiveTune
+            onDismiss = model::dismissLiveTune,
+            hapticRadarEnabled = model.hapticRadarEnabled,
+            onToggleHapticRadar = model::toggleHapticRadar
         )
     }
     if (model.showWaveformPlot && model.waveformSamples.isNotEmpty()) {
@@ -198,6 +212,32 @@ internal fun GuidedWorkflowSection(
             },
             onSave = { savingTag = true },
             onClear = model::clearWorkflowTag
+        )
+    }
+
+    // Known Vault UID shortcut (skip re-cracking cards already dumped in ~/.proxmark3/)
+    model.knownVaultCard?.let { known ->
+        Spacer(Modifier.height(8.dp))
+        KnownVaultCardBanner(
+            known = known,
+            onUseExisting = { model.loadKnownVaultDump(known) },
+            onOpenVault = { model.openVaultFile(known.dumpFile) }
+        )
+    }
+
+    // Instant <5ms Post-Dump Intelligence Card
+    model.lastDumpIntel?.let { intel ->
+        Spacer(Modifier.height(8.dp))
+        DumpIntelCard(
+            intel = intel,
+            autoHarvestedKeys = model.lastAutoHarvestCount,
+            onOpenEditor = workflow.lastDumpFile?.let { name ->
+                {
+                    val base = dev.proxmark.pocket.nativebridge.Pm3Resources.pm3Dir(localCtx)
+                    val f = if (java.io.File(name).isAbsolute) java.io.File(name) else java.io.File(base, name)
+                    model.openVaultFile(f)
+                }
+            }
         )
     }
 
@@ -866,11 +906,19 @@ private fun GuidedLiveConsole(model: PocketModel) {
                         colors = ButtonDefaults.textButtonColors(contentColor = extras.terminalAccent),
                         contentPadding = PaddingValues(horizontal = 8.dp)
                     ) { Text("Send Enter", fontSize = 12.sp) }
-                    TextButton(
-                        onClick = model::cancel,
-                        colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFF8787)),
-                        contentPadding = PaddingValues(horizontal = 8.dp)
-                    ) { Text("Stop (^C)", fontSize = 12.sp) }
+                    if (model.cancelRequested) {
+                        TextButton(
+                            onClick = model::forceDisconnect,
+                            colors = ButtonDefaults.textButtonColors(contentColor = colorScheme.error),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) { Text("Force Reset", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    } else {
+                        TextButton(
+                            onClick = model::cancel,
+                            colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFF8787)),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) { Text("Stop (^C)", fontSize = 12.sp) }
+                    }
                 }
             }
             HorizontalDivider(color = extras.terminalDivider)

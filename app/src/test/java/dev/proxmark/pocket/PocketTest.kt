@@ -168,10 +168,10 @@ class PocketTest {
     }
 
     @Test fun canUseHelpAndChangeAppearanceWithoutBluetooth() {
-        tap("Guide")
+        ui.onNodeWithContentDescription("Guide").performClick()
         ui.onNodeWithText("Pair a Blue Shark").assertIsDisplayed()
         screen("guide")
-        tap("Device")
+        back()
         ui.onNodeWithContentDescription("Settings").performClick()
         tap("Dark")
         ui.runOnIdle {
@@ -280,13 +280,11 @@ class PocketTest {
         ui.onNodeWithText("Stop").performClick()
         assertFalse(PocketHceEngine.active)
 
-        // Search category holds flat scan commands
-        ui.onNodeWithText("Search").performScrollTo().performClick()
-        ui.onNodeWithText("Auto Detect").assertIsDisplayed()
-
-        // Switch to HF / NFC and open parameterized tool sheet (with placement hint)
+        // Consolidated HF / NFC tab starts with Auto Detect and holds MIFARE Classic Autopwn
         ui.onNodeWithText("HF / NFC").performScrollTo().performClick()
-        ui.onNodeWithText("MIFARE Classic Autopwn").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Auto Detect").assertIsDisplayed()
+        ui.onNodeWithTag("tools_lazy_list").performScrollToNode(hasText("MIFARE Classic Autopwn"))
+        ui.onNodeWithText("MIFARE Classic Autopwn").performClick()
         ui.onNodeWithText("Edit in Terminal").assertIsDisplayed()
         tap("Run")
         ui.waitUntil(5000) {

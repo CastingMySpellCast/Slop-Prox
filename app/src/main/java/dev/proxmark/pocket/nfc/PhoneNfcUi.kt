@@ -409,15 +409,29 @@ internal fun PhoneNfcTaskSheet(
     val caps = remember(context) { PhoneNfcOperations.capabilities(context) }
     val pm3Dir = remember(context) { Pm3Resources.pm3Dir(context) }
 
+    var activeTask by remember(task) { mutableStateOf(task) }
     var progress by remember(task) { mutableStateOf<String?>(null) }
     var result by remember(task) { mutableStateOf<PhoneNfcOpResult?>(null) }
     var attemptNonce by remember(task) { mutableIntStateOf(0) }
 
-    DisposableEffect(activity, caps.hasNfcRadio, caps.nfcEnabled, task, attemptNonce) {
+    val dumpIntel by produceState<dev.proxmark.pocket.tools.DumpIntelReport?>(
+        initialValue = null,
+        key1 = result?.savedDumpFile
+    ) {
+        val f = result?.savedDumpFile
+        value = if (f != null && f.isFile) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                dev.proxmark.pocket.tools.DumpInspector.readDumpBytes(f)
+                    ?.let(dev.proxmark.pocket.tools.DumpIntelligence::analyze)
+            }
+        } else null
+    }
+
+    DisposableEffect(activity, caps.hasNfcRadio, caps.nfcEnabled, activeTask, attemptNonce) {
         val disable = if (activity != null && caps.hasNfcRadio && caps.nfcEnabled && result == null) {
             PhoneNfcOperations.startReaderTask(
                 activity = activity,
-                task = task,
+                task = activeTask,
                 pm3Dir = pm3Dir,
                 onProgress = { msg -> progress = msg },
                 onComplete = { res ->
@@ -447,7 +461,7 @@ internal fun PhoneNfcTaskSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Symbol(R.drawable.ic_sensors, tint = colorScheme.primary)
                 Spacer(Modifier.width(8.dp))
-                Text(task.title, style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text(activeTask.title, style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
             }
 
             when {
@@ -483,12 +497,80 @@ internal fun PhoneNfcTaskSheet(
                                 color = colorScheme.onPrimaryContainer
                             )
                             Text(
-                                task.instruction,
+                                activeTask.instruction,
                                 style = typography.bodySmall,
                                 color = colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                             )
                         }
                     }
+
+                    // Live pre-tap controls for MIFARE Classic Dump & Clone tasks
+                    when (val cur = activeTask) {
+                        is PhoneNfcTask.DumpMifareClassic -> {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Exhaustive Key B search", style = typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        if (cur.exhaustiveKeyB) "Checks every dictionary key for Key B too (slower)."
+                                        else "Fast mode (recommended): reads sector right after Key A & checks trailer Key B.",
+                                        style = typography.bodySmall,
+                                        color = colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = cur.exhaustiveKeyB,
+                                    onCheckedChange = { checked ->
+                                        activeTask = cur.copy(exhaustiveKeyB = checked)
+                                    }
+                                )
+                            }
+                        }
+                        is PhoneNfcTask.WriteMifareClassic -> {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Write Block 0 (Gen2 / CUID UID)", style = typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        "Copies original UID & manufacturer bytes onto a Gen2/CUID blank.",
+                                        style = typography.bodySmall,
+                                        color = colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = cur.writeBlock0Cuid,
+                                    onCheckedChange = { checked ->
+                                        activeTask = cur.copy(writeBlock0Cuid = checked)
+                                    }
+                                )
+                            }
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Write Sector Trailers (Keys & Access Bits)", style = typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        "Enable when cloning non-default sector keys (access-bit validation prevents bricking).",
+                                        style = typography.bodySmall,
+                                        color = colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = cur.writeTrailers,
+                                    onCheckedChange = { checked ->
+                                        activeTask = cur.copy(writeTrailers = checked)
+                                    }
+                                )
+                            }
+                        }
+                        else -> Unit
+                    }
+
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
                 else -> {
@@ -504,6 +586,12 @@ internal fun PhoneNfcTaskSheet(
                             style = typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = if (res.ok) colorScheme.onPrimaryContainer else colorScheme.onErrorContainer
+                        )
+                    }
+                    dumpIntel?.let { intel ->
+                        dev.proxmark.pocket.DumpIntelCard(
+                            intel = intel,
+                            autoHarvestedKeys = res.syncedKeyCount
                         )
                     }
                     Surface(
@@ -526,6 +614,21 @@ internal fun PhoneNfcTaskSheet(
                             )
                         }
                     }
+                    val partial = res.partialMfcState
+                    val currentDumpTask = activeTask as? PhoneNfcTask.DumpMifareClassic
+                    if (partial != null && !partial.isComplete && currentDumpTask != null) {
+                        Button(
+                            onClick = {
+                                activeTask = currentDumpTask.copy(resumeState = partial)
+                                result = null
+                                progress = null
+                                attemptNonce++
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Resume from Sector ${partial.nextRemainingSector + 1} (${partial.completedCount}/${partial.sectorCount} saved)")
+                        }
+                    }
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -542,6 +645,9 @@ internal fun PhoneNfcTaskSheet(
                         }
                         OutlinedButton(
                             onClick = {
+                                if (currentDumpTask != null) {
+                                    activeTask = currentDumpTask.copy(resumeState = null)
+                                }
                                 result = null
                                 progress = null
                                 attemptNonce++

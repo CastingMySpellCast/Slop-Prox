@@ -83,10 +83,10 @@ fun PocketApp(
                         .fillMaxWidth()
                         .statusBarsPadding()
                         .heightIn(min = 64.dp)
-                        .padding(start = if (model.detail) 8.dp else 18.dp, end = 10.dp),
+                        .padding(start = if (model.detail || model.page == Page.GUIDE) 8.dp else 18.dp, end = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (model.detail) {
+                    if (model.detail || model.page == Page.GUIDE) {
                         IconButton(onClick = back) { Symbol(R.drawable.ic_arrow_back, "Back") }
                     } else if (model.page == Page.DEVICE) {
                         Image(painterResource(R.drawable.pocket), null, Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)))
@@ -110,7 +110,7 @@ fun PocketApp(
                             IconButton(onClick = { share(report) }) { Symbol(R.drawable.ic_share, "Share report") }
                         }
                     } else {
-                        if (model.page != Page.DEVICE) {
+                        if (model.page != Page.DEVICE && model.page != Page.GUIDE) {
                             val dot = when {
                                 model.connected -> extras.statusConnected
                                 model.connecting -> colorScheme.primary
@@ -155,6 +155,9 @@ fun PocketApp(
                                 color = colorScheme.onPrimaryContainer
                             )
                         }
+                        if (model.page != Page.GUIDE) {
+                            IconButton(onClick = { model.navigate(Page.GUIDE) }) { Symbol(R.drawable.ic_help_outline, "Guide") }
+                        }
                         IconButton(onClick = { settings = true }) { Symbol(R.drawable.ic_settings, "Settings") }
                     }
                 }
@@ -162,7 +165,7 @@ fun PocketApp(
             bottomBar = {
                 if (!model.detail) {
                     NavigationBar(containerColor = colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
-                        Page.entries.forEach { destination ->
+                        Page.bottomNav.forEach { destination ->
                             NavigationBarItem(
                                 selected = model.page == destination,
                                 enabled = model.progress == null || destination == Page.COMMANDS,

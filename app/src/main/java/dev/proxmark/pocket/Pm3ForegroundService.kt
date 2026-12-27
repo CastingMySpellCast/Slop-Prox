@@ -10,20 +10,29 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
 /**
  * Keeps active Proxmark hardware links (USB OTG, Bluetooth Classic, BLE, TCP) and
- * long-running RF jobs (`hf mf hardnested`, `hf 14a sniff`, `pm3_flash`) alive when
- * the screen turns off or the user switches apps.
+ * long-running RF/crypto jobs (`hf mf autopwn`, `hardnested`, `hf 14a sniff`, `pm3_flash`)
+ * alive and prevents Doze CPU core throttling while a job is actively executing.
  */
 class Pm3ForegroundService : Service() {
+    private var cpuWakeLock: PowerManager.WakeLock? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        releaseWakeLock()
+        super.onDestroy()
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP_SERVICE -> {
+                releaseWakeLock()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -39,13 +48,36 @@ class Pm3ForegroundService : Service() {
         val showStop = intent?.getBooleanExtra(EXTRA_BUSY, false) ?: false
         val preferConnectedDevice = intent?.getBooleanExtra(EXTRA_PREFER_CONNECTED_DEVICE, true) ?: true
 
+        if (showStop) acquireWakeLock() else releaseWakeLock()
+
         ensureChannel()
         val notification = buildNotification(title, detail, showStop)
         val started = startForegroundSafely(notification, preferConnectedDevice)
         if (!started) {
+            releaseWakeLock()
             stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    private fun acquireWakeLock() {
+        runCatching {
+            val pm = getSystemService(PowerManager::class.java) ?: return
+            val wl = cpuWakeLock ?: pm.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "ProxmarkPocket:ActiveRfCompute"
+            ).apply { setReferenceCounted(false) }.also { cpuWakeLock = it }
+            if (!wl.isHeld) {
+                // 15-minute safety cap ensures WakeLock can never leak indefinitely.
+                wl.acquire(15L * 60L * 1000L)
+            }
+        }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching {
+            cpuWakeLock?.let { if (it.isHeld) it.release() }
+        }
     }
 
     private fun startForegroundSafely(notification: Notification, preferConnectedDevice: Boolean): Boolean {

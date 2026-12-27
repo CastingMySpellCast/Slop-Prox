@@ -10,13 +10,13 @@ import org.junit.Test
 
 class ToolCatalogAndParserTest {
     @Test fun toolCatalogCoversAllMajorCategoriesAndBuildsParameterizedCommands() {
-        assertTrue(ToolCatalog.byCategory(ToolCategory.SEARCH).isNotEmpty())
         assertTrue(ToolCatalog.byCategory(ToolCategory.HF).isNotEmpty())
         assertTrue(ToolCatalog.byCategory(ToolCategory.LF).isNotEmpty())
+        assertTrue(ToolCatalog.byCategory(ToolCategory.SCRIPTS).isNotEmpty())
         assertTrue(ToolCatalog.byCategory(ToolCategory.HARDWARE).isNotEmpty())
-        assertTrue(ToolCatalog.byCategory(ToolCategory.ANALYZE).isNotEmpty())
 
         val autopwn = ToolCatalog.tools.first { it.id == "hf_mf_autopwn" }
+        assertEquals("pocket_smart_keys", autopwn.params.first { it.id == "dict" }.defaultValue)
         assertEquals(
             "hf mf autopwn --1k -f mfc_default_keys -k FFFFFFFFFFFF",
             autopwn.buildCommand(mapOf("size" to "--1k", "dict" to "mfc_default_keys", "key" to "FFFFFFFFFFFF"))

@@ -490,4 +490,61 @@ object PhoneNfcProtocol {
             block16[8].toInt() and 0xFF
         )
     }
+
+    /**
+     * Compact, high-hit Key B probe order after Key A has already read a MIFARE Classic sector:
+     * 1) Raw bytes 10..15 from the read sector trailer (instant 1-shot verify whenever Key B is readable!)
+     * 2) Key A itself (very common for Key A == Key B)
+     * 3) Keys already discovered on other sectors of this card
+     * 4) Top 6 common default keys
+     */
+    fun fastKeyBCandidates(
+        keyA: ByteArray?,
+        trailerKeyB: ByteArray?,
+        discoveredUnique: Collection<String>
+    ): List<ByteArray> {
+        val seen = LinkedHashSet<String>()
+        val out = mutableListOf<ByteArray>()
+        fun addKey(k: ByteArray?) {
+            if (k == null || k.size != 6) return
+            val hex = bytesToCompactHex(k)
+            if (seen.add(hex)) out.add(k)
+        }
+        if (trailerKeyB != null && trailerKeyB.size == 6 && trailerKeyB.any { it.toInt() != 0 }) {
+            addKey(trailerKeyB)
+        }
+        addKey(keyA)
+        for (h in discoveredUnique) addKey(hexToBytes(h))
+        for (def in listOf("FFFFFFFFFFFF", "A0A1A2A3A4A5", "D3F7D3F7D3F7", "000000000000", "B0B1B2B3B4B5", "AABBCCDDEEFF")) {
+            addKey(hexToBytes(def))
+        }
+        return out
+    }
+}
+
+/**
+ * Resumable MIFARE Classic Phone NFC dump state keyed by card UID.
+ * If the user's hand moves mid-dump (`TagLostException`), tapping the same card again
+ * resumes cleanly from the first unread sector instead of starting over from Sector 0.
+ */
+data class PartialMfcDumpState(
+    val uidCompact: String,
+    val sectorCount: Int,
+    val dumpBytes: ByteArray,
+    val keyBin: ByteArray,
+    val foundKeyAHex: List<String?>,
+    val foundKeyBHex: List<String?>,
+    val completedSectors: BooleanArray,
+    val discoveredKeys: Set<String>
+) {
+    val completedCount: Int get() = completedSectors.count { it }
+    val isComplete: Boolean get() = completedSectors.isNotEmpty() && completedSectors.all { it }
+    val nextRemainingSector: Int get() = completedSectors.indexOfFirst { !it }.let { if (it < 0) sectorCount else it }
+
+    fun canResumeFor(uid: String, sectors: Int, totalBytes: Int): Boolean =
+        uid.isNotBlank() &&
+            uid.equals(uidCompact, ignoreCase = true) &&
+            sectors == sectorCount &&
+            totalBytes == dumpBytes.size &&
+            !isComplete
 }

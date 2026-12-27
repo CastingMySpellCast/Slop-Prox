@@ -28,7 +28,7 @@ class TagWorkflowEngineTest {
         assertEquals("Weak", tag.prngStrength)
 
         val step1 = afterScan.nextSteps()
-        assertEquals("hf mf autopwn --1k -f mfc_default_keys", step1.first().command)
+        assertEquals("hf mf autopwn --1k -f pocket_smart_keys", step1.first().command)
         assertTrue(step1.first().isPrimary)
         assertFalse(step1.first().isDestructive)
         assertTrue(step1.first().subtitle.contains("Weak PRNG"))
@@ -532,5 +532,40 @@ class TagWorkflowEngineTest {
             "[=] Scanned via Android Phone NFC (NfcF)\n[+]  UID: 01 2E 3A 4B 5C 6D 7E 8F\n[+] FeliCa"
         )
         assertEquals(TagFamily.FELICA, phoneFelica.detectedTag?.family)
+    }
+
+    @Test fun dualRadioVerifyCloneOnPhoneNfcAppearsForHfWritesOnly() {
+        // HF MIFARE Classic write succeeded -> emits BOTH Proxmark verify AND Phone NFC dual-radio verify
+        val hfAfterWrite = TagWorkflowEngine.ingest(
+            WorkflowContext(),
+            "auto",
+            "[+] UID: 04 11 22 33\n[+] SAK: 08\n[+] MIFARE Classic 1K"
+        ).let {
+            TagWorkflowEngine.ingest(
+                it,
+                "hf mf cload -f hf-mf-04112233-dump.bin",
+                "[+] Loaded 64 blocks\n[+] Done!"
+            )
+        }
+        assertTrue(hfAfterWrite.lastWriteSucceeded)
+        val hfSteps = hfAfterWrite.nextSteps(connected = true)
+        assertTrue(hfSteps.any { it.phoneNfcKind == PhoneNfcStepKind.IDENTIFY_VERIFY && it.title.contains("Phone NFC") })
+
+        // LF EM410x write succeeded -> NO Phone NFC verify (phones are 13.56 MHz HF only!)
+        val lfAfterWrite = TagWorkflowEngine.ingest(
+            WorkflowContext(),
+            "lf search",
+            "[+] EM 410x ID: 0F0368568B"
+        ).let {
+            TagWorkflowEngine.ingest(
+                it,
+                "lf em 410x clone --id 0F0368568B",
+                "[+] Done!"
+            )
+        }
+        assertTrue(lfAfterWrite.lastWriteSucceeded)
+        val lfSteps = lfAfterWrite.nextSteps(connected = true)
+        assertEquals("lf em 410x reader", lfSteps.first().command)
+        assertFalse(lfSteps.any { it.phoneNfcKind == PhoneNfcStepKind.IDENTIFY_VERIFY })
     }
 }

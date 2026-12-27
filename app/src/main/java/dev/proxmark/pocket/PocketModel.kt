@@ -55,7 +55,11 @@ enum class Page(val title: String, val icon: Int) {
     TOOLS("Tools", R.drawable.ic_tools),
     COMMANDS("Terminal", R.drawable.ic_commands),
     HISTORY("History", R.drawable.ic_history),
-    GUIDE("Guide", R.drawable.ic_help_outline)
+    GUIDE("Guide", R.drawable.ic_help_outline);
+
+    companion object {
+        val bottomNav = listOf(DEVICE, TOOLS, COMMANDS, HISTORY)
+    }
 }
 
 enum class Theme { System, Light, Dark }
@@ -177,6 +181,11 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     val activeCommandLabel get() = controller.activeCommandLabel
     val cancelRequested get() = controller.cancelRequested
     val liveTune get() = controller.liveTune
+    val hapticRadarEnabled get() = controller.hapticRadarEnabled
+    val autopwnStage get() = controller.autopwnStage
+    val lastDumpIntel get() = controller.lastDumpIntel
+    val lastAutoHarvestCount get() = controller.lastAutoHarvestCount
+    val knownVaultCard get() = controller.knownVaultCard
     val waveformSamples get() = controller.waveformSamples
     val waveformDemodBits get() = controller.waveformDemodBits
     var showWaveformPlot: Boolean
@@ -353,7 +362,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         refreshResourcesState()
     }
 
-    /** Executes either a Proxmark CLI guided step or a standalone native Phone NFC step. */
+    /** Executes either a Proxmark CLI guided step or a standalone/dual-radio native Phone NFC step. */
     fun executeGuidedStep(step: dev.proxmark.pocket.tools.NextStepAction, switchToTerminal: Boolean = false) {
         val phoneKind = step.phoneNfcKind
         if (phoneKind == null) {
@@ -361,6 +370,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             return
         }
         when (phoneKind) {
+            dev.proxmark.pocket.tools.PhoneNfcStepKind.IDENTIFY_VERIFY -> {
+                activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.Identify
+            }
             dev.proxmark.pocket.tools.PhoneNfcStepKind.DUMP_MIFARE_CLASSIC -> {
                 activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.DumpMifareClassic(null)
             }
@@ -416,6 +428,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         controller.appendOutput(text)
         controller.setGuidedOutput(text)
         controller.workflow = TagWorkflowEngine.ingest(controller.workflow, "hf 14a info", text)
+        controller.checkKnownVaultUidAsync(
+            controller.workflow.detectedTag?.uidOrId,
+            hasCurrentDump = !controller.workflow.lastDumpFile.isNullOrBlank()
+        )
     }
 
     fun ingestPhoneNfcOpResult(result: dev.proxmark.pocket.nfc.PhoneNfcOpResult) {
@@ -443,10 +459,20 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             }
             result.savedKeyFile?.let { f -> nextWf = nextWf.copy(lastKeyFile = f.name) }
             controller.workflow = nextWf
+            controller.lastAutoHarvestCount = result.syncedKeyCount
+            if (result.savedDumpFile != null) {
+                controller.knownVaultCard = null
+                controller.analyzeDumpFileAsync(result.savedDumpFile)
+            } else {
+                controller.checkKnownVaultUidAsync(nextWf.detectedTag?.uidOrId, hasCurrentDump = !nextWf.lastDumpFile.isNullOrBlank())
+            }
         }
         resourcesDirty = true
         refreshResourcesState(force = true)
     }
+
+    fun loadKnownVaultDump(known: dev.proxmark.pocket.tools.KnownVaultCard) = controller.loadKnownVaultDump(known)
+    fun toggleHapticRadar() { controller.hapticRadarEnabled = !controller.hapticRadarEnabled }
 
     fun openVaultFile(file: File) {
         if (!file.isFile) return
@@ -914,8 +940,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun cancel() = controller.cancel(::log)
 
     fun forceDisconnect() {
-        appendOutput("\n\u001B[31m[!] Connection forcibly closed.\u001B[0m\n")
-        disconnect()
+        if (test != null) result = null
+        controller.forceReset(::log)
     }
 
     fun lostConnection() = controller.lostConnection(::log)

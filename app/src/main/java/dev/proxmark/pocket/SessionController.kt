@@ -60,8 +60,10 @@ class SessionController(
     private val pendingAll = StringBuilder()
     private val pendingGuided = StringBuilder()
     private val pendingTune = StringBuilder()
+    private val pendingHud = StringBuilder()
     private var pendingGuidedGen: Long = -1L
     private val flushScheduled = AtomicBoolean(false)
+    private val antennaHaptics = AntennaHaptics(appContext)
 
     // UI/ViewModel hooks (safely nullable so background runs continue even with no attached Activity)
     @Volatile var onResourcesChanged: (() -> Unit)? = null
@@ -103,13 +105,18 @@ class SessionController(
             else -> "offline"
         }
 
-    // Live terminal, waveform, tune, trace & guided workflow state
+    // Live terminal, waveform, tune, trace, smartphone-brain & guided workflow state
     var output by mutableStateOf("")
     var terminalLines by mutableStateOf<List<TerminalLine>>(emptyList())
     var vocabulary by mutableStateOf<List<String>>(emptyList())
     var activeCommandLabel by mutableStateOf<String?>(null)
     var cancelRequested by mutableStateOf(false)
     var liveTune by mutableStateOf<LiveTuneState?>(null)
+    var hapticRadarEnabled by mutableStateOf(true)
+    var autopwnStage by mutableStateOf<dev.proxmark.pocket.tools.AutopwnStageState?>(null)
+    var lastDumpIntel by mutableStateOf<dev.proxmark.pocket.tools.DumpIntelReport?>(null)
+    var lastAutoHarvestCount by mutableStateOf(0)
+    var knownVaultCard by mutableStateOf<dev.proxmark.pocket.tools.KnownVaultCard?>(null)
     var waveformSamples by mutableStateOf(IntArray(0))
     var waveformDemodBits by mutableStateOf(ByteArray(0))
     var showWaveformPlot by mutableStateOf(false)
@@ -155,7 +162,12 @@ class SessionController(
         }
     }
 
-    private fun enqueueStreamChunk(chunk: String, guidedGen: Long? = null, isTuneCmd: Boolean = false) {
+    private fun enqueueStreamChunk(
+        chunk: String,
+        guidedGen: Long? = null,
+        isTuneCmd: Boolean = false,
+        trackHud: Boolean = false
+    ) {
         if (chunk.isEmpty()) return
         synchronized(pendingLock) {
             pendingAll.append(chunk)
@@ -168,6 +180,9 @@ class SessionController(
             }
             if (isTuneCmd) {
                 pendingTune.append(chunk)
+            }
+            if (trackHud) {
+                pendingHud.append(chunk)
             }
         }
         if (flushScheduled.compareAndSet(false, true)) {
@@ -184,6 +199,7 @@ class SessionController(
         val chunkGuided: String
         val chunkGuidedGen: Long
         val chunkTune: String
+        val chunkHud: String
         synchronized(pendingLock) {
             chunkAll = pendingAll.toString()
             pendingAll.setLength(0)
@@ -192,6 +208,8 @@ class SessionController(
             pendingGuided.setLength(0)
             chunkTune = pendingTune.toString()
             pendingTune.setLength(0)
+            chunkHud = pendingHud.toString()
+            pendingHud.setLength(0)
         }
         if (chunkAll.isNotEmpty()) {
             appendOutput(chunkAll)
@@ -202,6 +220,11 @@ class SessionController(
         if (chunkTune.isNotEmpty()) {
             ingestTuneChunk(chunkTune)
         }
+        if (chunkHud.isNotEmpty()) {
+            autopwnStage?.let { cur ->
+                autopwnStage = dev.proxmark.pocket.tools.AutopwnHudParser.ingest(cur, chunkHud)
+            }
+        }
     }
 
     private fun clearPendingOutput() {
@@ -209,6 +232,7 @@ class SessionController(
             pendingAll.setLength(0)
             pendingGuided.setLength(0)
             pendingTune.setLength(0)
+            pendingHud.setLength(0)
             pendingGuidedGen = -1L
         }
     }
@@ -265,7 +289,63 @@ class SessionController(
             hasRawLfSamples = false,
             lastWriteSucceeded = false
         )
+        lastDumpIntel = null
+        lastAutoHarvestCount = 0
+        knownVaultCard = null
         setGuidedOutput("")
+    }
+
+    /** Loads a previously saved Vault dump for the currently scanned UID straight into Guided Flow. */
+    fun loadKnownVaultDump(known: dev.proxmark.pocket.tools.KnownVaultCard) {
+        val tag = workflow.detectedTag
+        workflow = workflow.copy(
+            lastDumpFile = known.dumpFile.name,
+            lastKeyFile = known.keyFile?.name ?: workflow.lastKeyFile,
+            lastHfDump = if (tag != null) {
+                dev.proxmark.pocket.tools.HfDumpArtifact(
+                    family = tag.family,
+                    title = tag.title,
+                    uidOrId = tag.uidOrId,
+                    dumpFile = known.dumpFile.name,
+                    keyFile = known.keyFile?.name,
+                    mifareSizeFlag = tag.mifareSizeFlag
+                )
+            } else workflow.lastHfDump
+        )
+        knownVaultCard = null
+        analyzeDumpFileAsync(known.dumpFile)
+    }
+
+    /** Runs offline `< 5 ms` post-dump intelligence analysis on Dispatchers.IO. */
+    fun analyzeDumpFileAsync(file: File?) {
+        if (file == null || !file.isFile) {
+            lastDumpIntel = null
+            return
+        }
+        scope.launch {
+            val report = withContext(Dispatchers.IO) {
+                dev.proxmark.pocket.tools.DumpInspector.readDumpBytes(file)
+                    ?.let(dev.proxmark.pocket.tools.DumpIntelligence::analyze)
+            }
+            lastDumpIntel = report
+        }
+    }
+
+    /** Looks up whether a scanned UID already exists in `~/.proxmark3/` without blocking the UI thread. */
+    fun checkKnownVaultUidAsync(uidCompact: String?, hasCurrentDump: Boolean) {
+        if (uidCompact.isNullOrBlank() || hasCurrentDump) {
+            knownVaultCard = null
+            return
+        }
+        scope.launch {
+            val pm3Dir = dev.proxmark.pocket.nativebridge.Pm3Resources.pm3Dir(appContext)
+            val found = withContext(Dispatchers.IO) {
+                dev.proxmark.pocket.tools.SmartKeyring.findExistingVaultCard(pm3Dir, uidCompact)
+            }
+            if (workflow.detectedTag?.uidOrId.equals(uidCompact, ignoreCase = true) && workflow.lastDumpFile == null) {
+                knownVaultCard = found
+            }
+        }
     }
 
     fun plainOutputText(): String = lineBuffer.plainText()
@@ -538,6 +618,10 @@ class SessionController(
         progress = null
         activeCommandLabel = null
         cancelRequested = false
+        autopwnStage = null
+        lastDumpIntel = null
+        lastAutoHarvestCount = 0
+        knownVaultCard = null
         peer = null
         activeUsbDevice = null
         activeDeviceLabel = null
@@ -577,17 +661,25 @@ class SessionController(
         }
     }
 
+    /** Hard-resets a wedged transport or hung native command immediately without restarting the app. */
+    fun forceReset(onLog: (String) -> Unit = {}) {
+        appendOutput("\n\u001B[31m[!] Force reset requested — tearing down transport and resetting command state.\u001B[0m\n")
+        onLog("Transport force-reset.")
+        disconnect()
+    }
+
     fun cancel(onLog: (String) -> Unit = {}) {
         probeJob?.cancel()
         if (activeCommandLabel != null && !connecting && !cancelRequested) {
             cancelRequested = true
             session.cancel()
-            appendOutput("\n\u001B[33m[^C] Stop requested…\u001B[0m\n")
+            appendOutput("\n\u001B[33m[^C] Stop requested… (tap Force Reset if the reader is stuck)\u001B[0m\n")
             if (demo) {
                 task?.cancel()
                 progress = null
                 activeCommandLabel = null
                 cancelRequested = false
+                autopwnStage = null
                 liveTune = liveTune?.copy(active = false)
                 syncForegroundService()
             }
@@ -601,6 +693,7 @@ class SessionController(
             progress = null
             activeCommandLabel = null
             cancelRequested = false
+            autopwnStage = null
             liveTune = liveTune?.copy(active = false)
             onLog("Cancelled.")
         }
@@ -639,6 +732,9 @@ class SessionController(
         }
         val trimmed = if (history.size > 120) history.takeLast(120) else history
         liveTune = current.copy(latestMv = latest, peakMv = peak, historyMv = trimmed)
+        if (current.active) {
+            antennaHaptics.onReading(latest, peak, hapticRadarEnabled)
+        }
     }
 
     fun executeCommand(cmd: String) {
@@ -665,6 +761,9 @@ class SessionController(
             liveTune = LiveTuneState(active = true, band = band)
         }
 
+        val trackHud = subCommands.any { dev.proxmark.pocket.tools.AutopwnHudParser.shouldTrack(it) }
+        autopwnStage = if (trackHud) dev.proxmark.pocket.tools.AutopwnHudParser.initial(subCommands.first()) else null
+
         progress = "Running $cmd…"
         activeCommandLabel = cmd
         cancelRequested = false
@@ -672,12 +771,28 @@ class SessionController(
         task = scope.launch {
             try {
                 awaitPendingDisconnect()
+                val pm3Dir = dev.proxmark.pocket.nativebridge.Pm3Resources.pm3Dir(appContext)
                 val combinedOutput = StringBuilder()
                 var lastSubCmd = subCommands.first()
                 var lastRes = Pm3Result(0, "")
 
-                for ((idx, sub) in subCommands.withIndex()) {
+                for ((idx, rawSub) in subCommands.withIndex()) {
                     if (execGeneration != gen || cancelRequested) break
+                    // Automatically build the merged personal + Vault + default dictionary right before Smart Autopwn!
+                    val sub = if (rawSub.contains(dev.proxmark.pocket.tools.SmartKeyring.SMART_DICT_NAME)) {
+                        val built = withContext(Dispatchers.IO) {
+                            runCatching { dev.proxmark.pocket.tools.SmartKeyring.buildSmartDictionary(pm3Dir) }.getOrNull()
+                        }
+                        if (built != null && built.totalKeys > 0) {
+                            val note = "\u001B[36m[brain] Smart keyring ready: ${built.totalKeys} keys (${built.personalKeys} from your Vault/history tested first)\u001B[0m\n"
+                            appendOutput(note)
+                            appendGuidedOutput(note)
+                            rawSub
+                        } else {
+                            rawSub.replace(dev.proxmark.pocket.tools.SmartKeyring.SMART_DICT_NAME, "mfc_default_keys")
+                        }
+                    } else rawSub
+
                     lastSubCmd = sub
                     if (subCommands.size > 1) {
                         progress = "Step ${idx + 1}/${subCommands.size}: $sub"
@@ -691,9 +806,10 @@ class SessionController(
                     val subIsTune = subLower.startsWith("lf tune") ||
                         subLower.startsWith("hf tune") ||
                         subLower.startsWith("hw tune")
+                    val subTrackHud = dev.proxmark.pocket.tools.AutopwnHudParser.shouldTrack(sub)
 
                     val res = session.execute(sub) { chunk ->
-                        enqueueStreamChunk(chunk, guidedGen = gen, isTuneCmd = subIsTune)
+                        enqueueStreamChunk(chunk, guidedGen = gen, isTuneCmd = subIsTune, trackHud = subTrackHud)
                     }
                     flushPendingOutput()
                     lastRes = res
@@ -738,6 +854,46 @@ class SessionController(
                             showTraceTimeline = true
                         }
                     }
+
+                    // Smartphone Brain post-command automation on Dispatchers.IO:
+                    // 1) Auto-harvest newly recovered MIFARE keys into `custom_keys.dic`
+                    val shouldHarvest = lowerLast.startsWith("hf mf autopwn") ||
+                        lowerLast.startsWith("hf mf chk") ||
+                        lowerLast.startsWith("hf mf fchk") ||
+                        lowerLast.startsWith("hf mf dump") ||
+                        lowerLast.startsWith("hf mf nested") ||
+                        lowerLast.startsWith("hf mf hardnested") ||
+                        lowerLast.startsWith("hf mf staticnested")
+                    if (shouldHarvest) {
+                        val added = withContext(Dispatchers.IO) {
+                            runCatching {
+                                dev.proxmark.pocket.tools.SmartKeyring.autoHarvestKeys(
+                                    pm3Dir = pm3Dir,
+                                    dumpFile = workflow.lastDumpFile,
+                                    keyFile = workflow.lastKeyFile,
+                                    rawOutput = fullOut
+                                )
+                            }.getOrDefault(0)
+                        }
+                        lastAutoHarvestCount = added
+                        if (added > 0) {
+                            val harvestMsg = "\u001B[32m[brain] Auto-harvested +$added new key(s) → custom_keys.dic\u001B[0m\n"
+                            appendOutput(harvestMsg)
+                            appendGuidedOutput(harvestMsg)
+                        }
+                    }
+
+                    // 2) Instant <5ms dump intelligence analysis whenever a dump is active
+                    val activeDump = workflow.lastDumpFile
+                    if (!activeDump.isNullOrBlank()) {
+                        val f = if (File(activeDump).isAbsolute) File(activeDump) else File(pm3Dir, activeDump)
+                        analyzeDumpFileAsync(f)
+                        knownVaultCard = null
+                    } else {
+                        lastDumpIntel = null
+                        checkKnownVaultUidAsync(workflow.detectedTag?.uidOrId, hasCurrentDump = false)
+                    }
+
                     val needsGraphFetch = showWaveformPlot ||
                         lowerLast.startsWith("lf read") ||
                         lowerLast.startsWith("data load") ||
@@ -771,6 +927,7 @@ class SessionController(
                 if (isTuneCmd) {
                     liveTune = liveTune?.copy(active = false)
                 }
+                autopwnStage = null
                 progress = null
                 activeCommandLabel = null
                 cancelRequested = false

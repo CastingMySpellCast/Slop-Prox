@@ -25,4 +25,34 @@ class AnsiParserTest {
         assertEquals("orange rgb!", parsed.text)
         assertEquals(2, parsed.spanStyles.size)
     }
+
+    @Test fun terminalLineBufferHandlesSplitEscapesEraseLineCursorUpOscAndBackspace() {
+        val buf = TerminalLineBuffer()
+
+        // 1. Split CSI SGR escape across chunk boundaries (`\x1b` | `[32` | `mOK\x1b[0m`)
+        buf.append("\u001B")
+        buf.append("[32")
+        buf.append("mOK\u001B[0m\n")
+        assertEquals("OK", buf.plainText())
+        assertTrue(buf.snapshot().single().styled.spanStyles.isNotEmpty())
+
+        // 2. Backspace edits active line cleanly without leaving control tofu
+        buf.append("abc\b\bd\n")
+        assertEquals("OK\nad", buf.plainText())
+
+        // 3. In-place CR + CSI 0K (`\x1b[K`) progress updates and CSI 2K line clear
+        buf.append("# 24100 mV\u001B[K\r# 25000 mV\u001B[K")
+        assertEquals("OK\nad\n# 25000 mV", buf.plainText())
+        buf.append("\u001B[2K# 26000 mV\n")
+        assertEquals("OK\nad\n# 26000 mV", buf.plainText())
+
+        // 4. Cursor-up `\x1b[1A` re-opens previous committed line for in-place progress update
+        buf.append("\u001B[1A# 27500 mV\n")
+        assertEquals("OK\nad\n# 27500 mV", buf.plainText())
+
+        // 5. Split OSC window-title sequence (`\x1b]0;pm3\x07`) is stripped cleanly
+        buf.append("\u001B]0;pm3")
+        buf.append(" title\u0007Done\n")
+        assertEquals("OK\nad\n# 27500 mV\nDone", buf.plainText())
+    }
 }

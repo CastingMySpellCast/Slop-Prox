@@ -138,16 +138,26 @@ android {
     def releaseKeystorePassword = (project.findProperty('PM3_KEYSTORE_PASSWORD') ?: System.getenv('PM3_KEYSTORE_PASSWORD'))?.toString()
     def releaseKeyAlias = (project.findProperty('PM3_KEY_ALIAS') ?: System.getenv('PM3_KEY_ALIAS'))?.toString()
     def releaseKeyPassword = (project.findProperty('PM3_KEY_PASSWORD') ?: System.getenv('PM3_KEY_PASSWORD'))?.toString()
-    def hasReleaseSigning = releaseKeystorePath && new File(releaseKeystorePath).isFile() &&
+    def hasCustomReleaseSigning = releaseKeystorePath && new File(releaseKeystorePath).isFile() &&
         releaseKeystorePassword && releaseKeyAlias && releaseKeyPassword
+    def testReleaseKeystore = file('test-release.keystore')
 
-    if (hasReleaseSigning) {
-        signingConfigs {
+    signingConfigs {
+        if (hasCustomReleaseSigning) {
             release {
                 storeFile file(releaseKeystorePath)
                 storePassword releaseKeystorePassword
                 keyAlias releaseKeyAlias
                 keyPassword releaseKeyPassword
+            }
+        } else if (testReleaseKeystore.isFile()) {
+            // Public deterministic test-release key so GitHub Release APKs are always
+            // signed, installable, upgrade-compatible, and running R8-compiled Compose.
+            release {
+                storeFile testReleaseKeystore
+                storePassword 'proxmark-pocket-test'
+                keyAlias 'proxmark-pocket-test'
+                keyPassword 'proxmark-pocket-test'
             }
         }
     }
@@ -160,7 +170,7 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            if (hasReleaseSigning) {
+            if (signingConfigs.findByName('release') != null) {
                 signingConfig signingConfigs.release
             }
         }

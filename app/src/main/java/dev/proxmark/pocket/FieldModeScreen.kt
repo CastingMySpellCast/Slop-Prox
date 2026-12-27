@@ -197,12 +197,35 @@ internal fun FieldModeScreen(
                 }
             }
 
-            // 3. Inline live RF instruments
+            // 3. Inline live RF instruments & smartphone brain HUD
+            model.autopwnStage?.let { stage ->
+                AutopwnStageCard(
+                    state = stage,
+                    cancelRequested = model.cancelRequested,
+                    onStop = model::cancel,
+                    onForceReset = model::forceDisconnect
+                )
+            }
+            model.knownVaultCard?.let { known ->
+                KnownVaultCardBanner(
+                    known = known,
+                    onUseExisting = { model.loadKnownVaultDump(known) },
+                    onOpenVault = { model.openVaultFile(known.dumpFile) }
+                )
+            }
+            model.lastDumpIntel?.let { intel ->
+                DumpIntelCard(
+                    intel = intel,
+                    autoHarvestedKeys = model.lastAutoHarvestCount
+                )
+            }
             model.liveTune?.let { tuneState ->
                 LiveTuneCard(
                     state = tuneState,
                     onResetPeak = model::resetLiveTunePeak,
-                    onDismiss = model::dismissLiveTune
+                    onDismiss = model::dismissLiveTune,
+                    hapticRadarEnabled = model.hapticRadarEnabled,
+                    onToggleHapticRadar = model::toggleHapticRadar
                 )
             }
             if (model.showWaveformPlot && model.waveformSamples.isNotEmpty()) {
@@ -494,13 +517,18 @@ private fun FieldRunningCard(model: PocketModel, extras: PocketExtras) {
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = extras.terminalAccent)
                 ) { Text("Send Enter", fontWeight = FontWeight.SemiBold) }
                 Button(
-                    onClick = model::cancel,
+                    onClick = { if (model.cancelRequested) model.forceDisconnect() else model.cancel() },
                     modifier = Modifier.weight(1f).heightIn(min = 44.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colorScheme.error,
                         contentColor = colorScheme.onError
                     )
-                ) { Text("STOP (^C)", fontWeight = FontWeight.Bold) }
+                ) {
+                    Text(
+                        if (model.cancelRequested) "FORCE RESET" else "STOP (^C)",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
     }

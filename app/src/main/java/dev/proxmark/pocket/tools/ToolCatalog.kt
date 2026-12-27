@@ -3,12 +3,10 @@ package dev.proxmark.pocket.tools
 enum class ToolCategory(val title: String) {
     GUIDED("Guided"),
     PHONE_NFC("Phone NFC"),
-    SEARCH("Search"),
     HF("HF / NFC"),
     LF("LF / T55xx"),
+    SCRIPTS("Trace & Scripts"),
     HARDWARE("Hardware"),
-    ANALYZE("Trace & Data"),
-    SCRIPTS("Scripts"),
     VAULT("Vault")
 }
 
@@ -62,61 +60,61 @@ data class ProxTool(
 }
 
 /**
- * Full RRG/Iceman Proxmark3 / Proxmark5 tool suite organized into clear visual workflows.
+ * Full RRG/Iceman Proxmark3 / Proxmark5 tool suite organized into 7 clear visual tabs.
  * Every action executes through the embedded native Iceman client and streams to Terminal.
  */
 object ToolCatalog {
     val tools: List<ProxTool> = listOf(
-        // ==================== SEARCH & AUTO ====================
+        // ==================== QUICK SCAN & IDENTIFICATION ====================
         ProxTool(
             "auto", "Auto Detect", "auto",
             "Run automated LF and HF tag identification",
-            ToolCategory.SEARCH, "Quick Scan"
+            ToolCategory.HF, "HF Quick Scan"
         ),
         ProxTool(
             "hf_search", "HF Search (13.56 MHz)", "hf search",
             "Identify ISO14443A/B, ISO15693, iCLASS, FeliCa, Legic, Topaz",
-            ToolCategory.SEARCH, "Quick Scan"
-        ),
-        ProxTool(
-            "lf_search", "LF Search (125 / 134 kHz)", "lf search",
-            "Demodulate and identify EM410x, HID, AWID, Indala, IOProx, FDX-B, more",
-            ToolCategory.SEARCH, "Quick Scan"
+            ToolCategory.HF, "HF Quick Scan"
         ),
         ProxTool(
             "hf_14a_info", "ISO 14443-A Info", "hf 14a info",
             "UID, ATQA, SAK, ATS, magic backdoor detection & fingerprinting",
-            ToolCategory.SEARCH, "HF Identification"
+            ToolCategory.HF, "HF Identification"
         ),
         ProxTool(
             "hf_14b_info", "ISO 14443-B Info", "hf 14b info",
             "Inspect ISO 14443-B cards, Calypso, and passports",
-            ToolCategory.SEARCH, "HF Identification"
+            ToolCategory.HF, "HF Identification"
         ),
         ProxTool(
             "hf_15_info", "ISO 15693 Info", "hf 15 info",
             "Inspect NFC-V / ICODE / Tag-it tags",
-            ToolCategory.SEARCH, "HF Identification"
+            ToolCategory.HF, "HF Identification"
         ),
         ProxTool(
             "hf_iclass_info", "HID iCLASS Info", "hf iclass info",
             "Identify iCLASS / PicoPass CSN and configuration",
-            ToolCategory.SEARCH, "HF Identification"
+            ToolCategory.HF, "HF Identification"
         ),
         ProxTool(
             "hf_felica_info", "FeliCa Info", "hf felica info",
             "Read FeliCa IDm, PMm, and system codes",
-            ToolCategory.SEARCH, "HF Identification"
+            ToolCategory.HF, "HF Identification"
         ),
         ProxTool(
             "hf_legic_info", "LEGIC Prime Info", "hf legic info",
             "Read LEGIC Prime tag header and segments",
-            ToolCategory.SEARCH, "HF Identification"
+            ToolCategory.HF, "HF Identification"
         ),
         ProxTool(
             "hf_topaz_info", "Topaz / NFC Type 1 Info", "hf topaz info",
             "Identify Broadcom Topaz / Jewel tags",
-            ToolCategory.SEARCH, "HF Identification"
+            ToolCategory.HF, "HF Identification"
+        ),
+        ProxTool(
+            "lf_search", "LF Search (125 / 134 kHz)", "lf search",
+            "Demodulate and identify EM410x, HID, AWID, Indala, IOProx, FDX-B, more",
+            ToolCategory.LF, "LF Quick Scan"
         ),
 
         // ==================== HF / MIFARE / NFC ====================
@@ -127,11 +125,11 @@ object ToolCatalog {
         ),
         ProxTool(
             "hf_mf_autopwn", "MIFARE Classic Autopwn", "hf mf autopwn",
-            "Automatic key recovery (dictionary, darkside, nested, staticnested, hardnested) and full dump",
+            "Smart Keyring + darkside, nested, staticnested, multi-core ARM NEON hardnested & full dump",
             ToolCategory.HF, "MIFARE Classic",
             params = listOf(
                 ToolParam("size", "Card size", "", defaultValue = "", choices = listOf("", "--1k", "--2k", "--4k", "--mini")),
-                ToolParam("dict", "Key dictionary", "-f", placeholder = "mfc_default_keys", defaultValue = "mfc_default_keys", fileKind = ParamFileKind.DICTIONARY),
+                ToolParam("dict", "Key dictionary", "-f", placeholder = SmartKeyring.SMART_DICT_NAME, defaultValue = SmartKeyring.SMART_DICT_NAME, fileKind = ParamFileKind.DICTIONARY),
                 ToolParam("key", "Known key (hex)", "-k", placeholder = "FFFFFFFFFFFF")
             ),
             placementHint = "Place the original MIFARE Classic card steady on the HF (flat) antenna."
@@ -580,7 +578,7 @@ object ToolCatalog {
         ProxTool(
             "trace_list", "Dissect Trace Buffer", "trace list",
             "Decode captured RF trace frames by protocol",
-            ToolCategory.ANALYZE, "Trace Analysis",
+            ToolCategory.SCRIPTS, "Trace Analysis",
             params = listOf(
                 ToolParam(
                     "proto", "Protocol", "-t", defaultValue = "14a",
@@ -592,7 +590,7 @@ object ToolCatalog {
         ProxTool(
             "trace_save", "Save Trace to Workspace", "trace save",
             "Save current trace buffer to ~/.proxmark3/",
-            ToolCategory.ANALYZE, "Trace Analysis",
+            ToolCategory.SCRIPTS, "Trace Analysis",
             params = listOf(
                 ToolParam("file", "Trace filename", "-f", placeholder = "capture.trace", required = true)
             ),
@@ -601,7 +599,7 @@ object ToolCatalog {
         ProxTool(
             "trace_load", "Load Trace from Workspace", "trace load",
             "Load a saved .trace file for offline dissection",
-            ToolCategory.ANALYZE, "Trace Analysis",
+            ToolCategory.SCRIPTS, "Trace Analysis",
             params = listOf(
                 ToolParam("file", "Trace filename", "-f", placeholder = "capture.trace", required = true, fileKind = ParamFileKind.TRACE)
             ),
@@ -610,13 +608,13 @@ object ToolCatalog {
         ProxTool(
             "wiegand_list", "List Wiegand Formats", "wiegand list",
             "Show all built-in Wiegand card format definitions",
-            ToolCategory.ANALYZE, "Wiegand & Calculators",
+            ToolCategory.SCRIPTS, "Wiegand & Calculators",
             requiresDevice = false
         ),
         ProxTool(
             "wiegand_decode", "Wiegand Decode", "wiegand decode",
             "Decode raw hex Wiegand bitstream into FC / CN across all formats",
-            ToolCategory.ANALYZE, "Wiegand & Calculators",
+            ToolCategory.SCRIPTS, "Wiegand & Calculators",
             params = listOf(
                 ToolParam("raw", "Raw hex", "--raw", placeholder = "2004CA2125", required = true)
             ),
@@ -625,7 +623,7 @@ object ToolCatalog {
         ProxTool(
             "wiegand_encode", "Wiegand Encode", "wiegand encode",
             "Encode Facility Code + Card Number into a Wiegand format",
-            ToolCategory.ANALYZE, "Wiegand & Calculators",
+            ToolCategory.SCRIPTS, "Wiegand & Calculators",
             params = listOf(
                 ToolParam("fmt", "Format name", "-w", defaultValue = "H10301", required = true),
                 ToolParam("fc", "Facility code", "--fc", placeholder = "101", required = true),
@@ -636,7 +634,7 @@ object ToolCatalog {
         ProxTool(
             "analyse_crc", "Analyse CRC", "analyse crc",
             "Identify CRC polynomials and parameters from hex data",
-            ToolCategory.ANALYZE, "Wiegand & Calculators",
+            ToolCategory.SCRIPTS, "Wiegand & Calculators",
             params = listOf(
                 ToolParam("data", "Hex bytes", "-d", placeholder = "11223344", required = true)
             ),
@@ -645,7 +643,7 @@ object ToolCatalog {
         ProxTool(
             "analyse_chksum", "Analyse Checksum", "analyse chksum",
             "Compute XOR / sum / LRC checksums on hex bytes",
-            ToolCategory.ANALYZE, "Wiegand & Calculators",
+            ToolCategory.SCRIPTS, "Wiegand & Calculators",
             params = listOf(
                 ToolParam("data", "Hex bytes", "-d", placeholder = "11223344", required = true)
             ),
@@ -654,7 +652,7 @@ object ToolCatalog {
         ProxTool(
             "nfc_decode", "Decode NDEF Hex / File", "nfc decode",
             "Parse NDEF messages from hex payload or dump file",
-            ToolCategory.ANALYZE, "NFC & Data",
+            ToolCategory.SCRIPTS, "NFC & Data",
             params = listOf(
                 ToolParam("data", "Hex payload (optional)", "-d", placeholder = "D1010D55046769746875622E636F6D"),
                 ToolParam("file", "File path (optional)", "-f", placeholder = "dump.bin", fileKind = ParamFileKind.DUMP)
@@ -664,7 +662,7 @@ object ToolCatalog {
         ProxTool(
             "data_rawdemod", "Demodulate Raw LF Buffer", "data rawdemod",
             "Run ASK / FSK / PSK / NRZ demodulation on the current sample buffer",
-            ToolCategory.ANALYZE, "NFC & Data",
+            ToolCategory.SCRIPTS, "NFC & Data",
             params = listOf(
                 ToolParam("mod", "Modulation", "", defaultValue = "--ab", choices = listOf("--ab", "--ar", "--am", "--fs", "--p1", "--p2", "--nr"))
             ),
@@ -673,13 +671,13 @@ object ToolCatalog {
         ProxTool(
             "data_plot", "Plot LF Waveform (GraphBuffer)", "data plot",
             "Open the touch-zoomable waveform graph for samples captured with `lf read` or `data load`",
-            ToolCategory.ANALYZE, "NFC & Data",
+            ToolCategory.SCRIPTS, "NFC & Data",
             requiresDevice = false
         ),
         ProxTool(
             "prefs_show", "Show Client Preferences", "prefs show",
             "Inspect current Iceman client settings, paths, and timeouts",
-            ToolCategory.ANALYZE, "Client Info",
+            ToolCategory.SCRIPTS, "Client Info",
             requiresDevice = false
         )
     )
