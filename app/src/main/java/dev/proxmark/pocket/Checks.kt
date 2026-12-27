@@ -1,32 +1,26 @@
 package dev.proxmark.pocket
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
-import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 
 @Composable
 fun CheckScreen(model: PocketModel, kind: TestKind, connect: () -> Unit) {
@@ -95,6 +89,10 @@ private fun Reading(report: Report) {
                 Text("LF sweep", Modifier.padding(top = 20.dp), style = typography.labelLarge)
                 Sweep(report.samples)
             }
+            if (report.lowVoltage) {
+                Text("Voltage is low. Remove cards and metal, check that the antenna is firmly seated, then test again.",
+                    Modifier.padding(top = 16.dp), style = typography.bodyMedium, color = colorScheme.error)
+            }
             if (report.kind == TestKind.LINK) Pings(report.samples)
             Spacer(Modifier.height(16.dp))
             SelectionContainer {
@@ -137,7 +135,8 @@ private fun Pings(samples: List<Int>) {
 private fun Sweep(samples: List<Int>) {
     val color = colorScheme.primary
     val grid = colorScheme.outlineVariant
-    Canvas(Modifier.fillMaxWidth().height(126.dp).padding(vertical = 12.dp)) {
+    Canvas(Modifier.fillMaxWidth().height(126.dp).padding(vertical = 12.dp)
+        .semantics { contentDescription = "Chart of LF antenna voltage from 47 to 600 kHz" }) {
         for (i in 0..3) {
             val y = i * size.height / 3
             drawLine(grid, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())

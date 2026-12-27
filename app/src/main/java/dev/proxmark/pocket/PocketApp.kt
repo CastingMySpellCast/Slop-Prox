@@ -152,12 +152,12 @@ fun PocketApp(model: PocketModel, connect: () -> Unit, bluetooth: () -> Unit,
                 clearing = false
             }) { Text("Clear", color = colorScheme.error) } })
     }
-    model.error?.let { message ->
-        AlertDialog(onDismissRequest = { model.error = null },
-            title = { Text("Connection ended") }, text = { Text(message) },
-            dismissButton = { TextButton(onClick = { model.error = null }) { Text("Close") } },
+    model.error?.let { failure ->
+        AlertDialog(onDismissRequest = model::dismissError,
+            title = { Text(failure.title) }, text = { Text(failure.message) },
+            dismissButton = { TextButton(onClick = model::dismissError) { Text("Close") } },
             confirmButton = { TextButton(onClick = {
-                model.error = null
+                model.dismissError()
                 model.navigate(Page.GUIDE)
             }) { Text("Pairing guide") } })
     }

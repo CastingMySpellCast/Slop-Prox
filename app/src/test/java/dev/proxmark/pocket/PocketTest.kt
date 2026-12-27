@@ -169,6 +169,54 @@ class PocketTest {
         assertTrue(history.load().isEmpty())
     }
 
+    @Test fun oneUnreadableEntryDoesNotEraseHistory() {
+        val prefs = ui.activity.getSharedPreferences("damaged", Context.MODE_PRIVATE)
+        val history = History(prefs)
+        val report = Report.link("Reader", listOf(11, 13), false)
+        history.save(listOf(report, report, report))
+        val stored = org.json.JSONArray(prefs.getString("reports", null))
+        stored.getJSONObject(0).put("kind", "RETIRED")
+        stored.getJSONObject(1).put("samples", org.json.JSONArray())
+        prefs.edit().putString("reports", stored.toString()).commit()
+        assertEquals(listOf(report), history.load())
+        prefs.edit().putString("reports", "not json").commit()
+        assertTrue(history.load().isEmpty())
+    }
+
+    @Test fun antennaRatingsFollowTheDesktopClient() {
+        assertEquals(listOf(Rating.UNUSABLE, Rating.MARGINAL, Rating.MARGINAL, Rating.OK),
+            listOf(1_999, 2_000, 9_999, 10_000).map(Rating::lf))
+        assertEquals(listOf(Rating.UNUSABLE, Rating.MARGINAL, Rating.MARGINAL, Rating.OK),
+            listOf(2_999, 3_000, 4_999, 5_000).map(Rating::hf))
+        fun report(peak: Int, hf: Int) =
+            Report.antenna("Reader", 0, 0, hf, peak, 0, List(256) { 0 }, false)
+        assertFalse(report(24_580, 18_420).lowVoltage)
+        assertTrue(report(0, 18_420).lowVoltage)
+        assertTrue(report(0, 18_420).shareText().contains("LF rating  Unusable"))
+        ui.runOnIdle {
+            ViewModelProvider(ui.activity)[PocketModel::class.java].view(report(0, 18_420))
+        }
+        ui.onNodeWithText("Voltage is low.", substring = true).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Unusable").assertExists()
+        screen("antenna-low")
+    }
+
+    @SuppressLint("MissingPermission")
+    @Test fun failedConnectionIsNotReportedAsEnded() {
+        shadowOf(ui.activity.application).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+        val adapter = ui.activity.getSystemService(BluetoothManager::class.java)!!.adapter
+        shadowOf(adapter).setState(BluetoothAdapter.STATE_ON)
+        shadowOf(adapter).setBondedDevices(emptySet())
+        ui.runOnIdle {
+            ViewModelProvider(ui.activity)[PocketModel::class.java]
+                .connect(Peer("PM3_RDV4.0", "00:11:22:33:44:55"))
+        }
+        ui.waitUntil(5000) { ui.onAllNodesWithText("Couldn’t connect").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Connection ended").assertDoesNotExist()
+        tap("Close")
+        ui.onNodeWithText("Disconnected").assertIsDisplayed()
+    }
+
     @Test fun commandOutputIsLocalAndClearingItPreservesHistory() {
         tap("Commands")
         ui.onNodeWithText("Waiting for a command…").assertIsDisplayed()

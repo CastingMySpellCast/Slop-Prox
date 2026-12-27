@@ -84,6 +84,22 @@ public class DiagnosticsTest {
         assertEquals(2, reading.curve[255]);
     }
 
+    @Test public void deadLfAntennaIgnoresUninitializedPeak() throws IOException {
+        // Older firmware sends stack garbage in the peak fields if every sample is zero.
+        byte[] report = Arrays.copyOf(hex("504d33621c8100000004" + "00000000" + "00000000" + "00000000"
+                + "ac0d0000" + "efbeadde" + "efbeadde" + "58000000"), 296);
+        report[294] = 'b';
+        report[295] = '3';
+        Diagnostics.Antenna reading = new Diagnostics(new ByteArrayInputStream(report), sent).antenna();
+        assertEquals(0, reading.peakMv);
+        assertEquals(0, reading.peakDivider);
+        assertEquals(3500, reading.hfMv);
+        // The same fields are still validated when the sweep saw a signal.
+        report[38 + 95] = 1;
+        assertThrows(IOException.class,
+                new Diagnostics(new ByteArrayInputStream(report), sent)::antenna);
+    }
+
     @Test public void rejectsCorruptionAndTruncation() {
         assertThrows(IOException.class, device(VERSION.replace("2f92", "922f"))::firmware);
         assertThrows(EOFException.class, device(VERSION.substring(0, 52))::firmware);

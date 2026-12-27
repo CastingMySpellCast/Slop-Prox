@@ -26,6 +26,7 @@ enum class Page(val title: String, val icon: Int) {
 }
 
 enum class Theme { System, Light, Dark }
+data class Failure(val title: String, val message: String)
 enum class Picker { NONE, PERMISSION, OFF, UNAVAILABLE, PAIRED }
 
 class PocketModel(app: Application) : AndroidViewModel(app) {
@@ -34,7 +35,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     private val radio = Radio(app)
     private var task: Job? = null
 
-    var theme by mutableStateOf(Theme.valueOf(prefs.getString("theme", "System")!!))
+    var theme by mutableStateOf(Theme.entries.find { it.name == prefs.getString("theme", null) } ?: Theme.System)
         private set
     var page by mutableStateOf(Page.DEVICE)
         private set
@@ -56,7 +57,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         private set
     var demo by mutableStateOf(false)
         private set
-    var error by mutableStateOf<String?>(null)
+    var error by mutableStateOf<Failure?>(null)
+        private set
     var reports by mutableStateOf(history.load())
         private set
     private var examples by mutableStateOf(emptyList<Report>())
@@ -135,6 +137,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         } catch (_: SecurityException) { Picker.PERMISSION }
     }
 
+    fun dismissError() { error = null }
+
     fun dismissPicker() { picker = Picker.NONE }
 
     fun refresh() {
@@ -195,8 +199,14 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun lostConnection() {
         if (peer == null) return
         log("Bluetooth disconnected.")
+        fail("The Bluetooth connection closed. Check the adapter power and reconnect.")
+    }
+
+    private fun fail(message: String) {
+        // Read this first. Disconnecting resets it.
+        val title = if (connecting) "Couldn’t connect" else "Connection ended"
         disconnect()
-        error = "The Bluetooth connection closed. Check the adapter power and reconnect."
+        error = Failure(title, message)
     }
 
     fun runCheck() {
@@ -257,12 +267,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 action()
             } catch (e: IOException) {
                 log("Failed • ${e.message ?: "No reply"}")
-                disconnect()
-                error = e.message?.takeIf { it.isNotBlank() } ?: "The reader stopped responding. Reconnect and try again."
+                fail(e.message?.takeIf { it.isNotBlank() } ?: "The reader stopped responding. Reconnect and try again.")
             } catch (_: SecurityException) {
                 log("Nearby devices permission required.")
-                disconnect()
-                error = "Allow Nearby devices in Android settings to use Bluetooth."
+                fail("Allow Nearby devices in Android settings to use Bluetooth.")
             }
         }
     }

@@ -34,12 +34,12 @@ Open **Commands**, select **Ping**, **Tune** or **Version**, then tap **Run**. T
 | Command | What you get |
 | --- | --- |
 | `hw ping` | Choose 1, 5 or 10 round trips and watch replies arrive. The Device screen uses five. |
-| `hw tune` | LF readings at 125 and 134 kHz, LF resonance and peak voltage, and HF voltage at 13.56 MHz |
+| `hw tune` | LF readings at 125 and 134 kHz, LF resonance and peak voltage, HF voltage at 13.56 MHz, and an OK, Marginal or Unusable rating for each antenna |
 | `hw version` | Installed build text, chip type ID, flash usage and total capacity when provided by firmware |
 
 **Copy** places the current output on the Android clipboard. **Clear** empties the current output. The latest 8,192 characters stay in memory until cleared or a new session starts. Open **History** to view a successful command as a report, including a chart for latency or [antenna readings](docs/antenna-demo.png). The [dark theme](docs/device-dark.png) is available in Settings.
 
-**Move tags, cards and metal away before testing the antennas.** The sweep briefly energizes both coils. Each test runs only when requested. Stopping a live operation closes the connection to unblock any pending read. The reader can finish an already started measurement.
+**Move tags, cards and metal away before testing the antennas.** The sweep briefly energizes both coils. Ratings use the RRG client’s thresholds: LF is OK from 10 V and unusable below 2 V, HF is OK from 5 V and unusable below 3 V. Each test runs only when requested. Stopping a live operation closes the connection to unblock any pending read. The reader can finish an already started measurement.
 
 ## Compatibility and troubleshooting
 
@@ -51,7 +51,7 @@ Open **Commands**, select **Ping**, **Tune** or **Version**, then tap **Run**. T
 
 ## Data and permissions
 
-No Internet, location, storage or scanning permission. The app uses legacy Bluetooth permission up to Android 11 and requests Bluetooth Connect on Android 12 and newer. The last 40 successful checks, including device name and time, stay in private app storage. Bluetooth addresses are not saved in history. Android backup is disabled. The trash icon in **History** clears saved reports. The share button opens Android’s chooser with the report text. Review the device name and build details before sharing.
+No Internet, location, storage or scanning permission. The app uses legacy Bluetooth permission up to Android 11 and requests Bluetooth Connect on Android 12 and newer. The last 40 successful checks, including device name and time, stay in private app storage. Bluetooth addresses are not saved in history. Android backup and device-to-device transfer are disabled. The trash icon in **History** clears saved reports. The share button opens Android’s chooser with the report text. Review the device name and build details before sharing.
 
 ## Building and testing
 
@@ -65,10 +65,10 @@ cd Slop-Prox
 Use JDK 17, Android SDK Platform 35 and Build Tools 35.0.0. Set `ANDROID_HOME` or open the project in Android Studio.
 
 ```sh
-./gradlew testDebugUnitTest assembleDebug
+./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 
-The installable debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. Tests cover the three diagnostic exchanges, checksum and truncation handling, timeouts, cancellation, local history and the Compose screens using Robolectric. The first run downloads the Android test runtime. The included GitHub Actions workflow builds a debug APK as an artifact.
+The installable debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. Tests cover the three diagnostic exchanges, checksum and truncation handling, timeouts, cancellation, local history and the Compose screens using Robolectric. The first run downloads the Android test runtime. The included GitHub Actions workflow runs the tests and lint, checks that the 3D viewer bundle matches its source, and builds a debug APK as an artifact.
 
 To distribute a build with your own signing key, use **Build → Generate Signed Bundle / APK** in Android Studio. Keep the same key for upgrades. A differently signed APK requires uninstalling the previous copy, which erases its history.
 
