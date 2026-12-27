@@ -136,6 +136,7 @@ internal fun ProxmarkLiveDeck(
                 tel.fpgaMode?.let { HwChip("FPGA: $it", active = true) }
             }
 
+            CappedTextScale {
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -147,15 +148,17 @@ internal fun ProxmarkLiveDeck(
                 ) {
                     Symbol(R.drawable.ic_sensors, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Open Field Cockpit", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Text("Open Field Cockpit", fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 OutlinedButton(
                     onClick = model::disconnect,
                     modifier = Modifier.weight(0.9f).heightIn(min = 44.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text("Disconnect", fontSize = 13.sp)
+                    Text("Disconnect", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+            }
             }
         }
     }

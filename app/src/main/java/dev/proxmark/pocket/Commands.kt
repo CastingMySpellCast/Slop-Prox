@@ -270,13 +270,15 @@ fun ColumnScope.Commands(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(10.dp)) {
+            CappedTextScale {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = if (interactiveStdin) colorScheme.tertiaryContainer else colorScheme.primaryContainer
+                    color = if (interactiveStdin) colorScheme.tertiaryContainer else colorScheme.primaryContainer,
+                    modifier = Modifier.weight(1f, fill = false)
                 ) {
                     Text(
                         if (interactiveStdin) "stdin>" else "[${model.promptTag}] pm3>",
@@ -284,6 +286,8 @@ fun ColumnScope.Commands(
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         color = if (interactiveStdin) colorScheme.onTertiaryContainer else colorScheme.onPrimaryContainer
                     )
                 }
@@ -292,17 +296,18 @@ fun ColumnScope.Commands(
                     onClick = { showMacrosSheet = true },
                     enabled = !model.busy,
                     contentPadding = PaddingValues(horizontal = 6.dp)
-                ) { Text("Macros", fontSize = 12.sp) }
+                ) { Text("Macros", fontSize = 12.sp, maxLines = 1) }
                 TextButton(
                     onClick = model::historyPrevious,
                     enabled = !model.busy && model.commandHistory.isNotEmpty(),
                     contentPadding = PaddingValues(horizontal = 6.dp)
-                ) { Text("↑ Prev", fontSize = 12.sp) }
+                ) { Text("↑ Prev", fontSize = 12.sp, maxLines = 1) }
                 TextButton(
                     onClick = model::historyNext,
                     enabled = !model.busy && model.commandHistory.isNotEmpty(),
                     contentPadding = PaddingValues(horizontal = 6.dp)
-                ) { Text("↓ Next", fontSize = 12.sp) }
+                ) { Text("↓ Next", fontSize = 12.sp, maxLines = 1) }
+            }
             }
 
             Spacer(Modifier.height(4.dp))

@@ -101,6 +101,7 @@ internal fun TerminalConsole(
         border = BorderStroke(1.dp, extras.terminalDivider)
     ) {
         Column(Modifier.fillMaxSize().padding(horizontal = 14.dp).padding(top = 2.dp, bottom = 10.dp)) {
+            CappedTextScale {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier
@@ -163,6 +164,7 @@ internal fun TerminalConsole(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                // closes CappedTextScale after the scrolling toolbar row below
                 val colors = ButtonDefaults.textButtonColors(
                     contentColor = Color(0xFFD9C7BD),
                     disabledContentColor = Color(0xFF7A706A)
@@ -200,6 +202,7 @@ internal fun TerminalConsole(
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                     modifier = Modifier.height(30.dp)
                 ) { Text(if (savedToast) "Saved log" else "Save log", fontSize = 11.sp) }
+            }
             }
 
             if (findOpen) {

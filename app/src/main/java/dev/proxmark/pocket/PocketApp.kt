@@ -78,6 +78,7 @@ fun PocketApp(
         val detailKind = model.test ?: model.result?.kind
         Scaffold(
             topBar = {
+                CappedTextScale {
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -161,18 +162,21 @@ fun PocketApp(
                         IconButton(onClick = { settings = true }) { Symbol(R.drawable.ic_settings, "Settings") }
                     }
                 }
+                }
             },
             bottomBar = {
                 if (!model.detail) {
-                    NavigationBar(containerColor = colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
-                        Page.bottomNav.forEach { destination ->
-                            NavigationBarItem(
-                                selected = model.page == destination,
-                                enabled = model.progress == null || destination == Page.COMMANDS,
-                                onClick = { model.navigate(destination) },
-                                icon = { Symbol(destination.icon) },
-                                label = { Text(destination.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                            )
+                    CappedTextScale {
+                        NavigationBar(containerColor = colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
+                            Page.bottomNav.forEach { destination ->
+                                NavigationBarItem(
+                                    selected = model.page == destination,
+                                    enabled = model.progress == null || destination == Page.COMMANDS,
+                                    onClick = { model.navigate(destination) },
+                                    icon = { Symbol(destination.icon) },
+                                    label = { Text(destination.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                )
+                            }
                         }
                     }
                 }

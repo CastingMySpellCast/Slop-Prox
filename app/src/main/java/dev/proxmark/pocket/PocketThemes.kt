@@ -280,9 +280,14 @@ fun PocketTheme(
         style.forcesLight -> false
         else -> night
     }
-    val scheme = colorSchemeFor(style, effectiveDark)
+    val scheme = colorSchemeFor(style, effectiveDark).completed(effectiveDark)
     val extras = extrasFor(style, effectiveDark)
     CompositionLocalProvider(LocalPocketExtras provides extras) {
-        MaterialTheme(colorScheme = scheme, content = content)
+        MaterialTheme(
+            colorScheme = scheme,
+            typography = PocketTypography,
+            shapes = PocketShapes,
+            content = content
+        )
     }
 }
