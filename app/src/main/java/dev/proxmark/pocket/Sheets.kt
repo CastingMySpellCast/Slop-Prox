@@ -83,14 +83,14 @@ private fun ColumnScope.ClassicPickerBody(
     val description = when (model.picker) {
         Picker.PERMISSION -> "Grant Nearby devices permission to list paired Bluetooth Classic readers (USB OTG and Wi-Fi TCP work without Bluetooth permission)."
         Picker.OFF -> "Turn on Bluetooth, then pair your Proxmark3 in Android settings."
-        Picker.UNAVAILABLE -> "This phone doesn’t have a Bluetooth adapter. You can still use USB OTG, Wi-Fi TCP, Offline Engine, or Demo."
+        Picker.UNAVAILABLE -> "This phone doesn’t have a Bluetooth adapter. Switch to USB OTG or Wi-Fi TCP above, or use Phone NFC / Offline Engine."
         else -> if (model.paired.isEmpty()) "No paired Bluetooth Classic devices. Pair your reader in Android settings first."
         else "Choose your reader. Blue Shark usually appears as PM3_RDV4.0."
     }
     Text(title, style = typography.titleMedium, fontWeight = FontWeight.SemiBold)
     Text(
         description,
-        Modifier.padding(top = 6.dp, bottom = 16.dp),
+        Modifier.padding(top = 6.dp, bottom = 14.dp),
         style = typography.bodyMedium,
         color = colorScheme.onSurfaceVariant
     )
@@ -101,7 +101,7 @@ private fun ColumnScope.ClassicPickerBody(
                 color = colorScheme.surfaceContainerLowest,
                 shape = groupShape(i, model.paired.size)
             ) {
-                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Symbol(R.drawable.ic_bluetooth, tint = colorScheme.primary)
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(peer.name, style = typography.titleMedium)
@@ -112,10 +112,10 @@ private fun ColumnScope.ClassicPickerBody(
             }
             Spacer(Modifier.height(3.dp))
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
     }
     when (model.picker) {
-        Picker.UNAVAILABLE -> Action("Try demo", R.drawable.ic_play_arrow, model::startDemo)
+        Picker.UNAVAILABLE -> Action("Use USB OTG", R.drawable.ic_usb) { model.selectPickerTab(PickerTab.USB) }
         Picker.PERMISSION -> {
             Action("Grant Bluetooth permission", R.drawable.ic_bluetooth, requestBluetoothPermission)
             Spacer(Modifier.height(8.dp))
@@ -475,37 +475,37 @@ fun Guide(bluetooth: () -> Unit) {
     Spacer(Modifier.height(14.dp))
     Action("Bluetooth settings", R.drawable.ic_bluetooth, bluetooth)
 
-    Text("USB OTG, BLE & Wi-Fi TCP", Modifier.padding(top = 24.dp, bottom = 6.dp), style = typography.titleMedium)
+    Text("Built-in Phone NFC Suite & HCE (No Proxmark Needed)", Modifier.padding(top = 20.dp, bottom = 6.dp), style = typography.titleMedium)
     Text(
-        "Tap Connect device to switch between Bluetooth Classic (RDV4 Blue Shark), USB OTG Serial (RDV4, PM3 Easy, Generic, Proxmark5 over USB-C/OTG cable), Bluetooth LE (Proxmark5 BWM), and Wi-Fi TCP (`tcp:host:port`). Plugging in a Proxmark over USB OTG triggers automatic device detection, and active RF/flash jobs stay alive in a background foreground service even across screen rotation.",
+        "Open Tools → Phone NFC (or Field Mode while disconnected) to use your phone’s 13.56 MHz NFC radio standalone: dictionary-dump MIFARE Classic cards & clone onto Gen2/CUID blanks, dump & write NTAG213/215/216 pages, write URL/Text/Wi-Fi NDEF tags, probe DESFire & EMV cards, dump ISO 15693 tags, run raw ISO-DEP APDUs, and emulate a Type 4 NDEF tag via Android HCE.",
         style = typography.bodyMedium,
         color = colorScheme.onSurfaceVariant
     )
 
-    Text("Guided Flow, Tag Wallet & Phone NFC", Modifier.padding(top = 24.dp, bottom = 6.dp), style = typography.titleMedium)
+    Text("Connected Proxmark Live Deck & Field Mode", Modifier.padding(top = 20.dp, bottom = 6.dp), style = typography.titleMedium)
     Text(
-        "Start in Tools → Guided and tap Scan Tag (Auto) — or tap Phone NFC to identify ISO 14443-A / MIFARE / NTAG / NDEF tags right against the back of your phone even with no Proxmark connected. Save favorite cards in the persistent Tag Wallet for 1-tap reload into clone/emulate steps, and tap Sync keys → .dic to append newly recovered MIFARE keys straight to custom_keys.dic.",
+        "Connecting a Proxmark3 RDV4, PM3 Easy, or Proxmark5 over USB OTG, Blue Shark BT, BLE, or Wi-Fi TCP upgrades Device into a live RF bench with dual-band LF 125 kHz / HF 13.56 MHz antenna meters, board capability badges, and 1-tap LF/T5577, MIFARE autopwn/hardnested, RF sniff, and oscilloscope controls. Tap Field in the top bar anytime for a focused one-handed cockpit.",
         style = typography.bodyMedium,
         color = colorScheme.onSurfaceVariant
     )
 
-    Text("Dump Editor, Diff & Cross-Format Vault", Modifier.padding(top = 24.dp, bottom = 6.dp), style = typography.titleMedium)
+    Text("Dump Editor, Diff & Cross-Format Vault", Modifier.padding(top = 20.dp, bottom = 6.dp), style = typography.titleMedium)
     Text(
-        "Open Tools → Vault to inspect, edit, diff, and export MIFARE Classic, NTAG/Ultralight, and T5577 dumps. Supports binary .bin/.mfd, .eml, upstream RRG/Iceman .json, Flipper Zero .nfc & .rfid (with 1-tap T5577 clone/sim), and MIFARE Classic Tool .mct files. Manage custom .dic key dictionaries and export any file via Android’s Share sheet.",
+        "Open Tools → Vault to inspect, edit, diff, convert, and write MIFARE Classic, NTAG/Ultralight, and T5577 dumps across .bin/.mfd, .eml, upstream Iceman .json, Flipper Zero .nfc/.rfid, and MCT .mct formats — or tap Write via Phone NFC straight from the inspector.",
         style = typography.bodyMedium,
         color = colorScheme.onSurfaceVariant
     )
 
-    Text("Live RF Oscilloscope, Trace Timeline & Terminal", Modifier.padding(top = 24.dp, bottom = 6.dp), style = typography.titleMedium)
+    Text("Live RF Oscilloscope, Trace Timeline & Terminal", Modifier.padding(top = 20.dp, bottom = 6.dp), style = typography.titleMedium)
     Text(
-        "Run `lf read`, `data load`, or `hw tune` to inspect real `g_GraphBuffer` waveforms with pinch-to-zoom, A/B measurement cursors (Δ samples / μs / estimated bitrate), and the decoded `g_DemodBuffer` logic strip. Dissect HF/LF protocol frames in the visual Trace Timeline, or open Terminal for full RRG/Iceman CLI access with ANSI colors, flag autocomplete, find-in-scrollback, font zoom, custom macro chips, and soft Ctrl+C.",
+        "Run `lf read`, `data load`, or `hw tune` to inspect real `g_GraphBuffer` waveforms with pinch-to-zoom, A/B cursors, and `g_DemodBuffer` decoded bits. Dissect RF captures in the visual Trace Timeline, or open Terminal for full RRG/Iceman CLI access with ANSI colors, flag autocomplete, find-in-scrollback, font zoom, custom macro chips, and soft Ctrl+C.",
         style = typography.bodyMedium,
         color = colorScheme.onSurfaceVariant
     )
 
-    Text("If the reader won’t respond", Modifier.padding(top = 24.dp, bottom = 6.dp), style = typography.titleMedium)
+    Text("If the reader won’t respond", Modifier.padding(top = 20.dp, bottom = 6.dp), style = typography.titleMedium)
     Text(
-        "Close other Proxmark clients and check cables or adapter power. On Bluetooth Classic, a solid blue light means the serial link is open. For USB OTG, some phones limit OTG power and work best with a powered hub or short USB-C cable. When flashing firmware over USB OTG, approve the bootloader USB permission dialog if Android prompts after the device reboots.",
+        "Close other Proxmark clients and check cables or adapter power. On Bluetooth Classic, a solid blue light means the serial link is open. For USB OTG, some phones limit OTG power and work best with a powered hub or short USB-C cable. When flashing firmware over USB OTG, approve the bootloader USB permission dialog if Android prompts after reboot.",
         style = typography.bodyMedium,
         color = colorScheme.onSurfaceVariant
     )

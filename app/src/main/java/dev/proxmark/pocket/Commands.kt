@@ -51,7 +51,6 @@ fun ColumnScope.Commands(
     shareText: (String) -> Unit = {}
 ) {
     val status = when {
-        model.demo -> "Demo mode  ·  Sample data"
         model.connecting -> "Checking connection…"
         model.hardwareConnected -> "${model.deviceName}  ·  ${model.transport.shortLabel}"
         else -> "Offline Iceman Engine  ·  ${model.clientVersion}"
@@ -64,7 +63,7 @@ fun ColumnScope.Commands(
         Modifier
             .fillMaxWidth()
             .padding(start = 4.dp, bottom = 6.dp)
-            .heightIn(min = 42.dp),
+            .heightIn(min = 38.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         val statusIcon = when {
@@ -96,10 +95,10 @@ fun ColumnScope.Commands(
             ) { Text("Trace", fontSize = 12.sp) }
         }
         if (!model.busy) {
-            when {
-                model.demo -> TextButton(onClick = model::disconnect) { Text("Exit demo") }
-                model.hardwareConnected -> TextButton(onClick = model::disconnect) { Text("Disconnect") }
-                else -> TextButton(onClick = connect) { Text("Connect") }
+            if (model.connected) {
+                TextButton(onClick = model::disconnect) { Text("Disconnect") }
+            } else {
+                TextButton(onClick = connect) { Text("Connect") }
             }
         }
     }

@@ -24,20 +24,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.proxmark.pocket.nfc.PhoneNfcTask
+import dev.proxmark.pocket.nfc.PocketHceEngine
 import dev.proxmark.pocket.terminal.AnsiParser
 import dev.proxmark.pocket.tools.DetectedTag
 import dev.proxmark.pocket.tools.NextStepAction
 import dev.proxmark.pocket.tools.SavedTag
 import dev.proxmark.pocket.tools.TagFamily
 import dev.proxmark.pocket.tools.ToolCategory
-import dev.proxmark.pocket.transport.TransportKind
 
 /**
- * Focused, one-handed Field Mode cockpit designed for live badge/reader work:
- * - Compact live connection strip (1-tap connect/disconnect)
- * - Oversized detected tag readout (tap UID to copy) + 1-tap Next Steps
- * - Quick swipeable Tag Wallet strip
- * - Sticky bottom thumb dock for Scan Auto / HF / LF / T5577 / Phone NFC without scrolling
+ * Focused, one-handed Field Mode cockpit that adapts dynamically:
+ * - **Phone-only mode** (no Proxmark): active 13.56 MHz native NFC cockpit with 1-thumb
+ *   `SCAN NFC`, `DUMP MFC`, `DUMP NTAG`, `DESFire/EMV`, `HCE` controls.
+ * - **Proxmark Live mode**: upgrades live with dual-band LF+HF antenna readout, `SCAN AUTO`,
+ *   `HF`, `LF`, `T5577`, `Sniff`, `Scope`, and 1-tap `Next Actions`.
  */
 @Composable
 internal fun FieldModeScreen(
@@ -53,7 +54,6 @@ internal fun FieldModeScreen(
     val steps = remember(workflow) { workflow.nextSteps() }
     val wallet = model.visibleSavedTags
 
-    var showPhoneNfc by remember { mutableStateOf(false) }
     var savingTag by remember { mutableStateOf(false) }
     var pendingStep by remember { mutableStateOf<NextStepAction?>(null) }
     var keySyncNotice by remember(workflow.lastDumpFile, workflow.lastKeyFile) { mutableStateOf<String?>(null) }
@@ -72,7 +72,10 @@ internal fun FieldModeScreen(
             FieldThumbDock(
                 model = model,
                 extras = extras,
-                onOpenPhoneNfc = { showPhoneNfc = true },
+                onOpenPhoneNfcSuite = {
+                    model.setFieldMode(false)
+                    model.openPhoneNfcSuite()
+                },
                 onOpenVault = {
                     model.setFieldMode(false)
                     model.navigate(Page.TOOLS)
@@ -90,15 +93,45 @@ internal fun FieldModeScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 1. Active running job banner with giant Send Enter + Stop (^C) controls
+            // 0. Live HCE indicator if active
+            if (PocketHceEngine.active) {
+                Surface(
+                    Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.5f))
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.size(8.dp).background(extras.statusConnected, CircleShape))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "HCE Live · ${PocketHceEngine.apduHits} APDU(s) · ${PocketHceEngine.payloadLabel}",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = PocketHceEngine::stop,
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                        ) { Text("Stop", fontSize = 11.sp) }
+                    }
+                }
+            }
+
+            // 1. Active running Proxmark job banner with Send Enter + Stop (^C)
             if (model.busy) {
                 FieldRunningCard(model = model, extras = extras)
             }
 
-            // 2. Detected Card Focus Card OR Idle Readiness Card
+            // 2. Detected Card Focus Card OR Crisp Readiness Card
             if (tag != null) {
                 FieldDetectedCard(
                     tag = tag,
@@ -122,29 +155,28 @@ internal fun FieldModeScreen(
                     model = model,
                     extras = extras,
                     connect = connect,
-                    requestBluetoothPermission = requestBluetoothPermission,
-                    onOpenPhoneNfc = { showPhoneNfc = true }
+                    requestBluetoothPermission = requestBluetoothPermission
                 )
             }
 
-            // Remembered LF credential prompt for rapid T5577 cloning
+            // Remembered LF credential prompt for rapid T5577 cloning (Proxmark connected)
             val rememberedLf = workflow.lastCloneableLfTag
-            if (rememberedLf != null &&
+            if (model.connected && rememberedLf != null &&
                 (tag == null || (tag.family != rememberedLf.family && tag.family != TagFamily.T55XX))
             ) {
                 Surface(
                     Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = colorScheme.secondaryContainer,
                     border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = extras.cardBorderAlpha))
                 ) {
                     Row(
-                        Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(
-                                "Ready to clone: ${rememberedLf.title}",
+                                "Clone ready: ${rememberedLf.title}",
                                 style = typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = colorScheme.onSecondaryContainer
@@ -159,13 +191,13 @@ internal fun FieldModeScreen(
                         FilledTonalButton(
                             onClick = { model.runTerminalCommand("lf t55xx detect", switchToTerminal = false) },
                             enabled = !model.busy,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                         ) { Text("Check T5577", fontSize = 12.sp) }
                     }
                 }
             }
 
-            // 3. Inline live RF tools if triggered (`lf tune`, `lf read`, `trace list`)
+            // 3. Inline live RF instruments
             model.liveTune?.let { tuneState ->
                 LiveTuneCard(
                     state = tuneState,
@@ -189,7 +221,7 @@ internal fun FieldModeScreen(
                 )
             }
 
-            // 4. Smart Next-Step Actions (oversized primary button + clean secondary rows)
+            // 4. Smart Next-Step Actions (or Phone NFC Dump shortcuts when Proxmark is disconnected)
             if (steps.isNotEmpty()) {
                 Text(
                     "NEXT ACTIONS",
@@ -218,7 +250,7 @@ internal fun FieldModeScreen(
                 }
             }
 
-            // 5. Quick Tag Wallet Strip (1-tap reload for instant clone/emulate in the field)
+            // 5. Quick Tag Wallet Strip
             if (wallet.isNotEmpty()) {
                 Text(
                     "TAG WALLET (${wallet.size})",
@@ -256,18 +288,8 @@ internal fun FieldModeScreen(
                 )
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
         }
-    }
-
-    if (showPhoneNfc) {
-        PhoneNfcScanSheet(
-            onDismiss = { showPhoneNfc = false },
-            onTagScanned = { scan ->
-                showPhoneNfc = false
-                model.ingestPhoneNfcScan(scan)
-            }
-        )
     }
 
     if (savingTag && tag != null) {
@@ -347,71 +369,74 @@ private fun FieldTopBar(
     onExitFieldMode: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    Surface(
-        color = colorScheme.surfaceContainerLow,
-        tonalElevation = 0.dp
-    ) {
+    val tel = model.telemetry
+    Surface(color = colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
         Row(
             Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             val dotColor = when {
-                model.hardwareConnected -> extras.statusConnected
-                model.demo || model.connecting -> colorScheme.primary
-                else -> colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                model.connected -> extras.statusConnected
+                model.connecting -> colorScheme.primary
+                else -> colorScheme.primary
             }
             val statusText = when {
-                model.hardwareConnected -> "${model.deviceName} · ${model.transport.shortLabel}"
-                model.demo -> "Demo · RDV4"
+                model.connected -> "PM3 · ${model.transport.shortLabel}" + (model.latency?.let { " · ${it}ms" } ?: "")
                 model.connecting -> "Connecting…"
-                else -> "Offline · Connect"
+                else -> "Phone NFC · Connect PM3"
             }
             Surface(
-                onClick = {
-                    if (model.connected) model.disconnect() else connect()
-                },
+                onClick = { if (model.connected) model.disconnect() else connect() },
                 shape = CircleShape,
                 color = colorScheme.surfaceContainerLowest,
-                border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = extras.cardBorderAlpha)),
+                border = BorderStroke(
+                    width = if (model.connected) 1.5.dp else 1.dp,
+                    color = if (model.connected) extras.statusConnected.copy(alpha = 0.65f)
+                    else colorScheme.outlineVariant.copy(alpha = extras.cardBorderAlpha)
+                ),
                 modifier = Modifier.weight(1f)
             ) {
                 Row(
-                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(Modifier.size(8.dp).background(dotColor, CircleShape))
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(7.dp))
                     Text(
                         statusText,
-                        style = typography.labelLarge,
+                        style = typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    if (model.hardwareConnected && model.latency != null) {
+                    if (model.connected && (tel.lf125Mv != null || tel.hfMv != null)) {
+                        val vText = listOfNotNull(
+                            tel.lf125Mv?.let { "LF%.0fV".format(it / 1000.0) },
+                            tel.hfMv?.let { "HF%.0fV".format(it / 1000.0) }
+                        ).joinToString(" ")
                         Text(
-                            "${model.latency}ms",
+                            vText,
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            color = colorScheme.onSurfaceVariant
+                            fontSize = 10.sp,
+                            color = extras.statusConnected
                         )
                     }
                 }
             }
             FilledTonalButton(
                 onClick = onExitFieldMode,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 4.dp),
                 shape = CircleShape
             ) {
                 Text("Full UI", style = typography.labelMedium, fontWeight = FontWeight.SemiBold)
             }
-            IconButton(onClick = onOpenSettings, modifier = Modifier.size(38.dp)) {
-                Symbol(R.drawable.ic_settings, "Settings", modifier = Modifier.size(21.dp))
+            IconButton(onClick = onOpenSettings, modifier = Modifier.size(36.dp)) {
+                Symbol(R.drawable.ic_settings, "Settings", modifier = Modifier.size(20.dp))
             }
         }
     }
@@ -421,11 +446,11 @@ private fun FieldTopBar(
 private fun FieldRunningCard(model: PocketModel, extras: PocketExtras) {
     Surface(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         color = extras.terminalBackground,
         border = BorderStroke(1.dp, extras.terminalAccent.copy(alpha = 0.5f))
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).background(Color(0xFFFFD43B), CircleShape))
                 Spacer(Modifier.width(8.dp))
@@ -463,12 +488,12 @@ private fun FieldRunningCard(model: PocketModel, extras: PocketExtras) {
             ) {
                 OutlinedButton(
                     onClick = model::sendTerminalEnter,
-                    modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = extras.terminalAccent)
                 ) { Text("Send Enter", fontWeight = FontWeight.SemiBold) }
                 Button(
                     onClick = model::cancel,
-                    modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colorScheme.error,
                         contentColor = colorScheme.onError
@@ -495,11 +520,11 @@ private fun FieldDetectedCard(
 
     Surface(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(20.dp),
         color = colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.5.dp, colorScheme.primary.copy(alpha = 0.6f))
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -507,7 +532,7 @@ private fun FieldDetectedCard(
                 Surface(shape = CircleShape, color = colorScheme.primaryContainer) {
                     Text(
                         tag.frequency.label,
-                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                         style = typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = colorScheme.onPrimaryContainer
@@ -526,30 +551,29 @@ private fun FieldDetectedCard(
 
             Text(
                 tag.title,
-                style = typography.headlineSmall,
+                style = typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
 
-            // Oversized tap-to-copy UID / Credential ID pill
             Surface(
                 onClick = {
                     val cm = context.getSystemService(ClipboardManager::class.java)
                     cm?.setPrimaryClip(ClipData.newPlainText("Tag UID", tag.uidOrId))
                     copied = true
                 },
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = colorScheme.surfaceContainer,
                 border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = extras.cardBorderAlpha)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         tag.summaryBadge,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 15.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         color = colorScheme.primary,
                         modifier = Modifier.weight(1f)
@@ -563,12 +587,12 @@ private fun FieldDetectedCard(
             }
 
             if (tag.fields.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     tag.fields.take(5).forEach { (k, v) ->
                         Row(Modifier.fillMaxWidth()) {
                             Text(
                                 k,
-                                Modifier.width(88.dp),
+                                Modifier.width(84.dp),
                                 style = typography.labelMedium,
                                 color = colorScheme.onSurfaceVariant
                             )
@@ -598,7 +622,7 @@ private fun FieldDetectedCard(
                         Surface(shape = CircleShape, color = colorScheme.secondaryContainer) {
                             Text(
                                 "Dump: ${dump.substringAfterLast('/')}",
-                                Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 11.sp,
                                 color = colorScheme.onSecondaryContainer
@@ -609,7 +633,7 @@ private fun FieldDetectedCard(
                         Surface(shape = CircleShape, color = colorScheme.secondaryContainer) {
                             Text(
                                 "Keys: ${key.substringAfterLast('/')}",
-                                Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 11.sp,
                                 color = colorScheme.onSecondaryContainer
@@ -622,11 +646,7 @@ private fun FieldDetectedCard(
                     )
                 }
                 if (!keySyncNotice.isNullOrBlank()) {
-                    Text(
-                        keySyncNotice,
-                        style = typography.labelSmall,
-                        color = colorScheme.primary
-                    )
+                    Text(keySyncNotice, style = typography.labelSmall, color = colorScheme.primary)
                 }
             }
         }
@@ -638,61 +658,51 @@ private fun FieldReadyCard(
     model: PocketModel,
     extras: PocketExtras,
     connect: () -> Unit,
-    requestBluetoothPermission: () -> Unit,
-    onOpenPhoneNfc: () -> Unit
+    requestBluetoothPermission: () -> Unit
 ) {
     Surface(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(20.dp),
         color = colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = extras.cardBorderAlpha))
     ) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Symbol(R.drawable.ic_sensors, tint = colorScheme.primary)
-                Spacer(Modifier.width(10.dp))
+                Symbol(R.drawable.ic_sensors, tint = colorScheme.primary, modifier = Modifier.size(21.dp))
+                Spacer(Modifier.width(8.dp))
                 Text(
-                    if (model.connected) "Ready for Field Scan" else "Field Cockpit",
-                    style = typography.titleLarge,
+                    if (model.connected) "Proxmark Field Ready" else "Phone NFC Field Ready",
+                    style = typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
             }
             Text(
                 if (model.connected) {
-                    "Hold any HF (flat) or LF (coil) credential on the reader and tap SCAN AUTO below. Next steps appear automatically."
+                    "Dual-band HF (13.56 MHz) + LF (125/134 kHz) active. Hold any badge on the reader and tap SCAN AUTO below."
                 } else {
-                    "Connect your Proxmark over USB OTG, Blue Shark, BLE, or Wi-Fi — or tap Phone NFC to identify HF tags directly with your phone."
+                    "Use the dock below to scan, dump MIFARE/NTAG, or probe DESFire/EMV directly with your phone — or connect a Proxmark for LF 125 kHz, hardnested, and sniffing."
                 },
-                style = typography.bodyMedium,
+                style = typography.bodySmall,
                 color = colorScheme.onSurfaceVariant
             )
             if (!model.connected) {
-                Spacer(Modifier.height(2.dp))
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Button(
-                        onClick = connect,
-                        modifier = Modifier.weight(1f).heightIn(min = 46.dp)
-                    ) { Text("Connect", fontWeight = FontWeight.SemiBold) }
-                    OutlinedButton(
-                        onClick = onOpenPhoneNfc,
-                        modifier = Modifier.weight(1f).heightIn(min = 46.dp)
-                    ) { Text("Phone NFC", fontWeight = FontWeight.SemiBold) }
-                }
-                model.lastConnection?.let { last ->
                     FilledTonalButton(
-                        onClick = { model.reconnectLast(requestBluetoothPermission) },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
-                    ) {
-                        Text("Reconnect ${last.label}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        onClick = connect,
+                        modifier = Modifier.weight(1f).heightIn(min = 42.dp)
+                    ) { Text("Connect Proxmark", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                    model.lastConnection?.let { last ->
+                        OutlinedButton(
+                            onClick = { model.reconnectLast(requestBluetoothPermission) },
+                            modifier = Modifier.weight(1f).heightIn(min = 42.dp)
+                        ) {
+                            Text("Reconnect ${last.label}", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
-                TextButton(
-                    onClick = model::startDemo,
-                    modifier = Modifier.align(Alignment.End)
-                ) { Text("Try demo mode") }
             }
         }
     }
@@ -710,7 +720,7 @@ private fun FieldStepCard(
     Surface(
         onClick = { if (!busy) onRun() },
         enabled = !busy,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         color = if (prominent && !step.isDestructive) colorScheme.primaryContainer else colorScheme.surfaceContainerLowest,
         border = BorderStroke(
             width = if (prominent) 1.5.dp else 1.dp,
@@ -722,7 +732,7 @@ private fun FieldStepCard(
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
                     shape = CircleShape,
@@ -734,7 +744,7 @@ private fun FieldStepCard(
                 ) {
                     Text(
                         step.stepBadge,
-                        Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                        Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         style = typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = when {
@@ -752,7 +762,7 @@ private fun FieldStepCard(
                     color = if (prominent && !step.isDestructive) colorScheme.onPrimaryContainer else colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(onClick = onEdit, modifier = Modifier.size(30.dp)) {
+                IconButton(onClick = onEdit, modifier = Modifier.size(28.dp)) {
                     Symbol(
                         R.drawable.ic_commands,
                         "Edit in terminal",
@@ -772,7 +782,8 @@ private fun FieldStepCard(
                 Button(
                     onClick = onRun,
                     enabled = !busy,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                    shape = RoundedCornerShape(13.dp),
                     colors = if (step.isDestructive) {
                         ButtonDefaults.buttonColors(containerColor = colorScheme.error, contentColor = colorScheme.onError)
                     } else {
@@ -799,11 +810,11 @@ private fun FieldWalletChip(
 ) {
     Surface(
         onClick = onSelect,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = extras.cardBorderAlpha))
     ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+        Column(Modifier.padding(horizontal = 11.dp, vertical = 8.dp)) {
             Text(
                 saved.label,
                 style = typography.labelLarge,
@@ -829,23 +840,17 @@ private fun FieldMiniConsole(
     extras: PocketExtras,
     onOpenFullTerminal: () -> Unit
 ) {
-    val tail = remember(text) {
-        val lines = text.trimEnd().lines()
-        lines.takeLast(8).joinToString("\n")
-    }
+    val tail = remember(text) { text.trimEnd().lines().takeLast(7).joinToString("\n") }
     val styled = remember(tail) { AnsiParser.parse(tail) }
 
     Surface(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = extras.terminalBackground,
         border = BorderStroke(1.dp, extras.terminalDivider)
     ) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "LAST OUTPUT",
                     style = typography.labelSmall,
@@ -879,7 +884,7 @@ private fun FieldMiniConsole(
 private fun FieldThumbDock(
     model: PocketModel,
     extras: PocketExtras,
-    onOpenPhoneNfc: () -> Unit,
+    onOpenPhoneNfcSuite: () -> Unit,
     onOpenVault: () -> Unit,
     onOpenTerminal: () -> Unit
 ) {
@@ -891,92 +896,112 @@ private fun FieldThumbDock(
             Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            // Quick utility jump pills
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                AssistChip(
-                    onClick = { model.runTerminalCommand("hw tune", switchToTerminal = false) },
-                    enabled = !model.busy,
-                    label = { Text("HW Tune", fontSize = 12.sp) }
-                )
-                AssistChip(
-                    onClick = { model.runTerminalCommand("lf tune", switchToTerminal = false) },
-                    enabled = !model.busy,
-                    label = { Text("LF Live", fontSize = 12.sp) }
-                )
-                AssistChip(
-                    onClick = { model.runTerminalCommand("hf tune", switchToTerminal = false) },
-                    enabled = !model.busy,
-                    label = { Text("HF Live", fontSize = 12.sp) }
-                )
-                AssistChip(
-                    onClick = onOpenVault,
-                    label = { Text("Vault", fontSize = 12.sp) }
-                )
-                AssistChip(
-                    onClick = onOpenTerminal,
-                    label = { Text("Terminal", fontSize = 12.sp) }
-                )
-            }
-
-            // Primary 54 dp one-handed thumb action row
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    onClick = { model.runTerminalCommand("auto", switchToTerminal = false) },
-                    enabled = !model.busy,
-                    modifier = Modifier.weight(1.7f).height(54.dp),
-                    shape = RoundedCornerShape(16.dp)
+            if (model.connected) {
+                // Proxmark Live Dual-Band Dock
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Symbol(R.drawable.ic_sensors, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("SCAN AUTO", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    AssistChip(onClick = { model.runTerminalCommand("hw tune", switchToTerminal = false) }, enabled = !model.busy, label = { Text("HW Tune", fontSize = 11.sp) })
+                    AssistChip(onClick = { model.runTerminalCommand("lf tune", switchToTerminal = false) }, enabled = !model.busy, label = { Text("LF Live", fontSize = 11.sp) })
+                    AssistChip(onClick = { model.runTerminalCommand("hf 14a sniff", switchToTerminal = false) }, enabled = !model.busy, label = { Text("Sniff 14A", fontSize = 11.sp) })
+                    AssistChip(onClick = { model.runTerminalCommand("lf read", switchToTerminal = false) }, enabled = !model.busy, label = { Text("Scope", fontSize = 11.sp) })
+                    AssistChip(onClick = onOpenVault, label = { Text("Vault", fontSize = 11.sp) })
+                    AssistChip(onClick = onOpenTerminal, label = { Text("CLI", fontSize = 11.sp) })
                 }
-                FilledTonalButton(
-                    onClick = onOpenPhoneNfc,
-                    modifier = Modifier.weight(1f).height(54.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { model.runTerminalCommand("auto", switchToTerminal = false) },
+                        enabled = !model.busy,
+                        modifier = Modifier.weight(1.7f).height(52.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Symbol(R.drawable.ic_sensors, modifier = Modifier.size(19.dp))
+                        Spacer(Modifier.width(7.dp))
+                        Text("SCAN AUTO", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    }
+                    FilledTonalButton(
+                        onClick = { model.activePhoneNfcTask = PhoneNfcTask.Identify },
+                        modifier = Modifier.weight(1f).height(52.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp)
+                    ) { Text("Phone NFC", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1) }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = { model.runTerminalCommand("hf search", switchToTerminal = false) },
+                        enabled = !model.busy,
+                        modifier = Modifier.weight(1f).height(40.dp),
+                        shape = RoundedCornerShape(11.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    ) { Text("HF Search", fontSize = 12.sp, maxLines = 1) }
+                    OutlinedButton(
+                        onClick = { model.runTerminalCommand("lf search", switchToTerminal = false) },
+                        enabled = !model.busy,
+                        modifier = Modifier.weight(1f).height(40.dp),
+                        shape = RoundedCornerShape(11.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    ) { Text("LF Search", fontSize = 12.sp, maxLines = 1) }
+                    OutlinedButton(
+                        onClick = { model.runTerminalCommand("lf t55xx detect", switchToTerminal = false) },
+                        enabled = !model.busy,
+                        modifier = Modifier.weight(1f).height(40.dp),
+                        shape = RoundedCornerShape(11.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    ) { Text("T5577", fontSize = 12.sp, maxLines = 1) }
+                }
+            } else {
+                // Standalone Phone NFC Thumb Dock (100% functional with zero Proxmark)
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text("Phone NFC", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1)
+                    AssistChip(onClick = { model.activePhoneNfcTask = PhoneNfcTask.ProbeDesfireEmv }, label = { Text("DESFire/EMV", fontSize = 11.sp) })
+                    AssistChip(onClick = { model.activePhoneNfcTask = PhoneNfcTask.DumpIso15693 }, label = { Text("ISO 15693", fontSize = 11.sp) })
+                    AssistChip(onClick = onOpenPhoneNfcSuite, label = { Text("Write / HCE", fontSize = 11.sp) })
+                    AssistChip(onClick = onOpenVault, label = { Text("Vault", fontSize = 11.sp) })
+                    AssistChip(onClick = onOpenTerminal, label = { Text("CLI", fontSize = 11.sp) })
                 }
-            }
-
-            // Targeted 1-tap scan shortcuts
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = { model.runTerminalCommand("hf search", switchToTerminal = false) },
-                    enabled = !model.busy,
-                    modifier = Modifier.weight(1f).height(42.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 4.dp)
-                ) { Text("HF Search", fontSize = 12.sp, maxLines = 1) }
-                OutlinedButton(
-                    onClick = { model.runTerminalCommand("lf search", switchToTerminal = false) },
-                    enabled = !model.busy,
-                    modifier = Modifier.weight(1f).height(42.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 4.dp)
-                ) { Text("LF Search", fontSize = 12.sp, maxLines = 1) }
-                OutlinedButton(
-                    onClick = { model.runTerminalCommand("lf t55xx detect", switchToTerminal = false) },
-                    enabled = !model.busy,
-                    modifier = Modifier.weight(1f).height(42.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 4.dp)
-                ) { Text("T5577 Blank", fontSize = 12.sp, maxLines = 1) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { model.activePhoneNfcTask = PhoneNfcTask.Identify },
+                        modifier = Modifier.weight(1.6f).height(52.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Symbol(R.drawable.ic_sensors, modifier = Modifier.size(19.dp))
+                        Spacer(Modifier.width(7.dp))
+                        Text("SCAN NFC", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    }
+                    FilledTonalButton(
+                        onClick = { model.activePhoneNfcTask = PhoneNfcTask.DumpMifareClassic(null) },
+                        modifier = Modifier.weight(1f).height(52.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp)
+                    ) { Text("Dump MFC", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1) }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = { model.activePhoneNfcTask = PhoneNfcTask.DumpNtagUltralight(null) },
+                        modifier = Modifier.weight(1f).height(40.dp),
+                        shape = RoundedCornerShape(11.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    ) { Text("Dump NTAG", fontSize = 12.sp, maxLines = 1) }
+                    OutlinedButton(
+                        onClick = onOpenPhoneNfcSuite,
+                        modifier = Modifier.weight(1f).height(40.dp),
+                        shape = RoundedCornerShape(11.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    ) { Text("Write / Clone", fontSize = 12.sp, maxLines = 1) }
+                    OutlinedButton(
+                        onClick = onOpenPhoneNfcSuite,
+                        modifier = Modifier.weight(0.9f).height(40.dp),
+                        shape = RoundedCornerShape(11.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    ) { Text("HCE / APDU", fontSize = 11.sp, maxLines = 1) }
+                }
             }
         }
     }

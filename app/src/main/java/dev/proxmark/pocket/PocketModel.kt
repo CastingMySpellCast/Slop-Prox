@@ -188,6 +188,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         set(value) { controller.showTraceTimeline = value }
     val workflow: WorkflowContext get() = controller.workflow
     val guidedLiveOutput get() = controller.guidedLiveOutput
+    val telemetry get() = controller.telemetry
+
+    // Active native Android Phone NFC task modal (works from Device, Field Mode, Tools, or Vault Editor)
+    var activePhoneNfcTask by mutableStateOf<dev.proxmark.pocket.nfc.PhoneNfcTask?>(null)
 
     // Terminal UI preferences & history
     var terminalWordWrap by mutableStateOf(true)
@@ -289,11 +293,55 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun openPhoneNfcSuite() {
+        page = Page.TOOLS
+        toolCategory = ToolCategory.PHONE_NFC
+        toolSearch = ""
+        test = null
+        result = null
+        refreshResourcesState()
+    }
+
     fun ingestPhoneNfcScan(scan: PhoneNfcScanResult) {
         val text = PhoneNfcScanner.toSyntheticScanOutput(scan)
         controller.appendOutput(text)
         controller.guidedLiveOutput = text
         controller.workflow = TagWorkflowEngine.ingest(controller.workflow, "hf 14a info", text)
+    }
+
+    fun ingestPhoneNfcOpResult(result: dev.proxmark.pocket.nfc.PhoneNfcOpResult) {
+        if (result.logText.isNotBlank()) {
+            controller.appendOutput(result.logText)
+            controller.guidedLiveOutput = result.logText
+        }
+        result.scan?.let { scan ->
+            val synthetic = PhoneNfcScanner.toSyntheticScanOutput(scan)
+            var nextWf = TagWorkflowEngine.ingest(controller.workflow, "hf 14a info", synthetic)
+            result.savedDumpFile?.let { f -> nextWf = nextWf.copy(lastDumpFile = f.name) }
+            result.savedKeyFile?.let { f -> nextWf = nextWf.copy(lastKeyFile = f.name) }
+            controller.workflow = nextWf
+        }
+        refreshResourcesState()
+    }
+
+    fun openVaultFile(file: File) {
+        if (!file.isFile) return
+        val base = Pm3Resources.pm3Dir(getApplication())
+        val rel = runCatching { file.relativeTo(base).path }.getOrDefault(file.name)
+        setFieldMode(false)
+        page = Page.TOOLS
+        toolCategory = ToolCategory.VAULT
+        refreshResourcesState()
+        previewWorkspaceEntry(
+            WorkspaceEntry(
+                name = file.name,
+                relativePath = rel,
+                file = file,
+                isDirectory = false,
+                sizeBytes = file.length(),
+                lastModified = file.lastModified()
+            )
+        )
     }
 
     fun openWorkspaceDir(relativePath: String) {

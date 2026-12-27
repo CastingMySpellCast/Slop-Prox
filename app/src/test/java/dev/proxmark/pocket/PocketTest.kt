@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.core.view.allViews
 import androidx.core.view.drawToBitmap
 import androidx.lifecycle.ViewModelProvider
+import dev.proxmark.pocket.nfc.PocketHceEngine
 import java.io.DataInputStream
 import java.io.File
 import java.util.UUID
@@ -45,11 +46,13 @@ class PocketTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
     @Before fun resetTestState() {
+        PocketHceEngine.stop()
         ui.runOnIdle {
             val model = ViewModelProvider(ui.activity)[PocketModel::class.java]
             model.disconnect()
             model.clearOutput()
             model.clearWorkflowTag()
+            model.activePhoneNfcTask = null
             model.error = null
             model.setFieldMode(false)
             model.setThemeStyle(ThemeStyle.TERRACOTTA)
@@ -62,6 +65,14 @@ class PocketTest {
     private fun tap(label: String) { ui.onNodeWithText(label).performClick() }
     private fun back() { ui.onNodeWithContentDescription("Back").performClick() }
 
+    /** Connects an internal simulated reader session (test-only; no Demo buttons exist in user UI). */
+    private fun connectSimulatedReader() {
+        ui.runOnIdle {
+            ViewModelProvider(ui.activity)[PocketModel::class.java].startDemo()
+        }
+        ui.waitForIdle()
+    }
+
     private fun screen(name: String) {
         val path = System.getProperty("pocket.screens") ?: return
         ui.waitForIdle()
@@ -72,14 +83,14 @@ class PocketTest {
     }
 
     @Test fun viewerOpensOfflineAndBothBackActionsPreserveTheSession() {
-        tap("Try demo")
+        connectSimulatedReader()
         repeat(2) { attempt ->
             ui.onNodeWithContentDescription("Explore in 3D").assertIsDisplayed().performClick()
             ui.onNodeWithText("Proxmark3 RDV4").assertIsDisplayed()
             ui.onNodeWithText("Device").assertDoesNotExist()
             if (attempt == 0) back()
             else ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
-            ui.onNodeWithText("Demo mode").assertIsDisplayed()
+            ui.onNodeWithText("Dual-Band Antenna Meters").assertIsDisplayed()
         }
     }
 
@@ -120,11 +131,19 @@ class PocketTest {
         }
     }
 
-    @Test fun demoRunsChecksAndKeepsSampleDataSeparate() {
+    @Test fun connectedLiveDeckReplacesConnectCardAndRunsDiagnostics() {
+        // Disconnected: zero Demo UI, shows Connect + Phone NFC Standalone
         ui.onNodeWithText("Disconnected").assertIsDisplayed()
+        ui.onNodeWithText("Try demo").assertDoesNotExist()
+        ui.onNodeWithText("Phone NFC Standalone").assertIsDisplayed()
         screen("device")
-        tap("Try demo")
-        ui.onNodeWithText("Demo mode").assertIsDisplayed()
+
+        // Connected: transforms into Proxmark Live Instrument Deck
+        connectSimulatedReader()
+        ui.onNodeWithText("Dual-Band Antenna Meters").assertIsDisplayed()
+        ui.onNodeWithText("Proxmark RF Bench").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Open Field Cockpit").performScrollTo().assertIsDisplayed()
+
         for (kind in TestKind.entries) {
             ui.onNodeWithText(kind.title).performScrollTo().performClick()
             tap(kind.action)
@@ -140,7 +159,7 @@ class PocketTest {
         ui.onNodeWithText("Chip ID").assertIsDisplayed()
         back()
         tap("Device")
-        tap("Exit demo")
+        ui.onNodeWithText("Disconnect").performScrollTo().performClick()
         tap("History")
         ui.onNodeWithText("No reports yet").assertIsDisplayed()
     }
@@ -178,18 +197,14 @@ class PocketTest {
     @Test fun interactiveTerminalRunsCommandsWithHistoryAndAutocomplete() {
         tap("Terminal")
         ui.onNodeWithText("pm3 terminal").assertIsDisplayed()
-        // Without libpm3_jni.so on JVM and outside Demo mode, running a command fails loudly
-        // instead of silently fabricating demo output (P1-4).
+        // Without libpm3_jni.so on JVM and outside a connected reader, running fails loudly (P1-4).
         ui.onNodeWithText("Type any pm3 command (e.g. hf search, help)").performTextInput("wiegand list")
         ui.onNodeWithContentDescription("Run command").performClick()
         ui.waitUntil(5000) {
             ui.onAllNodesWithText("Native Proxmark3 library", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Explicitly entering Demo mode runs commands against DemoPm3Engine.
-        tap("Device")
-        tap("Try demo")
-        tap("Terminal")
+        connectSimulatedReader()
         ui.onNodeWithText("Type any pm3 command (e.g. hf search, help)").performTextInput("wiegand list")
         ui.onNodeWithContentDescription("Run command").performClick()
         ui.waitUntil(5000) {
@@ -212,9 +227,9 @@ class PocketTest {
     }
 
     @Test fun guidedWorkflowChainsScanCrackAndCloneWithPlacementPrompt() {
-        tap("Try demo")
+        connectSimulatedReader()
         // Tapping Home's Auto Scan launches straight into Tools -> Guided and scans immediately
-        tap("Auto Scan")
+        ui.onNodeWithText("Auto Scan").performScrollTo().performClick()
         ui.waitUntil(5000) {
             ui.onAllNodesWithText("MIFARE Classic 1K").fetchSemanticsNodes().isNotEmpty()
         }
@@ -243,18 +258,31 @@ class PocketTest {
         ui.onNodeWithText("Clone to Gen1A Magic Card").assertIsDisplayed()
     }
 
-    @Test fun toolsSuiteNavigatesCategoriesAndLaunchesCommandsIntoTerminal() {
-        tap("Try demo")
+    @Test fun toolsSuiteNavigatesCategoriesIncludingPhoneNfcAndHce() {
+        connectSimulatedReader()
         tap("Tools")
         // Guided is the default first tab
         ui.onNodeWithText("Scan & Identify Tag").assertIsDisplayed()
+        ui.onNodeWithText("Try demo").assertDoesNotExist()
+
+        // Phone NFC tab exposes full native Android NFC suite + HCE live toggle
+        tap("Phone NFC")
+        ui.onNodeWithText("MIFARE Classic Dict Dump").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Clone MIFARE → Gen2 / CUID").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Write NDEF Tag (URL / Text / Wi-Fi)").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Phone HCE Tag & HF Reader Probe").performScrollTo().performClick()
+        ui.onNodeWithText("Start HCE Emulation").performClick()
+        assertTrue(PocketHceEngine.active)
+        ui.onNodeWithText("HCE Active · HF Reader Probe Live").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Stop").performClick()
+        assertFalse(PocketHceEngine.active)
 
         // Search category holds flat scan commands
-        tap("Search")
+        ui.onNodeWithText("Search").performScrollTo().performClick()
         ui.onNodeWithText("Auto Detect").assertIsDisplayed()
 
         // Switch to HF / NFC and open parameterized tool sheet (with placement hint)
-        tap("HF / NFC")
+        ui.onNodeWithText("HF / NFC").performScrollTo().performClick()
         ui.onNodeWithText("MIFARE Classic Autopwn").assertIsDisplayed().performClick()
         ui.onNodeWithText("Edit in Terminal").assertIsDisplayed()
         tap("Run")
@@ -264,7 +292,7 @@ class PocketTest {
 
         // Now hf-mf-04A1B2C3-dump.bin is captured; opening Magic Gen1A Load auto-prefills it and shows tap-to-pick chip
         tap("Tools")
-        tap("HF / NFC")
+        ui.onNodeWithText("HF / NFC").performScrollTo().performClick()
         ui.onNodeWithText("Magic Gen1A Load (cload)").performScrollTo().performClick()
         ui.onNodeWithText("Tap to pick saved dump:").assertIsDisplayed()
         ui.onNodeWithText("hf mf cload -f hf-mf-04A1B2C3-dump.bin").assertIsDisplayed()
@@ -275,7 +303,7 @@ class PocketTest {
         ui.waitForIdle()
 
         // Switch to LF / T55xx and verify destructive write confirmation with placement guidance
-        tap("LF / T55xx")
+        ui.onNodeWithText("LF / T55xx").performScrollTo().performClick()
         ui.onNodeWithText("T55xx Wipe / Reset").performScrollTo().performClick()
         ui.onNodeWithText("Confirm T55xx Wipe / Reset?").assertIsDisplayed()
         ui.onNodeWithText("Card & Antenna Placement").assertIsDisplayed()
@@ -311,7 +339,7 @@ class PocketTest {
         tap("Connect device")
         ui.onNodeWithText("BLE only").assertDoesNotExist()
         tap("PM3_RDV4.0")
-        ui.onNodeWithText("Connected").assertDoesNotExist()
+        ui.onNodeWithText("Dual-Band Antenna Meters").assertDoesNotExist()
         ui.waitUntil(5000) { socket.outputStreamSink.available() == 42 }
         val ping = ByteArray(42)
         DataInputStream(socket.outputStreamSink).readFully(ping)
@@ -321,7 +349,7 @@ class PocketTest {
             ping.copyOfRange(8, 40) + "b3".toByteArray()
         socket.inputStreamFeeder.write(reply)
         socket.inputStreamFeeder.flush()
-        ui.waitUntil(5000) { ui.onAllNodesWithText("Connected").fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(5000) { ui.onAllNodesWithText("Dual-Band Antenna Meters").fetchSemanticsNodes().isNotEmpty() }
         tap("Terminal")
         tap("Show")
         tap("Version")
@@ -340,18 +368,11 @@ class PocketTest {
         tap("Disconnect")
         tap("Device")
         ui.onNodeWithText("Disconnected").assertIsDisplayed()
-        tap("Try demo")
-        tap("History")
-        ui.onNodeWithText("No reports yet").assertIsDisplayed()
-        tap("Device")
-        tap("Exit demo")
         tap("History")
         ui.onNodeWithText("Firmware details").assertIsDisplayed()
     }
 
     @Test fun connectPickerOpensWithoutBluetoothPermissionSoUsbAndTcpStayAccessible() {
-        // Without BLUETOOTH_CONNECT granted on API 35, tapping Connect device MUST still open
-        // the multi-transport picker so USB OTG and Wi-Fi TCP users are never blocked.
         tap("Connect device")
         ui.onNodeWithText("Connect Proxmark").assertIsDisplayed()
         ui.onNodeWithText("Grant Bluetooth permission").assertIsDisplayed()
@@ -363,10 +384,10 @@ class PocketTest {
         ui.onNodeWithText("Wi-Fi / TCP Endpoint").assertIsDisplayed()
     }
 
-    @Test fun tagWalletLiveTuneAndWaveformPlotWorkEndToEndInDemoMode() {
-        tap("Try demo")
+    @Test fun tagWalletLiveTuneAndWaveformPlotWorkEndToEnd() {
+        connectSimulatedReader()
         // 1. Scan tag in Guided, save it to Wallet, clear active tag, then reload from Wallet
-        tap("Auto Scan")
+        ui.onNodeWithText("Auto Scan").performScrollTo().performClick()
         ui.waitUntil(5000) {
             ui.onAllNodesWithText("MIFARE Classic 1K").fetchSemanticsNodes().isNotEmpty()
         }
@@ -402,8 +423,7 @@ class PocketTest {
     }
 
     @Test fun flagshipUiCoversTraceTimelineWalletInHistoryAndKeyDictionaries() {
-        tap("Try demo")
-        // 1. Terminal: `trace list -t 14a` opens Visual RF Trace Timeline; Macros & Save log work
+        connectSimulatedReader()
         tap("Terminal")
         ui.onNodeWithText("trace list -t 14a").performScrollTo().performClick()
         ui.waitUntil(5000) {
@@ -416,20 +436,20 @@ class PocketTest {
         ui.onNodeWithText("Save log").assertIsDisplayed().performClick()
         ui.onNodeWithText("Saved log").assertIsDisplayed()
 
-        // 2. History tab exposes Saved Wallet switcher directly
+        // History tab exposes Saved Wallet switcher directly
         tap("History")
         ui.onNodeWithText("Saved Wallet (0)").assertIsDisplayed().performClick()
         ui.onNodeWithText("No saved cards yet").assertIsDisplayed()
 
-        // 3. Vault exposes Key Dictionaries manager tab
+        // Vault exposes Key Dictionaries manager tab
         tap("Tools")
         ui.onNodeWithText("Vault").performScrollTo().performClick()
         ui.onNodeWithText("Key Dictionaries").assertIsDisplayed().performClick()
         ui.onNodeWithText("New .dic").assertIsDisplayed()
     }
 
-    @Test fun fieldModeCockpitAndSimpleThemesWorkEndToEnd() {
-        // 1. Open Settings and switch through simple themes (OLED Black, Daylight)
+    @Test fun dualModeFieldCockpitAndSimpleThemesWorkEndToEnd() {
+        // 1. Open Settings and switch through simple themes (OLED Black, Daylight, Phosphor)
         ui.onNodeWithContentDescription("Settings").performClick()
         ui.onNodeWithText("OLED Black").performScrollTo().performClick()
         val model = ViewModelProvider(ui.activity)[PocketModel::class.java]
@@ -448,16 +468,18 @@ class PocketTest {
         }
         ui.waitForIdle()
 
-        // 2. Enter Field Mode from top bar pill
+        // 2. Enter Field Mode while disconnected -> standalone Phone NFC Field Dock (no Demo button!)
         tap("Field")
         assertTrue(model.fieldMode)
-        ui.onNodeWithText("Field Cockpit").assertIsDisplayed()
-        ui.onNodeWithText("SCAN AUTO").assertIsDisplayed()
-        ui.onNodeWithText("Full UI").assertIsDisplayed()
+        ui.onNodeWithText("Phone NFC Field Ready").assertIsDisplayed()
+        ui.onNodeWithText("SCAN NFC").assertIsDisplayed()
+        ui.onNodeWithText("Dump MFC").assertIsDisplayed()
+        ui.onNodeWithText("Try demo mode").assertDoesNotExist()
 
-        // 3. Start demo right from Field Mode, tap SCAN AUTO, verify focus card & Next Actions
-        tap("Try demo mode")
-        ui.onNodeWithText("Ready for Field Scan").assertIsDisplayed()
+        // 3. Connect Proxmark -> Field Mode upgrades live to Dual-Band Proxmark Dock
+        connectSimulatedReader()
+        ui.onNodeWithText("Proxmark Field Ready").assertIsDisplayed()
+        ui.onNodeWithText("SCAN AUTO").assertIsDisplayed()
         tap("SCAN AUTO")
         ui.waitUntil(5000) {
             ui.onAllNodesWithText("MIFARE Classic 1K").fetchSemanticsNodes().isNotEmpty()
@@ -474,6 +496,6 @@ class PocketTest {
 
         tap("Full UI")
         assertFalse(model.fieldMode)
-        ui.onNodeWithText("Demo mode").assertIsDisplayed()
+        ui.onNodeWithText("Dual-Band Antenna Meters").assertIsDisplayed()
     }
 }

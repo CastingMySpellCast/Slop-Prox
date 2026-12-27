@@ -2,6 +2,7 @@ package dev.proxmark.pocket.tools
 
 enum class ToolCategory(val title: String) {
     GUIDED("Guided"),
+    PHONE_NFC("Phone NFC"),
     SEARCH("Search"),
     HF("HF / NFC"),
     LF("LF / T55xx"),

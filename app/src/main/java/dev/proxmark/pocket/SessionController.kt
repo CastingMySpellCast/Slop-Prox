@@ -105,6 +105,7 @@ class SessionController(
     var showTraceTimeline by mutableStateOf(false)
     var workflow by mutableStateOf(WorkflowContext())
     var guidedLiveOutput by mutableStateOf("")
+    var telemetry by mutableStateOf(ProxmarkHardwareTelemetry())
 
     init {
         Pm3ForegroundService.onStopRequested = {
@@ -180,6 +181,17 @@ class SessionController(
                 checkedRdv4Addons = fromNative || workflow.capabilities.checkedRdv4Addons,
                 detected = true
             )
+        )
+        telemetry = telemetry.copy(
+            boardLabel = when {
+                isPm5 -> "Proxmark5"
+                nativeFlash || nativeSmart -> "Proxmark3 RDV4"
+                else -> telemetry.boardLabel
+            },
+            hasFlash = nativeFlash || telemetry.hasFlash,
+            hasSmartcard = nativeSmart || telemetry.hasSmartcard,
+            hasBtAddon = transport == TransportKind.BLUETOOTH_CLASSIC || telemetry.hasBtAddon,
+            isPm5 = isPm5
         )
     }
 
@@ -381,6 +393,7 @@ class SessionController(
         latency = null
         transport = TransportKind.OFFLINE
         workflow = WorkflowContext()
+        telemetry = ProxmarkHardwareTelemetry()
         guidedLiveOutput = ""
         liveTune = liveTune?.copy(active = false)
         val wasDemo = demo
@@ -520,6 +533,7 @@ class SessionController(
                     if (isTuneCmd) {
                         liveTune = liveTune?.copy(active = false)
                     }
+                    telemetry = HardwareTelemetryParser.ingest(telemetry, res.output)
                     workflow = TagWorkflowEngine.ingest(workflow, cmd, res.output)
                         .let { updated ->
                             updated.copy(

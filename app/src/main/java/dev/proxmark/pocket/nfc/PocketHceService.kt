@@ -1,0 +1,152 @@
+package dev.proxmark.pocket.nfc
+
+import android.nfc.cardemulation.HostApduService
+import android.os.Bundle
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
+/**
+ * Process-wide live state and pure Type 4 Tag APDU state machine for Android Host Card Emulation (HCE).
+ *
+ * Emulates an NFC Forum Type 4 Tag (`AID D2760000850101`) serving any user-configured NDEF URL,
+ * text, or Wi-Fi credential so tapping the phone against another phone or Proxmark reader transfers
+ * the payload with real-time APDU hit telemetry.
+ */
+object PocketHceEngine {
+    private val CC_FILE = byteArrayOf(
+        0x00, 0x0F, // CCLEN = 15 bytes
+        0x20,       // Mapping version 2.0
+        0x00, 0x3B, // MLe (59 bytes max R-APDU data)
+        0x00, 0x34, // MLc (52 bytes max C-APDU data)
+        0x04, 0x06, // NDEF File Control TLV (T=04, L=06)
+        0xE1.toByte(), 0x04, // File ID = E104
+        0x04, 0x00, // Max NDEF size = 1024 bytes
+        0x00,       // Read access: free
+        0xFF.toByte() // Write access: read-only
+    )
+
+    private val SW_OK = byteArrayOf(0x90.toByte(), 0x00)
+    private val SW_NOT_FOUND = byteArrayOf(0x6A, 0x82.toByte())
+    private val SW_WRONG_P1P2 = byteArrayOf(0x6A, 0x86.toByte())
+    private val SW_UNSUPPORTED = byteArrayOf(0x6D, 0x00)
+
+    private enum class SelectedFile { NONE, APP, CC, NDEF }
+
+    @Volatile private var selectedFile = SelectedFile.NONE
+    @Volatile private var ndefFileBytes: ByteArray = buildNdefFile(
+        PhoneNfcProtocol.buildNdefMessageBytes(NdefDraftKind.URL, "https://proxmark.org")
+    )
+
+    var active by mutableStateOf(false)
+        private set
+    var payloadLabel by mutableStateOf("https://proxmark.org")
+        private set
+    var apduHits by mutableIntStateOf(0)
+        private set
+    var lastApduSummary by mutableStateOf("")
+        private set
+
+    fun configureAndStart(kind: NdefDraftKind, primary: String, secondary: String = "") {
+        val msg = PhoneNfcProtocol.buildNdefMessageBytes(kind, primary, secondary)
+        ndefFileBytes = buildNdefFile(msg)
+        payloadLabel = if (kind == NdefDraftKind.WIFI) "Wi-Fi: $primary" else primary.trim()
+        selectedFile = SelectedFile.NONE
+        apduHits = 0
+        lastApduSummary = "Waiting for reader tap…"
+        active = true
+    }
+
+    fun stop() {
+        active = false
+        selectedFile = SelectedFile.NONE
+    }
+
+    fun resetSelection() {
+        selectedFile = SelectedFile.NONE
+    }
+
+    private fun buildNdefFile(ndefMsg: ByteArray): ByteArray {
+        val len = ndefMsg.size.coerceAtMost(0xFFFF)
+        val out = ByteArray(2 + len)
+        out[0] = ((len shr 8) and 0xFF).toByte()
+        out[1] = (len and 0xFF).toByte()
+        System.arraycopy(ndefMsg, 0, out, 2, len)
+        return out
+    }
+
+    /** Processes an ISO 7816-4 C-APDU from an external NFC reader according to NFC Forum T4T spec. */
+    fun processCommandApdu(apdu: ByteArray): ByteArray {
+        if (!active || apdu.size < 4) return SW_NOT_FOUND
+        val cla = apdu[0].toInt() and 0xFF
+        val ins = apdu[1].toInt() and 0xFF
+        val p1 = apdu[2].toInt() and 0xFF
+        val p2 = apdu[3].toInt() and 0xFF
+
+        apduHits++
+
+        // SELECT (00 A4 ...)
+        if (cla == 0x00 && ins == 0xA4) {
+            val lc = if (apdu.size >= 5) apdu[4].toInt() and 0xFF else 0
+            if (apdu.size < 5 + lc) return SW_NOT_FOUND
+            val data = apdu.copyOfRange(5, 5 + lc)
+            return when {
+                p1 == 0x04 && data.contentEquals(PhoneNfcProtocol.NDEF_T4T_AID) -> {
+                    selectedFile = SelectedFile.APP
+                    lastApduSummary = "SELECT NDEF T4T App → 9000"
+                    SW_OK
+                }
+                p1 == 0x00 && data.size == 2 && data[0] == 0xE1.toByte() && data[1] == 0x03.toByte() -> {
+                    selectedFile = SelectedFile.CC
+                    lastApduSummary = "SELECT CC (E103) → 9000"
+                    SW_OK
+                }
+                p1 == 0x00 && data.size == 2 && data[0] == 0xE1.toByte() && data[1] == 0x04.toByte() -> {
+                    selectedFile = SelectedFile.NDEF
+                    lastApduSummary = "SELECT NDEF (E104) → 9000"
+                    SW_OK
+                }
+                else -> {
+                    lastApduSummary = "SELECT ${PhoneNfcProtocol.bytesToCompactHex(data)} → 6A82"
+                    SW_NOT_FOUND
+                }
+            }
+        }
+
+        // READ BINARY (00 B0 P1=offHi P2=offLo Le)
+        if (cla == 0x00 && ins == 0xB0) {
+            val offset = (p1 shl 8) or p2
+            val le = if (apdu.size >= 5) {
+                val raw = apdu[4].toInt() and 0xFF
+                if (raw == 0) 256 else raw
+            } else 256
+
+            val backing = when (selectedFile) {
+                SelectedFile.CC -> CC_FILE
+                SelectedFile.NDEF -> ndefFileBytes
+                else -> return SW_NOT_FOUND
+            }
+            if (offset > backing.size) return SW_WRONG_P1P2
+            val count = minOf(le, backing.size - offset)
+            val slice = backing.copyOfRange(offset, offset + count)
+            lastApduSummary = "READ ${selectedFile.name} @$offset ($count B) → 9000"
+            return slice + SW_OK
+        }
+
+        lastApduSummary = "APDU ${PhoneNfcProtocol.bytesToSpacedHex(apdu.take(4).toByteArray())} → 6D00"
+        return SW_UNSUPPORTED
+    }
+}
+
+/** Android Host Card Emulation service backed by [PocketHceEngine]. */
+class PocketHceService : HostApduService() {
+    override fun processCommandApdu(commandApdu: ByteArray?, extras: Bundle?): ByteArray {
+        val cmd = commandApdu ?: return byteArrayOf(0x6A, 0x82.toByte())
+        return PocketHceEngine.processCommandApdu(cmd)
+    }
+
+    override fun onDeactivated(reason: Int) {
+        PocketHceEngine.resetSelection()
+    }
+}

@@ -3,8 +3,9 @@
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>
     <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
     <uses-feature android:name="android.hardware.nfc" android:required="false"/>
+    <uses-feature android:name="android.hardware.nfc.hce" android:required="false"/>
 
-    <!-- Optional built-in Android NFC quick-scan helper -->
+    <!-- Native Android NFC reader/writer & HCE emulator -->
     <uses-permission android:name="android.permission.NFC"/>
 
     <!-- Bluetooth Classic SPP (Blue Shark) + BLE (Proxmark5 BWM) -->
@@ -53,6 +54,18 @@
             android:name=".Pm3ForegroundService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice|dataSync"/>
+
+        <service
+            android:name=".nfc.PocketHceService"
+            android:exported="true"
+            android:permission="android.permission.BIND_NFC_SERVICE">
+            <intent-filter>
+                <action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.nfc.cardemulation.host_apdu_service"
+                android:resource="@xml/hce_aid_list"/>
+        </service>
 
         <provider
             android:name="androidx.core.content.FileProvider"

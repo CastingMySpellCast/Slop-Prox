@@ -47,6 +47,7 @@ internal fun WorkspaceInspectorSheet(
     onDelete: () -> Unit,
     onSaveModifiedDump: (suggestedName: String, bytes: ByteArray, cloneCommand: String?) -> Unit,
     onSyncKeysToDictionary: (File) -> Int,
+    onWriteViaPhoneNfc: (name: String, bytes: ByteArray, structured: StructuredDump) -> Unit = { _, _, _ -> },
     onRunCommand: (String) -> Unit
 ) {
     val ext = entry.file.extension.lowercase()
@@ -235,6 +236,12 @@ internal fun WorkspaceInspectorSheet(
                                 }
                             },
                             label = { Text(fmt.label, fontSize = 11.sp) }
+                        )
+                    }
+                    if (structured is StructuredDump.Mifare || structured is StructuredDump.Ntag) {
+                        AssistChip(
+                            onClick = { onWriteViaPhoneNfc(entry.name, currentBytes, structured) },
+                            label = { Text("Write via Phone NFC", fontSize = 11.sp) }
                         )
                     }
                 }

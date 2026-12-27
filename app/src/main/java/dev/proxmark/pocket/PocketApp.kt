@@ -112,15 +112,14 @@ fun PocketApp(
                     } else {
                         if (model.page != Page.DEVICE) {
                             val dot = when {
-                                model.hardwareConnected -> extras.statusConnected
-                                model.demo || model.connecting -> colorScheme.primary
+                                model.connected -> extras.statusConnected
+                                model.connecting -> colorScheme.primary
                                 else -> colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
                             }
                             val badgeLabel = when {
-                                model.hardwareConnected -> model.transport.shortLabel
-                                model.demo -> "Demo"
+                                model.connected -> model.transport.shortLabel
                                 model.connecting -> "…"
-                                else -> "Offline"
+                                else -> "Phone NFC"
                             }
                             Surface(
                                 onClick = { if (!model.connected) connect() },
@@ -189,8 +188,8 @@ fun PocketApp(
                             Modifier
                                 .widthIn(max = 560.dp)
                                 .fillMaxSize()
-                                .padding(horizontal = 18.dp)
-                                .padding(top = 6.dp)
+                                .padding(horizontal = 16.dp)
+                                .padding(top = 4.dp)
                         ) {
                             if (model.page == Page.TOOLS) {
                                 ToolsScreen(
@@ -210,8 +209,8 @@ fun PocketApp(
                                 .widthIn(max = 560.dp)
                                 .fillMaxWidth()
                                 .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 18.dp)
-                                .padding(top = 6.dp, bottom = 26.dp)
+                                .padding(horizontal = 16.dp)
+                                .padding(top = 4.dp, bottom = 22.dp)
                         ) {
                             when {
                                 detailKind != null -> CheckScreen(model, detailKind, connect)
@@ -232,6 +231,14 @@ fun PocketApp(
         }
     }
     if (settings) Appearance(model) { settings = false }
+    model.activePhoneNfcTask?.let { task ->
+        dev.proxmark.pocket.nfc.PhoneNfcTaskSheet(
+            task = task,
+            model = model,
+            onDismiss = { model.activePhoneNfcTask = null },
+            onOpenSavedFile = { saved -> model.openVaultFile(saved) }
+        )
+    }
     if (model.picker != Picker.NONE) {
         DevicePicker(
             model = model,
@@ -248,8 +255,7 @@ fun PocketApp(
             title = { Text("Stop the command?") },
             text = {
                 Text(
-                    if (model.demo) "Your previous demo reports will stay available."
-                    else if (model.activeCommandLabel != null) "Sends a stop signal (Ctrl+C) to the running Iceman command."
+                    if (model.activeCommandLabel != null) "Sends a stop signal (Ctrl+C) to the running Iceman command."
                     else "Stopping closes the connection. A measurement in progress may finish on the reader."
                 )
             },
@@ -301,175 +307,209 @@ private fun Device(
     requestBluetoothPermission: () -> Unit,
     explore: () -> Unit
 ) {
-    val status = when {
-        model.demo -> "Demo mode"
-        model.connecting -> "Connecting…"
-        model.hardwareConnected -> "Connected"
-        else -> "Disconnected"
-    }
-    val description = when {
-        model.demo -> "Sample data  ·  No Bluetooth"
-        model.connecting -> "Waiting for the reader to reply"
-        model.hardwareConnected -> "${model.transport.label}  ·  ${model.latency ?: 0} ms"
-        else -> "RDV4 · PM3 Easy · Proxmark5  ·  ${model.clientVersion}"
-    }
-    Surface(shape = RoundedCornerShape(32.dp), color = colorScheme.primaryContainer) {
-        Column(
-            Modifier
-                .padding(horizontal = 16.dp)
-                .padding(top = 8.dp, bottom = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+    val extras = LocalPocketExtras.current
+    if (model.connected) {
+        ProxmarkLiveDeck(model = model, explore3d = explore)
+    } else {
+        // Tight, clean Proxmark Connect Card (zero Demo clutter)
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = colorScheme.primaryContainer,
+            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.25f))
         ) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                Surface(shape = CircleShape, color = colorScheme.surface.copy(alpha = .78f)) {
-                    Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val dot = when {
-                            model.demo || model.connecting -> colorScheme.primary
-                            model.hardwareConnected -> Color(0xFF369568)
-                            else -> colorScheme.onSurfaceVariant
-                        }
-                        Box(Modifier.size(7.dp).background(dot, CircleShape))
-                        Spacer(Modifier.width(7.dp))
-                        Text(status, style = typography.labelMedium, color = colorScheme.onSurface)
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                if (!model.connected && !model.connecting) {
-                    TextButton(onClick = model::startDemo, contentPadding = PaddingValues(horizontal = 5.dp)) {
-                        Symbol(R.drawable.ic_play_arrow, modifier = Modifier.size(18.dp))
-                        Text("Try demo", fontWeight = FontWeight.SemiBold)
-                    }
-                } else if (model.connecting) {
-                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                } else {
-                    val connectedIcon = when (model.transport) {
-                        TransportKind.USB_OTG -> R.drawable.ic_usb
-                        TransportKind.WIFI_TCP -> R.drawable.ic_wifi
-                        else -> R.drawable.ic_bluetooth_connected
-                    }
-                    Symbol(connectedIcon, tint = colorScheme.primary)
-                }
-            }
-            ViewerLauncher(explore)
-            Text(
-                model.deviceName,
-                style = typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-.6).sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
-            Text(
-                description,
-                style = typography.bodyMedium,
-                textAlign = TextAlign.Center,
-                color = colorScheme.onPrimaryContainer.copy(alpha = .77f)
-            )
-            Spacer(Modifier.height(17.dp))
-            if (model.connected || model.connecting) {
-                Action(
-                    when {
-                        model.demo -> "Exit demo"
-                        model.connecting -> "Cancel"
-                        else -> "Disconnect"
-                    },
-                    if (model.demo || model.connecting) R.drawable.ic_close else R.drawable.ic_bluetooth_disabled,
-                    onClick = model::disconnect
-                )
-            } else {
-                Action("Connect device", R.drawable.ic_bluetooth, onClick = connect)
-                model.lastConnection?.let { last ->
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = { model.reconnectLast(requestBluetoothPermission) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        val lastIcon = when (last.kind) {
-                            TransportKind.USB_OTG -> R.drawable.ic_usb
-                            TransportKind.WIFI_TCP -> R.drawable.ic_wifi
-                            else -> R.drawable.ic_bluetooth
-                        }
-                        Symbol(lastIcon, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Reconnect ${last.label}", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
+            Column(
+                Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Row(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilledTonalButton(
-                        onClick = { connectTab(PickerTab.USB) },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                    ) {
-                        Symbol(R.drawable.ic_usb, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("USB OTG", maxLines = 1)
+                    Surface(shape = CircleShape, color = colorScheme.surface.copy(alpha = 0.8f)) {
+                        Row(
+                            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val dot = if (model.connecting) colorScheme.primary else colorScheme.onSurfaceVariant
+                            Box(Modifier.size(7.dp).background(dot, CircleShape))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (model.connecting) "Connecting…" else "Disconnected",
+                                style = typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onSurface
+                            )
+                        }
                     }
-                    FilledTonalButton(
-                        onClick = { connectTab(PickerTab.BLE) },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                    ) {
-                        Symbol(R.drawable.ic_bluetooth, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("BLE", maxLines = 1)
+                    Spacer(Modifier.weight(1f))
+                    if (model.connecting) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    } else {
+                        FilledTonalButton(
+                            onClick = explore,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            shape = CircleShape
+                        ) {
+                            Symbol(R.drawable.ic_view3d, "Explore in 3D", modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("3D", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
-                    FilledTonalButton(
-                        onClick = { connectTab(PickerTab.TCP) },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                }
+
+                Column {
+                    Text(
+                        "Proxmark Reader",
+                        style = typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onPrimaryContainer
+                    )
+                    Text(
+                        "RDV4 · PM3 Easy · Proxmark5  ·  ${model.clientVersion}",
+                        style = typography.bodySmall,
+                        color = colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                    )
+                }
+
+                if (model.connecting) {
+                    Action("Cancel", R.drawable.ic_close, onClick = model::disconnect)
+                } else {
+                    Action("Connect device", R.drawable.ic_bluetooth, onClick = connect)
+                    model.lastConnection?.let { last ->
+                        OutlinedButton(
+                            onClick = { model.reconnectLast(requestBluetoothPermission) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            val lastIcon = when (last.kind) {
+                                TransportKind.USB_OTG -> R.drawable.ic_usb
+                                TransportKind.WIFI_TCP -> R.drawable.ic_wifi
+                                else -> R.drawable.ic_bluetooth
+                            }
+                            Symbol(lastIcon, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Reconnect ${last.label}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Symbol(R.drawable.ic_wifi, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Wi-Fi", maxLines = 1)
+                        FilledTonalButton(
+                            onClick = { connectTab(PickerTab.USB) },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+                        ) {
+                            Symbol(R.drawable.ic_usb, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("USB OTG", fontSize = 12.sp, maxLines = 1)
+                        }
+                        FilledTonalButton(
+                            onClick = { connectTab(PickerTab.BLE) },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+                        ) {
+                            Symbol(R.drawable.ic_bluetooth, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("BLE", fontSize = 12.sp, maxLines = 1)
+                        }
+                        FilledTonalButton(
+                            onClick = { connectTab(PickerTab.TCP) },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+                        ) {
+                            Symbol(R.drawable.ic_wifi, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Wi-Fi", fontSize = 12.sp, maxLines = 1)
+                        }
                     }
                 }
             }
         }
+
+        Spacer(Modifier.height(12.dp))
+
+        // Native Phone NFC Standalone Card (full HF capability with zero Proxmark connected)
+        Surface(
+            Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = colorScheme.surfaceContainerLowest,
+            border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = extras.cardBorderAlpha))
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Symbol(R.drawable.ic_sensors, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Phone NFC Standalone", style = typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Read, dump, clone Gen2/NTAG, write NDEF & emulate HCE",
+                            style = typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(
+                        onClick = model::openPhoneNfcSuite,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) { Text("All →", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = { model.activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.Identify },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                    ) { Text("Scan ID", fontSize = 12.sp, maxLines = 1) }
+                    FilledTonalButton(
+                        onClick = { model.activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.DumpMifareClassic(null) },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                    ) { Text("Dump MFC", fontSize = 12.sp, maxLines = 1) }
+                    FilledTonalButton(
+                        onClick = { model.activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.DumpNtagUltralight(null) },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                    ) { Text("Dump NTAG", fontSize = 12.sp, maxLines = 1) }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            QuickTile(
+                title = "Auto Scan",
+                subtitle = "Guided flow",
+                icon = R.drawable.ic_sensors,
+                modifier = Modifier.weight(1f),
+                onClick = { model.startGuidedScan("auto") }
+            )
+            QuickTile(
+                title = "Vault",
+                subtitle = "Dumps · Keys",
+                icon = R.drawable.ic_folder,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    model.navigate(Page.TOOLS)
+                    model.toolCategory = dev.proxmark.pocket.tools.ToolCategory.VAULT
+                }
+            )
+            QuickTile(
+                title = "Console",
+                subtitle = "pm3> CLI",
+                icon = R.drawable.ic_commands,
+                modifier = Modifier.weight(1f),
+                onClick = { model.navigate(Page.COMMANDS) }
+            )
+        }
     }
 
-    Text(
-        "Quick Suite",
-        Modifier.padding(start = 5.dp, top = 22.dp, bottom = 10.dp),
-        style = typography.titleLarge,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = (-.45).sp
-    )
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        QuickTile(
-            title = "Auto Scan",
-            subtitle = "Guided flow",
-            icon = R.drawable.ic_sensors,
-            modifier = Modifier.weight(1f),
-            onClick = { model.startGuidedScan("auto") }
-        )
-        QuickTile(
-            title = "All Tools",
-            subtitle = "HF · LF · Lua",
-            icon = R.drawable.ic_tools,
-            modifier = Modifier.weight(1f),
-            onClick = { model.navigate(Page.TOOLS) }
-        )
-        QuickTile(
-            title = "Console",
-            subtitle = "pm3> CLI",
-            icon = R.drawable.ic_commands,
-            modifier = Modifier.weight(1f),
-            onClick = { model.navigate(Page.COMMANDS) }
-        )
-    }
-
-    val extras = LocalPocketExtras.current
     Text(
         "Diagnostics",
-        Modifier.padding(start = 5.dp, top = 22.dp, bottom = 12.dp),
-        style = typography.titleLarge,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = (-.45).sp
+        Modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp),
+        style = typography.titleMedium,
+        fontWeight = FontWeight.SemiBold
     )
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         TestKind.entries.forEachIndexed { i, kind ->
@@ -482,12 +522,12 @@ private fun Device(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 15.dp, vertical = 15.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     BadgeIcon(kind)
-                    Column(Modifier.weight(1f).padding(horizontal = 13.dp)) {
-                        Text(kind.title, style = typography.titleMedium, letterSpacing = (-.2).sp)
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(kind.title, style = typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Text(kind.summary, style = typography.bodySmall, color = colorScheme.onSurfaceVariant)
                     }
                     Symbol(R.drawable.ic_chevron_right, tint = colorScheme.onSurfaceVariant)
@@ -508,17 +548,17 @@ private fun QuickTile(
     val extras = LocalPocketExtras.current
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(18.dp),
         color = colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = extras.cardBorderAlpha)),
         modifier = modifier
     ) {
         Column(
-            Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+            Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Symbol(icon, tint = colorScheme.primary)
-            Spacer(Modifier.height(6.dp))
+            Symbol(icon, tint = colorScheme.primary, modifier = Modifier.size(21.dp))
+            Spacer(Modifier.height(5.dp))
             Text(title, style = typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
             Text(subtitle, style = typography.labelSmall, color = colorScheme.onSurfaceVariant, maxLines = 1)
         }
@@ -526,17 +566,21 @@ private fun QuickTile(
 }
 
 fun groupShape(index: Int, count: Int): RoundedCornerShape {
-    val start = if (index == 0) 24.dp else 5.dp
-    val end = if (index == count - 1) 24.dp else 5.dp
+    val start = if (index == 0) 18.dp else 5.dp
+    val end = if (index == count - 1) 18.dp else 5.dp
     return RoundedCornerShape(start, start, end, end)
 }
 
 @Composable
 fun Action(label: String, icon: Int, onClick: () -> Unit) {
-    Button(onClick, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-        Symbol(icon, modifier = Modifier.size(21.dp))
+    Button(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Symbol(icon, modifier = Modifier.size(19.dp))
         Spacer(Modifier.width(8.dp))
-        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, textAlign = TextAlign.Center)
+        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, textAlign = TextAlign.Center)
     }
 }
 
@@ -556,7 +600,7 @@ fun BadgeIcon(kind: TestKind) {
             TestKind.FIRMWARE -> Color(0xFFE8E3FA) to Color(0xFF564483)
         }
     }
-    Box(Modifier.size(44.dp).background(base, CircleShape), contentAlignment = Alignment.Center) {
-        Symbol(kind.icon, tint = foreground)
+    Box(Modifier.size(38.dp).background(base, CircleShape), contentAlignment = Alignment.Center) {
+        Symbol(kind.icon, tint = foreground, modifier = Modifier.size(20.dp))
     }
 }

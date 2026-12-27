@@ -44,52 +44,45 @@ internal fun GuidedWorkflowSection(
     val tag = workflow.detectedTag
     val steps = remember(workflow) { workflow.nextSteps() }
     var savingTag by remember { mutableStateOf(false) }
-    var showPhoneNfcSheet by remember { mutableStateOf(false) }
     var keySyncNotice by remember(workflow.lastDumpFile, workflow.lastKeyFile) { mutableStateOf<String?>(null) }
 
     if (!model.connected) {
         Surface(
             Modifier
                 .fillMaxWidth()
-                .padding(bottom = 12.dp),
-            shape = RoundedCornerShape(20.dp),
+                .padding(bottom = 10.dp),
+            shape = RoundedCornerShape(16.dp),
             color = colorScheme.secondaryContainer
         ) {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Row(
+                Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    "Connect a reader to scan live tags, use your phone’s built-in NFC for quick ISO14443A ID, or try Demo mode.",
+                    "Connect a Proxmark for dual-band HF+LF attacks, or use Phone NFC below.",
+                    Modifier.weight(1f),
                     style = typography.bodySmall,
                     color = colorScheme.onSecondaryContainer
                 )
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(
-                        onClick = connect,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                    ) { Text("Connect") }
-                    OutlinedButton(
-                        onClick = { showPhoneNfcSheet = true },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                    ) { Text("Phone NFC") }
-                    TextButton(
-                        onClick = model::startDemo,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                    ) { Text("Demo") }
-                }
+                Spacer(Modifier.width(8.dp))
+                FilledTonalButton(
+                    onClick = connect,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) { Text("Connect", fontSize = 12.sp) }
             }
         }
     }
 
-    // Step 1: Scan Hero Card
+    // Step 1: Compact Scan Hero Card
     Surface(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(20.dp),
         color = colorScheme.primaryContainer
     ) {
-        Column(Modifier.padding(16.dp)) {
+        Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Symbol(R.drawable.ic_sensors, tint = colorScheme.primary)
-                Spacer(Modifier.width(10.dp))
+                Symbol(R.drawable.ic_sensors, tint = colorScheme.primary, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         "Scan & Identify Tag",
@@ -98,62 +91,71 @@ internal fun GuidedWorkflowSection(
                         color = colorScheme.onPrimaryContainer
                     )
                     Text(
-                        "Place a card on the HF (flat) or LF (coil) antenna — the next steps update automatically.",
+                        if (model.connected) "Hold card on HF (flat) or LF (coil) antenna — next steps adapt automatically."
+                        else "Tap Phone NFC to read/dump HF cards directly, or connect a Proxmark for HF+LF.",
                         style = typography.bodySmall,
                         color = colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                     )
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             Button(
-                onClick = { model.runTerminalCommand("auto", switchToTerminal = false) },
+                onClick = {
+                    if (model.connected) model.runTerminalCommand("auto", switchToTerminal = false)
+                    else model.activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.Identify
+                },
                 enabled = !model.busy,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 46.dp),
+                shape = RoundedCornerShape(14.dp)
             ) {
                 Symbol(R.drawable.ic_sensors, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    if (tag == null) "Scan Tag (Auto)" else "Scan Another Tag",
+                    when {
+                        !model.connected -> "Scan with Phone NFC"
+                        tag == null -> "Scan Tag (Auto)"
+                        else -> "Scan Another Tag"
+                    },
                     fontWeight = FontWeight.SemiBold
                 )
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 FilledTonalButton(
                     onClick = { model.runTerminalCommand("hf search", switchToTerminal = false) },
-                    enabled = !model.busy,
+                    enabled = !model.busy && model.connected,
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                 ) { Text("HF", maxLines = 1, fontSize = 12.sp) }
                 FilledTonalButton(
                     onClick = { model.runTerminalCommand("lf search", switchToTerminal = false) },
-                    enabled = !model.busy,
+                    enabled = !model.busy && model.connected,
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                 ) { Text("LF", maxLines = 1, fontSize = 12.sp) }
                 FilledTonalButton(
                     onClick = { model.runTerminalCommand("lf t55xx detect", switchToTerminal = false) },
-                    enabled = !model.busy,
+                    enabled = !model.busy && model.connected,
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                 ) { Text("T5577", maxLines = 1, fontSize = 12.sp) }
                 OutlinedButton(
-                    onClick = { showPhoneNfcSheet = true },
-                    modifier = Modifier.weight(1.15f),
+                    onClick = { model.openPhoneNfcSuite() },
+                    modifier = Modifier.weight(1.25f),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
-                ) { Text("Phone NFC", maxLines = 1, fontSize = 11.sp) }
+                ) { Text("NFC Suite", maxLines = 1, fontSize = 11.sp) }
             }
         }
     }
 
     // Live RF Tune Gauge / LF Oscilloscope / Trace Timeline if active
     model.liveTune?.let { tuneState ->
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         LiveTuneCard(
             state = tuneState,
             onResetPeak = model::resetLiveTunePeak,
@@ -161,7 +163,7 @@ internal fun GuidedWorkflowSection(
         )
     }
     if (model.showWaveformPlot && model.waveformSamples.isNotEmpty()) {
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         WaveformPlotCard(
             samples = model.waveformSamples,
             demodBits = model.waveformDemodBits,
@@ -171,7 +173,7 @@ internal fun GuidedWorkflowSection(
         )
     }
     if (model.showTraceTimeline && model.traceFrames.isNotEmpty()) {
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         TraceTimelineCard(
             frames = model.traceFrames,
             onDismiss = { model.showTraceTimeline = false }
@@ -180,7 +182,7 @@ internal fun GuidedWorkflowSection(
 
     // Detected Card Banner
     if (tag != null) {
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         DetectedTagBanner(
             tag = tag,
             dumpFile = workflow.lastDumpFile,
@@ -196,16 +198,6 @@ internal fun GuidedWorkflowSection(
             },
             onSave = { savingTag = true },
             onClear = model::clearWorkflowTag
-        )
-    }
-
-    if (showPhoneNfcSheet) {
-        PhoneNfcScanSheet(
-            onDismiss = { showPhoneNfcSheet = false },
-            onTagScanned = { scan ->
-                showPhoneNfcSheet = false
-                model.ingestPhoneNfcScan(scan)
-            }
         )
     }
 

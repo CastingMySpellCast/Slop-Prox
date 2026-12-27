@@ -181,6 +181,12 @@ fun ColumnScope.ToolsScreen(
                     }
                 )
             }
+            model.toolCategory == ToolCategory.PHONE_NFC -> {
+                dev.proxmark.pocket.nfc.PhoneNfcSuiteSection(
+                    model = model,
+                    onStartTask = { task -> model.activePhoneNfcTask = task }
+                )
+            }
             model.toolCategory == ToolCategory.SCRIPTS -> {
                 ScriptsSection(
                     luaScripts = model.luaScripts,
@@ -200,16 +206,16 @@ fun ColumnScope.ToolsScreen(
                     Surface(
                         Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 12.dp),
-                        shape = RoundedCornerShape(20.dp),
+                            .padding(bottom = 10.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = colorScheme.secondaryContainer
                     ) {
                         Row(
-                            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                "Offline mode — connect a reader for live RF commands, or try offline tools below.",
+                                "Connect a Proxmark for live RF commands, or use Phone NFC / offline tools.",
                                 Modifier.weight(1f),
                                 style = typography.bodySmall,
                                 color = colorScheme.onSecondaryContainer
@@ -412,6 +418,27 @@ fun ColumnScope.ToolsScreen(
                 model.saveModifiedDump(suggestedName, bytes, cloneCmd)
             },
             onSyncKeysToDictionary = { file -> model.syncKeysFromFileToDictionary(file) },
+            onWriteViaPhoneNfc = { name, bytes, structured ->
+                model.closePreview()
+                model.activePhoneNfcTask = when (structured) {
+                    is dev.proxmark.pocket.tools.StructuredDump.Mifare ->
+                        dev.proxmark.pocket.nfc.PhoneNfcTask.WriteMifareClassic(
+                            sourceName = name,
+                            dumpBytes = bytes,
+                            writeBlock0Cuid = true,
+                            writeTrailers = false,
+                            dictName = null
+                        )
+                    is dev.proxmark.pocket.tools.StructuredDump.Ntag ->
+                        dev.proxmark.pocket.nfc.PhoneNfcTask.WriteNtagUltralight(
+                            sourceName = name,
+                            dumpBytes = bytes,
+                            passwordHex = null,
+                            includeConfigPages = false
+                        )
+                    else -> null
+                }
+            },
             onRunCommand = { cmd ->
                 model.closePreview()
                 model.runTerminalCommand(cmd, switchToTerminal = true)
