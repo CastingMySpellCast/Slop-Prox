@@ -1,0 +1,266 @@
+package dev.proxmark.pocket
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.material3.MaterialTheme.colorScheme
+import androidx.compose.material3.MaterialTheme.typography
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+private val light = lightColorScheme(
+    primary = Color(0xFFAF3C12), onPrimary = Color.White,
+    primaryContainer = Color(0xFFFFE2D1), onPrimaryContainer = Color(0xFF411B0D),
+    secondary = Color(0xFF82523D), secondaryContainer = Color(0xFFFFD6BE),
+    onSecondaryContainer = Color(0xFF582307), background = Color(0xFFFFF8F4),
+    surface = Color(0xFFFFF8F4), onSurface = Color(0xFF271D19), onBackground = Color(0xFF271D19),
+    onSurfaceVariant = Color(0xFF705F56), surfaceContainerLowest = Color.White,
+    surfaceContainer = Color(0xFFF9EDE6), surfaceContainerLow = Color(0xFFFDF1EA),
+    surfaceContainerHigh = Color(0xFFFFF8F4), outlineVariant = Color(0xFFEBDCD4)
+)
+private val dark = darkColorScheme(
+    primary = Color(0xFFFFB693), onPrimary = Color(0xFF541D00),
+    primaryContainer = Color(0xFF493025), onPrimaryContainer = Color(0xFFFFE1D3),
+    secondary = Color(0xFFE7BDA7), secondaryContainer = Color(0xFF723819),
+    onSecondaryContainer = Color(0xFFFFDCC8), background = Color(0xFF181311),
+    surface = Color(0xFF181311), onSurface = Color(0xFFFFEDE5), onBackground = Color(0xFFFFEDE5),
+    onSurfaceVariant = Color(0xFFD3C2B9), surfaceContainerLowest = Color(0xFF28211F),
+    surfaceContainer = Color(0xFF302521), surfaceContainerLow = Color(0xFF241C18),
+    surfaceContainerHigh = Color(0xFF2D2521), outlineVariant = Color(0xFF51423C)
+)
+
+@Composable
+fun PocketTheme(night: Boolean, content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = if (night) dark else light, content = content)
+}
+
+@Composable
+fun Symbol(id: Int, description: String? = null, modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    Icon(painterResource(id), description, modifier.size(24.dp), tint)
+}
+
+@Composable
+fun PocketApp(model: PocketModel, connect: () -> Unit, bluetooth: () -> Unit,
+              permissions: () -> Unit, share: (Report) -> Unit) {
+    var viewing by rememberSaveable { mutableStateOf(false) }
+    if (viewing) {
+        ViewerScreen { viewing = false }
+        return
+    }
+    var settings by rememberSaveable { mutableStateOf(false) }
+    var clearing by remember(model.demo, model.page) { mutableStateOf(false) }
+    var stopping by remember(model.progress != null) { mutableStateOf(false) }
+    val back = {
+        when {
+            model.progress != null -> stopping = true
+            model.detail -> model.navigate(model.page)
+            else -> model.navigate(Page.DEVICE)
+        }
+    }
+    BackHandler(model.detail || model.page != Page.DEVICE) { back() }
+    val detailKind = model.test ?: model.result?.kind
+    Scaffold(
+        topBar = {
+            Row(Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 68.dp)
+                .padding(start = if (model.detail) 8.dp else 20.dp, end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (model.detail) {
+                    IconButton(onClick = back) { Symbol(R.drawable.ic_arrow_back, "Back") }
+                } else if (model.page == Page.DEVICE) {
+                    Image(painterResource(R.drawable.pocket), null, Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)))
+                    Spacer(Modifier.width(10.dp))
+                }
+                val title = detailKind?.title ?: when (model.page) {
+                    Page.DEVICE -> "Proxmark Pocket"
+                    else -> model.page.title
+                }
+                Text(title, Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.65).sp)
+                if (model.detail) {
+                    model.result?.let { report ->
+                        IconButton(onClick = { share(report) }) { Symbol(R.drawable.ic_share, "Share report") }
+                    }
+                } else {
+                    if (model.page == Page.HISTORY && model.visibleHistory.isNotEmpty()) {
+                        IconButton(onClick = { clearing = true }) { Symbol(R.drawable.ic_delete_outline, "Clear history") }
+                    }
+                    IconButton(onClick = { settings = true }) { Symbol(R.drawable.ic_settings, "Settings") }
+                }
+            }
+        },
+        bottomBar = {
+            if (!model.detail) {
+                NavigationBar(containerColor = colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
+                    Page.entries.forEach { destination ->
+                        NavigationBarItem(
+                            selected = model.page == destination,
+                            enabled = model.progress == null,
+                            onClick = { model.navigate(destination) },
+                            icon = { Symbol(destination.icon) },
+                            label = { Text(destination.title) }
+                        )
+                    }
+                }
+            }
+        }
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+            key(model.page, detailKind) {
+                Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp).padding(top = 6.dp, bottom = 26.dp)) {
+                    when {
+                        detailKind != null -> CheckScreen(model, detailKind, connect)
+                        model.page == Page.DEVICE -> Device(model, connect) { viewing = true }
+                        model.page == Page.COMMANDS -> Commands(model, connect)
+                        model.page == Page.HISTORY -> HistoryScreen(model)
+                        else -> Guide(bluetooth)
+                    }
+                }
+            }
+        }
+    }
+    if (settings) Appearance(model) { settings = false }
+    if (model.picker != Picker.NONE) DevicePicker(model, bluetooth, permissions)
+    if (stopping && model.progress != null) {
+        AlertDialog(onDismissRequest = { stopping = false }, title = { Text("Stop the command?") },
+            text = { Text(if (model.demo) "Your previous demo reports will stay available."
+                else "Stopping closes the Bluetooth connection. A measurement in progress may finish on the reader.") },
+            dismissButton = { TextButton(onClick = { stopping = false }) { Text("Keep running") } },
+            confirmButton = { TextButton(onClick = {
+                stopping = false
+                model.cancel()
+            }) { Text("Stop", color = colorScheme.error) } })
+    }
+    if (clearing && model.page == Page.HISTORY) {
+        AlertDialog(onDismissRequest = { clearing = false }, title = { Text("Clear history?") },
+            text = { Text("This permanently removes the reports shown here.") },
+            dismissButton = { TextButton(onClick = { clearing = false }) { Text("Cancel") } },
+            confirmButton = { TextButton(onClick = {
+                model.clearHistory()
+                clearing = false
+            }) { Text("Clear", color = colorScheme.error) } })
+    }
+    model.error?.let { message ->
+        AlertDialog(onDismissRequest = { model.error = null },
+            title = { Text("Connection ended") }, text = { Text(message) },
+            dismissButton = { TextButton(onClick = { model.error = null }) { Text("Close") } },
+            confirmButton = { TextButton(onClick = {
+                model.error = null
+                model.navigate(Page.GUIDE)
+            }) { Text("Pairing guide") } })
+    }
+}
+
+@Composable
+private fun Device(model: PocketModel, connect: () -> Unit, explore: () -> Unit) {
+    val status = when {
+        model.demo -> "Demo mode"
+        model.connecting -> "Connecting…"
+        model.connected -> "Connected"
+        else -> "Disconnected"
+    }
+    val description = when {
+        model.demo -> "Sample data  ·  No Bluetooth"
+        model.connecting -> "Waiting for the reader to reply"
+        model.connected -> "Bluetooth Classic  ·  ${model.latency} ms"
+        else -> "RDV4  ·  Blue Shark  ·  Bluetooth Classic"
+    }
+    Surface(shape = RoundedCornerShape(32.dp), color = colorScheme.primaryContainer) {
+        Column(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(shape = CircleShape, color = colorScheme.surface.copy(alpha = .78f)) {
+                    Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val dot = when {
+                            model.demo || model.connecting -> colorScheme.primary
+                            model.connected -> Color(0xFF369568)
+                            else -> colorScheme.onSurfaceVariant
+                        }
+                        Box(Modifier.size(7.dp).background(dot, CircleShape))
+                        Spacer(Modifier.width(7.dp))
+                        Text(status, style = typography.labelMedium, color = colorScheme.onSurface)
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                if (!model.connected && !model.connecting) {
+                    TextButton(onClick = model::startDemo, contentPadding = PaddingValues(horizontal = 5.dp)) {
+                        Symbol(R.drawable.ic_play_arrow, modifier = Modifier.size(18.dp))
+                        Text("Try demo", fontWeight = FontWeight.SemiBold)
+                    }
+                } else if (model.connecting) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                else Symbol(R.drawable.ic_bluetooth_connected, tint = colorScheme.primary)
+            }
+            ViewerLauncher(explore)
+            Text(model.deviceName, style = typography.headlineSmall, fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-.6).sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            Text(description, style = typography.bodyMedium, textAlign = TextAlign.Center,
+                color = colorScheme.onPrimaryContainer.copy(alpha = .77f))
+            Spacer(Modifier.height(17.dp))
+            if (model.connected || model.connecting) {
+                Action(when {
+                    model.demo -> "Exit demo"
+                    model.connecting -> "Cancel"
+                    else -> "Disconnect"
+                }, if (model.demo || model.connecting) R.drawable.ic_close else R.drawable.ic_bluetooth_disabled,
+                    onClick = model::disconnect)
+            } else Action("Connect device", R.drawable.ic_bluetooth, onClick = connect)
+        }
+    }
+    Text("Diagnostics", Modifier.padding(start = 5.dp, top = 24.dp, bottom = 12.dp),
+        style = typography.titleLarge, fontWeight = FontWeight.Medium, letterSpacing = (-.45).sp)
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        TestKind.entries.forEachIndexed { i, kind ->
+            Surface(onClick = { model.select(kind) }, shape = groupShape(i, TestKind.entries.size),
+                color = colorScheme.surfaceContainerLowest) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 15.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    BadgeIcon(kind)
+                    Column(Modifier.weight(1f).padding(horizontal = 13.dp)) {
+                        Text(kind.title, style = typography.titleMedium, letterSpacing = (-.2).sp)
+                        Text(kind.summary, style = typography.bodySmall, color = colorScheme.onSurfaceVariant)
+                    }
+                    Symbol(R.drawable.ic_chevron_right, tint = colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+fun groupShape(index: Int, count: Int): RoundedCornerShape {
+    val start = if (index == 0) 24.dp else 5.dp
+    val end = if (index == count - 1) 24.dp else 5.dp
+    return RoundedCornerShape(start, start, end, end)
+}
+
+@Composable
+fun Action(label: String, icon: Int, onClick: () -> Unit) {
+    Button(onClick, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+        Symbol(icon, modifier = Modifier.size(21.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+fun BadgeIcon(kind: TestKind) {
+    val (base, foreground) = when (kind) {
+        TestKind.LINK -> Color(0xFFDCEDE5) to Color(0xFF245E4B)
+        TestKind.ANTENNA -> Color(0xFFFFE6CD) to Color(0xFF963C02)
+        TestKind.FIRMWARE -> Color(0xFFE8E3FA) to Color(0xFF564483)
+    }
+    Box(Modifier.size(44.dp).background(base, CircleShape), contentAlignment = Alignment.Center) {
+        Symbol(kind.icon, tint = foreground)
+    }
+}

@@ -1,0 +1,115 @@
+package dev.proxmark.pocket
+
+import android.content.SharedPreferences
+import dev.proxmark.pocket.diagnostics.Diagnostics
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+import org.json.JSONArray
+import org.json.JSONObject
+
+enum class TestKind(val command: String, val title: String, val summary: String, val icon: Int, val action: String, val hint: String) {
+    LINK("hw ping", "Connection test", "Check Bluetooth response time", R.drawable.ic_equalizer, "Test connection",
+        "Send five short pings to the reader and measure the round-trip time."),
+    ANTENNA("hw tune", "Antenna test", "Measure LF and HF voltage", R.drawable.ic_sensors, "Test antennas",
+        "Move cards, tags and metal away from both antennas. This test briefly powers the LF and HF coils."),
+    FIRMWARE("hw version", "Firmware info", "View version and memory usage", R.drawable.ic_memory, "Read firmware info",
+        "Read the installed firmware version, chip type and flash usage. This won’t update your device.")
+}
+
+data class Report(
+    val kind: TestKind,
+    val device: String,
+    val summary: String,
+    val lines: List<Pair<String, String>>,
+    val samples: List<Int> = emptyList(),
+    val timestamp: Long = System.currentTimeMillis(),
+    val demo: Boolean = false
+) {
+    fun date(): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+        .format(Date(timestamp))
+
+    fun shareText(): String = buildString {
+        if (demo) appendLine("Demo • Sample data")
+        appendLine("Proxmark Pocket • " + kind.command)
+        appendLine(device + " • " + date())
+        appendLine(summary)
+        lines.forEach { (key, value) -> appendLine(key + "  " + value) }
+        if (kind == TestKind.LINK) appendLine("Pings (ms)  " + samples.joinToString())
+    }.trimEnd()
+
+    companion object {
+        fun link(device: String, pings: List<Int>, demo: Boolean): Report {
+            val mean = pings.average().roundToInt()
+            return Report(TestKind.LINK, device, "$mean ms average", listOf(
+                "Fastest" to "${pings.min()} ms",
+                "Slowest" to "${pings.max()} ms",
+                "Replies" to "${pings.size} of ${pings.size}"
+            ), pings, demo = demo)
+        }
+
+        fun firmware(device: String, version: String, chip: Long, used: Long, total: Long, demo: Boolean): Report {
+            val usedKiB = fmt("%.1f", used / 1024.0)
+            val flash = if (total > 0) "$usedKiB of ${total / 1024} KiB" else "$usedKiB KiB used"
+            // Bootrom, compiler and FPGA versions can all differ from the installed OS.
+            val os = version.lineSequence().find { it.trimStart().startsWith("os", ignoreCase = true) }
+            val release = os?.let { Regex("""\bv?\d+\.\d+(?:\.\d+)?""").find(it)?.value }
+            return Report(TestKind.FIRMWARE, device, release?.let { "Firmware $it" } ?: "Firmware details",
+                listOf("Chip ID" to "0x" + chip.toString(16).uppercase(), "Flash" to flash, "Build" to version),
+                demo = demo)
+        }
+
+        fun antenna(device: String, data: Diagnostics.Antenna): Report =
+            antenna(device, data.lf125Mv, data.lf134Mv, data.hfMv, data.peakMv, data.peakDivider,
+                data.curve.toList(), false)
+
+        fun antenna(device: String, lf125: Int, lf134: Int, hf: Int, peak: Int, divider: Int,
+                    curve: List<Int>, demo: Boolean): Report {
+            val frequency = if (divider in 19..255) fmt("%.1f kHz", 12000.0 / (divider + 1)) else "No peak"
+            fun volts(mv: Int) = fmt("%.2f V", mv / 1000.0)
+            return Report(TestKind.ANTENNA, device, "LF ${volts(peak)} · HF ${volts(hf)}", listOf(
+                "LF at 125 kHz" to volts(lf125),
+                "LF at 134 kHz" to volts(lf134),
+                "LF peak" to volts(peak),
+                "Resonance" to frequency,
+                "HF at 13.56 MHz" to volts(hf)
+            ), curve, demo = demo)
+        }
+
+        private fun fmt(format: String, value: Double) = String.format(Locale.US, format, value)
+    }
+}
+
+/** A small private history. Never store Bluetooth addresses or demo readings here. */
+class History(private val prefs: SharedPreferences) {
+    fun load(): List<Report> = runCatching {
+        val array = JSONArray(prefs.getString("reports", "[]"))
+        List(array.length()) { index ->
+            val entry = array.getJSONObject(index)
+            val lines = entry.getJSONArray("lines")
+            val samples = entry.getJSONArray("samples")
+            Report(TestKind.valueOf(entry.getString("kind")), entry.getString("device"),
+                entry.getString("summary"),
+                List(lines.length()) { lines.getJSONArray(it).run { getString(0) to getString(1) } },
+                List(samples.length()) { samples.getInt(it) }, entry.getLong("time"))
+        }
+    }.getOrDefault(emptyList())
+
+    fun save(reports: List<Report>) {
+        val data = JSONArray()
+        reports.filterNot { it.demo }.take(LIMIT).forEach { report ->
+            data.put(JSONObject().apply {
+                put("kind", report.kind.name)
+                put("device", report.device)
+                put("time", report.timestamp)
+                put("summary", report.summary)
+                put("lines", JSONArray(report.lines.map { listOf(it.first, it.second) }))
+                put("samples", JSONArray(report.samples))
+            })
+        }
+        prefs.edit().putString("reports", data.toString()).apply()
+    }
+
+    companion object { const val LIMIT = 40 }
+}
