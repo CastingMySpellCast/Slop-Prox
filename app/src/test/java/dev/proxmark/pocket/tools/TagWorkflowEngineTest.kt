@@ -192,22 +192,162 @@ class TagWorkflowEngineTest {
         val rdv4Caps = DeviceCapabilities(isPm5 = false, hasRdv4Flash = true, hasRdv4Smartcard = true, checkedRdv4Addons = true, detected = true)
         val rdv4Visible = TagWorkflowEngine.filterHardwareTools(allHw, rdv4Caps, showAll = false)
         assertTrue(rdv4Visible.any { it.id == "mem_info" })
-        assertFalse(rdv4Visible.any { it.id == "hw_bwm_status" })
+        assertFalse(rdv4Visible.any { it.id == "pm5_bwm_info" })
 
         // Proxmark5 device: keeps PM5 BWM tool, hides RDV4 flash/smartcard tools.
         val pm5Caps = DeviceCapabilities(isPm5 = true, detected = true)
         val pm5Visible = TagWorkflowEngine.filterHardwareTools(allHw, pm5Caps, showAll = false)
-        assertTrue(pm5Visible.any { it.id == "hw_bwm_status" })
+        assertTrue(pm5Visible.any { it.id == "pm5_bwm_info" })
         assertFalse(pm5Visible.any { it.id == "mem_info" })
 
-        // PM3 Easy (hw status confirmed no RDV4 flash or smartcard): hides both PM5 and RDV4 tools.
+        // PM3 Easy (hw version confirmed no RDV4 flash or smartcard): hides both PM5 and RDV4 tools.
         val easyCaps = DeviceCapabilities(isPm5 = false, hasRdv4Flash = false, hasRdv4Smartcard = false, checkedRdv4Addons = true, detected = true)
         val easyVisible = TagWorkflowEngine.filterHardwareTools(allHw, easyCaps, showAll = false)
-        assertFalse(easyVisible.any { it.id == "hw_bwm_status" })
+        assertFalse(easyVisible.any { it.id == "pm5_bwm_info" })
         assertFalse(easyVisible.any { it.id == "mem_info" })
         assertTrue(easyVisible.any { it.id == "hw_version" })
 
         // Toggle "Show all" reveals every hardware tool regardless of capabilities.
         assertEquals(allHw.size, TagWorkflowEngine.filterHardwareTools(allHw, pm5Caps, showAll = true).size)
+    }
+
+    @Test fun parsesVerbatimUpstreamLfOutputsAndEmitsValidUpstreamFlags() {
+        // 1. EM410x: upstream cmdlfem410x.c:114 has NO colon after "ID"
+        val em = TagWorkflowEngine.parseTag("[+] EM 410x ID 0F0368568B")
+        assertNotNull(em)
+        assertEquals(TagFamily.EM410X, em!!.family)
+        assertEquals("0F0368568B", em.uidOrId)
+        assertEquals("lf em 410x clone --id 0F0368568B", em.cloneCommand)
+
+        // 2. HID Prox: upstream wiegand_formats.c:1618 pads `[%-8s]` and cmdlfhid.c:225 emits 24-hex `raw:`
+        val hid = TagWorkflowEngine.parseTag(
+            "[=] [H10301  ] HID H10301 26-bit                FC: 101  CN: 4242  parity ( ok )\n" +
+                "[=] raw: 000000000000002004ca2125"
+        )
+        assertNotNull(hid)
+        assertEquals(TagFamily.HID_PROX, hid!!.family)
+        assertEquals("HID Prox (H10301)", hid.title)
+        assertEquals("000000000000002004CA2125", hid.rawHex)
+        assertEquals("lf hid clone -r 000000000000002004CA2125", hid.cloneCommand)
+
+        // 3. AWID: upstream cmdlfawid.c:218 uses `len: 26` and `Card: 4567`
+        val awid = TagWorkflowEngine.parseTag(
+            "[+] AWID - len: 26 FC: 123 Card: 4567 - Wiegand: 123456 - Raw: 0123456789abcdef"
+        )
+        assertNotNull(awid)
+        assertEquals(TagFamily.AWID, awid!!.family)
+        assertEquals("lf awid clone --fmt 26 --fc 123 --cn 4567", awid.cloneCommand)
+
+        // 4. Viking: upstream cmdlfviking.c:57 prints `Viking - Card` and clone/sim uses `--cn`
+        val viking = TagWorkflowEngine.parseTag("[+] Viking - Card 01020304, Raw: f200010203040000")
+        assertNotNull(viking)
+        assertEquals(TagFamily.VIKING, viking!!.family)
+        assertEquals("lf viking clone --cn 01020304", viking.cloneCommand)
+        assertEquals("lf viking sim --cn 01020304", viking.simCommand)
+
+        // 5. IOProx: upstream cmdlfio.c:119 prints `XSF(01)ab:12345, Raw: 00789abc01234567` — must capture Raw
+        val io = TagWorkflowEngine.parseTag("[+] IO Prox - XSF(01)ab:12345, Raw: 00789abc01234567 ( ok )")
+        assertNotNull(io)
+        assertEquals(TagFamily.IOPROX, io!!.family)
+        assertEquals("00789ABC01234567", io.rawHex)
+        assertEquals("lf io clone -r 00789ABC01234567", io.cloneCommand)
+
+        // 6. FDX-B: upstream cmdlffdxb.c:178,196-198 is multi-line and clone/sim uses `--national`
+        val fdxb = TagWorkflowEngine.parseTag(
+            """
+            [+] FDX-B / ISO 11784/5 Animal Tag ID Found:
+            [+] Animal ID:     0999-000012345678
+            [+] National Code: 000012345678
+            [+] CountryCode:   0999
+            """.trimIndent()
+        )
+        assertNotNull(fdxb)
+        assertEquals(TagFamily.FDXB, fdxb!!.family)
+        assertEquals("lf fdxb clone --country 0999 --national 000012345678", fdxb.cloneCommand)
+        assertEquals("lf fdxb sim --country 0999 --national 000012345678", fdxb.simCommand)
+
+        // 7. T55xx detect: upstream cmdlft55xx.c:4003 prints `Password set...... Yes`
+        val t55 = TagWorkflowEngine.parseTag(
+            """
+            [=]  Chip type......... T55x7
+            [=]  Modulation........ ASK
+            [=]  Bit rate.......... 5 - RF/64
+            [=]  Password set...... Yes
+            """.trimIndent()
+        )
+        assertNotNull(t55)
+        assertEquals(TagFamily.T55XX, t55!!.family)
+        assertTrue(t55.passwordLocked)
+
+        // 8. Indala 224-bit: 56 hex characters
+        val indala224 = TagWorkflowEngine.parseTag(
+            "[+] Indala (len 224)  Raw: 80000001b23523a6c2e31eba3cbee4afb3c6ad1fcf649393928c14e5"
+        )
+        assertNotNull(indala224)
+        assertEquals(TagFamily.INDALA, indala224!!.family)
+        assertEquals(56, indala224.rawHex!!.length)
+    }
+
+    @Test fun ingestsVerbatimUpstreamHardwareCapabilitiesAndQuotesWhitespacePaths() {
+        val rdv4Ctx = TagWorkflowEngine.ingest(
+            WorkflowContext(),
+            "hw version",
+            """
+             [ Proxmark3 ]
+              External flash............ present
+              Smartcard reader.......... present
+            """.trimIndent()
+        )
+        assertTrue(rdv4Ctx.capabilities.detected)
+        assertTrue(rdv4Ctx.capabilities.checkedRdv4Addons)
+        assertTrue(rdv4Ctx.capabilities.hasRdv4Flash)
+        assertTrue(rdv4Ctx.capabilities.hasRdv4Smartcard)
+        assertFalse(rdv4Ctx.capabilities.isPm5)
+
+        val easyCtx = TagWorkflowEngine.ingest(
+            rdv4Ctx,
+            "hw version",
+            """
+             [ Proxmark3 ]
+              External flash............ absent
+              Smartcard reader.......... absent
+            """.trimIndent()
+        )
+        assertFalse(easyCtx.capabilities.hasRdv4Flash)
+        assertFalse(easyCtx.capabilities.hasRdv4Smartcard)
+        assertTrue(easyCtx.capabilities.checkedRdv4Addons)
+
+        val pm5Ctx = TagWorkflowEngine.ingest(
+            WorkflowContext(),
+            "hw version",
+            """
+             [ Proxmark5 ]
+              Firmware.................. PM5
+              External flash............ present
+            """.trimIndent()
+        )
+        assertTrue(pm5Ctx.capabilities.isPm5)
+        assertTrue(pm5Ctx.capabilities.hasRdv4Flash)
+
+        // ISO 14443-A generic card must suggest `emv scan`, not `hf emv scan`
+        val iso14a = TagWorkflowEngine.ingest(
+            WorkflowContext(),
+            "hf search",
+            "[+] UID: 04 11 22 33\n[+] ATQA: 00 04\n[+] SAK: 20\n[+] Valid ISO 14443-A tag found"
+        )
+        assertTrue(iso14a.nextSteps().any { it.command == "emv scan" })
+        assertFalse(iso14a.nextSteps().any { it.command == "hf emv scan" })
+
+        // Dump and key file paths containing spaces must be quoted in generated commands
+        val mfcTag = TagWorkflowEngine.parseTag("[+] UID: 04 A1 B2 C3\n[+] SAK: 08\n[+] MIFARE Classic 1K")!!
+        val spacedCtx = WorkflowContext(
+            detectedTag = mfcTag,
+            lastDumpFile = "my card dump.bin",
+            lastKeyFile = "my card key.bin"
+        )
+        val steps = spacedCtx.nextSteps()
+        assertEquals("hf mf cload -f \"my card dump.bin\"", steps[0].command)
+        assertEquals("hf mf restore --1k -f \"my card dump.bin\" -k \"my card key.bin\"", steps[1].command)
+        assertTrue(steps.any { it.command == "hf mf view -f \"my card dump.bin\"" })
     }
 }

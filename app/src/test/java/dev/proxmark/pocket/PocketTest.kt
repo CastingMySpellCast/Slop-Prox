@@ -171,7 +171,18 @@ class PocketTest {
     @Test fun interactiveTerminalRunsCommandsWithHistoryAndAutocomplete() {
         tap("Terminal")
         ui.onNodeWithText("pm3 terminal").assertIsDisplayed()
-        // Run an interactive command directly in offline/demo terminal
+        // Without libpm3_jni.so on JVM and outside Demo mode, running a command fails loudly
+        // instead of silently fabricating demo output (P1-4).
+        ui.onNodeWithText("Type any pm3 command (e.g. hf search, help)").performTextInput("wiegand list")
+        ui.onNodeWithContentDescription("Run command").performClick()
+        ui.waitUntil(5000) {
+            ui.onAllNodesWithText("Native Proxmark3 library", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Explicitly entering Demo mode runs commands against DemoPm3Engine.
+        tap("Device")
+        tap("Try demo")
+        tap("Terminal")
         ui.onNodeWithText("Type any pm3 command (e.g. hf search, help)").performTextInput("wiegand list")
         ui.onNodeWithContentDescription("Run command").performClick()
         ui.waitUntil(5000) {

@@ -43,6 +43,8 @@ object Pm3NativeBridge {
     external fun nativeClose()
     external fun nativeIsConnected(): Boolean
     external fun nativeIsPm5(): Boolean
+    external fun nativeHasFlash(): Boolean
+    external fun nativeHasSmartcard(): Boolean
     external fun nativeVersion(): String
     external fun nativeLastError(): String
     external fun nativeExecuteStream(command: String, listener: Pm3OutputListener?): Int
@@ -65,6 +67,8 @@ interface Pm3Engine {
     fun close()
     fun isConnected(): Boolean
     fun isPm5(): Boolean
+    fun hasFlash(): Boolean = false
+    fun hasSmartcard(): Boolean = false
     fun clientVersion(): String
     fun execute(command: String, onChunk: (String) -> Unit = {}): Pm3Result
     fun cancel()
@@ -163,6 +167,8 @@ class NativePm3Engine : Pm3Engine {
 
     override fun isConnected(): Boolean = Pm3NativeBridge.loaded && Pm3NativeBridge.nativeIsConnected()
     override fun isPm5(): Boolean = Pm3NativeBridge.loaded && Pm3NativeBridge.nativeIsPm5()
+    override fun hasFlash(): Boolean = Pm3NativeBridge.loaded && Pm3NativeBridge.nativeHasFlash()
+    override fun hasSmartcard(): Boolean = Pm3NativeBridge.loaded && Pm3NativeBridge.nativeHasSmartcard()
 
     override fun clientVersion(): String =
         if (Pm3NativeBridge.loaded) Pm3NativeBridge.nativeVersion() else "Unavailable"

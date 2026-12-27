@@ -97,26 +97,42 @@ object TagWorkflowEngine {
     private val idmRe = Regex("""IDm\s*:\s*([0-9A-Fa-f ]{16,24})""")
     private val prngRe = Regex("""Prng detection\s*[:.]+\s*(\w+)""", RegexOption.IGNORE_CASE)
 
-    // LF patterns
-    private val em410xRe = Regex("""EM\s*410x\s+ID\s*:\s*([0-9A-Fa-f]{8,16})""", RegexOption.IGNORE_CASE)
-    private val hidFmtRe = Regex("""\[([A-Za-z0-9_-]+)\]\s+HID[^\n]*?(?:FC\s*:\s*(\d+))?[^\n]*?(?:CN\s*:\s*(\d+))?""", RegexOption.IGNORE_CASE)
+    // LF patterns (matched against verbatim upstream RRG/Iceman PrintAndLogEx output)
+    private val em410xRe = Regex("""EM\s*410x\s+ID\s*:?\s*([0-9A-Fa-f]{8,16})""", RegexOption.IGNORE_CASE)
+    private val hidBracketRe = Regex("""\[\s*([A-Za-z0-9_-]{2,16})\s*\]\s+([^\n]+)""")
+    private val hidFcRe = Regex("""\bFC\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
+    private val hidCnRe = Regex("""\bCN\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
     private val hidRawRe = Regex("""(?:Raw|HID\s+Prox\s+ID)\s*[:=]\s*([0-9A-Fa-f]{8,24})""", RegexOption.IGNORE_CASE)
-    private val awidRe = Regex("""AWID[^\n]*?(?:(\d+)-bit)?[^\n]*?FC\s*[:=]\s*(\d+)[^\n]*?CN\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
-    private val indalaRe = Regex("""Indala[^\n]*?Raw\s*[:=]\s*([0-9A-Fa-f]{8,32})""", RegexOption.IGNORE_CASE)
-    private val ioProxRe = Regex("""IO\s*Prox[^\n]*?XSF\([^)]+\)\s*([0-9A-Fa-f]+)|IO\s*Prox[^\n]*?Raw\s*[:=]\s*([0-9A-Fa-f]+)""", RegexOption.IGNORE_CASE)
+    private val awidRe = Regex(
+        """AWID[^\n]*?(?:len\s*:\s*(\d+)|(\d+)-bit)?[^\n]*?FC\s*[:=]\s*(\d+)[^\n]*?(?:Card|CN)\s*[:=]\s*(\d+)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val indalaRe = Regex("""Indala[^\n]*?Raw\s*[:=]\s*([0-9A-Fa-f]{8,56})""", RegexOption.IGNORE_CASE)
+    private val ioProxRawRe = Regex("""IO\s*Prox[^\n]*?Raw\s*[:=]\s*([0-9A-Fa-f]{8,24})""", RegexOption.IGNORE_CASE)
+    private val ioProxXsfRe = Regex("""IO\s*Prox[^\n]*?XSF\([^)]+\)\s*([0-9A-Fa-f]{6,24})""", RegexOption.IGNORE_CASE)
     private val paradoxRe = Regex("""Paradox[^\n]*?FC\s*[:=]\s*(\d+)[^\n]*?Card\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
     private val pyramidRe = Regex("""Pyramid[^\n]*?FC\s*[:=]\s*(\d+)[^\n]*?Card\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
-    private val vikingRe = Regex("""Viking\s+ID\s*[:=]\s*([0-9A-Fa-f]{8})""", RegexOption.IGNORE_CASE)
-    private val fdxbRe = Regex("""FDX-B[^\n]*?(?:Country|CC)\s*[:=]\s*(\d+)[^\n]*?(?:ID|National)\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
+    private val vikingRe = Regex("""Viking(?:\s*-\s*Card|\s+ID\s*[:=]?)\s*([0-9A-Fa-f]{8})""", RegexOption.IGNORE_CASE)
+    private val fdxbAnimalIdRe = Regex("""Animal\s+ID\s*[:=]\s*(\d+)\s*-\s*(\d+)""", RegexOption.IGNORE_CASE)
+    private val fdxbCountryRe = Regex("""Country\s*Code\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
+    private val fdxbNationalRe = Regex("""National\s+Code\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
+    private val fdxbInlineRe = Regex("""FDX-B[^\n]*?(?:Country|CC)\s*[:=]\s*(\d+)[^\n]*?(?:ID|National)\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
     private val t55xxChipRe = Regex("""Chip type\s*[.:]+\s*(T55x7|T5555|Q5)""", RegexOption.IGNORE_CASE)
     private val t55xxModRe = Regex("""Modulation\s*[.:]+\s*([A-Za-z0-9/_ -]+)""", RegexOption.IGNORE_CASE)
     private val t55xxRateRe = Regex("""Bit rate\s*[.:]+\s*([^\n]+)""", RegexOption.IGNORE_CASE)
-    private val t55xxPwdRe = Regex("""Password mode\s*[.:]+\s*(Yes|No)""", RegexOption.IGNORE_CASE)
+    private val t55xxPwdRe = Regex("""Password\s+(?:set|mode)\s*[.:]+\s*(Yes|No)""", RegexOption.IGNORE_CASE)
+
+    // Hardware capability patterns (upstream cmdhw.c hw version / hw status)
+    private val extFlashRe = Regex("""(?:External\s+flash|Flash\s+Memory)\s*[.:]+\s*(present|absent|not\s+present)""", RegexOption.IGNORE_CASE)
+    private val smartcardRe = Regex("""Smartcard(?:\s+reader|\s+module)?\s*[.:]+\s*(present|absent|not\s+present)""", RegexOption.IGNORE_CASE)
 
     // Saved artifacts
     private val savedFileRe = Regex("""(?:Saved|Wrote)[^\n`']*?(?:to\s+|file\s+)[`']?([^\s`'",)]+\.(?:bin|eml|json|mfd|trace))[`']?""", RegexOption.IGNORE_CASE)
     private val keyFileRe = Regex("""([A-Za-z0-9_./-]+key[A-Za-z0-9_.-]*\.(?:bin|dic))""", RegexOption.IGNORE_CASE)
     private val dumpFileRe = Regex("""([A-Za-z0-9_./-]+dump[A-Za-z0-9_.-]*\.(?:bin|eml|json|mfd))""", RegexOption.IGNORE_CASE)
+
+    private fun quoteArg(arg: String): String =
+        if (arg.any { it.isWhitespace() } && !arg.startsWith("\"")) "\"$arg\"" else arg
 
     fun ingest(current: WorkflowContext, command: String, rawOutput: String): WorkflowContext {
         val clean = AnsiParser.stripAnsi(rawOutput)
@@ -124,24 +140,38 @@ object TagWorkflowEngine {
 
         var next = current.copy(lastCommand = command.trim())
 
-        // Update hardware capability flags from hw status / hw version output.
-        if (cmd.startsWith("hw status") || cmd.startsWith("hw version") || cmd.startsWith("hw bwm")) {
-            val hasFlash = clean.contains("Flash Memory", ignoreCase = true) &&
-                !clean.contains("Flash Memory: Not present", ignoreCase = true) &&
-                !clean.contains("Flash memory: not present", ignoreCase = true)
-            val hasSmart = clean.contains("Smartcard", ignoreCase = true) &&
-                !clean.contains("Smartcard: Not present", ignoreCase = true) &&
-                !clean.contains("Smartcard module: not present", ignoreCase = true)
+        // Update hardware capability flags from hw status / hw version / pm5 bwm output.
+        if (cmd.startsWith("hw status") || cmd.startsWith("hw version") || cmd.startsWith("pm5 bwm")) {
+            val flashMatch = extFlashRe.find(clean)
+            val smartMatch = smartcardRe.find(clean)
+            val flashState = flashMatch?.groupValues?.getOrNull(1)?.lowercase()
+            val smartState = smartMatch?.groupValues?.getOrNull(1)?.lowercase()
+
+            val hasFlash = when (flashState) {
+                "present" -> true
+                "absent", "not present" -> false
+                else -> current.capabilities.hasRdv4Flash
+            }
+            val hasSmart = when (smartState) {
+                "present" -> true
+                "absent", "not present" -> false
+                else -> current.capabilities.hasRdv4Smartcard
+            }
             val isPm5 = clean.contains("Proxmark5", ignoreCase = true) ||
-                clean.contains("BWM", ignoreCase = true) ||
+                Regex("""Firmware\s*[.:]+\s*PM5\b""", RegexOption.IGNORE_CASE).containsMatchIn(clean) ||
+                Regex("""Target\s*[.:]+\s*PM5\b""", RegexOption.IGNORE_CASE).containsMatchIn(clean) ||
+                (cmd.startsWith("pm5 bwm") && clean.contains("BWM", ignoreCase = true)) ||
                 current.capabilities.isPm5
-            if (hasFlash || hasSmart || isPm5 || cmd.startsWith("hw status")) {
+            val checkedAddons = flashMatch != null || smartMatch != null ||
+                cmd.startsWith("hw status") || current.capabilities.checkedRdv4Addons
+
+            if (flashMatch != null || smartMatch != null || isPm5 || cmd.startsWith("hw status") || cmd.startsWith("hw version")) {
                 next = next.copy(
                     capabilities = DeviceCapabilities(
                         isPm5 = isPm5,
-                        hasRdv4Flash = hasFlash || current.capabilities.hasRdv4Flash,
-                        hasRdv4Smartcard = hasSmart || current.capabilities.hasRdv4Smartcard,
-                        checkedRdv4Addons = cmd.startsWith("hw status") || hasFlash || hasSmart || current.capabilities.checkedRdv4Addons,
+                        hasRdv4Flash = hasFlash,
+                        hasRdv4Smartcard = hasSmart,
+                        checkedRdv4Addons = checkedAddons,
                         detected = true
                     )
                 )
@@ -206,55 +236,65 @@ object TagWorkflowEngine {
             )
         }
 
-        if (cleanText.contains("HID", ignoreCase = true) &&
-            (hidFmtRe.containsMatchIn(cleanText) || cleanText.contains("HID Prox", ignoreCase = true))
-        ) {
-            val fmtMatch = hidFmtRe.find(cleanText)
+        // HID Prox / Wiegand (upstream wiegand_formats.c prints `[H10301  ] HID H10301 26-bit ... FC: 101  CN: 4242` + `raw: ...`)
+        if (!cleanText.contains("iCLASS", ignoreCase = true) && !cleanText.contains("CSN", ignoreCase = true)) {
+            val hidFmtMatch = hidBracketRe.findAll(cleanText).firstOrNull { m ->
+                val rest = m.groupValues[2]
+                hidCnRe.containsMatchIn(rest) ||
+                    rest.contains("HID", ignoreCase = true) ||
+                    rest.contains("parity", ignoreCase = true)
+            }
             val raw = hidRawRe.find(cleanText)?.groupValues?.getOrNull(1)?.uppercase()
-            val fmt = fmtMatch?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
-            val fc = fmtMatch?.groupValues?.getOrNull(2)?.takeIf { it.isNotBlank() }
-            val cn = fmtMatch?.groupValues?.getOrNull(3)?.takeIf { it.isNotBlank() }
-            if (raw != null || (fmt != null && cn != null)) {
-                val cloneCmd = when {
-                    raw != null -> "lf hid clone -r $raw"
-                    fmt != null && fc != null && cn != null -> "lf hid clone -w $fmt --fc $fc --cn $cn"
-                    else -> null
+            val isHidText = hidFmtMatch != null || cleanText.contains("HID Prox", ignoreCase = true)
+            if (isHidText) {
+                val fmt = hidFmtMatch?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
+                val rest = hidFmtMatch?.groupValues?.getOrNull(2).orEmpty()
+                val fc = hidFcRe.find(rest)?.groupValues?.getOrNull(1)
+                    ?: hidFcRe.find(cleanText)?.groupValues?.getOrNull(1)
+                val cn = hidCnRe.find(rest)?.groupValues?.getOrNull(1)
+                    ?: hidCnRe.find(cleanText)?.groupValues?.getOrNull(1)
+                if (raw != null || (fmt != null && cn != null)) {
+                    val cloneCmd = when {
+                        raw != null -> "lf hid clone -r $raw"
+                        fmt != null && fc != null && cn != null -> "lf hid clone -w $fmt --fc $fc --cn $cn"
+                        else -> null
+                    }
+                    val simCmd = when {
+                        raw != null -> "lf hid sim -r $raw"
+                        fmt != null && fc != null && cn != null -> "lf hid sim -w $fmt --fc $fc --cn $cn"
+                        else -> null
+                    }
+                    val badge = listOfNotNull(
+                        fmt,
+                        fc?.let { "FC $it" },
+                        cn?.let { "CN $it" },
+                        raw?.takeIf { fc == null }?.let { "Raw $it" }
+                    ).joinToString(" · ")
+                    val fields = buildList {
+                        fmt?.let { add("Format" to it) }
+                        fc?.let { add("Facility Code" to it) }
+                        cn?.let { add("Card Number" to it) }
+                        raw?.let { add("Raw Hex" to it) }
+                    }
+                    return DetectedTag(
+                        family = TagFamily.HID_PROX,
+                        frequency = TagFrequency.LF_125,
+                        title = if (fmt != null) "HID Prox ($fmt)" else "HID Prox",
+                        summaryBadge = badge.ifBlank { "HID Prox 125 kHz" },
+                        uidOrId = raw ?: "${fmt}_${fc}_${cn}",
+                        fields = fields,
+                        cloneCommand = cloneCmd,
+                        simCommand = simCmd,
+                        rawHex = raw
+                    )
                 }
-                val simCmd = when {
-                    raw != null -> "lf hid sim -r $raw"
-                    fmt != null && fc != null && cn != null -> "lf hid sim -w $fmt --fc $fc --cn $cn"
-                    else -> null
-                }
-                val badge = listOfNotNull(
-                    fmt,
-                    fc?.let { "FC $it" },
-                    cn?.let { "CN $it" },
-                    raw?.takeIf { fc == null }?.let { "Raw $it" }
-                ).joinToString(" · ")
-                val fields = buildList {
-                    fmt?.let { add("Format" to it) }
-                    fc?.let { add("Facility Code" to it) }
-                    cn?.let { add("Card Number" to it) }
-                    raw?.let { add("Raw Hex" to it) }
-                }
-                return DetectedTag(
-                    family = TagFamily.HID_PROX,
-                    frequency = TagFrequency.LF_125,
-                    title = if (fmt != null) "HID Prox ($fmt)" else "HID Prox",
-                    summaryBadge = badge.ifBlank { "HID Prox 125 kHz" },
-                    uidOrId = raw ?: "${fmt}_${fc}_${cn}",
-                    fields = fields,
-                    cloneCommand = cloneCmd,
-                    simCommand = simCmd,
-                    rawHex = raw
-                )
             }
         }
 
         awidRe.find(cleanText)?.let { m ->
-            val bits = m.groupValues[1].ifBlank { "26" }
-            val fc = m.groupValues[2]
-            val cn = m.groupValues[3]
+            val bits = m.groupValues[1].ifBlank { m.groupValues[2] }.ifBlank { "26" }
+            val fc = m.groupValues[3]
+            val cn = m.groupValues[4]
             return DetectedTag(
                 family = TagFamily.AWID,
                 frequency = TagFrequency.LF_125,
@@ -282,15 +322,17 @@ object TagWorkflowEngine {
             )
         }
 
-        ioProxRe.find(cleanText)?.let { m ->
-            val code = (m.groupValues[1].ifBlank { m.groupValues[2] }).uppercase()
+        val ioRaw = ioProxRawRe.find(cleanText)?.groupValues?.getOrNull(1)
+            ?: ioProxXsfRe.find(cleanText)?.groupValues?.getOrNull(1)
+        if (ioRaw != null) {
+            val code = ioRaw.uppercase()
             return DetectedTag(
                 family = TagFamily.IOPROX,
                 frequency = TagFrequency.LF_125,
                 title = "Kantech IOProx",
                 summaryBadge = "Raw $code",
                 uidOrId = code,
-                fields = listOf("Protocol" to "IOProx", "Code" to code),
+                fields = listOf("Protocol" to "IOProx", "Raw Hex" to code),
                 cloneCommand = "lf io clone -r $code",
                 simCommand = "lf io sim -r $code",
                 rawHex = code
@@ -336,24 +378,34 @@ object TagWorkflowEngine {
                 summaryBadge = "ID $id",
                 uidOrId = id,
                 fields = listOf("Tag ID" to id),
-                cloneCommand = "lf viking clone --id $id",
-                simCommand = "lf viking sim --id $id"
+                cloneCommand = "lf viking clone --cn $id",
+                simCommand = "lf viking sim --cn $id"
             )
         }
 
-        fdxbRe.find(cleanText)?.let { m ->
-            val cc = m.groupValues[1]
-            val id = m.groupValues[2]
-            return DetectedTag(
-                family = TagFamily.FDXB,
-                frequency = TagFrequency.LF_134,
-                title = "FDX-B (134.2 kHz)",
-                summaryBadge = "Country $cc · ID $id",
-                uidOrId = "$cc-$id",
-                fields = listOf("Country Code" to cc, "National ID" to id),
-                cloneCommand = "lf fdxb clone --country $cc --id $id",
-                simCommand = "lf fdxb sim --country $cc --id $id"
-            )
+        if (cleanText.contains("FDX-B", ignoreCase = true) || cleanText.contains("ISO 11784", ignoreCase = true)) {
+            val fdxbPair: Pair<String, String>? = fdxbAnimalIdRe.find(cleanText)?.let {
+                it.groupValues[1] to it.groupValues[2]
+            } ?: run {
+                val cc = fdxbCountryRe.find(cleanText)?.groupValues?.getOrNull(1)
+                val nat = fdxbNationalRe.find(cleanText)?.groupValues?.getOrNull(1)
+                if (cc != null && nat != null) cc to nat else null
+            } ?: fdxbInlineRe.find(cleanText)?.let {
+                it.groupValues[1] to it.groupValues[2]
+            }
+            if (fdxbPair != null) {
+                val (cc, id) = fdxbPair
+                return DetectedTag(
+                    family = TagFamily.FDXB,
+                    frequency = TagFrequency.LF_134,
+                    title = "FDX-B (134.2 kHz)",
+                    summaryBadge = "Country $cc · ID $id",
+                    uidOrId = "$cc-$id",
+                    fields = listOf("Country Code" to cc, "National ID" to id),
+                    cloneCommand = "lf fdxb clone --country $cc --national $id",
+                    simCommand = "lf fdxb sim --country $cc --national $id"
+                )
+            }
         }
 
         t55xxChipRe.find(cleanText)?.let { m ->
@@ -622,13 +674,14 @@ object TagWorkflowEngine {
                     )
                 } else {
                     val dump = ctx.lastDumpFile!!
-                    val keyArg = ctx.lastKeyFile?.let { " -k $it" } ?: ""
+                    val safeDump = quoteArg(dump)
+                    val keyArg = ctx.lastKeyFile?.let { " -k ${quoteArg(it)}" } ?: ""
                     steps += NextStepAction(
                         id = "mf_step2_cload",
                         stepBadge = "Step 2 · Clone (Gen1A)",
                         title = "Clone to Gen1A Magic Card",
                         subtitle = "Uses saved dump `$dump`. Best for Chinese Gen1A magic blanks.",
-                        command = "hf mf cload -f $dump",
+                        command = "hf mf cload -f $safeDump",
                         placementPrompt = "Remove the original card and place a Gen1A magic blank on the HF (flat) antenna.",
                         isPrimary = true,
                         isDestructive = true
@@ -638,7 +691,7 @@ object TagWorkflowEngine {
                         stepBadge = "Step 2 · Clone (Gen2 / CUID)",
                         title = "Restore to Gen2 / CUID Blank",
                         subtitle = "Writes dump `$dump` onto a Gen2 / CUID or standard card.",
-                        command = "hf mf restore $sizeFlag -f $dump$keyArg",
+                        command = "hf mf restore $sizeFlag -f $safeDump$keyArg",
                         placementPrompt = "Remove the original card and place a Gen2 / CUID magic blank on the HF (flat) antenna.",
                         isDestructive = true
                     )
@@ -654,7 +707,7 @@ object TagWorkflowEngine {
                         stepBadge = "Inspect",
                         title = "View Saved Dump",
                         subtitle = "Decode sectors, keys, and access bits from `$dump` offline.",
-                        command = "hf mf view -f $dump"
+                        command = "hf mf view -f $safeDump"
                     )
                 }
             }
@@ -686,12 +739,13 @@ object TagWorkflowEngine {
                         command = "hf mfu info"
                     )
                 } else {
+                    val safeDump = quoteArg(dump)
                     steps += NextStepAction(
                         id = "mfu_restore",
                         stepBadge = "Step 2 · Clone",
                         title = "Write Dump to Blank Tag",
                         subtitle = "Restore `$dump` onto a compatible NTAG/Ultralight blank.",
-                        command = "hf mfu restore -f $dump",
+                        command = "hf mfu restore -f $safeDump",
                         placementPrompt = "Remove the original tag and place a blank NTAG/Ultralight on the HF antenna.",
                         isPrimary = true,
                         isDestructive = true
@@ -708,7 +762,7 @@ object TagWorkflowEngine {
                         stepBadge = "Inspect",
                         title = "Decode NDEF from Dump",
                         subtitle = "Parse NDEF records offline from `$dump`.",
-                        command = "nfc decode -f $dump"
+                        command = "nfc decode -f $safeDump"
                     )
                 }
             }
@@ -803,7 +857,7 @@ object TagWorkflowEngine {
                     stepBadge = "Check",
                     title = "Scan EMV / Payment Apps",
                     subtitle = "Check if this ISO 14443-4 card exposes EMV contactless apps.",
-                    command = "hf emv scan"
+                    command = "emv scan"
                 )
                 steps += NextStepAction(
                     id = "hf14a_sim_uid",

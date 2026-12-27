@@ -16,20 +16,22 @@ tasks.register('generatePm3LuaLibs') {
     inputs.files(cmdHeader, cmdAwk, keysDic, keysAwk)
     outputs.dir(pm3GeneratedLuaDir)
     doLast {
+        [cmdHeader, cmdAwk, keysDic, keysAwk].each { required ->
+            if (!required.exists()) {
+                throw new GradleException("Missing upstream Proxmark3 file: ${required}. Run: git submodule update --init --recursive")
+            }
+        }
         def outDir = pm3GeneratedLuaDir.get().asFile
         outDir.mkdirs()
-        if (cmdHeader.exists() && cmdAwk.exists()) {
-            def proc = new ProcessBuilder('awk', '-f', cmdAwk.absolutePath, cmdHeader.absolutePath)
-                .redirectErrorStream(true).start()
-            new File(outDir, 'pm3_cmd.lua').text = proc.inputStream.getText('UTF-8')
-            if (proc.waitFor() != 0) throw new GradleException('Failed generating pm3_cmd.lua')
-        }
-        if (keysDic.exists() && keysAwk.exists()) {
-            def proc = new ProcessBuilder('awk', '-f', keysAwk.absolutePath, keysDic.absolutePath)
-                .redirectErrorStream(true).start()
-            new File(outDir, 'mfc_default_keys.lua').text = proc.inputStream.getText('UTF-8')
-            if (proc.waitFor() != 0) throw new GradleException('Failed generating mfc_default_keys.lua')
-        }
+        def procCmd = new ProcessBuilder('awk', '-f', cmdAwk.absolutePath, cmdHeader.absolutePath)
+            .redirectErrorStream(true).start()
+        new File(outDir, 'pm3_cmd.lua').text = procCmd.inputStream.getText('UTF-8')
+        if (procCmd.waitFor() != 0) throw new GradleException('Failed generating pm3_cmd.lua')
+
+        def procKeys = new ProcessBuilder('awk', '-f', keysAwk.absolutePath, keysDic.absolutePath)
+            .redirectErrorStream(true).start()
+        new File(outDir, 'mfc_default_keys.lua').text = procKeys.inputStream.getText('UTF-8')
+        if (procKeys.waitFor() != 0) throw new GradleException('Failed generating mfc_default_keys.lua')
     }
 }
 
@@ -42,16 +44,19 @@ tasks.register('packagePm3Resources', Zip) {
     def clientDir = new File(pm3SubmoduleDir, 'client')
     ['cmdscripts', 'dictionaries', 'lualibs', 'luascripts', 'resources'].each { sub ->
         def dir = new File(clientDir, sub)
-        if (dir.exists()) {
-            from(dir) { into(sub) }
-        }
+        from(dir) { into(sub) }
     }
     from(pm3GeneratedLuaDir) { into('lualibs') }
 
+    doFirst {
+        if (!new File(clientDir, 'dictionaries').isDirectory()) {
+            throw new GradleException("Missing upstream Proxmark3 resources in ${clientDir}. Run: git submodule update --init --recursive")
+        }
+    }
+
     doLast {
         def stamp = 'pm3-' + archiveFile.get().asFile.length() + '-' +
-            (new File(pm3SubmoduleDir, 'include/pm3_cmd.h').exists()
-                ? new File(pm3SubmoduleDir, 'include/pm3_cmd.h').length() : 0)
+            new File(pm3SubmoduleDir, 'include/pm3_cmd.h').length()
         new File(pm3GeneratedAssetsDir.get().asFile, 'pm3-resources.stamp').text = stamp + '\n'
     }
 }
@@ -74,6 +79,7 @@ android {
         externalNativeBuild {
             cmake {
                 arguments '-DANDROID_STL=c++_static'
+                targets 'pm3_jni'
             }
         }
     }

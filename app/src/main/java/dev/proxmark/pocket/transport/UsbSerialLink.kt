@@ -26,9 +26,10 @@ data class UsbReaderDevice(
 object UsbSerialFinder {
     const val ACTION_USB_PERMISSION = "dev.proxmark.pocket.USB_PERMISSION"
 
-    private val KNOWN_PROXMARK_IDS = setOf(
+    internal val KNOWN_PROXMARK_IDS = setOf(
         0x9AC4 to 0x4B8F, // Official Proxmark3 / Proxmark5
-        0x2D2D to 0x504D  // Legacy Proxmark3
+        0x2D2D to 0x504D, // Legacy Proxmark3
+        0x502D to 0x502D  // Alternate Proxmark3 VID/PID (upstream udev rules)
     )
 
     fun isSupported(device: UsbDevice): Boolean {
@@ -142,6 +143,71 @@ object UsbSerialFinder {
     }
 }
 
+/**
+ * Bulk-IN InputStream that distinguishes normal 250 ms idle read timeouts from immediate
+ * `-1` ENODEV/stall failures (which return in < 50 ms) so unplugging USB exits cleanly
+ * with EOF instead of burning 100% CPU in a tight loop.
+ */
+internal class UsbBulkInputStream(
+    packetBufferSize: Int,
+    private val closed: AtomicBoolean,
+    private val readBulk: (buf: ByteArray, len: Int, timeoutMs: Int) -> Int,
+    private val nanoClock: () -> Long = System::nanoTime,
+    private val sleepMs: (Long) -> Unit = { Thread.sleep(it) }
+) : InputStream() {
+    private val packetBuf = ByteArray(maxOf(packetBufferSize, 512))
+    private var pos = 0
+    private var limit = 0
+    private var consecutiveImmediateErrors = 0
+
+    override fun read(): Int {
+        val single = ByteArray(1)
+        val n = read(single, 0, 1)
+        return if (n <= 0) -1 else single[0].toInt() and 0xff
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (len == 0) return 0
+        while (!closed.get()) {
+            if (pos < limit) {
+                val count = minOf(len, limit - pos)
+                System.arraycopy(packetBuf, pos, b, off, count)
+                pos += count
+                return count
+            }
+            val t0 = nanoClock()
+            val n = readBulk(packetBuf, packetBuf.size, READ_TIMEOUT_MS)
+            val elapsedMs = (nanoClock() - t0) / 1_000_000L
+            when {
+                n > 0 -> {
+                    consecutiveImmediateErrors = 0
+                    pos = 0
+                    limit = n
+                }
+                closed.get() -> return -1
+                n < 0 && elapsedMs < IMMEDIATE_ERROR_THRESHOLD_MS -> {
+                    consecutiveImmediateErrors++
+                    if (consecutiveImmediateErrors >= MAX_IMMEDIATE_ERRORS) {
+                        return -1
+                    }
+                    runCatching { sleepMs(5L) }
+                }
+                else -> {
+                    // Normal idle timeout (elapsed >= threshold) or zero-length USB packet.
+                    consecutiveImmediateErrors = 0
+                }
+            }
+        }
+        return -1
+    }
+
+    companion object {
+        private const val READ_TIMEOUT_MS = 250
+        private const val IMMEDIATE_ERROR_THRESHOLD_MS = 50L
+        private const val MAX_IMMEDIATE_ERRORS = 3
+    }
+}
+
 class UsbSerialLink(
     override val label: String,
     private val connection: UsbDeviceConnection,
@@ -153,37 +219,11 @@ class UsbSerialLink(
     override val kind: TransportKind = TransportKind.USB_OTG
     private val closed = AtomicBoolean(false)
 
-    override val input: InputStream = object : InputStream() {
-        private val packetBuf = ByteArray(maxOf(inEndpoint.maxPacketSize, 512))
-        private var pos = 0
-        private var limit = 0
-
-        override fun read(): Int {
-            val single = ByteArray(1)
-            val n = read(single, 0, 1)
-            return if (n <= 0) -1 else single[0].toInt() and 0xff
-        }
-
-        override fun read(b: ByteArray, off: Int, len: Int): Int {
-            if (len == 0) return 0
-            while (!closed.get()) {
-                if (pos < limit) {
-                    val count = minOf(len, limit - pos)
-                    System.arraycopy(packetBuf, pos, b, off, count)
-                    pos += count
-                    return count
-                }
-                val n = connection.bulkTransfer(inEndpoint, packetBuf, packetBuf.size, 250)
-                if (n > 0) {
-                    pos = 0
-                    limit = n
-                } else if (n < 0 && closed.get()) {
-                    return -1
-                }
-            }
-            return -1
-        }
-    }
+    override val input: InputStream = UsbBulkInputStream(
+        packetBufferSize = inEndpoint.maxPacketSize,
+        closed = closed,
+        readBulk = { buf, len, timeout -> connection.bulkTransfer(inEndpoint, buf, len, timeout) }
+    )
 
     override val output: OutputStream = object : OutputStream() {
         private val maxPacket = maxOf(outEndpoint.maxPacketSize, 64)

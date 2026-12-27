@@ -1460,6 +1460,12 @@ private fun WorkspacePreviewDialog(
                     color = colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(8.dp))
+                val safePath = entry.file.absolutePath.let {
+                    if (it.any { ch -> ch.isWhitespace() } && !it.startsWith("\"")) "\"$it\"" else it
+                }
+                val safeName = entry.name.let {
+                    if (it.any { ch -> ch.isWhitespace() } && !it.startsWith("\"")) "\"$it\"" else it
+                }
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -1468,23 +1474,23 @@ private fun WorkspacePreviewDialog(
                 ) {
                     if (ext in listOf("bin", "eml", "json", "mfd")) {
                         AssistChip(
-                            onClick = { onRunCommand("hf mf view -f ${entry.file.absolutePath}") },
+                            onClick = { onRunCommand("hf mf view -f $safePath") },
                             label = { Text("hf mf view") }
                         )
                         AssistChip(
-                            onClick = { onRunCommand("nfc decode -f ${entry.file.absolutePath}") },
+                            onClick = { onRunCommand("nfc decode -f $safePath") },
                             label = { Text("nfc decode") }
                         )
                     }
                     if (ext == "trace") {
                         AssistChip(
-                            onClick = { onRunCommand("trace load -f ${entry.file.absolutePath}") },
+                            onClick = { onRunCommand("trace load -f $safePath") },
                             label = { Text("trace load") }
                         )
                     }
                     if (ext == "lua" || ext == "cmd") {
                         AssistChip(
-                            onClick = { onRunCommand("script run ${entry.name}") },
+                            onClick = { onRunCommand("script run $safeName") },
                             label = { Text("script run") }
                         )
                     }

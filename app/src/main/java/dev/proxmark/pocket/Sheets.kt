@@ -375,7 +375,7 @@ fun Guide(bluetooth: () -> Unit) {
 
     Text("Full Iceman Tool Suite & Terminal", Modifier.padding(top = 24.dp, bottom = 6.dp), style = typography.titleMedium)
     Text(
-        "Use Tools for 1-tap and parameterized LF, HF, MIFARE Classic autopwn, NTAG/Ultralight, DESFire, iCLASS, T55xx, RDV4 Flash/Smartcard, Lua scripts, firmware flashing, and your ~/.proxmark3 dump Vault. Open Terminal anytime to run any RRG/Iceman command directly with live ANSI output, autocomplete, command history, and Stop (Ctrl+C). Offline commands (`help`, `wiegand`, `analyze`, `trace`, `hf mf view`, `nfc decode`, Lua scripts) work even with no reader attached.",
+        "Use Tools for 1-tap and parameterized LF, HF, MIFARE Classic autopwn, NTAG/Ultralight, DESFire, iCLASS, T55xx, RDV4 Flash/Smartcard, Lua scripts, firmware flashing, and your ~/.proxmark3 dump Vault. Open Terminal anytime to run any RRG/Iceman command directly with live ANSI output, autocomplete, command history, and Stop (Ctrl+C). Offline commands (`help`, `wiegand`, `analyse`, `trace`, `hf mf view`, `nfc decode`, Lua scripts) work even with no reader attached.",
         style = typography.bodyMedium,
         color = colorScheme.onSurfaceVariant
     )

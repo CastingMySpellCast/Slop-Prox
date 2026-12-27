@@ -16,9 +16,8 @@ import android.os.Build
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.io.PipedInputStream
-import java.io.PipedOutputStream
 import java.util.UUID
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -30,8 +29,146 @@ data class BleDeviceInfo(
 )
 
 /**
- * BLE GATT serial transport supporting Proxmark5 BWM (BLE SPP / FFF0 / FFE0)
- * and Nordic UART Service (NUS) adapters.
+ * Thread-agnostic bounded byte-chunk InputStream replacing PipedInputStream/PipedOutputStream.
+ *
+ * Immune to Java PipedInputStream's "Write end dead" failure when Android Binder GATT threads
+ * exit the thread pool, and never blocks Binder callbacks on full buffers.
+ */
+internal class ChunkQueueInputStream(
+    capacity: Int = 2048
+) : InputStream() {
+    private val queue = ArrayBlockingQueue<ByteArray>(capacity)
+    private val closed = AtomicBoolean(false)
+    private var current: ByteArray? = null
+    private var pos = 0
+
+    /** Enqueues received bytes from any thread without blocking. Returns false on overflow or close. */
+    fun enqueue(bytes: ByteArray): Boolean {
+        if (bytes.isEmpty() || closed.get()) return false
+        val copy = bytes.copyOf()
+        if (!queue.offer(copy)) {
+            // Buffer overflow: fail the link cleanly instead of silently dropping mid-frame bytes.
+            close()
+            return false
+        }
+        return true
+    }
+
+    override fun read(): Int {
+        val single = ByteArray(1)
+        val n = read(single, 0, 1)
+        return if (n <= 0) -1 else single[0].toInt() and 0xff
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (len == 0) return 0
+        while (true) {
+            val cur = current
+            if (cur != null && pos < cur.size) {
+                val count = minOf(len, cur.size - pos)
+                System.arraycopy(cur, pos, b, off, count)
+                pos += count
+                if (pos >= cur.size) {
+                    current = null
+                    pos = 0
+                }
+                return count
+            }
+            val next = try {
+                if (closed.get()) queue.poll() else queue.take()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return -1
+            }
+            if (next == null || next === EOF_SENTINEL) {
+                return -1
+            }
+            current = next
+            pos = 0
+        }
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        // Ensure a blocked reader wakes up even if the queue was full.
+        if (!queue.offer(EOF_SENTINEL)) {
+            queue.poll()
+            queue.offer(EOF_SENTINEL)
+        }
+    }
+
+    companion object {
+        private val EOF_SENTINEL = ByteArray(0)
+    }
+}
+
+/**
+ * Serializes BLE characteristic writes with explicit ack timeout failure so a timed-out chunk
+ * throws IOException instead of silently desynchronizing the NG binary protocol stream.
+ */
+internal class BleWriteGate(
+    private val timeoutMs: Long = 3000L
+) {
+    private val lock = Object()
+    private val inFlight = AtomicBoolean(false)
+    private val closed = AtomicBoolean(false)
+
+    @Throws(IOException::class)
+    fun performWrite(submit: () -> Boolean) {
+        synchronized(lock) {
+            val startDeadline = System.currentTimeMillis() + timeoutMs
+            while (inFlight.get() && !closed.get()) {
+                val wait = startDeadline - System.currentTimeMillis()
+                if (wait <= 0) throw IOException("BLE write queue timed out")
+                lock.wait(wait)
+            }
+            if (closed.get()) throw IOException("BLE link closed")
+            inFlight.set(true)
+            val accepted = try {
+                submit()
+            } catch (t: Throwable) {
+                inFlight.set(false)
+                lock.notifyAll()
+                throw IOException("BLE characteristic write failed: ${t.message}", t)
+            }
+            if (!accepted) {
+                inFlight.set(false)
+                lock.notifyAll()
+                throw IOException("BLE characteristic write rejected")
+            }
+            val ackDeadline = System.currentTimeMillis() + timeoutMs
+            while (inFlight.get() && !closed.get()) {
+                val wait = ackDeadline - System.currentTimeMillis()
+                if (wait <= 0) {
+                    inFlight.set(false)
+                    lock.notifyAll()
+                    throw IOException("BLE write acknowledgment timed out")
+                }
+                lock.wait(wait)
+            }
+            if (closed.get()) throw IOException("BLE link closed")
+        }
+    }
+
+    fun onWriteComplete() {
+        synchronized(lock) {
+            inFlight.set(false)
+            lock.notifyAll()
+        }
+    }
+
+    fun close() {
+        closed.set(true)
+        synchronized(lock) {
+            inFlight.set(false)
+            lock.notifyAll()
+        }
+    }
+}
+
+/**
+ * BLE GATT serial transport supporting Proxmark5 BWM (Service 0xAE86 / Char 0xAE88, MTU 517),
+ * Nordic UART Service (NUS), and generic BLE SPP (ABF0 / FFF0 / FFE0) adapters.
  */
 @SuppressLint("MissingPermission")
 object BleScanner {
@@ -83,16 +220,14 @@ class BleLink private constructor(
     override val label: String,
     private val gatt: BluetoothGatt,
     private val txChar: BluetoothGattCharacteristic,
-    private val pipeIn: PipedInputStream,
-    private val pipeOut: PipedOutputStream,
-    private val writeLock: Object,
-    private val writeInFlight: AtomicBoolean,
+    private val rxQueue: ChunkQueueInputStream,
+    private val writeGate: BleWriteGate,
     @Volatile private var maxChunkSize: Int
 ) : HardwareLink {
     override val kind: TransportKind = TransportKind.BLE
     private val closed = AtomicBoolean(false)
 
-    override val input: InputStream = pipeIn
+    override val input: InputStream = rxQueue
     override val output: OutputStream = object : OutputStream() {
         override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
 
@@ -101,7 +236,7 @@ class BleLink private constructor(
             var cursor = 0
             while (cursor < len) {
                 if (closed.get()) throw IOException("BLE link closed")
-                val chunkLen = minOf(len - cursor, maxChunkSize.coerceIn(20, 244))
+                val chunkLen = minOf(len - cursor, maxChunkSize.coerceIn(20, MAX_CHUNK_BYTES))
                 val chunk = b.copyOfRange(off + cursor, off + cursor + chunkLen)
                 writeChunk(chunk)
                 cursor += chunkLen
@@ -111,16 +246,8 @@ class BleLink private constructor(
 
     private fun writeChunk(chunk: ByteArray) {
         val noResp = (txChar.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
-        synchronized(writeLock) {
-            val deadline = System.currentTimeMillis() + 3000
-            while (writeInFlight.get() && !closed.get()) {
-                val wait = deadline - System.currentTimeMillis()
-                if (wait <= 0) throw IOException("BLE write timed out")
-                writeLock.wait(wait)
-            }
-            if (closed.get()) throw IOException("BLE link closed")
-            writeInFlight.set(true)
-            val ok = if (Build.VERSION.SDK_INT >= 33) {
+        writeGate.performWrite {
+            if (Build.VERSION.SDK_INT >= 33) {
                 val writeType = if (noResp) {
                     BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
                 } else {
@@ -139,46 +266,45 @@ class BleLink private constructor(
                 @Suppress("DEPRECATION")
                 gatt.writeCharacteristic(txChar)
             }
-            if (!ok) {
-                writeInFlight.set(false)
-                throw IOException("BLE characteristic write rejected")
-            }
-            val ackDeadline = System.currentTimeMillis() + 3000
-            while (writeInFlight.get() && !closed.get()) {
-                val wait = ackDeadline - System.currentTimeMillis()
-                if (wait <= 0) {
-                    writeInFlight.set(false)
-                    break
-                }
-                writeLock.wait(wait)
-            }
         }
     }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        synchronized(writeLock) {
-            writeInFlight.set(false)
-            writeLock.notifyAll()
-        }
-        runCatching { pipeOut.close() }
-        runCatching { pipeIn.close() }
+        writeGate.close()
+        runCatching { rxQueue.close() }
         runCatching { gatt.disconnect() }
         runCatching { gatt.close() }
     }
 
     companion object {
+        internal const val PREFERRED_MTU = 517
+        internal const val MAX_CHUNK_BYTES = 512
+
         private val CCCD = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
 
+        internal val BWM_SERVICE_UUID = UUID.fromString("0000AE86-0000-1000-8000-00805F9B34FB")
+        internal val BWM_SPP_CHAR_UUID = UUID.fromString("0000AE88-0000-1000-8000-00805F9B34FB")
+
+        // Standard Bluetooth SIG metadata services excluded from generic UART fallback discovery.
+        internal val IGNORED_FALLBACK_SERVICES = setOf(
+            UUID.fromString("00001800-0000-1000-8000-00805F9B34FB"), // Generic Access
+            UUID.fromString("00001801-0000-1000-8000-00805F9B34FB"), // Generic Attribute
+            UUID.fromString("0000180A-0000-1000-8000-00805F9B34FB"), // Device Information
+            UUID.fromString("0000180F-0000-1000-8000-00805F9B34FB")  // Battery Service
+        )
+
         // Known BLE serial profiles: (Service UUID, TX Write UUID, RX Notify UUID)
-        private val KNOWN_PROFILES = listOf(
+        internal val KNOWN_PROFILES = listOf(
+            // Official Proxmark5 BWM BLE SPP (upstream ble_macos.m:42 + ble_posix.h:29)
+            Triple(BWM_SERVICE_UUID, BWM_SPP_CHAR_UUID, BWM_SPP_CHAR_UUID),
             // Nordic UART Service (NUS)
             Triple(
                 UUID.fromString("6E400001-B5A3-F393-E0A9-E50E24DCCA9E"),
                 UUID.fromString("6E400002-B5A3-F393-E0A9-E50E24DCCA9E"),
                 UUID.fromString("6E400003-B5A3-F393-E0A9-E50E24DCCA9E")
             ),
-            // Proxmark5 BWM / ESP32-C2 BLE SPP (0xABF0 / 0xABF1 / 0xABF2)
+            // ESP32-C2 generic BLE SPP (0xABF0 / 0xABF1 / 0xABF2)
             Triple(
                 UUID.fromString("0000ABF0-0000-1000-8000-00805F9B34FB"),
                 UUID.fromString("0000ABF1-0000-1000-8000-00805F9B34FB"),
@@ -200,10 +326,8 @@ class BleLink private constructor(
 
         fun open(context: Context, device: BluetoothDevice, label: String): BleLink {
             val ready = CountDownLatch(1)
-            val pipeOut = PipedOutputStream()
-            val pipeIn = PipedInputStream(pipeOut, 65536)
-            val writeLock = Object()
-            val writeInFlight = AtomicBoolean(false)
+            val rxQueue = ChunkQueueInputStream()
+            val writeGate = BleWriteGate()
 
             var selectedTx: BluetoothGattCharacteristic? = null
             var negotiatedChunk = 20
@@ -213,23 +337,20 @@ class BleLink private constructor(
             val callback = object : BluetoothGattCallback() {
                 override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
                     if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
-                        if (!g.requestMtu(247)) {
+                        if (!g.requestMtu(PREFERRED_MTU)) {
                             g.discoverServices()
                         }
                     } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                         failure = failure ?: "BLE disconnected (status $status)"
                         ready.countDown()
-                        runCatching { pipeOut.close() }
-                        synchronized(writeLock) {
-                            writeInFlight.set(false)
-                            writeLock.notifyAll()
-                        }
+                        rxQueue.close()
+                        writeGate.close()
                     }
                 }
 
                 override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
                     if (status == BluetoothGatt.GATT_SUCCESS && mtu > 23) {
-                        negotiatedChunk = (mtu - 3).coerceIn(20, 244)
+                        negotiatedChunk = (mtu - 3).coerceIn(20, MAX_CHUNK_BYTES)
                         linkRef?.maxChunkSize = negotiatedChunk
                     }
                     g.discoverServices()
@@ -255,9 +376,10 @@ class BleLink private constructor(
                         }
                     }
 
-                    // Fallback: find any service with both a writable and a notifiable characteristic.
+                    // Fallback: search non-standard GATT services only (skipping GAP/GATT/DIS/BAS).
                     if (tx == null || rx == null) {
                         for (svc in g.services) {
+                            if (svc.uuid in IGNORED_FALLBACK_SERVICES) continue
                             var foundTx: BluetoothGattCharacteristic? = null
                             var foundRx: BluetoothGattCharacteristic? = null
                             for (c in svc.characteristics) {
@@ -316,7 +438,7 @@ class BleLink private constructor(
                 override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
                     @Suppress("DEPRECATION")
                     val data = characteristic.value ?: return
-                    forwardRx(data)
+                    rxQueue.enqueue(data)
                 }
 
                 override fun onCharacteristicChanged(
@@ -324,7 +446,7 @@ class BleLink private constructor(
                     characteristic: BluetoothGattCharacteristic,
                     value: ByteArray
                 ) {
-                    forwardRx(value)
+                    rxQueue.enqueue(value)
                 }
 
                 override fun onCharacteristicWrite(
@@ -332,20 +454,7 @@ class BleLink private constructor(
                     characteristic: BluetoothGattCharacteristic,
                     status: Int
                 ) {
-                    synchronized(writeLock) {
-                        writeInFlight.set(false)
-                        writeLock.notifyAll()
-                    }
-                }
-
-                private fun forwardRx(bytes: ByteArray) {
-                    if (bytes.isEmpty()) return
-                    try {
-                        pipeOut.write(bytes)
-                        pipeOut.flush()
-                    } catch (_: IOException) {
-                        // Closed
-                    }
+                    writeGate.onWriteComplete()
                 }
             }
 
@@ -356,12 +465,12 @@ class BleLink private constructor(
             if (!completed || failure != null || selectedTx == null) {
                 runCatching { gatt.disconnect() }
                 runCatching { gatt.close() }
-                runCatching { pipeOut.close() }
-                runCatching { pipeIn.close() }
+                runCatching { rxQueue.close() }
+                writeGate.close()
                 throw IOException(failure ?: "BLE connection timed out.")
             }
 
-            val link = BleLink(label, gatt, selectedTx!!, pipeIn, pipeOut, writeLock, writeInFlight, negotiatedChunk)
+            val link = BleLink(label, gatt, selectedTx!!, rxQueue, writeGate, negotiatedChunk)
             linkRef = link
             return link
         }

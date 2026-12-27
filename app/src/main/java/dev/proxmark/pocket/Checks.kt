@@ -47,8 +47,13 @@ fun CheckScreen(model: PocketModel, kind: TestKind, connect: () -> Unit) {
                     Text(model.progress ?: "Checking connection…", Modifier.padding(top = 10.dp), style = typography.labelLarge)
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Symbol(if (model.connected) R.drawable.ic_bluetooth_connected else R.drawable.ic_bluetooth_disabled,
-                            tint = colorScheme.primary)
+                        val icon = when {
+                            !model.connected -> R.drawable.ic_bluetooth_disabled
+                            model.transport == dev.proxmark.pocket.transport.TransportKind.USB_OTG -> R.drawable.ic_usb
+                            model.transport == dev.proxmark.pocket.transport.TransportKind.WIFI_TCP -> R.drawable.ic_wifi
+                            else -> R.drawable.ic_bluetooth_connected
+                        }
+                        Symbol(icon, tint = colorScheme.primary)
                         Spacer(Modifier.width(10.dp))
                         Text(if (model.connected) model.deviceName else "Connect a reader to continue",
                             style = typography.bodyMedium)

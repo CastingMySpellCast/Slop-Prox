@@ -60,6 +60,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     private val radio = Radio(app)
     internal val session = Pm3SessionManager(app)
     private var task: Job? = null
+    private var disconnectJob: Job? = null
+    private var execGeneration: Long = 0L
     private var stopBleScan: (() -> Unit)? = null
     private var legacyRadioConnected = false
 
@@ -99,6 +101,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var clientVersion by mutableStateOf("Iceman")
         private set
     var resourcesReady by mutableStateOf(false)
+        private set
+    var flashing by mutableStateOf(false)
         private set
 
     var connecting by mutableStateOf(false)
@@ -184,13 +188,17 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch {
-            runCatching {
+            try {
                 session.ensureReady()
                 session.openOffline()
                 clientVersion = session.clientVersion()
                 vocabulary = session.vocabulary(onlyAvailable = false)
                 refreshResourcesState()
                 resourcesReady = true
+            } catch (t: Throwable) {
+                clientVersion = "Unavailable"
+                resourcesReady = false
+                appendOutput("\u001B[31m[!] Engine initialization failed: ${t.message ?: t::class.java.simpleName}\u001B[0m\n")
             }
         }
     }
@@ -215,6 +223,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearWorkflowTag() {
+        if (!busy) execGeneration++
         workflow = workflow.copy(
             detectedTag = null,
             lastDumpFile = null,
@@ -434,13 +443,23 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun syncConnectedCapabilities() {
+    private fun syncConnectedCapabilities(fromNative: Boolean = session.hasNativeEngine) {
+        val nativeFlash = fromNative && session.hasFlash()
+        val nativeSmart = fromNative && session.hasSmartcard()
         workflow = workflow.copy(
             capabilities = workflow.capabilities.copy(
                 isPm5 = isPm5,
+                hasRdv4Flash = nativeFlash || workflow.capabilities.hasRdv4Flash,
+                hasRdv4Smartcard = nativeSmart || workflow.capabilities.hasRdv4Smartcard,
+                checkedRdv4Addons = fromNative || workflow.capabilities.checkedRdv4Addons,
                 detected = true
             )
         )
+    }
+
+    private suspend fun awaitPendingDisconnect() {
+        disconnectJob?.join()
+        disconnectJob = null
     }
 
     fun connect(device: Peer) {
@@ -452,6 +471,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         transport = TransportKind.BLUETOOTH_CLASSIC
         connecting = true
         perform {
+            awaitPendingDisconnect()
             if (session.hasNativeEngine) {
                 val link = radio.openClassicLink(device)
                 val start = System.nanoTime()
@@ -465,11 +485,11 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 clientVersion = session.clientVersion()
                 vocabulary = session.vocabulary(onlyAvailable = false)
                 legacyRadioConnected = false
-                syncConnectedCapabilities()
+                syncConnectedCapabilities(fromNative = true)
             } else {
                 latency = radio.connect(device)
                 legacyRadioConnected = true
-                syncConnectedCapabilities()
+                syncConnectedCapabilities(fromNative = false)
             }
             connecting = false
         }
@@ -484,6 +504,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         transport = TransportKind.USB_OTG
         connecting = true
         perform {
+            awaitPendingDisconnect()
             val link = withContext(Dispatchers.IO) {
                 UsbSerialFinder.open(getApplication(), reader.device)
             }
@@ -498,7 +519,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 isPm5 = session.isPm5()
                 clientVersion = session.clientVersion()
                 vocabulary = session.vocabulary(onlyAvailable = false)
-                syncConnectedCapabilities()
+                syncConnectedCapabilities(fromNative = true)
             } else {
                 link.close()
                 throw IOException("USB OTG requires the native Proxmark3 engine.")
@@ -515,6 +536,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         transport = TransportKind.BLE
         connecting = true
         perform {
+            awaitPendingDisconnect()
             val link = withContext(Dispatchers.IO) {
                 BleScanner.connect(getApplication(), device.address, device.name)
             }
@@ -529,7 +551,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 isPm5 = session.isPm5()
                 clientVersion = session.clientVersion()
                 vocabulary = session.vocabulary(onlyAvailable = false)
-                syncConnectedCapabilities()
+                syncConnectedCapabilities(fromNative = true)
             } else {
                 link.close()
                 throw IOException("BLE requires the native Proxmark3 engine.")
@@ -554,6 +576,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         transport = TransportKind.WIFI_TCP
         connecting = true
         perform {
+            awaitPendingDisconnect()
             val start = System.nanoTime()
             if (session.hasNativeEngine) {
                 session.openTcp(tcpHost, portNum) { chunk ->
@@ -563,7 +586,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 isPm5 = session.isPm5()
                 clientVersion = session.clientVersion()
                 vocabulary = session.vocabulary(onlyAvailable = false)
-                syncConnectedCapabilities()
+                syncConnectedCapabilities(fromNative = true)
             } else {
                 throw IOException("Wi-Fi TCP requires the native Proxmark3 engine.")
             }
@@ -589,18 +612,23 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         )
         guidedLiveOutput = ""
         viewModelScope.launch {
+            awaitPendingDisconnect()
             session.openDemo { chunk -> viewModelScope.launch { appendOutput(chunk) } }
+            clientVersion = session.clientVersion()
             vocabulary = session.vocabulary(onlyAvailable = false)
         }
     }
 
     fun disconnect() {
         task?.cancel()
-        session.cancel()
-        session.close()
+        execGeneration++
+        // P0-2: Unblock any stalled native read/bridge immediately WITHOUT acquiring g_api_lock
+        // on the Android Main Thread, then serialize nativeClose + openOffline on Dispatchers.IO.
+        session.abortBridgeNonBlocking()
         radio.close()
         legacyRadioConnected = false
         connecting = false
+        flashing = false
         progress = null
         activeCommandLabel = null
         cancelRequested = false
@@ -619,10 +647,16 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             output = ""
             navigate(Page.DEVICE)
         }
-        viewModelScope.launch {
+        val prevDisconnect = disconnectJob
+        disconnectJob = viewModelScope.launch {
+            prevDisconnect?.join()
             runCatching {
-                session.openOffline()
-                vocabulary = session.vocabulary(onlyAvailable = false)
+                session.closeAsync()
+                if (!connected && !connecting) {
+                    session.openOffline()
+                    clientVersion = session.clientVersion()
+                    vocabulary = session.vocabulary(onlyAvailable = false)
+                }
             }
         }
     }
@@ -679,6 +713,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             result = null
         }
         if (cmd.equals("clear", ignoreCase = true) || cmd.equals("cls", ignoreCase = true)) {
+            execGeneration++
             output = ""
             guidedLiveOutput = ""
             terminalInput = ""
@@ -687,6 +722,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         recordCommandHistory(cmd)
         historyCursor = -1
         terminalInput = ""
+        val gen = ++execGeneration
         val header = "\u001B[1;36m[$promptTag] pm3 -->\u001B[0m $cmd\n"
         appendOutput(header)
         guidedLiveOutput = header
@@ -706,34 +742,42 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         cancelRequested = false
         task = viewModelScope.launch {
             try {
+                awaitPendingDisconnect()
                 val res = session.execute(cmd) { chunk ->
                     viewModelScope.launch {
+                        if (execGeneration != gen) return@launch
                         appendOutput(chunk)
                         val nextGuided = guidedLiveOutput + chunk
                         guidedLiveOutput = if (nextGuided.length > 16_384) nextGuided.takeLast(16_384) else nextGuided
                     }
                 }
-                if (!res.ok && res.error != null) {
-                    val errLine = "\u001B[31m[!] ${res.error}\u001B[0m\n"
+                if (execGeneration == gen) {
+                    if (!res.ok && res.error != null) {
+                        val errLine = "\u001B[31m[!] ${res.error}\u001B[0m\n"
+                        appendOutput(errLine)
+                        guidedLiveOutput += errLine
+                    }
+                    if (output.isNotEmpty() && !output.endsWith("\n")) {
+                        appendOutput("\n")
+                    }
+                    workflow = TagWorkflowEngine.ingest(workflow, cmd, res.output)
+                        .let { updated ->
+                            updated.copy(
+                                capabilities = updated.capabilities.copy(
+                                    isPm5 = isPm5 || updated.capabilities.isPm5,
+                                    hasRdv4Flash = session.hasFlash() || updated.capabilities.hasRdv4Flash,
+                                    hasRdv4Smartcard = session.hasSmartcard() || updated.capabilities.hasRdv4Smartcard
+                                )
+                            )
+                        }
+                    refreshResourcesState()
+                }
+            } catch (e: IOException) {
+                if (execGeneration == gen) {
+                    val errLine = "\u001B[31m[!] ${e.message ?: "Command failed"}\u001B[0m\n"
                     appendOutput(errLine)
                     guidedLiveOutput += errLine
                 }
-                if (output.isNotEmpty() && !output.endsWith("\n")) {
-                    appendOutput("\n")
-                }
-                workflow = TagWorkflowEngine.ingest(workflow, cmd, res.output)
-                    .let { updated ->
-                        updated.copy(
-                            capabilities = updated.capabilities.copy(
-                                isPm5 = isPm5 || updated.capabilities.isPm5
-                            )
-                        )
-                    }
-                refreshResourcesState()
-            } catch (e: IOException) {
-                val errLine = "\u001B[31m[!] ${e.message ?: "Command failed"}\u001B[0m\n"
-                appendOutput(errLine)
-                guidedLiveOutput += errLine
             } finally {
                 progress = null
                 activeCommandLabel = null
@@ -781,6 +825,26 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         return (exactPrefix + containsMatch).take(10)
     }
 
+    private fun openBootloaderUsbLink(initialDevice: UsbDevice, attempt: Int): dev.proxmark.pocket.transport.HardwareLink? {
+        val app = getApplication<Application>()
+        if (attempt == 0 && UsbSerialFinder.hasPermission(app, initialDevice)) {
+            return runCatching { UsbSerialFinder.open(app, initialDevice) }.getOrNull()
+        }
+        // After CMD_START_FLASH resets the Proxmark into bootloader mode, Android re-enumerates
+        // the USB device. Poll briefly for any permitted Proxmark/CDC-ACM USB reader to appear.
+        val deadline = System.currentTimeMillis() + 10_000L
+        while (System.currentTimeMillis() < deadline && flashing) {
+            val candidate = UsbSerialFinder.connectedDevices(app)
+                .firstOrNull { UsbSerialFinder.hasPermission(app, it.device) }
+            if (candidate != null) {
+                val opened = runCatching { UsbSerialFinder.open(app, candidate.device) }.getOrNull()
+                if (opened != null) return opened
+            }
+            runCatching { Thread.sleep(200L) }
+        }
+        return null
+    }
+
     fun flashFirmware(imagePaths: List<String>, unlockBootloader: Boolean, force: Boolean) {
         if (busy || imagePaths.isEmpty()) return
         page = Page.COMMANDS
@@ -791,17 +855,23 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         progress = "Flashing firmware…"
         activeCommandLabel = "pm3_flash"
         cancelRequested = false
+        flashing = true
         task = viewModelScope.launch {
             try {
+                awaitPendingDisconnect()
                 val res = when {
                     demo -> session.flashOverTcp("demo", 18888, imagePaths, unlockBootloader, force) { c ->
                         viewModelScope.launch { appendOutput(c) }
                     }
                     activeUsbDevice != null -> {
                         val dev = activeUsbDevice!!
-                        session.close()
-                        val link = withContext(Dispatchers.IO) { UsbSerialFinder.open(getApplication(), dev) }
-                        session.flashOverLink(link, imagePaths, unlockBootloader, force) { c ->
+                        session.closeAsync()
+                        session.flashOverUsb(
+                            linkProvider = { attempt -> openBootloaderUsbLink(dev, attempt) },
+                            imagePaths = imagePaths,
+                            unlockBootloader = unlockBootloader,
+                            force = force
+                        ) { c ->
                             viewModelScope.launch { appendOutput(c) }
                         }
                     }
@@ -819,11 +889,14 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     appendOutput("\u001B[31m[-] ${res.error ?: "Flash failed"}\u001B[0m\n")
                 }
-                disconnect()
+                if (!demo) {
+                    disconnect()
+                }
             } catch (e: IOException) {
                 appendOutput("\u001B[31m[-] ${e.message ?: "Flash failed"}\u001B[0m\n")
                 error = e.message
             } finally {
+                flashing = false
                 progress = null
                 activeCommandLabel = null
                 cancelRequested = false
@@ -940,8 +1013,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         stopBleScanning()
         task?.cancel()
-        session.close()
+        disconnectJob?.cancel()
+        session.abortBridgeNonBlocking()
         radio.close()
+        Thread({ session.close() }, "pm3-cleanup").apply { isDaemon = true; start() }
     }
 
     companion object {

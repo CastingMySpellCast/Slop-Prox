@@ -314,12 +314,12 @@ object ToolCatalog {
             requiresDevice = false
         ),
         ProxTool(
-            "hf_emv_scan", "EMV Payment Card Scan", "hf emv scan",
+            "emv_scan", "EMV Payment Card Scan", "emv scan",
             "Read public EMV contactless card applications and records",
             ToolCategory.HF, "ISO / iCLASS / Smart"
         ),
         ProxTool(
-            "hf_piv_scan", "PIV / CAC Smartcard Scan", "hf piv scan",
+            "piv_scan", "PIV / CAC Smartcard Scan", "piv scan",
             "Inspect contactless PIV containers and certificates",
             ToolCategory.HF, "ISO / iCLASS / Smart"
         ),
@@ -532,7 +532,7 @@ object ToolCatalog {
             ToolCategory.HARDWARE, "Device Diagnostics"
         ),
         ProxTool(
-            "hw_bwm_status", "Proxmark5 BWM Status", "hw bwm info",
+            "pm5_bwm_info", "Proxmark5 BWM Status", "pm5 bwm info",
             "Query Proxmark5 BLE/Wi-Fi Module battery, wireless, and firmware info",
             ToolCategory.HARDWARE, "Proxmark5 BWM",
             hardwareScope = HardwareScope.PM5
@@ -633,7 +633,7 @@ object ToolCatalog {
             requiresDevice = false
         ),
         ProxTool(
-            "analyze_crc", "Analyze CRC", "analyze crc",
+            "analyse_crc", "Analyse CRC", "analyse crc",
             "Identify CRC polynomials and parameters from hex data",
             ToolCategory.ANALYZE, "Wiegand & Calculators",
             params = listOf(
@@ -642,7 +642,7 @@ object ToolCatalog {
             requiresDevice = false
         ),
         ProxTool(
-            "analyze_chksum", "Analyze Checksum", "analyze chksum",
+            "analyse_chksum", "Analyse Checksum", "analyse chksum",
             "Compute XOR / sum / LRC checksums on hex bytes",
             ToolCategory.ANALYZE, "Wiegand & Calculators",
             params = listOf(

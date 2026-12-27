@@ -28,9 +28,98 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import dev.proxmark.pocket.transport.UsbReaderDevice
 import dev.proxmark.pocket.transport.UsbSerialFinder
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Safe file staging utilities guarding untrusted Android DocumentProvider DISPLAY_NAME
+ * values against path traversal, null InputStreams, and unbounded memory reads.
+ */
+internal object FileStaging {
+    const val MAX_IMPORT_BYTES = 16L * 1024L * 1024L   // 16 MiB
+    const val MAX_FIRMWARE_BYTES = 8L * 1024L * 1024L  // 8 MiB per .elf image
+
+    fun sanitizeFileName(raw: String?, fallback: String): String {
+        val base = raw
+            ?.substringAfterLast('/')
+            ?.substringAfterLast('\\')
+            ?.trim()
+            .orEmpty()
+        val cleaned = base
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .trimStart('.')
+            .take(128)
+        return if (cleaned.isBlank() || cleaned == "." || cleaned == "..") fallback else cleaned
+    }
+
+    fun stageStream(
+        stream: InputStream?,
+        targetDir: File,
+        rawName: String?,
+        fallbackName: String,
+        maxBytes: Long
+    ): File? {
+        if (stream == null) return null
+        targetDir.mkdirs()
+        val safeName = sanitizeFileName(rawName, fallbackName)
+        val canonicalDir = targetDir.canonicalFile
+        val out = File(canonicalDir, safeName).canonicalFile
+        if (!out.path.startsWith(canonicalDir.path + File.separator)) {
+            return null
+        }
+        return try {
+            var total = 0L
+            val buf = ByteArray(16 * 1024)
+            stream.use { input ->
+                out.outputStream().use { output ->
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > maxBytes) {
+                            throw IllegalStateException("File exceeds maximum allowed size ($maxBytes bytes)")
+                        }
+                        output.write(buf, 0, n)
+                    }
+                }
+            }
+            out
+        } catch (_: Throwable) {
+            runCatching { out.delete() }
+            null
+        }
+    }
+
+    fun readBoundedBytes(stream: InputStream?, maxBytes: Long): ByteArray? {
+        if (stream == null) return null
+        return try {
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0L
+            stream.use { input ->
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > maxBytes) {
+                        return null
+                    }
+                    out.write(buf, 0, n)
+                }
+            }
+            out.toByteArray()
+        } catch (_: Throwable) {
+            null
+        }
+    }
+}
 
 class MainActivity : ComponentActivity() {
     private val model: PocketModel by viewModels()
@@ -47,35 +136,51 @@ class MainActivity : ComponentActivity() {
     }
 
     private val importDocument = registerForActivityResult(OpenDocument()) { uri ->
-        if (uri != null) {
-            val name = resolveFileName(uri) ?: "imported.bin"
-            val bytes = runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
-            if (bytes != null) {
-                model.importWorkspaceFile(name, bytes)
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val imported = withContext(Dispatchers.IO) {
+                val name = FileStaging.sanitizeFileName(resolveFileName(uri), "imported.bin")
+                val bytes = runCatching {
+                    FileStaging.readBoundedBytes(contentResolver.openInputStream(uri), FileStaging.MAX_IMPORT_BYTES)
+                }.getOrNull()
+                if (bytes != null) name to bytes else null
+            }
+            if (imported != null) {
+                model.importWorkspaceFile(imported.first, imported.second)
+            } else {
+                model.error = "Could not import file (unreadable or larger than 16 MiB)."
             }
         }
     }
 
     private val pickFirmwareDocuments = registerForActivityResult(OpenMultipleDocuments()) { uris ->
         if (uris.isNullOrEmpty()) return@registerForActivityResult
-        val stagedDir = File(cacheDir, "pm3-flash").apply { mkdirs() }
-        val paths = mutableListOf<String>()
-        for (uri in uris) {
-            val name = resolveFileName(uri) ?: "firmware.elf"
-            val out = File(stagedDir, name)
-            val copied = runCatching {
-                contentResolver.openInputStream(uri)?.use { input ->
-                    out.outputStream().use { input.copyTo(it) }
+        val unlock = pendingFlashUnlock
+        val force = pendingFlashForce
+        lifecycleScope.launch {
+            val paths = withContext(Dispatchers.IO) {
+                val stagedDir = File(cacheDir, "pm3-flash").apply { mkdirs() }
+                uris.mapIndexedNotNull { idx, uri ->
+                    val rawName = resolveFileName(uri)
+                    val stream = runCatching { contentResolver.openInputStream(uri) }.getOrNull()
+                    FileStaging.stageStream(
+                        stream = stream,
+                        targetDir = stagedDir,
+                        rawName = rawName,
+                        fallbackName = "firmware_$idx.elf",
+                        maxBytes = FileStaging.MAX_FIRMWARE_BYTES
+                    )?.absolutePath
                 }
-                true
-            }.getOrDefault(false)
-            if (copied) paths.add(out.absolutePath)
-        }
-        if (paths.isNotEmpty()) {
-            model.flashFirmware(paths, pendingFlashUnlock, pendingFlashForce)
+            }
+            if (paths.isNotEmpty()) {
+                model.flashFirmware(paths, unlock, force)
+            } else {
+                model.error = "Could not read selected firmware file(s)."
+            }
         }
     }
 
+    /** System Bluetooth & USB attach/detach broadcasts (require RECEIVER_EXPORTED on Android 13+). */
     private val hardwareReceiver = object : BroadcastReceiver() {
         @SuppressLint("MissingPermission")
         override fun onReceive(context: Context, intent: Intent) {
@@ -94,20 +199,27 @@ class MainActivity : ComponentActivity() {
                     @Suppress("DEPRECATION")
                     val detached = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)
                     model.refreshUsbDevices()
-                    if (detached != null && model.activeUsbDevice?.deviceId == detached.deviceId) {
+                    // Do not kill an active USB firmware flash: CMD_START_FLASH intentionally resets USB into bootloader.
+                    if (!model.flashing && detached != null && model.activeUsbDevice?.deviceId == detached.deviceId) {
                         model.lostConnection()
                     }
                 }
-                UsbSerialFinder.ACTION_USB_PERMISSION -> {
-                    val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-                    val target = pendingUsbReader
-                    pendingUsbReader = null
-                    if (granted && target != null) {
-                        model.connectUsb(target)
-                    } else if (!granted && target != null) {
-                        model.error = "USB permission was denied for ${target.name}."
-                    }
-                }
+            }
+        }
+    }
+
+    /** App-internal USB permission callback registered RECEIVER_NOT_EXPORTED to block broadcast spoofing. */
+    private val usbPermissionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != UsbSerialFinder.ACTION_USB_PERMISSION) return
+            val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+            val target = pendingUsbReader
+            pendingUsbReader = null
+            if (target == null) return
+            if (granted && UsbSerialFinder.hasPermission(context, target.device)) {
+                model.connectUsb(target)
+            } else {
+                model.error = "USB permission was denied for ${target.name}."
             }
         }
     }
@@ -119,8 +231,14 @@ class MainActivity : ComponentActivity() {
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
-            addAction(UsbSerialFinder.ACTION_USB_PERMISSION)
         }, ContextCompat.RECEIVER_EXPORTED)
+
+        ContextCompat.registerReceiver(
+            this,
+            usbPermissionReceiver,
+            IntentFilter(UsbSerialFinder.ACTION_USB_PERMISSION),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
 
         setContent {
             val dark = when (model.theme) {
@@ -228,6 +346,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         unregisterReceiver(hardwareReceiver)
+        unregisterReceiver(usbPermissionReceiver)
         super.onDestroy()
     }
 }

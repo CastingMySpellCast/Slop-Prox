@@ -27,15 +27,13 @@ object Pm3Resources {
     fun homeDir(context: Context): File = File(context.filesDir, "pm3-home")
     fun pm3Dir(context: Context): File = File(homeDir(context), ".proxmark3")
 
+    @Throws(java.io.IOException::class)
     fun ensureExtracted(context: Context): File {
         val home = homeDir(context)
         val pm3 = pm3Dir(context)
         pm3.mkdirs()
 
-        val expectedStamp = runCatching {
-            context.assets.open(ASSET_STAMP).bufferedReader().use { it.readText().trim() }
-        }.getOrNull() ?: return home
-
+        val expectedStamp = context.assets.open(ASSET_STAMP).bufferedReader().use { it.readText().trim() }
         val stampFile = File(pm3, LOCAL_STAMP)
         val installedStamp = runCatching {
             if (stampFile.isFile) stampFile.readText().trim() else null
@@ -46,38 +44,36 @@ object Pm3Resources {
         }
 
         val canonicalRoot = pm3.canonicalFile
-        runCatching {
-            context.assets.open(ASSET_ARCHIVE).use { raw ->
-                ZipInputStream(raw.buffered()).use { zip ->
-                    val buf = ByteArray(16 * 1024)
-                    while (true) {
-                        val entry = zip.nextEntry ?: break
-                        val target = File(pm3, entry.name)
-                        val canonicalTarget = target.canonicalFile
-                        if (!canonicalTarget.path.startsWith(canonicalRoot.path + File.separator) &&
-                            canonicalTarget.path != canonicalRoot.path
-                        ) {
-                            zip.closeEntry()
-                            continue
-                        }
-                        if (entry.isDirectory) {
-                            canonicalTarget.mkdirs()
-                        } else {
-                            canonicalTarget.parentFile?.mkdirs()
-                            FileOutputStream(canonicalTarget).use { out ->
-                                while (true) {
-                                    val n = zip.read(buf)
-                                    if (n <= 0) break
-                                    out.write(buf, 0, n)
-                                }
+        context.assets.open(ASSET_ARCHIVE).use { raw ->
+            ZipInputStream(raw.buffered()).use { zip ->
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    val target = File(pm3, entry.name)
+                    val canonicalTarget = target.canonicalFile
+                    if (!canonicalTarget.path.startsWith(canonicalRoot.path + File.separator) &&
+                        canonicalTarget.path != canonicalRoot.path
+                    ) {
+                        zip.closeEntry()
+                        continue
+                    }
+                    if (entry.isDirectory) {
+                        canonicalTarget.mkdirs()
+                    } else {
+                        canonicalTarget.parentFile?.mkdirs()
+                        FileOutputStream(canonicalTarget).use { out ->
+                            while (true) {
+                                val n = zip.read(buf)
+                                if (n <= 0) break
+                                out.write(buf, 0, n)
                             }
                         }
-                        zip.closeEntry()
                     }
+                    zip.closeEntry()
                 }
             }
-            stampFile.writeText(expectedStamp)
         }
+        stampFile.writeText(expectedStamp)
         return home
     }
 
@@ -149,7 +145,8 @@ object Pm3Resources {
     fun listWorkspace(context: Context, subPath: String = ""): List<WorkspaceEntry> {
         val base = pm3Dir(context).canonicalFile
         val dir = if (subPath.isBlank()) base else File(base, subPath).canonicalFile
-        if (!dir.path.startsWith(base.path) || !dir.isDirectory) return emptyList()
+        val insideBase = dir.path == base.path || dir.path.startsWith(base.path + File.separator)
+        if (!insideBase || !dir.isDirectory) return emptyList()
         val children = dir.listFiles().orEmpty()
             .filterNot { it.name.startsWith(".") }
             .sortedWith(compareBy<File>({ !it.isDirectory }, { it.name.lowercase() }))
