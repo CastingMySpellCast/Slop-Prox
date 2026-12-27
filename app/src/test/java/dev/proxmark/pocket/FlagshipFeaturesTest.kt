@@ -293,4 +293,169 @@ class FlagshipFeaturesTest {
         assertTrue(savedLog.readText().contains("hello proxmark"))
         savedLog.delete()
     }
+
+    @Test fun dumpInteropRoundTripsIcemanJsonFlipperMctAndStrips56ByteMfuHeader() {
+        // 1. MIFARE Classic 1K -> Iceman JSON / Flipper .nfc / MCT .mct round-trip
+        val mfc = ByteArray(1024)
+        for (sec in 0 until 16) {
+            val off = (sec * 4 + 3) * 16
+            for (i in 0 until 6) mfc[off + i] = if (sec == 0) 0xA0.toByte() else 0xFF.toByte()
+            mfc[off + 6] = 0xFF.toByte(); mfc[off + 7] = 0x07; mfc[off + 8] = 0x80.toByte(); mfc[off + 9] = 0x69
+            for (i in 10 until 16) mfc[off + i] = 0xB1.toByte()
+        }
+        val mfcReady = DumpInspector.withUpdatedUid4(mfc, "11223344", sakHex = "08", atqaHex = "0400")!!
+
+        val icemanJson = dev.proxmark.pocket.tools.DumpInterop.toIcemanJson(mfcReady)!!
+        assertTrue(icemanJson.contains("\"FileType\": \"mfc v2\""))
+        assertTrue(icemanJson.contains("\"UID\": \"11223344\""))
+        assertTrue(mfcReady.contentEquals(dev.proxmark.pocket.tools.DumpInterop.parseIcemanJson(icemanJson)!!))
+
+        val flipperNfc = dev.proxmark.pocket.tools.DumpInterop.toFlipperNfc(mfcReady)!!
+        assertTrue(flipperNfc.contains("Filetype: Flipper NFC device"))
+        assertTrue(flipperNfc.contains("Block 0: 11 22 33 44"))
+        assertTrue(mfcReady.contentEquals(dev.proxmark.pocket.tools.DumpInterop.parseFlipperNfc(flipperNfc)!!))
+
+        val mct = dev.proxmark.pocket.tools.DumpInterop.toMctText(mfcReady)!!
+        assertTrue(mct.contains("+Sector: 0"))
+        assertTrue(mfcReady.contentEquals(dev.proxmark.pocket.tools.DumpInterop.parseMctText(mct)!!))
+
+        // 2. NTAG213 with 56-byte upstream Iceman mfu_dump_t binary header + JSON + Flipper .nfc round-trip
+        val ntagBody = ByteArray(180)
+        ntagBody[0] = 0x04; ntagBody[1] = 0xAA.toByte(); ntagBody[2] = 0xBB.toByte()
+        ntagBody[3] = (0x88 xor 0x04 xor 0xAA xor 0xBB).toByte()
+        ntagBody[4] = 0x11; ntagBody[5] = 0x22; ntagBody[6] = 0x33; ntagBody[7] = 0x44
+        ntagBody[8] = (0x11 xor 0x22 xor 0x33 xor 0x44).toByte()
+        val with56Header = ByteArray(56 + ntagBody.size)
+        ntagBody.copyInto(with56Header, destinationOffset = 56)
+
+        val stripped = dev.proxmark.pocket.tools.DumpInterop.stripIcemanMfuHeaderIfPresent(with56Header)
+        assertEquals(180, stripped.size)
+        assertTrue(ntagBody.contentEquals(stripped))
+        assertTrue(DumpInspector.inspectAnyBytes(with56Header) is StructuredDump.Ntag)
+
+        val mfuJson = dev.proxmark.pocket.tools.DumpInterop.toIcemanJson(ntagBody)!!
+        assertTrue(mfuJson.contains("\"FileType\": \"mfu\""))
+        assertTrue(ntagBody.contentEquals(dev.proxmark.pocket.tools.DumpInterop.parseIcemanJson(mfuJson)!!))
+
+        val ntagFlipper = dev.proxmark.pocket.tools.DumpInterop.toFlipperNfc(ntagBody)!!
+        assertTrue(ntagBody.contentEquals(dev.proxmark.pocket.tools.DumpInterop.parseFlipperNfc(ntagFlipper)!!))
+
+        // 3. Flipper Zero .rfid (EM4100 + H10301) parsing & clone/sim command generation
+        val emRfid = """
+            Filetype: Flipper RFID key
+            Version: 1
+            Key type: EM4100
+            Data: 01 02 03 04 05
+        """.trimIndent()
+        val parsedEm = dev.proxmark.pocket.tools.DumpInterop.parseFlipperRfid(emRfid)!!
+        assertEquals("EM4100", parsedEm.keyType)
+        assertEquals("lf em 410x clone --id 0102030405", parsedEm.cloneCommand)
+        assertEquals("lf em 410x sim --id 0102030405", parsedEm.simCommand)
+
+        val hidRfid = """
+            Filetype: Flipper RFID key
+            Version: 1
+            Key type: H10301
+            Data: 0A 12 34
+        """.trimIndent()
+        val parsedHid = dev.proxmark.pocket.tools.DumpInterop.parseFlipperRfid(hidRfid)!!
+        assertEquals("H10301", parsedHid.keyType)
+        assertEquals("lf hid clone -w H10301 --fc 10 --cn 4660", parsedHid.cloneCommand)
+    }
+
+    @Test fun keySyncExtractsKeysFromKeyBinAndDumpIntoCustomDictionary() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val model = PocketModel(ctx)
+        val pm3Dir = dev.proxmark.pocket.nativebridge.Pm3Resources.pm3Dir(ctx).apply { mkdirs() }
+        val dictDir = File(pm3Dir, "dictionaries").apply { mkdirs() }
+        val targetDic = File(dictDir, "test_sync_keys.dic").apply { delete() }
+
+        // Build a 192-byte upstream MIFARE 1K `*-key.bin` (16 KeyA + 16 KeyB) with 2 unique non-zero keys
+        val keyBin = ByteArray(192)
+        val key1 = byteArrayOf(0xA0.toByte(), 0xA1.toByte(), 0xA2.toByte(), 0xA3.toByte(), 0xA4.toByte(), 0xA5.toByte())
+        val key2 = byteArrayOf(0x12, 0x34, 0x56, 0x78, 0x9A.toByte(), 0xBC.toByte())
+        key1.copyInto(keyBin, 0)
+        key2.copyInto(keyBin, 6)
+        key1.copyInto(keyBin, 96) // duplicate in Key B section must deduplicate
+        val keyFile = File(pm3Dir, "hf-mf-11223344-key.bin").apply { writeBytes(keyBin) }
+
+        val extracted = dev.proxmark.pocket.tools.DumpInterop.extractKeysFromFile(keyFile)
+        assertEquals(listOf("A0A1A2A3A4A5", "123456789ABC"), extracted)
+
+        val addedFirst = model.syncKeysFromFileToDictionary(keyFile, dictName = "test_sync_keys")
+        assertEquals(2, addedFirst)
+        assertTrue(targetDic.isFile)
+        assertEquals(listOf("A0A1A2A3A4A5", "123456789ABC"), KeyDictionaryStore.read(targetDic).keys)
+
+        // Second sync is idempotent (0 new keys added)
+        val addedSecond = model.syncKeysFromFileToDictionary(keyFile, dictName = "test_sync_keys")
+        assertEquals(0, addedSecond)
+
+        keyFile.delete()
+        targetDic.delete()
+    }
+
+    @Test fun phoneNfcScannerDecodesNdefAndFeedsGuidedWorkflow() {
+        assertEquals("MIFARE Classic 1K", PhoneNfcScanner.inferCardType("08", listOf("NfcA"), null, null))
+        assertEquals("MIFARE Classic 4K", PhoneNfcScanner.inferCardType("18", listOf("NfcA"), null, null))
+        assertEquals("NTAG / MIFARE Ultralight", PhoneNfcScanner.inferCardType("00", listOf("NfcA"), null, null))
+        assertEquals("ISO 14443-4 / DESFire / Smartcard", PhoneNfcScanner.inferCardType("20", listOf("IsoDep"), null, null))
+
+        // NDEF URI record (0x04 = https://) & Text record
+        val uriPayload = byteArrayOf(0x04) + "proxmark.org".toByteArray(Charsets.UTF_8)
+        assertEquals(
+            "https://proxmark.org",
+            PhoneNfcScanner.decodeNdefPayload(android.nfc.NdefRecord.TNF_WELL_KNOWN, byteArrayOf('U'.code.toByte()), uriPayload)
+        )
+        val textPayload = byteArrayOf(0x02, 'e'.code.toByte(), 'n'.code.toByte()) + "Badge #42".toByteArray(Charsets.UTF_8)
+        assertEquals(
+            "Badge #42",
+            PhoneNfcScanner.decodeNdefPayload(android.nfc.NdefRecord.TNF_WELL_KNOWN, byteArrayOf('T'.code.toByte()), textPayload)
+        )
+
+        val ctx = RuntimeEnvironment.getApplication()
+        val model = PocketModel(ctx)
+        model.clearWorkflowTag()
+        model.ingestPhoneNfcScan(
+            PhoneNfcScanResult(
+                uidHex = "DE AD BE EF",
+                uidCompact = "DEADBEEF",
+                atqaHex = "00 04",
+                sakHex = "08",
+                techNames = listOf("NfcA", "MifareClassic"),
+                cardTypeHint = "MIFARE Classic 1K",
+                ndefPreview = "https://proxmark.org"
+            )
+        )
+        val detected = model.workflow.detectedTag
+        assertNotNull("Phone NFC scan must populate Guided detectedTag", detected)
+        assertEquals("DEADBEEF", detected!!.uidOrId)
+        assertTrue(model.workflow.nextSteps().any { it.command.contains("hf mf autopwn") })
+        model.clearWorkflowTag()
+    }
+
+    @Test fun sessionControllerSurvivesViewModelRecreationOnPocketApplication() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val pocketApp = ctx as? PocketApplication
+        assertNotNull("Robolectric Application should be PocketApplication", pocketApp)
+
+        val vm1 = PocketModel(ctx)
+        vm1.clearOutput()
+        vm1.appendOutput("surviving line from vm1\n")
+
+        // Simulate Activity destruction calling ViewModel.onCleared()
+        val onCleared = androidx.lifecycle.ViewModel::class.java.getDeclaredMethod("onCleared")
+        onCleared.isAccessible = true
+        onCleared.invoke(vm1)
+
+        // New Activity/ViewModel must see the exact same process-scoped SessionController & live terminal lines
+        val vm2 = PocketModel(ctx)
+        assertSame(vm1.controller, vm2.controller)
+        assertSame(pocketApp!!.sessionController, vm2.controller)
+        assertTrue(
+            "Expected terminal buffer to survive ViewModel onCleared(), got: ${vm2.plainOutputText()}",
+            vm2.plainOutputText().contains("surviving line from vm1")
+        )
+        vm2.clearOutput()
+    }
 }

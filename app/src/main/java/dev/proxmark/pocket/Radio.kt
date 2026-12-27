@@ -22,7 +22,8 @@ private val likelyReader = Regex("pm3|proxmark|blue[ _-]?shark", RegexOption.IGN
 /** The caller checks BLUETOOTH_CONNECT and runs one check at a time. */
 @SuppressLint("MissingPermission")
 class Radio(context: Context) {
-    private val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+    private val appContext = context.applicationContext
+    private val adapter get() = appContext.getSystemService(BluetoothManager::class.java)?.adapter
     private val current = AtomicReference<Session?>()
 
     private class Session {

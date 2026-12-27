@@ -1,5 +1,10 @@
 package dev.proxmark.pocket
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -16,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,6 +44,8 @@ internal fun GuidedWorkflowSection(
     val tag = workflow.detectedTag
     val steps = remember(workflow) { workflow.nextSteps() }
     var savingTag by remember { mutableStateOf(false) }
+    var showPhoneNfcSheet by remember { mutableStateOf(false) }
+    var keySyncNotice by remember(workflow.lastDumpFile, workflow.lastKeyFile) { mutableStateOf<String?>(null) }
 
     if (!model.connected) {
         Surface(
@@ -49,7 +57,7 @@ internal fun GuidedWorkflowSection(
         ) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                 Text(
-                    "Connect a reader to scan live tags, or try Demo mode to walk through the guided flow.",
+                    "Connect a reader to scan live tags, use your phone’s built-in NFC for quick ISO14443A ID, or try Demo mode.",
                     style = typography.bodySmall,
                     color = colorScheme.onSecondaryContainer
                 )
@@ -59,10 +67,14 @@ internal fun GuidedWorkflowSection(
                         onClick = connect,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                     ) { Text("Connect") }
+                    OutlinedButton(
+                        onClick = { showPhoneNfcSheet = true },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) { Text("Phone NFC") }
                     TextButton(
                         onClick = model::startDemo,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                    ) { Text("Try demo") }
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) { Text("Demo") }
                 }
             }
         }
@@ -116,20 +128,25 @@ internal fun GuidedWorkflowSection(
                     onClick = { model.runTerminalCommand("hf search", switchToTerminal = false) },
                     enabled = !model.busy,
                     modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
-                ) { Text("HF Only", maxLines = 1, fontSize = 12.sp) }
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                ) { Text("HF", maxLines = 1, fontSize = 12.sp) }
                 FilledTonalButton(
                     onClick = { model.runTerminalCommand("lf search", switchToTerminal = false) },
                     enabled = !model.busy,
                     modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
-                ) { Text("LF Only", maxLines = 1, fontSize = 12.sp) }
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                ) { Text("LF", maxLines = 1, fontSize = 12.sp) }
                 FilledTonalButton(
                     onClick = { model.runTerminalCommand("lf t55xx detect", switchToTerminal = false) },
                     enabled = !model.busy,
                     modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
-                ) { Text("T5577 Blank", maxLines = 1, fontSize = 12.sp) }
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                ) { Text("T5577", maxLines = 1, fontSize = 12.sp) }
+                OutlinedButton(
+                    onClick = { showPhoneNfcSheet = true },
+                    modifier = Modifier.weight(1.15f),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                ) { Text("Phone NFC", maxLines = 1, fontSize = 11.sp) }
             }
         }
     }
@@ -168,8 +185,27 @@ internal fun GuidedWorkflowSection(
             tag = tag,
             dumpFile = workflow.lastDumpFile,
             keyFile = workflow.lastKeyFile,
+            keySyncNotice = keySyncNotice,
+            onSyncKeys = {
+                val added = model.syncWorkflowRecoveredKeys()
+                keySyncNotice = if (added > 0) {
+                    "Synced $added new key(s) → custom_keys.dic"
+                } else {
+                    "All recovered keys already in custom_keys.dic"
+                }
+            },
             onSave = { savingTag = true },
             onClear = model::clearWorkflowTag
+        )
+    }
+
+    if (showPhoneNfcSheet) {
+        PhoneNfcScanSheet(
+            onDismiss = { showPhoneNfcSheet = false },
+            onTagScanned = { scan ->
+                showPhoneNfcSheet = false
+                model.ingestPhoneNfcScan(scan)
+            }
         )
     }
 
@@ -393,6 +429,8 @@ private fun DetectedTagBanner(
     tag: DetectedTag,
     dumpFile: String?,
     keyFile: String?,
+    keySyncNotice: String?,
+    onSyncKeys: () -> Unit,
     onSave: () -> Unit,
     onClear: () -> Unit
 ) {
@@ -469,7 +507,8 @@ private fun DetectedTagBanner(
                     Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     dumpFile?.takeIf { it.isNotBlank() }?.let { dump ->
                         Surface(
@@ -499,10 +538,121 @@ private fun DetectedTagBanner(
                             )
                         }
                     }
+                    AssistChip(
+                        onClick = onSyncKeys,
+                        label = { Text("Sync keys → .dic", fontSize = 11.sp) }
+                    )
+                }
+                if (!keySyncNotice.isNullOrBlank()) {
+                    Text(
+                        keySyncNotice,
+                        Modifier.padding(top = 6.dp),
+                        style = typography.labelSmall,
+                        color = colorScheme.primary
+                    )
                 }
             }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PhoneNfcScanSheet(
+    onDismiss: () -> Unit,
+    onTagScanned: (PhoneNfcScanResult) -> Unit
+) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val available = remember(context) { PhoneNfcScanner.isAvailable(context) }
+    val enabled = remember(context) { PhoneNfcScanner.isEnabled(context) }
+
+    DisposableEffect(activity, available, enabled) {
+        val disable = if (activity != null && available && enabled) {
+            PhoneNfcScanner.enableReaderMode(activity, onTagScanned)
+        } else {
+            {}
+        }
+        onDispose { disable() }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Symbol(R.drawable.ic_sensors, tint = colorScheme.primary)
+                Spacer(Modifier.width(10.dp))
+                Text("Built-in Phone NFC Quick-Scan", style = typography.headlineSmall)
+            }
+            when {
+                !available -> {
+                    Text(
+                        "This device does not expose an Android NFC radio. Connect your Proxmark via Bluetooth, USB OTG, BLE, or Wi-Fi TCP to scan tags.",
+                        style = typography.bodyMedium,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                }
+                !enabled -> {
+                    Text(
+                        "NFC is currently turned off in Android Settings. Enable NFC to tap ISO 14443-A / MIFARE / NTAG / NDEF cards directly against the back of your phone.",
+                        style = typography.bodyMedium,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_NFC_SETTINGS))
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Open NFC Settings") }
+                }
+                else -> {
+                    Surface(
+                        Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = colorScheme.primaryContainer
+                    ) {
+                        Column(
+                            Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                "Ready — hold an HF / NFC card to the back of your phone",
+                                style = typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                "Reads UID, ATQA, SAK, card type, and cached NDEF records without needing the Proxmark connected, then loads the card straight into Guided Flow and Tag Wallet.",
+                                style = typography.bodySmall,
+                                color = colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                            )
+                        }
+                    }
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            }
+            OutlinedButton(
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Close") }
+        }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @Composable

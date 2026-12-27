@@ -102,6 +102,11 @@ sealed interface StructuredDump {
         override val label: String = summary.cardLabel
         override val totalBytes: Int = summary.totalBytes
     }
+
+    data class FlipperRfid(val card: FlipperRfidCard) : StructuredDump {
+        override val label: String = "Flipper RFID (${card.keyType})"
+        override val totalBytes: Int = card.compactHex.length / 2
+    }
 }
 
 data class DiffRow(
@@ -189,9 +194,9 @@ object DumpDiff {
 }
 
 /**
- * Pure-Kotlin structural decoder & editor for MIFARE Classic (`.bin`/`.mfd`/`.eml`),
- * NTAG213/215/216 / Ultralight, and T5577/T55xx dumps so the Vault can inspect, edit,
- * validate BCC/access bits, diff two dumps side-by-side, and save modified binaries back to disk.
+ * Pure-Kotlin structural decoder & editor for MIFARE Classic, NTAG213/215/216 / Ultralight,
+ * and T5577/T55xx dumps across `.bin`/`.mfd`/`.eml`, Iceman `.json`, Flipper `.nfc`/`.rfid`,
+ * and MIFARE Classic Tool `.mct` formats.
  */
 object DumpInspector {
     private val mifareSizes = mapOf(
@@ -217,13 +222,18 @@ object DumpInspector {
     )
 
     fun readDumpBytes(file: File): ByteArray? {
-        if (!file.isFile || file.length() > 65_536L) return null
+        if (!file.isFile || file.length() > 131_072L) return null
         val ext = file.extension.lowercase()
-        return when (ext) {
+        val raw = when (ext) {
             "bin", "mfd", "dump" -> runCatching { file.readBytes() }.getOrNull()
+                ?.let { DumpInterop.stripIcemanMfuHeaderIfPresent(it) }
             "eml" -> runCatching { parseEmlBytes(file.readText()) }.getOrNull()
+            "json" -> runCatching { DumpInterop.parseIcemanJson(file.readText()) }.getOrNull()
+            "nfc" -> runCatching { DumpInterop.parseFlipperNfc(file.readText()) }.getOrNull()
+            "mct" -> runCatching { DumpInterop.parseMctText(file.readText()) }.getOrNull()
             else -> null
         }
+        return raw
     }
 
     fun inspectFile(file: File): MifareDumpSummary? {
@@ -242,13 +252,19 @@ object DumpInspector {
     }
 
     fun inspectAnyFile(file: File): StructuredDump? {
+        if (file.isFile && file.extension.equals("rfid", ignoreCase = true)) {
+            runCatching { DumpInterop.parseFlipperRfid(file.readText()) }.getOrNull()?.let {
+                return StructuredDump.FlipperRfid(it)
+            }
+        }
         val bytes = readDumpBytes(file) ?: return null
         return inspectAnyBytes(bytes)
     }
 
     fun inspectAnyBytes(bytes: ByteArray): StructuredDump? {
         inspectBytes(bytes)?.let { return StructuredDump.Mifare(it) }
-        inspectNtagBytes(bytes)?.let { return StructuredDump.Ntag(it) }
+        val ntagBytes = DumpInterop.stripIcemanMfuHeaderIfPresent(bytes)
+        inspectNtagBytes(ntagBytes)?.let { return StructuredDump.Ntag(it) }
         inspectT55xxBytes(bytes)?.let { return StructuredDump.T55xx(it) }
         return null
     }

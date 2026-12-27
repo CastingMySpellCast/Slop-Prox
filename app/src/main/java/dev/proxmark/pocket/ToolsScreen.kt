@@ -411,6 +411,7 @@ fun ColumnScope.ToolsScreen(
             onSaveModifiedDump = { suggestedName, bytes, cloneCmd ->
                 model.saveModifiedDump(suggestedName, bytes, cloneCmd)
             },
+            onSyncKeysToDictionary = { file -> model.syncKeysFromFileToDictionary(file) },
             onRunCommand = { cmd ->
                 model.closePreview()
                 model.runTerminalCommand(cmd, switchToTerminal = true)

@@ -217,6 +217,13 @@ class MainActivity : ComponentActivity() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != UsbSerialFinder.ACTION_USB_PERMISSION) return
             val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+            if (model.flashing) {
+                if (!granted) {
+                    model.error = "Bootloader USB permission was denied — firmware flash cannot continue."
+                }
+                // SessionController.openBootloaderUsbLink polls UsbSerialFinder.hasPermission() and resumes.
+                return
+            }
             val target = pendingUsbReader
             pendingUsbReader = null
             if (target == null) return
@@ -244,6 +251,7 @@ class MainActivity : ComponentActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
+        model.setUsbBootloaderPermissionHandler { dev -> requestBootloaderUsbPermission(dev) }
         handleUsbAttachIntent(intent)
 
         setContent {
@@ -333,7 +341,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleUsbAttachIntent(intent: Intent?) {
         if (intent?.action != UsbManager.ACTION_USB_DEVICE_ATTACHED) return
-        if (model.connected || model.busy) return
+        if (model.connected || model.busy || model.flashing) return
         @Suppress("DEPRECATION")
         val attached = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE) ?: return
         model.refreshUsbDevices()
@@ -361,6 +369,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun requestBootloaderUsbPermission(device: UsbDevice) {
+        val manager = getSystemService(UsbManager::class.java) ?: return
+        if (manager.hasPermission(device)) return
+        val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+        val intent = Intent(UsbSerialFinder.ACTION_USB_PERMISSION).setPackage(packageName)
+        val pi = PendingIntent.getBroadcast(this, 1, intent, flags)
+        manager.requestPermission(device, pi)
+    }
+
     private fun resolveFileName(uri: Uri): String? = runCatching {
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
             if (c.moveToFirst()) c.getString(0) else null
@@ -380,7 +397,7 @@ class MainActivity : ComponentActivity() {
             )
             val mime = when (file.extension.lowercase()) {
                 "json" -> "application/json"
-                "eml", "dic", "lua", "cmd", "txt", "log" -> "text/plain"
+                "eml", "dic", "lua", "cmd", "txt", "log", "nfc", "rfid", "mct" -> "text/plain"
                 else -> "application/octet-stream"
             }
             val intent = Intent(Intent.ACTION_SEND).apply {
@@ -417,6 +434,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        model.setUsbBootloaderPermissionHandler(null)
         unregisterReceiver(hardwareReceiver)
         unregisterReceiver(usbPermissionReceiver)
         super.onDestroy()

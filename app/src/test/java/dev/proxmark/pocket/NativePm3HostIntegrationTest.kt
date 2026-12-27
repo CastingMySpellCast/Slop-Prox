@@ -117,6 +117,18 @@ class NativePm3HostIntegrationTest {
         assertEquals("Expected PM3_SUCCESS for `hf mf view`, output:\n$plain", 0, status)
         assertTrue("Expected UID DE AD BE EF in:\n$plain", plain.contains("DE AD BE EF", ignoreCase = true))
         assertTrue("Expected factory trailer FF 07 80 69 in:\n$plain", plain.contains("FF 07 80 69", ignoreCase = true))
+
+        // Export the exact same dump via DumpInterop.toIcemanJson and verify REAL upstream C `hf mf view` parses our JSON!
+        val jsonText = dev.proxmark.pocket.tools.DumpInterop.toIcemanJson(dump)
+        assertNotNull("DumpInterop.toIcemanJson should serialize 1K MIFARE Classic", jsonText)
+        val jsonFile = File(pm3Dir, "host_test_1k_exported.json")
+        jsonFile.writeText(jsonText!!)
+
+        val (jStatus, jRaw) = exec("hf mf view -f ${jsonFile.absolutePath}")
+        val jPlain = AnsiParser.stripAnsi(jRaw)
+        assertEquals("Expected PM3_SUCCESS for `hf mf view` on exported Iceman JSON, output:\n$jPlain", 0, jStatus)
+        assertTrue("Expected UID DE AD BE EF from exported JSON in:\n$jPlain", jPlain.contains("DE AD BE EF", ignoreCase = true))
+        assertTrue("Expected factory trailer FF 07 80 69 from exported JSON in:\n$jPlain", jPlain.contains("FF 07 80 69", ignoreCase = true))
     }
 
     @Test

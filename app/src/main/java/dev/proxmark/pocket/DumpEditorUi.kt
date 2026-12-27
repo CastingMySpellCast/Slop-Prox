@@ -1,14 +1,9 @@
 package dev.proxmark.pocket
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
@@ -16,24 +11,20 @@ import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.proxmark.pocket.nativebridge.WorkspaceEntry
 import dev.proxmark.pocket.tools.AccessBitsPreset
 import dev.proxmark.pocket.tools.DumpDiff
 import dev.proxmark.pocket.tools.DumpDiffResult
+import dev.proxmark.pocket.tools.DumpExportFormat
 import dev.proxmark.pocket.tools.DumpInspector
+import dev.proxmark.pocket.tools.DumpInterop
 import dev.proxmark.pocket.tools.MifareDumpSummary
-import dev.proxmark.pocket.tools.NtagDumpSummary
 import dev.proxmark.pocket.tools.StructuredDump
-import dev.proxmark.pocket.tools.T55xxDumpSummary
 import java.io.File
 
 private enum class InspectorTab(val label: String) {
@@ -55,6 +46,7 @@ internal fun WorkspaceInspectorSheet(
     onShare: () -> Unit,
     onDelete: () -> Unit,
     onSaveModifiedDump: (suggestedName: String, bytes: ByteArray, cloneCommand: String?) -> Unit,
+    onSyncKeysToDictionary: (File) -> Int,
     onRunCommand: (String) -> Unit
 ) {
     val ext = entry.file.extension.lowercase()
@@ -68,10 +60,11 @@ internal fun WorkspaceInspectorSheet(
         workingBytes?.let { DumpInspector.inspectAnyBytes(it) } ?: initialStructured
     }
 
-    val availableTabs = remember(structured != null, workingBytes != null, otherDumps.isNotEmpty()) {
+    val canEdit = workingBytes != null && structured != null && structured !is StructuredDump.FlipperRfid
+    val availableTabs = remember(structured != null, canEdit, workingBytes != null, otherDumps.isNotEmpty()) {
         buildList {
             if (structured != null) add(InspectorTab.INSPECT)
-            if (structured != null && workingBytes != null) add(InspectorTab.EDIT)
+            if (canEdit) add(InspectorTab.EDIT)
             if (workingBytes != null && otherDumps.isNotEmpty()) add(InspectorTab.DIFF)
             add(InspectorTab.RAW)
         }
@@ -93,6 +86,11 @@ internal fun WorkspaceInspectorSheet(
         val otherBytes = DumpInspector.readDumpBytes(targetFile) ?: return@remember null
         val rowW = if (structured is StructuredDump.Ntag || structured is StructuredDump.T55xx) 4 else 16
         DumpDiff.diff(entry.name, base, targetFile.name, otherBytes, rowWidth = rowW)
+    }
+
+    val canSyncKeys = remember(entry.file.absolutePath, structured) {
+        structured is StructuredDump.Mifare ||
+            entry.name.contains("key", ignoreCase = true) && ext in setOf("bin", "dic")
     }
 
     ModalBottomSheet(
@@ -133,7 +131,7 @@ internal fun WorkspaceInspectorSheet(
 
             Spacer(Modifier.height(8.dp))
 
-            // Mode chips + upstream CLI actions
+            // Mode chips + upstream CLI & key sync actions
             val safePath = entry.file.absolutePath.let {
                 if (it.any { ch -> ch.isWhitespace() } && !it.startsWith("\"")) "\"$it\"" else it
             }
@@ -151,6 +149,19 @@ internal fun WorkspaceInspectorSheet(
                         selected = activeTab == tab,
                         onClick = { activeTab = tab },
                         label = { Text(tab.label) }
+                    )
+                }
+                if (canSyncKeys) {
+                    AssistChip(
+                        onClick = {
+                            val added = onSyncKeysToDictionary(entry.file)
+                            statusMessage = if (added > 0) {
+                                "Added $added new key(s) to custom_keys.dic."
+                            } else {
+                                "All valid keys from ${entry.name} are already in custom_keys.dic."
+                            }
+                        },
+                        label = { Text("Sync keys → .dic") }
                     )
                 }
                 if (ext in listOf("bin", "eml", "json", "mfd")) {
@@ -174,6 +185,58 @@ internal fun WorkspaceInspectorSheet(
                         onClick = { onRunCommand("script run $safeName") },
                         label = { Text("script run") }
                     )
+                }
+            }
+
+            // Cross-format Export / Convert chips (Iceman JSON, Flipper .nfc, MCT .mct, .bin, .eml)
+            val currentBytes = workingBytes
+            if (currentBytes != null && structured != null && structured !is StructuredDump.FlipperRfid) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("Save as:", style = typography.labelSmall, color = colorScheme.onSurfaceVariant)
+                    val formats = remember(structured) {
+                        when (structured) {
+                            is StructuredDump.Mifare -> listOf(
+                                DumpExportFormat.BIN,
+                                DumpExportFormat.ICEMAN_JSON,
+                                DumpExportFormat.FLIPPER_NFC,
+                                DumpExportFormat.MCT,
+                                DumpExportFormat.EML
+                            )
+                            is StructuredDump.Ntag -> listOf(
+                                DumpExportFormat.BIN,
+                                DumpExportFormat.ICEMAN_JSON,
+                                DumpExportFormat.FLIPPER_NFC,
+                                DumpExportFormat.EML
+                            )
+                            is StructuredDump.T55xx -> listOf(
+                                DumpExportFormat.BIN,
+                                DumpExportFormat.ICEMAN_JSON
+                            )
+                            is StructuredDump.FlipperRfid -> emptyList()
+                        }
+                    }
+                    formats.forEach { fmt ->
+                        AssistChip(
+                            onClick = {
+                                val exported = DumpInterop.exportBytes(currentBytes, fmt)
+                                if (exported != null) {
+                                    val stem = entry.file.nameWithoutExtension
+                                    val outName = if (dirty) "${stem}_edited.${fmt.extension}" else "$stem.${fmt.extension}"
+                                    onSaveModifiedDump(outName, exported, null)
+                                    dirty = false
+                                    statusMessage = "Saved $outName to Vault."
+                                }
+                            },
+                            label = { Text(fmt.label, fontSize = 11.sp) }
+                        )
+                    }
                 }
             }
 
@@ -201,7 +264,7 @@ internal fun WorkspaceInspectorSheet(
                     is StructuredDump.Mifare -> "hf mf cload -f $suggestedName"
                     is StructuredDump.Ntag -> "hf mfu restore -f $suggestedName"
                     is StructuredDump.T55xx -> "lf t55xx restore -f $suggestedName"
-                    null -> null
+                    else -> null
                 }
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -286,6 +349,10 @@ internal fun WorkspaceInspectorSheet(
                                 activeTab = InspectorTab.EDIT
                             }
                         )
+                        is StructuredDump.FlipperRfid -> FlipperRfidInspectView(
+                            card = dump.card,
+                            onRunCommand = onRunCommand
+                        )
                         null -> RawHexBox(rawContent)
                     }
                 }
@@ -343,6 +410,7 @@ internal fun WorkspaceInspectorSheet(
                                     } else false
                                 }
                             )
+                            is StructuredDump.FlipperRfid -> RawHexBox(rawContent)
                         }
                     }
                 }
@@ -383,274 +451,6 @@ internal fun WorkspaceInspectorSheet(
 }
 
 @Composable
-private fun MifareInspectView(
-    summary: MifareDumpSummary,
-    onEditBlock: (Int) -> Unit,
-    onEditSector: (Int) -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF1A1614),
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 180.dp, max = 380.dp)
-    ) {
-        Column(
-            Modifier
-                .padding(12.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                summary.cardSizeLabel,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.sp,
-                color = Color(0xFF69DB7C)
-            )
-            Text(
-                "UID: ${summary.uidHex}  ·  SAK: ${summary.sakHex}  ·  ATQA: ${summary.atqaHex}" +
-                    if (summary.bccValid == true) "  ·  BCC OK" else "",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                color = Color(0xFFFFD43B)
-            )
-            Text(
-                "Tap any block or sector trailer below to edit it.",
-                style = typography.labelSmall,
-                color = Color(0xFFAFA49C)
-            )
-            HorizontalDivider(color = Color(0xFF3E3733))
-            summary.sectors.forEach { sector ->
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable { onEditSector(sector.index) },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "Sector ${sector.index.toString().padStart(2, '0')} (blocks ${sector.startBlock}–${sector.trailerBlock})",
-                            Modifier.weight(1f),
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 11.sp,
-                            color = Color(0xFF66D9E8)
-                        )
-                        Text(
-                            "Edit trailer ›",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            color = Color(0xFFFFB693)
-                        )
-                    }
-                    sector.dataBlocks.forEach { (blk, hex) ->
-                        Text(
-                            "${blk.toString().padStart(3, ' ')}: $hex",
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { onEditBlock(blk) }
-                                .padding(vertical = 1.dp),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            color = Color(0xFFF4EEE8)
-                        )
-                    }
-                    Text(
-                        "KeyA ${sector.keyA} | Acc ${sector.accessBytes} (${sector.userByte}) | KeyB ${sector.keyB}",
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable { onEditSector(sector.index) },
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        color = if (sector.accessValid) Color(0xFFFFB693) else Color(0xFFFF6B6B)
-                    )
-                    Text(
-                        "  ${sector.accessSummary}",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        color = if (sector.accessValid) Color(0xFFAFA49C) else Color(0xFFFF6B6B)
-                    )
-                }
-                HorizontalDivider(color = Color(0xFF2D2724))
-            }
-        }
-    }
-}
-
-@Composable
-private fun NtagInspectView(
-    summary: NtagDumpSummary,
-    onEditPage: (Int) -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF1A1614),
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 180.dp, max = 380.dp)
-    ) {
-        Column(
-            Modifier
-                .padding(12.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                summary.cardLabel,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.sp,
-                color = Color(0xFF69DB7C)
-            )
-            Text(
-                "UID: ${summary.uidHex}",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                color = Color(0xFFFFD43B)
-            )
-            Text(
-                "BCC0 ${if (summary.bcc0Valid) "OK" else "ERR"}  ·  BCC1 ${if (summary.bcc1Valid) "OK" else "ERR"}  ·  Lock: ${summary.staticLockHex}  ·  CC: ${summary.capabilityContainerHex}",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                color = if (summary.bcc0Valid && summary.bcc1Valid) Color(0xFF66D9E8) else Color(0xFFFF6B6B)
-            )
-            summary.ndefPreview?.let { preview ->
-                Text(
-                    "Text/NDEF: $preview",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
-                    color = Color(0xFFFFB693)
-                )
-            }
-            HorizontalDivider(color = Color(0xFF3E3733))
-            summary.pages.forEach { page ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable { onEditPage(page.index) }
-                        .padding(vertical = 1.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "P%03d".format(page.index),
-                        Modifier.width(42.dp),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        color = Color(0xFF66D9E8)
-                    )
-                    Text(
-                        page.hex,
-                        Modifier.width(102.dp),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        color = Color(0xFFF4EEE8)
-                    )
-                    Text(
-                        "|${page.ascii}|",
-                        Modifier.width(50.dp),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        color = Color(0xFFAFA49C)
-                    )
-                    Text(
-                        page.role,
-                        Modifier.weight(1f),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        color = if (page.role in setOf("PWD", "PACK", "CFG0", "CFG1")) Color(0xFFFFB693) else Color(0xFF8C827B),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun T55xxInspectView(
-    summary: T55xxDumpSummary,
-    onEditBlock: (Int) -> Unit
-) {
-    val cfg = summary.config
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF1A1614),
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 180.dp, max = 380.dp)
-    ) {
-        Column(
-            Modifier
-                .padding(12.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                summary.cardLabel,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.sp,
-                color = Color(0xFF69DB7C)
-            )
-            Text(
-                "Config 0x${cfg.rawHex}: ${cfg.modulationLabel}  ·  ${cfg.bitrateLabel}  ·  MaxBlock ${cfg.maxBlock}",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                color = Color(0xFFFFD43B)
-            )
-            val flags = buildList {
-                if (cfg.passwordMode) add("PWD")
-                if (cfg.sequenceTerminator) add("ST")
-                if (cfg.xMode) add("X-Mode")
-                if (cfg.aorMode) add("AOR")
-                if (cfg.porDelay) add("POR")
-            }.ifEmpty { listOf("Standard (no password)") }
-            Text(
-                "Flags: ${flags.joinToString(" · ")}",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                color = if (cfg.passwordMode) Color(0xFFFF8787) else Color(0xFF66D9E8)
-            )
-            HorizontalDivider(color = Color(0xFF3E3733))
-            summary.blocks.forEach { blk ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable { onEditBlock(blk.index) }
-                        .padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "P${blk.page} B${blk.block}",
-                        Modifier.width(48.dp),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = Color(0xFF66D9E8)
-                    )
-                    Text(
-                        blk.hex,
-                        Modifier.width(96.dp),
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.sp,
-                        color = Color(0xFFF4EEE8)
-                    )
-                    Text(
-                        blk.role,
-                        Modifier.weight(1f),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        color = Color(0xFFFFB693)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun MifareDumpEditor(
     bytes: ByteArray,
     summary: MifareDumpSummary,
@@ -666,7 +466,6 @@ private fun MifareDumpEditor(
     val previewUidBytes = DumpInspector.parseHexBytes(uidInput, 4)
     val previewBcc = previewUidBytes?.let { "%02X".format(DumpInspector.computeBcc(it).toInt() and 0xFF) }
 
-    // 1. Manufacturer Block 0 UID + auto-BCC editor
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = colorScheme.surfaceContainerLow,
@@ -726,7 +525,6 @@ private fun MifareDumpEditor(
 
     Spacer(Modifier.height(10.dp))
 
-    // 2. Sector Trailer Keys & Access Bits Editor
     val safeSec = selectedSector.coerceIn(0, summary.sectors.lastIndex)
     val sector = summary.sectors[safeSec]
     var keyAInput by remember(safeSec, bytes) { mutableStateOf(sector.keyA) }
@@ -847,7 +645,6 @@ private fun MifareDumpEditor(
 
     Spacer(Modifier.height(10.dp))
 
-    // 3. Raw 16-byte Block Editor
     val totalBlocks = bytes.size / 16
     val safeBlk = selectedBlock.coerceIn(0, totalBlocks - 1)
     var blkHex by remember(safeBlk, bytes) {
@@ -955,164 +752,6 @@ private fun SimplePageEditor(
                 enabled = valid,
                 modifier = Modifier.align(Alignment.End)
             ) { Text("Apply $itemLabel $selectedIndex") }
-        }
-    }
-}
-
-@Composable
-private fun DumpDiffView(
-    otherDumps: List<File>,
-    selectedTarget: File?,
-    onSelectTarget: (File) -> Unit,
-    onlyChanged: Boolean,
-    onToggleOnlyChanged: () -> Unit,
-    diff: DumpDiffResult?
-) {
-    Text("Compare against:", style = typography.labelMedium, color = colorScheme.onSurfaceVariant)
-    Spacer(Modifier.height(4.dp))
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        otherDumps.forEach { file ->
-            FilterChip(
-                selected = selectedTarget?.absolutePath == file.absolutePath,
-                onClick = { onSelectTarget(file) },
-                label = { Text(file.name, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
-            )
-        }
-    }
-    Spacer(Modifier.height(8.dp))
-    if (diff == null) {
-        Text("Select another dump file to diff.", style = typography.bodySmall, color = colorScheme.onSurfaceVariant)
-        return
-    }
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = if (diff.identical) Color(0xFF214A34) else colorScheme.errorContainer
-        ) {
-            Text(
-                if (diff.identical) "Identical (${diff.sizeA} B)"
-                else "${diff.differingBytes} B changed across ${diff.differingRows} rows",
-                Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                style = typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = if (diff.identical) Color(0xFF9DF0B8) else colorScheme.onErrorContainer
-            )
-        }
-        FilterChip(
-            selected = onlyChanged,
-            onClick = onToggleOnlyChanged,
-            label = { Text(if (onlyChanged) "Changed only" else "All rows", fontSize = 11.sp) }
-        )
-    }
-    if (diff.sizeA != diff.sizeB) {
-        Text(
-            "Size differs: ${diff.nameA} (${diff.sizeA} B) vs ${diff.nameB} (${diff.sizeB} B)",
-            Modifier.padding(top = 4.dp),
-            style = typography.labelSmall,
-            color = colorScheme.error
-        )
-    }
-    Spacer(Modifier.height(6.dp))
-    val rowsToShow = remember(diff, onlyChanged) {
-        if (onlyChanged) diff.rows.filter { it.hasDifference } else diff.rows
-    }
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF1A1614),
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 140.dp, max = 340.dp)
-    ) {
-        Column(
-            Modifier
-                .padding(10.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            if (rowsToShow.isEmpty()) {
-                Text(
-                    "No byte differences found.",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    color = Color(0xFF69DB7C)
-                )
-            } else {
-                rowsToShow.take(128).forEach { row ->
-                    Text(
-                        "Row ${row.rowIndex} (0x${row.offsetHex})",
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp,
-                        color = Color(0xFF66D9E8)
-                    )
-                    Text(
-                        highlightDiffBytes("A: ", row.bytesA, row.changedByteIndices, Color(0xFFFF8787)),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp
-                    )
-                    Text(
-                        highlightDiffBytes("B: ", row.bytesB, row.changedByteIndices, Color(0xFF69DB7C)),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp
-                    )
-                    HorizontalDivider(color = Color(0xFF2D2724))
-                }
-            }
-        }
-    }
-}
-
-private fun highlightDiffBytes(
-    prefix: String,
-    bytes: ByteArray?,
-    changed: Set<Int>,
-    accent: Color
-) = buildAnnotatedString {
-    withStyle(SpanStyle(color = Color(0xFFAFA49C))) { append(prefix) }
-    if (bytes == null) {
-        withStyle(SpanStyle(color = accent)) { append("(missing)") }
-        return@buildAnnotatedString
-    }
-    bytes.forEachIndexed { idx, b ->
-        if (idx > 0) append(" ")
-        val hex = "%02X".format(b.toInt() and 0xFF)
-        if (idx in changed) {
-            withStyle(SpanStyle(color = accent, fontWeight = FontWeight.Bold)) { append(hex) }
-        } else {
-            withStyle(SpanStyle(color = Color(0xFFD9CFC8))) { append(hex) }
-        }
-    }
-}
-
-@Composable
-private fun RawHexBox(content: String) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF1A1614),
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 140.dp, max = 340.dp)
-    ) {
-        SelectionContainer {
-            Text(
-                content.ifBlank { "(empty file)" },
-                Modifier
-                    .padding(10.dp)
-                    .verticalScroll(rememberScrollState()),
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                lineHeight = 16.sp,
-                color = Color(0xFFF4EEE8)
-            )
         }
     }
 }

@@ -131,6 +131,24 @@ android {
         }
     }
 
+    def releaseKeystorePath = (project.findProperty('PM3_KEYSTORE_PATH') ?: System.getenv('PM3_KEYSTORE_PATH'))?.toString()?.trim()
+    def releaseKeystorePassword = (project.findProperty('PM3_KEYSTORE_PASSWORD') ?: System.getenv('PM3_KEYSTORE_PASSWORD'))?.toString()
+    def releaseKeyAlias = (project.findProperty('PM3_KEY_ALIAS') ?: System.getenv('PM3_KEY_ALIAS'))?.toString()
+    def releaseKeyPassword = (project.findProperty('PM3_KEY_PASSWORD') ?: System.getenv('PM3_KEY_PASSWORD'))?.toString()
+    def hasReleaseSigning = releaseKeystorePath && new File(releaseKeystorePath).isFile() &&
+        releaseKeystorePassword && releaseKeyAlias && releaseKeyPassword
+
+    if (hasReleaseSigning) {
+        signingConfigs {
+            release {
+                storeFile file(releaseKeystorePath)
+                storePassword releaseKeystorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         debug {
             minifyEnabled false
@@ -139,6 +157,9 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 

@@ -132,7 +132,7 @@ object Pm3Resources {
     fun listDumps(context: Context): List<String> {
         val base = pm3Dir(context)
         if (!base.isDirectory) return emptyList()
-        val exts = setOf("bin", "eml", "json", "mfd")
+        val exts = setOf("bin", "eml", "json", "mfd", "nfc", "mct", "rfid")
         return base.listFiles().orEmpty()
             .filter { it.isFile && it.extension.lowercase() in exts && !it.name.contains("key", ignoreCase = true) && !it.name.startsWith("preferences") }
             .sortedByDescending { it.lastModified() }
@@ -192,7 +192,7 @@ object Pm3Resources {
             }
             if (offset == out.size) out else out.copyOf(offset)
         }
-        val textExtensions = setOf("txt", "json", "dic", "lua", "cmd", "eml", "log", "xml", "csv", "md")
+        val textExtensions = setOf("txt", "json", "dic", "lua", "cmd", "eml", "log", "xml", "csv", "md", "nfc", "rfid", "mct")
         val mostlyPrintable = file.extension.lowercase() in textExtensions ||
             bytes.none { b -> val v = b.toInt() and 0xff; v == 0 || (v < 9) || (v in 14..31) }
         val suffix = if (file.length() > maxBytes) "\n\n… truncated (${file.length()} bytes total)" else ""

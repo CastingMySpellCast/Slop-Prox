@@ -47,6 +47,11 @@ class PocketTest {
     @Before fun resetTestState() {
         ui.runOnIdle {
             val model = ViewModelProvider(ui.activity)[PocketModel::class.java]
+            model.disconnect()
+            model.clearOutput()
+            model.clearWorkflowTag()
+            model.error = null
+            model.navigate(Page.DEVICE)
             model.appearance(Theme.Light)
             model.clearHistory()
         }

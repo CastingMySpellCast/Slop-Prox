@@ -14,13 +14,11 @@ import androidx.lifecycle.viewModelScope
 import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 import dev.proxmark.pocket.nativebridge.WorkspaceEntry
-import dev.proxmark.pocket.terminal.AnsiParser
 import dev.proxmark.pocket.terminal.TerminalLine
-import dev.proxmark.pocket.terminal.TerminalLineBuffer
 import dev.proxmark.pocket.terminal.TerminalMacro
 import dev.proxmark.pocket.terminal.TerminalMacroStore
-import dev.proxmark.pocket.tools.DeviceCapabilities
 import dev.proxmark.pocket.tools.DumpInspector
+import dev.proxmark.pocket.tools.DumpInterop
 import dev.proxmark.pocket.tools.KeyDictionaryStore
 import dev.proxmark.pocket.tools.KeyDictionarySummary
 import dev.proxmark.pocket.tools.MifareDumpSummary
@@ -44,11 +42,9 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.exp
-import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -86,21 +82,25 @@ data class LastConnection(
     }
 }
 
+/**
+ * UI ViewModel coordinating navigation, pickers, Vault, Tag Wallet, History, and Terminal QoL,
+ * while delegating hardware connections and long-running RF/flash execution to the process-scoped
+ * [SessionController] owned by [PocketApplication].
+ */
 class PocketModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("pocket", Context.MODE_PRIVATE)
     private val history = History(prefs)
     private val walletStore = TagWalletStore(prefs)
     private val macroStore = TerminalMacroStore(prefs)
-    private val radio = Radio(app)
-    private val ownsSession = app !is PocketApplication
-    internal val session = (app as? PocketApplication)?.sessionManager ?: Pm3SessionManager(app)
-    private val lineBuffer = TerminalLineBuffer()
-    private var task: Job? = null
-    private var disconnectJob: Job? = null
-    private var execGeneration: Long = 0L
-    private var stopBleScan: (() -> Unit)? = null
-    private var legacyRadioConnected = false
+    private val ownsController = app !is PocketApplication
+    internal val controller: SessionController =
+        (app as? PocketApplication)?.sessionController ?: SessionController(app)
+    internal val session: Pm3SessionManager get() = controller.session
 
+    private var stopBleScan: (() -> Unit)? = null
+    private var historyCursor = -1
+
+    // UI navigation & sheet state
     var theme by mutableStateOf(Theme.valueOf(prefs.getString("theme", "System")!!))
         private set
     var page by mutableStateOf(Page.DEVICE)
@@ -126,70 +126,61 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var lastConnection by mutableStateOf(loadLastConnection())
         private set
 
-    var peer by mutableStateOf<Peer?>(null)
-        private set
-    var activeUsbDevice by mutableStateOf<UsbDevice?>(null)
-        private set
-    var activeDeviceLabel by mutableStateOf<String?>(null)
-        private set
-    var transport by mutableStateOf(TransportKind.OFFLINE)
-        private set
-    var isPm5 by mutableStateOf(false)
-        private set
-    var clientVersion by mutableStateOf("Iceman")
-        private set
-    var resourcesReady by mutableStateOf(false)
-        private set
-    var extractingResources by mutableStateOf(false)
-        private set
-    var extractedFileCount by mutableStateOf(0)
-        private set
-    var flashing by mutableStateOf(false)
-        private set
-
-    var connecting by mutableStateOf(false)
-        private set
-    var progress by mutableStateOf<String?>(null)
-        private set
-    var latency by mutableStateOf<Int?>(null)
-        private set
-    var demo by mutableStateOf(false)
-        private set
-    var error by mutableStateOf<String?>(null)
+    // Diagnostics & Tag Wallet state
     var reports by mutableStateOf(history.load())
         private set
     private var examples by mutableStateOf(emptyList<Report>())
     val visibleHistory get() = if (demo) examples else reports
-
-    val hardwareConnected get() = activeDeviceLabel != null && !connecting && !demo
-    val connected get() = demo || hardwareConnected
-    val deviceName get() = activeDeviceLabel ?: peer?.name ?: if (demo) "PM3_RDV4.0" else "Proxmark"
-    val busy get() = progress != null || connecting
-    val detail get() = result != null || test != null
-    val promptTag: String
-        get() = when {
-            demo -> "demo"
-            hardwareConnected -> when (transport) {
-                TransportKind.BLUETOOTH_CLASSIC -> "bt"
-                TransportKind.USB_OTG -> "usb"
-                TransportKind.BLE -> "ble"
-                TransportKind.WIFI_TCP -> "tcp"
-                else -> "pm3"
-            }
-            else -> "offline"
-        }
-
-    // Legacy quick-check controls preserved for compatibility
     var command by mutableStateOf(TestKind.LINK)
         private set
     var pingCount by mutableStateOf(1)
         private set
 
-    // Interactive terminal state
-    var output by mutableStateOf("")
-        private set
-    var terminalLines by mutableStateOf<List<TerminalLine>>(emptyList())
-        private set
+    // Delegated live session, hardware, terminal, oscilloscope & workflow state (survives Activity recreation)
+    val peer get() = controller.peer
+    val activeUsbDevice get() = controller.activeUsbDevice
+    val activeDeviceLabel get() = controller.activeDeviceLabel
+    val transport get() = controller.transport
+    val isPm5 get() = controller.isPm5
+    val clientVersion get() = controller.clientVersion
+    val resourcesReady get() = controller.resourcesReady
+    val extractingResources get() = controller.extractingResources
+    val extractedFileCount get() = controller.extractedFileCount
+    val flashing get() = controller.flashing
+    val connecting get() = controller.connecting
+    val progress get() = controller.progress
+    val latency get() = controller.latency
+    val demo get() = controller.demo
+    var error: String?
+        get() = controller.error
+        set(value) { controller.error = value }
+
+    val hardwareConnected get() = controller.hardwareConnected
+    val connected get() = controller.connected
+    val deviceName get() = controller.deviceName
+    val busy get() = controller.busy
+    val detail get() = result != null || test != null
+    val promptTag get() = controller.promptTag
+
+    val output get() = controller.output
+    val terminalLines: List<TerminalLine> get() = controller.terminalLines
+    val vocabulary get() = controller.vocabulary
+    val activeCommandLabel get() = controller.activeCommandLabel
+    val cancelRequested get() = controller.cancelRequested
+    val liveTune get() = controller.liveTune
+    val waveformSamples get() = controller.waveformSamples
+    val waveformDemodBits get() = controller.waveformDemodBits
+    var showWaveformPlot: Boolean
+        get() = controller.showWaveformPlot
+        set(value) { controller.showWaveformPlot = value }
+    val traceFrames get() = controller.traceFrames
+    var showTraceTimeline: Boolean
+        get() = controller.showTraceTimeline
+        set(value) { controller.showTraceTimeline = value }
+    val workflow: WorkflowContext get() = controller.workflow
+    val guidedLiveOutput get() = controller.guidedLiveOutput
+
+    // Terminal UI preferences & history
     var terminalWordWrap by mutableStateOf(true)
     var terminalFontSizeSp by mutableStateOf(prefs.getInt("term_font_sp", 12).coerceIn(10, 18))
         private set
@@ -198,34 +189,11 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var terminalInput by mutableStateOf("")
     var commandHistory by mutableStateOf(loadCommandHistory())
         private set
-    private var historyCursor = -1
-    var vocabulary by mutableStateOf<List<String>>(emptyList())
-        private set
-    var activeCommandLabel by mutableStateOf<String?>(null)
-        private set
-    var cancelRequested by mutableStateOf(false)
-        private set
 
-    // Live RF tune gauge, LF oscilloscope (GraphBuffer + DemodBuffer) & Visual RF Trace Timeline
-    var liveTune by mutableStateOf<LiveTuneState?>(null)
-        private set
-    var waveformSamples by mutableStateOf(IntArray(0))
-        private set
-    var waveformDemodBits by mutableStateOf(ByteArray(0))
-        private set
-    var showWaveformPlot by mutableStateOf(false)
-    var traceFrames by mutableStateOf<List<TraceFrame>>(emptyList())
-        private set
-    var showTraceTimeline by mutableStateOf(false)
-
-    // Tools, Guided Workflow, Saved Tag Wallet, Lua scripts & Workspace Vault state
+    // Tools, Wallet, Scripts & Workspace Vault state
     var toolCategory by mutableStateOf(ToolCategory.GUIDED)
     var toolSearch by mutableStateOf("")
     var showAllHardwareTools by mutableStateOf(false)
-    var workflow by mutableStateOf(WorkflowContext())
-        private set
-    var guidedLiveOutput by mutableStateOf("")
-        private set
     var savedTags by mutableStateOf(walletStore.load())
         private set
     private var demoSavedTags by mutableStateOf<List<SavedTag>>(emptyList())
@@ -260,39 +228,22 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         private set
 
     init {
-        Pm3ForegroundService.onStopRequested = {
-            viewModelScope.launch { cancel() }
+        controller.onResourcesChanged = { viewModelScope.launch { refreshResourcesState() } }
+        controller.onLastConnectionSaved = { kind, label, addr, port ->
+            viewModelScope.launch { saveLastConnection(kind, label, addr, port) }
         }
-        viewModelScope.launch {
-            try {
-                session.ensureReady { count ->
-                    viewModelScope.launch {
-                        extractingResources = true
-                        extractedFileCount = count
-                    }
-                }
-                extractingResources = false
-                if (!ownsSession && session.isConnected() && !session.isDemoActive) {
-                    // Reattach seamlessly to an active process-scoped hardware link after Activity recreation.
-                    transport = session.currentTransport
-                    isPm5 = session.isPm5()
-                    activeDeviceLabel = lastConnection?.label ?: session.currentTransport.label
-                    syncConnectedCapabilities(fromNative = session.hasNativeEngine)
-                    syncForegroundService()
-                } else if (!session.isConnected() && !session.isDemoActive) {
-                    session.openOffline()
-                }
-                clientVersion = session.clientVersion()
-                vocabulary = session.vocabulary(onlyAvailable = false)
-                refreshResourcesState()
-                resourcesReady = true
-            } catch (t: Throwable) {
-                extractingResources = false
-                clientVersion = "Unavailable"
-                resourcesReady = false
-                appendOutput("\u001B[31m[!] Engine initialization failed: ${t.message ?: t::class.java.simpleName}\u001B[0m\n")
+        controller.onDemoExited = {
+            viewModelScope.launch {
+                examples = emptyList()
+                demoSavedTags = emptyList()
+                navigate(Page.DEVICE)
             }
         }
+        refreshResourcesState()
+    }
+
+    fun setUsbBootloaderPermissionHandler(handler: ((UsbDevice) -> Unit)?) {
+        controller.onRequestUsbPermission = handler
     }
 
     fun refreshResourcesState() {
@@ -315,17 +266,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         ParamFileKind.NONE -> emptyList()
     }
 
-    fun clearWorkflowTag() {
-        if (!busy) execGeneration++
-        workflow = workflow.copy(
-            detectedTag = null,
-            lastDumpFile = null,
-            lastKeyFile = null,
-            lastTraceProtocol = null,
-            hasRawLfSamples = false
-        )
-        guidedLiveOutput = ""
-    }
+    fun clearWorkflowTag() = controller.clearWorkflowTag()
 
     fun startGuidedScan(scanCmd: String = "auto") {
         page = Page.TOOLS
@@ -337,6 +278,13 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         if (connected) {
             runTerminalCommand(scanCmd, switchToTerminal = false)
         }
+    }
+
+    fun ingestPhoneNfcScan(scan: PhoneNfcScanResult) {
+        val text = PhoneNfcScanner.toSyntheticScanOutput(scan)
+        controller.appendOutput(text)
+        controller.guidedLiveOutput = text
+        controller.workflow = TagWorkflowEngine.ingest(controller.workflow, "hf 14a info", text)
     }
 
     fun openWorkspaceDir(relativePath: String) {
@@ -363,7 +311,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             val loaded = withContext(Dispatchers.IO) {
                 val text = Pm3Resources.formatPreview(entry.file)
                 val bytes = DumpInspector.readDumpBytes(entry.file)
-                val structured = bytes?.let { DumpInspector.inspectAnyBytes(it) }
+                val structured = DumpInspector.inspectAnyFile(entry.file)
                 Triple(text, bytes, structured)
             }
             if (previewFile?.file == entry.file) {
@@ -385,7 +333,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun otherDumpFiles(excluding: File): List<File> {
         val base = Pm3Resources.pm3Dir(getApplication())
-        val exts = setOf("bin", "eml", "mfd", "dump")
+        val exts = setOf("bin", "eml", "mfd", "dump", "json", "nfc", "mct")
         return base.listFiles().orEmpty()
             .filter {
                 it.isFile &&
@@ -437,6 +385,32 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         return ok
     }
 
+    /** Extracts valid MIFARE keys from a dump or `*-key.bin` file and appends them to `custom_keys.dic`. */
+    fun syncKeysFromFileToDictionary(sourceFile: File, dictName: String = "custom_keys"): Int {
+        val keys = DumpInterop.extractKeysFromFile(sourceFile)
+        if (keys.isEmpty()) return 0
+        val dictDir = File(Pm3Resources.pm3Dir(getApplication()), "dictionaries").apply { mkdirs() }
+        val target = File(dictDir, "${KeyDictionaryStore.sanitizeDictionaryName(dictName)}.dic")
+        if (!target.exists()) {
+            KeyDictionaryStore.createDictionary(dictDir, dictName)
+        }
+        val (added, _) = KeyDictionaryStore.addKeys(target, keys.joinToString("\n"))
+        refreshResourcesState()
+        return added
+    }
+
+    fun syncWorkflowRecoveredKeys(dictName: String = "custom_keys"): Int {
+        val base = Pm3Resources.pm3Dir(getApplication())
+        val candidates = listOfNotNull(workflow.lastKeyFile, workflow.lastDumpFile)
+            .map { path -> if (File(path).isAbsolute) File(path) else File(base, path) }
+            .filter { it.isFile }
+        var totalAdded = 0
+        for (file in candidates) {
+            totalAdded += syncKeysFromFileToDictionary(file, dictName)
+        }
+        return totalAdded
+    }
+
     fun deleteWorkspaceEntry(entry: WorkspaceEntry) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { entry.file.deleteRecursively() }
@@ -473,7 +447,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadSavedTagIntoWorkflow(saved: SavedTag) {
-        workflow = saved.toWorkflowContext(workflow.capabilities)
+        controller.workflow = saved.toWorkflowContext(controller.workflow.capabilities)
         page = Page.TOOLS
         toolCategory = ToolCategory.GUIDED
         toolSearch = ""
@@ -497,25 +471,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         if (!busy && count in listOf(1, 5, 10)) pingCount = count
     }
 
-    fun clearOutput() {
-        if (!busy) {
-            lineBuffer.clear()
-            terminalLines = emptyList()
-            output = ""
-        }
-    }
-
-    fun appendOutput(chunk: String) {
-        if (chunk.isEmpty()) return
-        lineBuffer.append(chunk)
-        terminalLines = lineBuffer.snapshot()
-        val combined = output + chunk
-        output = if (combined.length > TERMINAL_MAX_CHARS) {
-            combined.takeLast(TERMINAL_MAX_CHARS)
-        } else {
-            combined
-        }
-    }
+    fun clearOutput() = controller.clearOutput()
+    fun appendOutput(chunk: String) = controller.appendOutput(chunk)
+    fun plainOutputText(): String = controller.plainOutputText()
 
     private fun log(line: String) {
         if (page != Page.COMMANDS) return
@@ -583,11 +541,11 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         paired = emptyList()
         picker = try {
             when {
-                !radio.available() -> Picker.UNAVAILABLE
+                !controller.radio.available() -> Picker.UNAVAILABLE
                 !permitted() -> Picker.PERMISSION
-                !radio.enabled() -> Picker.OFF
+                !controller.radio.enabled() -> Picker.OFF
                 else -> {
-                    paired = radio.paired()
+                    paired = controller.radio.paired()
                     Picker.PAIRED
                 }
             }
@@ -615,7 +573,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun startBleScanning() {
         stopBleScanning()
-        if (!radio.available() || !radio.enabled() || !bleScanPermitted()) return
+        if (!controller.radio.available() || !controller.radio.enabled() || !bleScanPermitted()) return
         bleDevices = emptyList()
         bleScanning = true
         stopBleScan = BleScanner.scan(getApplication()) { list ->
@@ -640,47 +598,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         refreshUsbDevices()
         if (picker != Picker.NONE && pickerTab == PickerTab.CLASSIC) refreshClassicDevices()
         if (peer != null && transport == TransportKind.BLUETOOTH_CLASSIC) {
-            val enabled = try { permitted() && radio.enabled() } catch (_: SecurityException) { false }
+            val enabled = try { permitted() && controller.radio.enabled() } catch (_: SecurityException) { false }
             if (!enabled) lostConnection()
-        }
-    }
-
-    private fun syncConnectedCapabilities(fromNative: Boolean = session.hasNativeEngine) {
-        val nativeFlash = fromNative && session.hasFlash()
-        val nativeSmart = fromNative && session.hasSmartcard()
-        workflow = workflow.copy(
-            capabilities = workflow.capabilities.copy(
-                isPm5 = isPm5,
-                hasRdv4Flash = nativeFlash || workflow.capabilities.hasRdv4Flash,
-                hasRdv4Smartcard = nativeSmart || workflow.capabilities.hasRdv4Smartcard,
-                checkedRdv4Addons = fromNative || workflow.capabilities.checkedRdv4Addons,
-                detected = true
-            )
-        )
-    }
-
-    private fun syncForegroundService() {
-        val app = getApplication<Application>()
-        if (hardwareConnected || flashing || (activeCommandLabel != null && !demo)) {
-            val title = if (flashing) "Flashing Proxmark firmware"
-            else "$deviceName (${transport.shortLabel})"
-            val detail = activeCommandLabel?.let { "Running: $it" }
-                ?: progress
-                ?: "Connected — tap to open"
-            val preferConnectedDevice = transport in setOf(
-                TransportKind.USB_OTG,
-                TransportKind.BLUETOOTH_CLASSIC,
-                TransportKind.BLE
-            )
-            Pm3ForegroundService.update(
-                context = app,
-                title = title,
-                detail = detail,
-                busy = activeCommandLabel != null || flashing,
-                preferConnectedDevice = preferConnectedDevice
-            )
-        } else {
-            Pm3ForegroundService.stop(app)
         }
     }
 
@@ -727,112 +646,22 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun awaitPendingDisconnect() {
-        disconnectJob?.join()
-        disconnectJob = null
-    }
-
     fun connect(device: Peer) {
         if (busy || connected) return
         dismissPicker()
-        clearOutput()
-        peer = device
-        activeDeviceLabel = device.name
-        transport = TransportKind.BLUETOOTH_CLASSIC
-        connecting = true
-        perform {
-            awaitPendingDisconnect()
-            if (session.hasNativeEngine) {
-                val link = radio.openClassicLink(device)
-                val start = System.nanoTime()
-                session.openHardwareLink(
-                    link = link,
-                    onDisconnected = { viewModelScope.launch { lostConnection() } },
-                    onChunk = { chunk -> viewModelScope.launch { appendOutput(chunk) } }
-                )
-                latency = ((System.nanoTime() - start + 999_999) / 1_000_000).toInt().coerceAtLeast(1)
-                isPm5 = session.isPm5()
-                clientVersion = session.clientVersion()
-                vocabulary = session.vocabulary(onlyAvailable = false)
-                legacyRadioConnected = false
-                syncConnectedCapabilities(fromNative = true)
-            } else {
-                latency = radio.connect(device)
-                legacyRadioConnected = true
-                syncConnectedCapabilities(fromNative = false)
-            }
-            saveLastConnection(TransportKind.BLUETOOTH_CLASSIC, device.name, device.address)
-            connecting = false
-            syncForegroundService()
-        }
+        controller.connectClassic(device, ::log)
     }
 
     fun connectUsb(reader: UsbReaderDevice) {
         if (busy || connected) return
         dismissPicker()
-        clearOutput()
-        activeUsbDevice = reader.device
-        activeDeviceLabel = reader.name
-        transport = TransportKind.USB_OTG
-        connecting = true
-        perform {
-            awaitPendingDisconnect()
-            val link = withContext(Dispatchers.IO) {
-                UsbSerialFinder.open(getApplication(), reader.device)
-            }
-            val start = System.nanoTime()
-            if (session.hasNativeEngine) {
-                session.openHardwareLink(
-                    link = link,
-                    onDisconnected = { viewModelScope.launch { lostConnection() } },
-                    onChunk = { chunk -> viewModelScope.launch { appendOutput(chunk) } }
-                )
-                latency = ((System.nanoTime() - start + 999_999) / 1_000_000).toInt().coerceAtLeast(1)
-                isPm5 = session.isPm5()
-                clientVersion = session.clientVersion()
-                vocabulary = session.vocabulary(onlyAvailable = false)
-                syncConnectedCapabilities(fromNative = true)
-            } else {
-                link.close()
-                throw IOException("USB OTG requires the native Proxmark3 engine.")
-            }
-            connecting = false
-            syncForegroundService()
-        }
+        controller.connectUsb(reader, ::log)
     }
 
     fun connectBle(device: BleDeviceInfo) {
         if (busy || connected) return
         dismissPicker()
-        clearOutput()
-        activeDeviceLabel = device.name
-        transport = TransportKind.BLE
-        connecting = true
-        perform {
-            awaitPendingDisconnect()
-            val link = withContext(Dispatchers.IO) {
-                BleScanner.connect(getApplication(), device.address, device.name)
-            }
-            val start = System.nanoTime()
-            if (session.hasNativeEngine) {
-                session.openHardwareLink(
-                    link = link,
-                    onDisconnected = { viewModelScope.launch { lostConnection() } },
-                    onChunk = { chunk -> viewModelScope.launch { appendOutput(chunk) } }
-                )
-                latency = ((System.nanoTime() - start + 999_999) / 1_000_000).toInt().coerceAtLeast(1)
-                isPm5 = session.isPm5()
-                clientVersion = session.clientVersion()
-                vocabulary = session.vocabulary(onlyAvailable = false)
-                syncConnectedCapabilities(fromNative = true)
-            } else {
-                link.close()
-                throw IOException("BLE requires the native Proxmark3 engine.")
-            }
-            saveLastConnection(TransportKind.BLE, device.name, device.address)
-            connecting = false
-            syncForegroundService()
-        }
+        controller.connectBle(device, ::log)
     }
 
     fun connectTcp(host: String = tcpHost, portText: String = tcpPort) {
@@ -846,169 +675,38 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         tcpPort = portNum.toString()
         prefs.edit().putString("tcp_host", tcpHost).putString("tcp_port", tcpPort).apply()
         dismissPicker()
-        clearOutput()
-        activeDeviceLabel = "$tcpHost:$portNum"
-        transport = TransportKind.WIFI_TCP
-        connecting = true
-        perform {
-            awaitPendingDisconnect()
-            val start = System.nanoTime()
-            if (session.hasNativeEngine) {
-                session.openTcp(tcpHost, portNum) { chunk ->
-                    viewModelScope.launch { appendOutput(chunk) }
-                }
-                latency = ((System.nanoTime() - start + 999_999) / 1_000_000).toInt().coerceAtLeast(1)
-                isPm5 = session.isPm5()
-                clientVersion = session.clientVersion()
-                vocabulary = session.vocabulary(onlyAvailable = false)
-                syncConnectedCapabilities(fromNative = true)
-            } else {
-                throw IOException("Wi-Fi TCP requires the native Proxmark3 engine.")
-            }
-            saveLastConnection(TransportKind.WIFI_TCP, "$tcpHost:$portNum", tcpHost, portNum)
-            connecting = false
-            syncForegroundService()
-        }
+        controller.connectTcp(tcpHost, portNum, ::log)
     }
 
     fun startDemo() {
         if (busy || connected) return
         dismissPicker()
-        clearOutput()
-        demo = true
-        transport = TransportKind.DEMO
-        latency = 32
-        workflow = WorkflowContext(
-            capabilities = DeviceCapabilities(
-                isPm5 = false,
-                hasRdv4Flash = true,
-                hasRdv4Smartcard = true,
-                checkedRdv4Addons = true,
-                detected = true
-            )
-        )
-        guidedLiveOutput = ""
-        viewModelScope.launch {
-            awaitPendingDisconnect()
-            session.openDemo { chunk -> viewModelScope.launch { appendOutput(chunk) } }
-            clientVersion = session.clientVersion()
-            vocabulary = session.vocabulary(onlyAvailable = false)
-        }
+        controller.startDemo()
     }
 
     fun disconnect() {
-        task?.cancel()
-        execGeneration++
-        // P0-2: Unblock any stalled native read/bridge immediately WITHOUT acquiring g_api_lock
-        // on the Android Main Thread, then serialize nativeClose + openOffline on Dispatchers.IO.
-        session.abortBridgeNonBlocking()
-        radio.close()
-        legacyRadioConnected = false
-        connecting = false
-        flashing = false
-        progress = null
-        activeCommandLabel = null
-        cancelRequested = false
-        peer = null
-        activeUsbDevice = null
-        activeDeviceLabel = null
-        isPm5 = false
-        latency = null
-        transport = TransportKind.OFFLINE
-        workflow = WorkflowContext()
-        guidedLiveOutput = ""
-        liveTune = liveTune?.copy(active = false)
         if (test != null) result = null
-        if (demo) {
-            demo = false
-            examples = emptyList()
-            demoSavedTags = emptyList()
-            lineBuffer.clear()
-            terminalLines = emptyList()
-            output = ""
-            liveTune = null
-            waveformSamples = IntArray(0)
-            waveformDemodBits = ByteArray(0)
-            showWaveformPlot = false
-            traceFrames = emptyList()
-            showTraceTimeline = false
-            navigate(Page.DEVICE)
-        }
-        syncForegroundService()
-        val prevDisconnect = disconnectJob
-        disconnectJob = viewModelScope.launch {
-            prevDisconnect?.join()
-            runCatching {
-                session.closeAsync()
-                if (!connected && !connecting) {
-                    session.openOffline()
-                    clientVersion = session.clientVersion()
-                    vocabulary = session.vocabulary(onlyAvailable = false)
-                }
-            }
-        }
+        controller.disconnect()
     }
 
-    fun cancel() {
-        if (activeCommandLabel != null && !connecting && !cancelRequested) {
-            // Soft Ctrl+C interrupt first via kbd_set_hook + stdin newline so the link stays open.
-            cancelRequested = true
-            session.cancel()
-            appendOutput("\n\u001B[33m[^C] Stop requested…\u001B[0m\n")
-            if (demo) {
-                task?.cancel()
-                progress = null
-                activeCommandLabel = null
-                cancelRequested = false
-                liveTune = liveTune?.copy(active = false)
-                syncForegroundService()
-            }
-            return
-        }
-        if (progress == null || !demo) {
-            if (progress != null) log("Cancelled. Connection closed.")
-            disconnect()
-        } else {
-            task?.cancel()
-            progress = null
-            activeCommandLabel = null
-            cancelRequested = false
-            liveTune = liveTune?.copy(active = false)
-            log("Cancelled.")
-        }
-    }
+    fun cancel() = controller.cancel(::log)
 
     fun forceDisconnect() {
         appendOutput("\n\u001B[31m[!] Connection forcibly closed.\u001B[0m\n")
         disconnect()
     }
 
-    fun lostConnection() {
-        if (!hardwareConnected && !connecting) return
-        log("Connection closed.")
-        disconnect()
-        error = "The reader connection closed. Check power, cable or wireless range and reconnect."
-    }
+    fun lostConnection() = controller.lostConnection(::log)
 
     fun resetLiveTunePeak() {
-        liveTune = liveTune?.let { it.copy(peakMv = it.latestMv) }
+        controller.liveTune = controller.liveTune?.let { it.copy(peakMv = it.latestMv) }
     }
 
     fun dismissLiveTune() {
-        liveTune = null
+        controller.liveTune = null
     }
 
-    fun refreshWaveform(autoShow: Boolean = true) {
-        viewModelScope.launch {
-            val samples = runCatching { session.graphBuffer() }.getOrDefault(IntArray(0))
-            val demod = runCatching { session.demodBuffer() }.getOrDefault(ByteArray(0))
-            waveformSamples = samples
-            waveformDemodBits = demod
-            if (autoShow && samples.isNotEmpty()) {
-                showWaveformPlot = true
-            }
-        }
-    }
+    fun refreshWaveform(autoShow: Boolean = true) = controller.refreshWaveform(autoShow)
 
     fun saveWaveformToVault(): File? {
         val samples = waveformSamples
@@ -1065,27 +763,6 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         macroStore.save(next)
     }
 
-    private fun ingestTuneChunk(chunk: String) {
-        val readings = TuneStreamParser.extractReadings(chunk)
-        if (readings.isEmpty()) return
-        val current = liveTune ?: LiveTuneState(active = true)
-        var peak = current.peakMv
-        var latest = current.latestMv
-        val history = current.historyMv.toMutableList()
-        for (r in readings) {
-            latest = r.mv
-            peak = max(peak, max(r.mv, r.maxMv))
-            history.add(r.mv)
-        }
-        val trimmed = if (history.size > 120) history.takeLast(120) else history
-        liveTune = current.copy(latestMv = latest, peakMv = peak, historyMv = trimmed)
-    }
-
-    /**
-     * Runs any arbitrary RRG/Iceman command in the interactive pm3> terminal or Guided flow,
-     * streaming ANSI-colored output live from libpm3_jni.so (or DemoPm3Engine) and updating
-     * WorkflowContext automatically with detected tags, dumps, keys, live RF tuning, traces, and waveforms.
-     */
     fun runTerminalCommand(raw: String, switchToTerminal: Boolean = false) {
         val cmd = raw.trim()
         if (cmd.isEmpty() || busy) return
@@ -1095,16 +772,12 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             result = null
         }
         if (cmd.equals("clear", ignoreCase = true) || cmd.equals("cls", ignoreCase = true)) {
-            execGeneration++
-            lineBuffer.clear()
-            terminalLines = emptyList()
-            output = ""
-            guidedLiveOutput = ""
+            controller.clearOutput()
+            controller.guidedLiveOutput = ""
             terminalInput = ""
             return
         }
         val lowerCmd = cmd.lowercase()
-        // Allow `data plot` to open our native Android touch-zoomable GraphBuffer plotter directly.
         if (lowerCmd == "data plot") {
             recordCommandHistory(cmd)
             terminalInput = ""
@@ -1115,123 +788,24 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         recordCommandHistory(cmd)
         historyCursor = -1
         terminalInput = ""
-        val gen = ++execGeneration
-        val header = "\u001B[1;36m[$promptTag] pm3 -->\u001B[0m $cmd\n"
-        appendOutput(header)
-        guidedLiveOutput = header
 
-        // If connected via legacy Radio Diagnostics (JVM test mode without native .so), handle hw commands directly.
-        if (legacyRadioConnected && !session.hasNativeEngine) {
+        // Legacy Radio Diagnostics fallback (JVM tests without native .so)
+        if (controller.legacyRadioConnected && !session.hasNativeEngine) {
             when {
                 lowerCmd.startsWith("hw version") -> { command = TestKind.FIRMWARE; runCheck(); return }
                 lowerCmd.startsWith("hw tune") -> { command = TestKind.ANTENNA; runCheck(); return }
                 lowerCmd.startsWith("hw ping") -> { command = TestKind.LINK; runCheck(); return }
             }
         }
-
-        val isTuneCmd = lowerCmd.startsWith("lf tune") || lowerCmd.startsWith("hf tune") || lowerCmd.startsWith("hw tune")
-        if (isTuneCmd) {
-            val band = when {
-                lowerCmd.startsWith("hf tune") -> "HF"
-                lowerCmd.startsWith("hw tune") -> "LF / HF"
-                else -> "LF"
-            }
-            liveTune = LiveTuneState(active = true, band = band)
-        }
-
-        progress = "Running $cmd…"
-        activeCommandLabel = cmd
-        cancelRequested = false
-        syncForegroundService()
-        task = viewModelScope.launch {
-            try {
-                awaitPendingDisconnect()
-                val res = session.execute(cmd) { chunk ->
-                    viewModelScope.launch {
-                        if (execGeneration != gen) return@launch
-                        appendOutput(chunk)
-                        if (isTuneCmd) ingestTuneChunk(chunk)
-                        val nextGuided = guidedLiveOutput + chunk
-                        guidedLiveOutput = if (nextGuided.length > 16_384) nextGuided.takeLast(16_384) else nextGuided
-                    }
-                }
-                if (execGeneration == gen) {
-                    if (!res.ok && res.error != null) {
-                        val errLine = "\u001B[31m[!] ${res.error}\u001B[0m\n"
-                        appendOutput(errLine)
-                        guidedLiveOutput += errLine
-                    }
-                    if (output.isNotEmpty() && !output.endsWith("\n")) {
-                        appendOutput("\n")
-                    }
-                    if (isTuneCmd) {
-                        liveTune = liveTune?.copy(active = false)
-                    }
-                    workflow = TagWorkflowEngine.ingest(workflow, cmd, res.output)
-                        .let { updated ->
-                            updated.copy(
-                                capabilities = updated.capabilities.copy(
-                                    isPm5 = isPm5 || updated.capabilities.isPm5,
-                                    hasRdv4Flash = session.hasFlash() || updated.capabilities.hasRdv4Flash,
-                                    hasRdv4Smartcard = session.hasSmartcard() || updated.capabilities.hasRdv4Smartcard
-                                )
-                            )
-                        }
-                    if (lowerCmd.startsWith("trace list") || lowerCmd.contains(" list -t")) {
-                        val parsedTrace = TraceTimelineParser.parse(res.output)
-                        if (parsedTrace.isNotEmpty()) {
-                            traceFrames = parsedTrace
-                            showTraceTimeline = true
-                        }
-                    }
-                    if (lowerCmd.startsWith("lf read") || lowerCmd.startsWith("data load") || lowerCmd.startsWith("lf ") || lowerCmd.startsWith("data ")) {
-                        val samples = runCatching { session.graphBuffer() }.getOrDefault(IntArray(0))
-                        val demod = runCatching { session.demodBuffer() }.getOrDefault(ByteArray(0))
-                        if (samples.isNotEmpty()) {
-                            waveformSamples = samples
-                            waveformDemodBits = demod
-                            if (lowerCmd.startsWith("lf read") || lowerCmd.startsWith("data load")) {
-                                showWaveformPlot = true
-                            }
-                        } else if (demod.isNotEmpty()) {
-                            waveformDemodBits = demod
-                        }
-                    }
-                    refreshResourcesState()
-                }
-            } catch (e: IOException) {
-                if (execGeneration == gen) {
-                    val errLine = "\u001B[31m[!] ${e.message ?: "Command failed"}\u001B[0m\n"
-                    appendOutput(errLine)
-                    guidedLiveOutput += errLine
-                }
-            } finally {
-                if (isTuneCmd) {
-                    liveTune = liveTune?.copy(active = false)
-                }
-                progress = null
-                activeCommandLabel = null
-                cancelRequested = false
-                syncForegroundService()
-            }
-        }
+        controller.executeCommand(cmd)
     }
 
     fun sendTerminalInput(text: String) {
-        if (activeCommandLabel == null) return
-        val payload = text.trimEnd('\r', '\n')
-        session.sendInput("$payload\n")
-        if (payload.isNotEmpty()) {
-            appendOutput("\u001B[33m> $payload\u001B[0m\n")
-        }
+        controller.sendInput(text)
         terminalInput = ""
     }
 
-    fun sendTerminalEnter() {
-        if (activeCommandLabel != null) {
-            session.sendInput("\n")
-        }
-    }
+    fun sendTerminalEnter() = controller.sendEnter()
 
     fun historyPrevious() {
         if (commandHistory.isEmpty()) return
@@ -1254,10 +828,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val q = trimmedStart.lowercase()
         if (q.isEmpty()) return emptyList()
 
-        // 1. Flag-level autocomplete after a complete command (e.g. "hf mf autopwn " or "hf mf autopwn -")
         val flagSuggestions = flagCompletionsFor(trimmedStart)
-
-        // 2. Command vocabulary prefix/substring matching
         val exactPrefix = mutableListOf<String>()
         val containsMatch = mutableListOf<String>()
         for (item in vocabulary) {
@@ -1279,11 +850,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         else if (trimmedStart.contains(' ')) trimmedStart.substringBeforeLast(' ').trimEnd()
         else return emptyList()
 
-        val typingFlag = endsWithSpace || lastToken.startsWith("-")
-        if (!typingFlag) return emptyList()
+        if (!endsWithSpace && !lastToken.startsWith("-")) return emptyList()
 
         val lowerBase = prefixWithoutLast.lowercase()
-        // Match longest tool command that is a prefix of lowerBase
         val matchingTools = ToolCatalog.tools.filter { tool ->
             val tc = tool.command.lowercase()
             lowerBase == tc || lowerBase.startsWith("$tc ")
@@ -1294,7 +863,6 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             if (param.flag.isNotBlank()) flags.add(param.flag)
             param.choices.filter { it.startsWith("-") }.forEach { flags.add(it) }
         }
-        // Only suggest generic flags when the base itself is a real command in vocabulary or catalog
         val knownCommand = matchingTools.isNotEmpty() ||
             vocabulary.any { it.equals(lowerBase, ignoreCase = true) || lowerBase.startsWith("${it.lowercase()} ") }
         if (!knownCommand) return emptyList()
@@ -1307,85 +875,18 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             .take(8)
     }
 
-    private fun openBootloaderUsbLink(initialDevice: UsbDevice, attempt: Int): dev.proxmark.pocket.transport.HardwareLink? {
-        val app = getApplication<Application>()
-        if (attempt == 0 && UsbSerialFinder.hasPermission(app, initialDevice)) {
-            return runCatching { UsbSerialFinder.open(app, initialDevice) }.getOrNull()
-        }
-        // After CMD_START_FLASH resets the Proxmark into bootloader mode, Android re-enumerates
-        // the USB device. Poll briefly for any permitted Proxmark/CDC-ACM USB reader to appear.
-        val deadline = System.currentTimeMillis() + 10_000L
-        while (System.currentTimeMillis() < deadline && flashing) {
-            val candidate = UsbSerialFinder.connectedDevices(app)
-                .firstOrNull { UsbSerialFinder.hasPermission(app, it.device) }
-            if (candidate != null) {
-                val opened = runCatching { UsbSerialFinder.open(app, candidate.device) }.getOrNull()
-                if (opened != null) return opened
-            }
-            runCatching { Thread.sleep(200L) }
-        }
-        return null
-    }
-
     fun flashFirmware(imagePaths: List<String>, unlockBootloader: Boolean, force: Boolean) {
         if (busy || imagePaths.isEmpty()) return
         page = Page.COMMANDS
         test = null
         result = null
-        val names = imagePaths.map { File(it).name }.joinToString(", ")
-        appendOutput("\u001B[1;33m[flash]\u001B[0m Flashing $names…\n")
-        progress = "Flashing firmware…"
-        activeCommandLabel = "pm3_flash"
-        cancelRequested = false
-        flashing = true
-        syncForegroundService()
-        task = viewModelScope.launch {
-            try {
-                awaitPendingDisconnect()
-                val res = when {
-                    demo -> session.flashOverTcp("demo", 18888, imagePaths, unlockBootloader, force) { c ->
-                        viewModelScope.launch { appendOutput(c) }
-                    }
-                    activeUsbDevice != null -> {
-                        val dev = activeUsbDevice!!
-                        session.closeAsync()
-                        session.flashOverUsb(
-                            linkProvider = { attempt -> openBootloaderUsbLink(dev, attempt) },
-                            imagePaths = imagePaths,
-                            unlockBootloader = unlockBootloader,
-                            force = force
-                        ) { c ->
-                            viewModelScope.launch { appendOutput(c) }
-                        }
-                    }
-                    transport == TransportKind.WIFI_TCP -> {
-                        session.flashOverTcp(tcpHost, tcpPort.toIntOrNull() ?: 18888, imagePaths, unlockBootloader, force) { c ->
-                            viewModelScope.launch { appendOutput(c) }
-                        }
-                    }
-                    else -> {
-                        throw IOException("Connect via USB OTG or Wi-Fi TCP before flashing firmware.")
-                    }
-                }
-                if (res.ok) {
-                    appendOutput("\u001B[32m[+] Firmware flash finished. Reconnect to resume.\u001B[0m\n")
-                } else {
-                    appendOutput("\u001B[31m[-] ${res.error ?: "Flash failed"}\u001B[0m\n")
-                }
-                if (!demo) {
-                    disconnect()
-                }
-            } catch (e: IOException) {
-                appendOutput("\u001B[31m[-] ${e.message ?: "Flash failed"}\u001B[0m\n")
-                error = e.message
-            } finally {
-                flashing = false
-                progress = null
-                activeCommandLabel = null
-                cancelRequested = false
-                syncForegroundService()
-            }
-        }
+        controller.flashFirmware(
+            imagePaths = imagePaths,
+            unlockBootloader = unlockBootloader,
+            force = force,
+            tcpHost = tcpHost,
+            tcpPort = tcpPort.toIntOrNull() ?: 18888
+        )
     }
 
     fun runCheck() {
@@ -1395,18 +896,18 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val count = if (console) pingCount else 5
         val prefix = if (demo) "DEMO" else deviceName
         log("[$prefix]  ${kind.command}")
-        progress = "Reading device…"
+        controller.progress = "Reading device…"
         result = null
-        perform {
+        controller.launchAction(::log) {
             val report = when (kind) {
                 TestKind.LINK -> {
                     val demoTimes = listOf(29, 34, 26, 38, 33)
                     val times = List(count) { index ->
-                        progress = "Ping ${index + 1} of $count"
+                        controller.progress = "Ping ${index + 1} of $count"
                         if (index != 0) delay(220)
                         val elapsed = when {
                             demo -> demoTimes[index % demoTimes.size]
-                            legacyRadioConnected -> radio.ping()
+                            controller.legacyRadioConnected -> controller.radio.ping()
                             else -> {
                                 val t0 = System.nanoTime()
                                 val r = session.execute("hw ping") {}
@@ -1417,7 +918,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                         log("Reply ${index + 1}/$count   $elapsed ms")
                         elapsed
                     }
-                    latency = times.average().roundToInt()
+                    controller.latency = times.average().roundToInt()
                     Report.link(deviceName, times, demo)
                 }
                 TestKind.FIRMWARE -> when {
@@ -1425,8 +926,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                         delay(500)
                         Report.firmware(deviceName, "Proxmark3 RDV4\nOS 4.9237 (sample)", 0x270B0A40, 327680, 524288, true)
                     }
-                    legacyRadioConnected -> {
-                        val data = radio.firmware()
+                    controller.legacyRadioConnected -> {
+                        val data = controller.radio.firmware()
                         Report.firmware(deviceName, data.version, data.chipId, data.usedBytes, data.totalBytes, false)
                     }
                     else -> {
@@ -1436,14 +937,14 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 TestKind.ANTENNA -> {
-                    progress = "Measuring antennas…"
+                    controller.progress = "Measuring antennas…"
                     when {
                         demo -> {
                             delay(850)
                             val samples = List(256) { (2 + 46 * exp(-((it - 94) / 13.0).pow(2))).toInt() }
                             Report.antenna(deviceName, 24100, 21970, 18420, 24580, 94, samples, true)
                         }
-                        legacyRadioConnected -> Report.antenna(deviceName, radio.antenna())
+                        controller.legacyRadioConnected -> Report.antenna(deviceName, controller.radio.antenna())
                         else -> {
                             val r = session.execute("hw tune") {}
                             if (!r.ok && r.output.isBlank()) throw IOException(r.error ?: "Antenna test failed")
@@ -1456,27 +957,11 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 if (kind != TestKind.LINK) report.lines.forEach { (label, value) -> log("$label  $value") }
                 log("✓ ${report.summary}\n")
             } else result = report
-            progress = null
+            controller.progress = null
             if (demo) examples = (listOf(report) + examples).take(History.LIMIT)
             else {
                 reports = (listOf(report) + reports).take(History.LIMIT)
                 history.save(reports)
-            }
-        }
-    }
-
-    private fun perform(action: suspend () -> Unit) {
-        task = viewModelScope.launch {
-            try {
-                action()
-            } catch (e: IOException) {
-                log("Failed • ${e.message ?: "No reply"}")
-                disconnect()
-                error = e.message?.takeIf { it.isNotBlank() } ?: "The reader stopped responding. Reconnect and try again."
-            } catch (_: SecurityException) {
-                log("Nearby devices permission required.")
-                disconnect()
-                error = "Allow Nearby devices in Android settings to use Bluetooth."
             }
         }
     }
@@ -1492,29 +977,20 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putString("cmd_history", JSONArray(next).toString()).apply()
     }
 
-    fun plainOutputText(): String = lineBuffer.plainText()
-
     override fun onCleared() {
         stopBleScanning()
-        val keepAlive = !ownsSession && (hardwareConnected || flashing)
-        if (keepAlive) {
-            // Keep the Application-owned Pm3SessionManager and Foreground Service alive across
-            // Activity/ViewModel teardown so background sniffs/hardnested/flashes are not dropped.
-            Pm3ForegroundService.onStopRequested = { session.cancel() }
-            return
+        if (ownsController) {
+            controller.shutdown()
+        } else {
+            // Detach UI callbacks cleanly while keeping active hardware connections,
+            // running RF/flash coroutines, live terminal buffer, and FGS alive!
+            controller.onResourcesChanged = null
+            controller.onLastConnectionSaved = null
+            controller.onRequestUsbPermission = null
+            controller.onDemoExited = null
+            if (!hardwareConnected && !flashing && activeCommandLabel == null) {
+                Pm3ForegroundService.stop(getApplication())
+            }
         }
-        Pm3ForegroundService.onStopRequested = null
-        Pm3ForegroundService.stop(getApplication())
-        task?.cancel()
-        disconnectJob?.cancel()
-        session.abortBridgeNonBlocking()
-        radio.close()
-        if (ownsSession) {
-            Thread({ session.close() }, "pm3-cleanup").apply { isDaemon = true; start() }
-        }
-    }
-
-    companion object {
-        private const val TERMINAL_MAX_CHARS = 65_536
     }
 }

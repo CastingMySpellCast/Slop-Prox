@@ -12,15 +12,13 @@ A native Android companion embedding the full upstream **RRG/Iceman Proxmark3 / 
 
 Proxmark Pocket statically compiles and embeds the real upstream [`RfidResearchGroup/proxmark3`](https://github.com/RfidResearchGroup/proxmark3) client (`client/experimental_lib`) via JNI (`libpm3_jni.so`), along with its bundled key dictionaries, Lua libraries (`pm3_cmd.lua`, `mfc_default_keys.lua`), Lua scripts, command scripts, Wiegand tables, and ATR/AID/hardnested resources.
 
-- **Interactive `pm3>` Terminal**: Run any RRG/Iceman command (`hw`, `lf`, `hf`, `mem`, `smart`, `nfc`, `trace`, `data`, `wiegand`, `analyse`, `script`, `prefs`, `reveng`, etc.) with live streaming ANSI color output, live autocomplete powered by upstream `pm3line_vocabulary`, a contextual 1-line **Suggested Next Steps** bar for the last detected tag or trace, persistent command history (`↑` / `↓`), interactive `Send Enter`, and soft `Stop (^C)` interrupt via upstream `kbd_set_hook`.
+- **Interactive `pm3>` Terminal**: Run any RRG/Iceman command (`hw`, `lf`, `hf`, `mem`, `smart`, `nfc`, `trace`, `data`, `wiegand`, `analyse`, `script`, `prefs`, `reveng`, etc.) with live streaming ANSI color output, upstream command & flag autocomplete (`pm3line_vocabulary`), find-in-scrollback, font-size zoom (`10–18 sp`), word-wrap toggle, custom persistent macro chips, save-log-to-Vault, persistent command history (`↑` / `↓`), interactive `Send Enter`, and soft `Stop (^C)` interrupt via upstream `kbd_set_hook`.
 - **Visual Tool Suite (`Tools`)**:
-  - **Guided Workflow ("If This → Then That")**: Default landing tab — tap **Scan Tag (Auto)** to identify HF/LF cards and automatically surface pre-filled next steps (e.g., MIFARE Classic `autopwn` → Gen1A `cload` / Gen2 `restore` / `sim` with swap-card placement prompts; EM410x/HID → 1-tap clone onto a checked T5577 blank; sniff → `trace list` & `loclass`) with an inline live ANSI output console.
-  - **Search & Auto**: `auto`, `hf search`, `lf search`, ISO 14443-A/B, ISO 15693, iCLASS, FeliCa, LEGIC, Topaz.
-  - **HF / MIFARE / NFC**: MIFARE Classic (`info`, `autopwn`, `chk`, `dump`, `restore`, `cload`, `csetuid`, `sim`, `view`, `mad`, `ndefread`), Ultralight / NTAG (`info`, `dump`, `restore`, `ndefread`, `sim`), DESFire, MIFARE Plus, ISO 14443-A sniff/sim/raw APDU, iCLASS dump & Loclass, EMV, PIV, FIDO — with auto-prefilled dumps/keys and tap-to-pick file & dictionary chips.
-  - **LF / RFID / T55xx**: EM410x, HID Prox, AWID, Indala, IOProx, Paradox, Pyramid, Viking, FDX-B, Hitag read/clone/sim; T55xx detect/info/dump/chk/read/write/wipe; raw LF capture, sniff, and tune.
-  - **Hardware / RDV4 / PM5**: `hw version`, `hw status`, `hw tune`, `hw ping`, `hw standalone`, Proxmark5 BWM status (`pm5 bwm info`), RDV4 SPI flash & SPIFFS (`mem`), RDV4 ISO-7816 smartcard (`smart`) with automatic RDV4/PM5 hardware filtering (and a "Show all" toggle), plus an `.elf` **Firmware Flasher** (`pm3_flash`) over USB OTG or Wi-Fi TCP.
-  - **Analyse, Trace & Scripts**: Dissect RF traces (`trace list -t ...`), Wiegand format encoder/decoder, CRC/checksum analyzers (`analyse crc`, `analyse chksum`), NDEF decoder, raw LF demodulator, and a runner for all bundled **Lua** and **cmd** scripts.
-  - **Workspace Vault**: Browse `~/.proxmark3/`, inspect dumps/logs in text or hex view, run `hf mf view` / `trace load` / `nfc decode` directly on files, import files from Android storage, share, or delete.
+  - **Guided Workflow ("If This → Then That")**: Default landing tab — tap **Scan Tag (Auto)** (or **Phone NFC** using Android’s built-in NFC reader even with no Proxmark connected) to identify HF/LF cards and surface pre-filled next steps (MIFARE Classic `autopwn` → Gen1A `cload` / Gen2 `restore` / `sim` with swap-card placement prompts; EM410x/HID → 1-tap T5577 clone; sniff → `trace list` & `loclass`), persistent **Tag Wallet**, 1-tap **Sync keys → `custom_keys.dic`**, and an inline live ANSI console.
+  - **Live RF Oscilloscope & Trace Timeline**: Real-time `hw tune` voltage sparkline + peak meter, pinch-zoomable `g_GraphBuffer` LF oscilloscope with A/B measurement cursors (Δ samples, μs, estimated bitrate) and `g_DemodBuffer` decoded bit strip, plus a visual **Trace Timeline** dissecting Rdr→Tag / Tag→Rdr frames with CRC badges and tap-to-inspect detail.
+  - **Interactive Dump Editor, Diff & Cross-Format Vault**: Browse `~/.proxmark3/`, inspect and edit MIFARE Classic (UID/BCC auto-recalc, Key A/B, access-bits presets, value blocks), NTAG/Ultralight (ASCII/NDEF pages, config/lock bytes), and T5577 (block 0 bitrate/modulation/blocks/password) dumps, compare any two dumps side-by-side (`Diff`), convert/export across **`.bin` / `.mfd`**, **upstream Iceman `.json`** (`mfc v2`/`v3`, `mfu`, `t55x7`), **`.eml`**, **Flipper Zero `.nfc` & `.rfid`** (with 1-tap T5577 clone/sim), and **MIFARE Classic Tool `.mct`**, manage custom `.dic` key dictionaries, and export files via Android `FileProvider`.
+  - **Search & Auto / HF / LF / Hardware / Scripts**: Full parameterized tools for MIFARE Classic/Ultralight/NTAG/DESFire/Plus, ISO 14443-A/B, ISO 15693, iCLASS, FeliCa, LEGIC, Topaz, EMV/PIV/FIDO, EM410x/HID/AWID/Indala/IOProx/Paradox/Pyramid/Viking/FDX-B/Hitag, T55xx, RDV4 SPI flash & ISO-7816 smartcard (with automatic RDV4/PM5 capability filtering), bundled Lua & cmd scripts, and `.elf` **Firmware Flasher** (`pm3_flash`) with USB OTG bootloader re-enumeration permission handoff.
+- **Process-Scoped Session Resilience**: Active connections, long-running RF attacks (`hardnested`, `sniff`), firmware flashes, and streaming terminal buffers live in a process-scoped `SessionController` backed by `Pm3ForegroundService` so sessions survive Activity rotation/recreation and backgrounding.
 - **Offline Engine & Demo Mode**: Offline Iceman commands (`help`, `wiegand`, `analyse`, `trace`, `hf mf view`, `nfc decode`, Lua scripts) run locally in the native engine even with no reader attached. **Try demo** supplies sample data without hardware.
 
 ## Supported Transports
@@ -28,8 +26,8 @@ Proxmark Pocket statically compiles and embeds the real upstream [`RfidResearchG
 All Android hardware streams are bridged into the embedded RRG/Iceman client via Android's abstract-namespace Unix domain sockets (`socket:<name>`), or directly via `tcp:host:port`:
 
 - **Bluetooth Classic SPP**: Proxmark3 RDV4 + Blue Shark add-on (pair `PM3_RDV4.0` in Android Settings first).
-- **USB OTG Serial (CDC-ACM)**: Wired Proxmark3 RDV4, PM3 Easy, Generic Proxmark3, and Proxmark5 over USB-C / OTG cable (no root required).
-- **Bluetooth Low Energy (BLE)**: Proxmark5 BWM and BLE UART/SPP modules (scans with `neverForLocation` on Android 12+).
+- **USB OTG Serial (CDC-ACM)**: Wired Proxmark3 RDV4, PM3 Easy, Generic Proxmark3, and Proxmark5 over USB-C / OTG cable with auto-attach detection and bootloader permission handoff (no root required).
+- **Bluetooth Low Energy (BLE)**: Proxmark5 BWM and BLE UART/SPP modules with GATT 133 retry & MTU negotiation (scans with `neverForLocation` on Android 12+).
 - **Wi-Fi / TCP**: Direct `tcp:<host>:<port>` connection to Proxmark5 BWM Wi-Fi or a TCP-UART bridge.
 
 ## Explore the reader (3D Viewer)
@@ -45,13 +43,20 @@ git clone --recurse-submodules https://github.com/CastingMySpellCast/Slop-Prox.g
 cd Slop-Prox
 ```
 
-Requirements: JDK 17, Android SDK Platform 35, Build Tools 35.0.0, Android NDK `27.2.12479018`, CMake `3.22.1+` (tested with `3.31.6`), and `awk`.
+Requirements: JDK 17, Android SDK Platform 35, Build Tools 35.0.0, Android NDK `27.2.12479018`, CMake `3.22.1+`, `awk`, and `liblz4-dev` (for the host Linux native JNI integration tests).
 
 ```sh
+# Unit tests + real host-compiled libpm3_jni.so integration tests + debug APK
 ./gradlew testDebugUnitTest assembleDebug
+
+# Minified R8 release APK (universal, ~25 MiB)
+./gradlew assembleRelease
+
+# Per-ABI split release APKs (arm64-v8a ~20 MiB, armeabi-v7a, universal)
+./gradlew -PsplitAbis=true assembleRelease
 ```
 
-The installable debug APK (including `arm64-v8a` and `armeabi-v7a` native `libpm3_jni.so` libraries and bundled Iceman dictionaries/Lua scripts/resources) is written to `app/build/outputs/apk/debug/app-debug.apk`.
+Optional release signing can be supplied via environment variables or Gradle `-P` properties (`PM3_KEYSTORE_PATH`, `PM3_KEYSTORE_PASSWORD`, `PM3_KEY_ALIAS`, `PM3_KEY_PASSWORD`); when unset, `assembleRelease` produces unsigned APKs cleanly.
 
 ## License & Credits
 

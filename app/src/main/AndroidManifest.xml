@@ -2,6 +2,10 @@
     <uses-feature android:name="android.hardware.bluetooth" android:required="false"/>
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>
     <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
+    <uses-feature android:name="android.hardware.nfc" android:required="false"/>
+
+    <!-- Optional built-in Android NFC quick-scan helper -->
+    <uses-permission android:name="android.permission.NFC"/>
 
     <!-- Bluetooth Classic SPP (Blue Shark) + BLE (Proxmark5 BWM) -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>

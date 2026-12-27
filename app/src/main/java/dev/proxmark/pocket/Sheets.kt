@@ -377,21 +377,35 @@ fun Guide(bluetooth: () -> Unit) {
 
     Text("USB OTG, BLE & Wi-Fi TCP", Modifier.padding(top = 24.dp, bottom = 6.dp), style = typography.titleMedium)
     Text(
-        "Tap Connect device to switch between Bluetooth Classic (RDV4 Blue Shark), USB OTG Serial (RDV4, PM3 Easy, Generic, Proxmark5 over USB-C/OTG cable), Bluetooth LE (Proxmark5 BWM), and Wi-Fi TCP (`tcp:host:port`).",
+        "Tap Connect device to switch between Bluetooth Classic (RDV4 Blue Shark), USB OTG Serial (RDV4, PM3 Easy, Generic, Proxmark5 over USB-C/OTG cable), Bluetooth LE (Proxmark5 BWM), and Wi-Fi TCP (`tcp:host:port`). Plugging in a Proxmark over USB OTG triggers automatic device detection, and active RF/flash jobs stay alive in a background foreground service even across screen rotation.",
         style = typography.bodyMedium,
         color = colorScheme.onSurfaceVariant
     )
 
-    Text("Full Iceman Tool Suite & Terminal", Modifier.padding(top = 24.dp, bottom = 6.dp), style = typography.titleMedium)
+    Text("Guided Flow, Tag Wallet & Phone NFC", Modifier.padding(top = 24.dp, bottom = 6.dp), style = typography.titleMedium)
     Text(
-        "Use Tools for 1-tap and parameterized LF, HF, MIFARE Classic autopwn, NTAG/Ultralight, DESFire, iCLASS, T55xx, RDV4 Flash/Smartcard, Lua scripts, firmware flashing, and your ~/.proxmark3 dump Vault. Open Terminal anytime to run any RRG/Iceman command directly with live ANSI output, autocomplete, command history, and Stop (Ctrl+C). Offline commands (`help`, `wiegand`, `analyse`, `trace`, `hf mf view`, `nfc decode`, Lua scripts) work even with no reader attached.",
+        "Start in Tools → Guided and tap Scan Tag (Auto) — or tap Phone NFC to identify ISO 14443-A / MIFARE / NTAG / NDEF tags right against the back of your phone even with no Proxmark connected. Save favorite cards in the persistent Tag Wallet for 1-tap reload into clone/emulate steps, and tap Sync keys → .dic to append newly recovered MIFARE keys straight to custom_keys.dic.",
+        style = typography.bodyMedium,
+        color = colorScheme.onSurfaceVariant
+    )
+
+    Text("Dump Editor, Diff & Cross-Format Vault", Modifier.padding(top = 24.dp, bottom = 6.dp), style = typography.titleMedium)
+    Text(
+        "Open Tools → Vault to inspect, edit, diff, and export MIFARE Classic, NTAG/Ultralight, and T5577 dumps. Supports binary .bin/.mfd, .eml, upstream RRG/Iceman .json, Flipper Zero .nfc & .rfid (with 1-tap T5577 clone/sim), and MIFARE Classic Tool .mct files. Manage custom .dic key dictionaries and export any file via Android’s Share sheet.",
+        style = typography.bodyMedium,
+        color = colorScheme.onSurfaceVariant
+    )
+
+    Text("Live RF Oscilloscope, Trace Timeline & Terminal", Modifier.padding(top = 24.dp, bottom = 6.dp), style = typography.titleMedium)
+    Text(
+        "Run `lf read`, `data load`, or `hw tune` to inspect real `g_GraphBuffer` waveforms with pinch-to-zoom, A/B measurement cursors (Δ samples / μs / estimated bitrate), and the decoded `g_DemodBuffer` logic strip. Dissect HF/LF protocol frames in the visual Trace Timeline, or open Terminal for full RRG/Iceman CLI access with ANSI colors, flag autocomplete, find-in-scrollback, font zoom, custom macro chips, and soft Ctrl+C.",
         style = typography.bodyMedium,
         color = colorScheme.onSurfaceVariant
     )
 
     Text("If the reader won’t respond", Modifier.padding(top = 24.dp, bottom = 6.dp), style = typography.titleMedium)
     Text(
-        "Close other Proxmark clients and check cables or adapter power. On Bluetooth Classic, a solid blue light means the serial link is open. For USB OTG, some phones limit OTG power and work best with a powered hub or short USB-C cable.",
+        "Close other Proxmark clients and check cables or adapter power. On Bluetooth Classic, a solid blue light means the serial link is open. For USB OTG, some phones limit OTG power and work best with a powered hub or short USB-C cable. When flashing firmware over USB OTG, approve the bootloader USB permission dialog if Android prompts after the device reboots.",
         style = typography.bodyMedium,
         color = colorScheme.onSurfaceVariant
     )
