@@ -147,7 +147,7 @@ fun ColumnScope.Commands(
     Spacer(Modifier.height(8.dp))
 
     // Contextual 1-line command/flag autocomplete OR "If This → Then That" suggestion bar
-    val nextSteps = remember(model.workflow) { model.workflow.nextSteps().take(3) }
+    val nextSteps = remember(model.workflow, model.connected) { model.workflow.nextSteps(model.connected).take(3) }
     val suggestions = remember(model.terminalInput, model.vocabulary) {
         model.autocompleteSuggestions(model.terminalInput)
     }
@@ -197,8 +197,8 @@ fun ColumnScope.Commands(
             nextSteps.forEach { step ->
                 AssistChip(
                     onClick = {
-                        if (step.isDestructive) pendingStep = step
-                        else model.runTerminalCommand(step.command)
+                        if (step.isDestructive && step.phoneNfcKind == null) pendingStep = step
+                        else model.executeGuidedStep(step)
                     },
                     label = {
                         Text(
@@ -243,7 +243,7 @@ fun ColumnScope.Commands(
                 TextButton(onClick = {
                     val chosen = step
                     pendingStep = null
-                    model.runTerminalCommand(chosen.command)
+                    model.executeGuidedStep(chosen)
                 }) { Text("Run", color = colorScheme.error) }
             }
         )

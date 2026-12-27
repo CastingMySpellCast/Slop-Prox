@@ -57,6 +57,7 @@ object Pm3NativeBridge {
     external fun nativeClose()
     external fun nativeIsConnected(): Boolean
     external fun nativeIsPm5(): Boolean
+    external fun nativeIsRdv4Fw(): Boolean
     external fun nativeHasFlash(): Boolean
     external fun nativeHasSmartcard(): Boolean
     external fun nativeVersion(): String
@@ -83,6 +84,7 @@ interface Pm3Engine {
     fun close()
     fun isConnected(): Boolean
     fun isPm5(): Boolean
+    fun isRdv4Fw(): Boolean = false
     fun hasFlash(): Boolean = false
     fun hasSmartcard(): Boolean = false
     fun clientVersion(): String
@@ -185,6 +187,7 @@ class NativePm3Engine : Pm3Engine {
 
     override fun isConnected(): Boolean = Pm3NativeBridge.loaded && Pm3NativeBridge.nativeIsConnected()
     override fun isPm5(): Boolean = Pm3NativeBridge.loaded && Pm3NativeBridge.nativeIsPm5()
+    override fun isRdv4Fw(): Boolean = Pm3NativeBridge.loaded && Pm3NativeBridge.nativeIsRdv4Fw()
     override fun hasFlash(): Boolean = Pm3NativeBridge.loaded && Pm3NativeBridge.nativeHasFlash()
     override fun hasSmartcard(): Boolean = Pm3NativeBridge.loaded && Pm3NativeBridge.nativeHasSmartcard()
 

@@ -71,6 +71,7 @@ class Pm3SessionManager(
     fun clientVersion(): String = engine.clientVersion()
     fun isConnected(): Boolean = engine.isConnected()
     fun isPm5(): Boolean = engine.isPm5()
+    fun isRdv4Fw(): Boolean = engine.isRdv4Fw()
     fun hasFlash(): Boolean = engine.hasFlash()
     fun hasSmartcard(): Boolean = engine.hasSmartcard()
 

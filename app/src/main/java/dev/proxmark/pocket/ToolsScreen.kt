@@ -2,6 +2,10 @@ package dev.proxmark.pocket
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,11 +17,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.proxmark.pocket.tools.KeyDictionarySummary
+import dev.proxmark.pocket.tools.NextStepAction
 import dev.proxmark.pocket.tools.ParamFileKind
 import dev.proxmark.pocket.tools.ProxTool
 import dev.proxmark.pocket.tools.TagWorkflowEngine
@@ -29,7 +36,8 @@ private data class PendingWrite(
     val title: String,
     val command: String,
     val placementPrompt: String? = null,
-    val switchToTerminal: Boolean = true
+    val switchToTerminal: Boolean = true,
+    val guidedStep: NextStepAction? = null
 )
 
 @Composable
@@ -45,6 +53,11 @@ fun ColumnScope.ToolsScreen(
     var activeScript by remember { mutableStateOf<String?>(null) }
     var unlockBootloader by remember { mutableStateOf(false) }
     var forceFlash by remember { mutableStateOf(false) }
+
+    // Vault sub-tab & dictionary sheets hosted cleanly outside LazyColumn items
+    var vaultTab by remember { mutableStateOf(VaultTab.FILES) }
+    var editingDict by remember { mutableStateOf<KeyDictionarySummary?>(null) }
+    var creatingDict by remember { mutableStateOf(false) }
 
     // First-launch resource extraction progress banner
     if (model.extractingResources) {
@@ -84,218 +97,353 @@ fun ColumnScope.ToolsScreen(
         }
     )
 
-    Spacer(Modifier.height(10.dp))
+    Spacer(Modifier.height(8.dp))
 
     // Category tabs
     Row(
         Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         ToolCategory.entries.forEach { cat ->
             FilterChip(
                 selected = model.toolCategory == cat,
-                onClick = { model.toolCategory = cat },
+                onClick = {
+                    model.toolCategory = cat
+                    if (cat == ToolCategory.VAULT || cat == ToolCategory.SCRIPTS) {
+                        model.refreshResourcesState()
+                    }
+                },
                 label = { Text(cat.title) }
             )
         }
     }
 
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(10.dp))
 
-    val bodyScroll = rememberScrollState()
+    val listState = rememberLazyListState()
     LaunchedEffect(model.toolCategory, model.toolSearch) {
-        bodyScroll.scrollTo(0)
+        listState.scrollToItem(0)
     }
 
-    val query = model.toolSearch.trim().lowercase()
-    Column(
-        Modifier
+    val query = model.toolSearch.trim()
+    val matchingTools = remember(query) {
+        if (query.isEmpty()) emptyList() else ToolCatalog.search(query)
+    }
+    val matchingScripts = remember(query, model.luaScripts, model.cmdScripts) {
+        if (query.isEmpty()) emptyList()
+        else {
+            val q = query.lowercase()
+            buildList {
+                for (s in model.luaScripts) if (s.lowercase().contains(q)) add(s)
+                for (s in model.cmdScripts) if (s.lowercase().contains(q)) add(s)
+            }
+        }
+    }
+
+    val categoryTools = remember(model.toolCategory, model.workflow.capabilities, model.showAllHardwareTools) {
+        when (model.toolCategory) {
+            ToolCategory.GUIDED, ToolCategory.PHONE_NFC, ToolCategory.SCRIPTS, ToolCategory.VAULT -> emptyList()
+            ToolCategory.HARDWARE -> TagWorkflowEngine.filterHardwareTools(
+                ToolCatalog.byCategory(ToolCategory.HARDWARE),
+                model.workflow.capabilities,
+                model.showAllHardwareTools
+            )
+            else -> ToolCatalog.byCategory(model.toolCategory)
+        }
+    }
+    val groupedCategoryTools = remember(categoryTools) {
+        categoryTools.groupBy { it.group }.entries.toList()
+    }
+    val groupedSearchTools = remember(matchingTools) {
+        matchingTools.groupBy { it.group }.entries.toList()
+    }
+
+    val onSelectTool: (ProxTool) -> Unit = remember {
+        { tool ->
+            when {
+                tool.params.isNotEmpty() -> activeTool = tool
+                tool.destructive -> pendingDestructive = PendingWrite(
+                    title = tool.title,
+                    command = tool.command,
+                    placementPrompt = tool.placementHint,
+                    switchToTerminal = true
+                )
+                else -> model.runTerminalCommand(tool.command, switchToTerminal = true)
+            }
+        }
+    }
+    val onLoadToTerminal: (String) -> Unit = remember {
+        { cmd ->
+            model.terminalInput = cmd
+            model.navigate(Page.COMMANDS)
+        }
+    }
+
+    // Virtualized LazyColumn keeps every category tap, script list, Vault list, and search instant!
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
             .fillMaxWidth()
             .weight(1f)
-            .verticalScroll(bodyScroll)
-            .padding(bottom = 26.dp)
+            .testTag("tools_lazy_list"),
+        contentPadding = PaddingValues(bottom = 26.dp)
     ) {
         when {
             query.isNotEmpty() -> {
-                val matchingTools = ToolCatalog.tools.filter {
-                    it.title.lowercase().contains(query) ||
-                        it.command.lowercase().contains(query) ||
-                        it.summary.lowercase().contains(query) ||
-                        it.group.lowercase().contains(query)
-                }
-                val matchingScripts = (model.luaScripts + model.cmdScripts).filter {
-                    it.lowercase().contains(query)
-                }
                 if (matchingTools.isEmpty() && matchingScripts.isEmpty()) {
-                    EmptyToolsCard("No matching tools", "You can still run any Iceman command directly in the Terminal tab.")
+                    item(key = "empty_search", contentType = "empty") {
+                        EmptyToolsCard(
+                            "No matching tools",
+                            "You can still run any Iceman command directly in the Terminal tab."
+                        )
+                    }
                 } else {
-                    if (matchingTools.isNotEmpty()) {
-                        ToolGroupList(
-                            tools = matchingTools,
-                            onSelectTool = { tool ->
-                                if (tool.params.isNotEmpty()) activeTool = tool
-                                else if (tool.destructive) {
-                                    pendingDestructive = PendingWrite(tool.title, tool.command, tool.placementHint, true)
-                                } else {
-                                    model.runTerminalCommand(tool.command, switchToTerminal = true)
-                                }
-                            },
-                            onLoadToTerminal = { cmd ->
-                                model.terminalInput = cmd
-                                model.navigate(Page.COMMANDS)
-                            }
+                    if (groupedSearchTools.isNotEmpty()) {
+                        toolGroupItems(
+                            prefix = "search",
+                            groups = groupedSearchTools,
+                            onSelectTool = onSelectTool,
+                            onLoadToTerminal = onLoadToTerminal
                         )
                     }
                     if (matchingScripts.isNotEmpty()) {
-                        Text(
-                            "Matching Scripts",
-                            Modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp),
-                            style = typography.titleMedium,
-                            fontWeight = FontWeight.Medium
+                        item(key = "search_scripts_hdr", contentType = "header") {
+                            Text(
+                                "Matching Scripts",
+                                Modifier.padding(start = 4.dp, top = 12.dp, bottom = 6.dp),
+                                style = typography.titleMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        scriptsItems(
+                            prefix = "search_scr",
+                            scripts = matchingScripts,
+                            onSelect = { activeScript = it }
                         )
-                        ScriptsList(matchingScripts) { activeScript = it }
                     }
                 }
             }
+
             model.toolCategory == ToolCategory.GUIDED -> {
-                GuidedWorkflowSection(
-                    model = model,
-                    connect = connect,
-                    onRunStep = { step ->
-                        if (step.isDestructive) {
-                            pendingDestructive = PendingWrite(
-                                title = step.title,
-                                command = step.command,
-                                placementPrompt = step.placementPrompt,
-                                switchToTerminal = false
-                            )
-                        } else {
-                            model.runTerminalCommand(step.command, switchToTerminal = false)
-                        }
-                    },
-                    onEditStep = { cmd ->
-                        model.terminalInput = cmd
-                        model.navigate(Page.COMMANDS)
+                item(key = "guided_root", contentType = "guided") {
+                    Column(Modifier.fillMaxWidth()) {
+                        GuidedWorkflowSection(
+                            model = model,
+                            connect = connect,
+                            onRunStep = { step ->
+                                if (step.isDestructive && step.phoneNfcKind == null) {
+                                    pendingDestructive = PendingWrite(
+                                        title = step.title,
+                                        command = step.command,
+                                        placementPrompt = step.placementPrompt,
+                                        switchToTerminal = false,
+                                        guidedStep = step
+                                    )
+                                } else {
+                                    model.executeGuidedStep(step, switchToTerminal = false)
+                                }
+                            },
+                            onEditStep = onLoadToTerminal
+                        )
                     }
-                )
+                }
             }
+
             model.toolCategory == ToolCategory.PHONE_NFC -> {
-                dev.proxmark.pocket.nfc.PhoneNfcSuiteSection(
-                    model = model,
-                    onStartTask = { task -> model.activePhoneNfcTask = task }
-                )
+                item(key = "phone_nfc_root", contentType = "phone_nfc") {
+                    Column(Modifier.fillMaxWidth()) {
+                        dev.proxmark.pocket.nfc.PhoneNfcSuiteSection(
+                            model = model,
+                            onStartTask = { task -> model.activePhoneNfcTask = task }
+                        )
+                    }
+                }
             }
+
             model.toolCategory == ToolCategory.SCRIPTS -> {
-                ScriptsSection(
-                    luaScripts = model.luaScripts,
-                    cmdScripts = model.cmdScripts,
-                    onSelectScript = { activeScript = it },
-                    onListInTerminal = { model.runTerminalCommand("script list", switchToTerminal = true) }
-                )
-            }
-            model.toolCategory == ToolCategory.VAULT -> {
-                VaultSection(
-                    model = model,
-                    pickImportFile = pickImportFile
-                )
-            }
-            else -> {
-                if (!model.connected && model.toolCategory != ToolCategory.ANALYZE) {
-                    Surface(
+                item(key = "scripts_summary", contentType = "scripts_hdr") {
+                    Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 10.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        color = colorScheme.secondaryContainer
+                            .padding(bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                "Connect a Proxmark for live RF commands, or use Phone NFC / offline tools.",
-                                Modifier.weight(1f),
-                                style = typography.bodySmall,
-                                color = colorScheme.onSecondaryContainer
-                            )
-                            TextButton(onClick = connect) { Text("Connect") }
+                        Text(
+                            "${model.luaScripts.size} Lua · ${model.cmdScripts.size} Cmd scripts",
+                            Modifier.weight(1f),
+                            style = typography.titleSmall,
+                            color = colorScheme.onSurfaceVariant
+                        )
+                        TextButton(onClick = { model.runTerminalCommand("script list", switchToTerminal = true) }) {
+                            Text("Run script list")
                         }
                     }
                 }
-
-                val toolsToShow = if (model.toolCategory == ToolCategory.HARDWARE) {
-                    FirmwareFlashCard(
-                        model = model,
-                        unlockBootloader = unlockBootloader,
-                        onUnlockChanged = { unlockBootloader = it },
-                        forceFlash = forceFlash,
-                        onForceChanged = { forceFlash = it },
-                        onPickAndFlash = { pickFirmwareFiles(unlockBootloader, forceFlash) }
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    val allHw = ToolCatalog.byCategory(ToolCategory.HARDWARE)
-                    val filteredHw = TagWorkflowEngine.filterHardwareTools(
-                        allHw,
-                        model.workflow.capabilities,
-                        model.showAllHardwareTools
-                    )
-                    val hiddenCount = allHw.size - filteredHw.size
-                    if (hiddenCount > 0 || model.showAllHardwareTools) {
-                        val caps = model.workflow.capabilities
-                        val hwLabel = when {
-                            model.showAllHardwareTools -> "Showing all hardware tools"
-                            caps.isPm5 -> "Filtered for Proxmark5"
-                            caps.hasRdv4Flash || caps.hasRdv4Smartcard -> "Filtered for RDV4"
-                            else -> "Filtered for connected reader"
+                if (model.luaScripts.isEmpty() && model.cmdScripts.isEmpty()) {
+                    item(key = "scripts_empty", contentType = "empty") {
+                        EmptyToolsCard(
+                            "Bundled scripts",
+                            "Lua and command scripts unpack automatically from APK assets into ~/.proxmark3/."
+                        )
+                    }
+                } else {
+                    if (model.luaScripts.isNotEmpty()) {
+                        item(key = "lua_hdr", contentType = "header") {
+                            Text(
+                                "Lua Scripts",
+                                Modifier.padding(start = 4.dp, bottom = 6.dp),
+                                style = typography.titleMedium,
+                                fontWeight = FontWeight.Medium
+                            )
                         }
-                        Row(
+                        scriptsItems("lua", model.luaScripts) { activeScript = it }
+                    }
+                    if (model.cmdScripts.isNotEmpty()) {
+                        item(key = "cmd_hdr", contentType = "header") {
+                            Text(
+                                "Command Scripts",
+                                Modifier.padding(start = 4.dp, top = 14.dp, bottom = 6.dp),
+                                style = typography.titleMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        scriptsItems("cmd", model.cmdScripts) { activeScript = it }
+                    }
+                }
+            }
+
+            model.toolCategory == ToolCategory.VAULT -> {
+                vaultSectionItems(
+                    model = model,
+                    vaultTab = vaultTab,
+                    onSelectTab = { tab ->
+                        vaultTab = tab
+                        model.refreshResourcesState()
+                    },
+                    pickImportFile = pickImportFile,
+                    onCreateDict = { creatingDict = true },
+                    onEditDict = { editingDict = it }
+                )
+            }
+
+            else -> {
+                if (!model.connected && model.toolCategory != ToolCategory.ANALYZE) {
+                    item(key = "connect_banner", contentType = "banner") {
+                        Surface(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(bottom = 10.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            color = colorScheme.secondaryContainer
                         ) {
-                            Text(
-                                hwLabel,
-                                Modifier.weight(1f),
-                                style = typography.labelMedium,
-                                color = colorScheme.onSurfaceVariant
-                            )
-                            FilterChip(
-                                selected = model.showAllHardwareTools,
-                                onClick = { model.showAllHardwareTools = !model.showAllHardwareTools },
-                                label = {
-                                    Text(
-                                        if (model.showAllHardwareTools) "Show all hardware tools"
-                                        else "Show all (+$hiddenCount)"
-                                    )
-                                }
-                            )
+                            Row(
+                                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "Connect a Proxmark for live RF commands, or use Phone NFC / offline tools.",
+                                    Modifier.weight(1f),
+                                    style = typography.bodySmall,
+                                    color = colorScheme.onSecondaryContainer
+                                )
+                                TextButton(onClick = connect) { Text("Connect") }
+                            }
                         }
                     }
-                    filteredHw
-                } else {
-                    ToolCatalog.byCategory(model.toolCategory)
                 }
 
-                ToolGroupList(
-                    tools = toolsToShow,
-                    onSelectTool = { tool ->
-                        if (tool.params.isNotEmpty()) activeTool = tool
-                        else if (tool.destructive) {
-                            pendingDestructive = PendingWrite(tool.title, tool.command, tool.placementHint, true)
-                        } else {
-                            model.runTerminalCommand(tool.command, switchToTerminal = true)
-                        }
-                    },
-                    onLoadToTerminal = { cmd ->
-                        model.terminalInput = cmd
-                        model.navigate(Page.COMMANDS)
+                if (model.toolCategory == ToolCategory.HARDWARE) {
+                    item(key = "fw_flash_card", contentType = "flash_card") {
+                        FirmwareFlashCard(
+                            model = model,
+                            unlockBootloader = unlockBootloader,
+                            onUnlockChanged = { unlockBootloader = it },
+                            forceFlash = forceFlash,
+                            onForceChanged = { forceFlash = it },
+                            onPickAndFlash = { pickFirmwareFiles(unlockBootloader, forceFlash) }
+                        )
+                        Spacer(Modifier.height(10.dp))
                     }
+                    val allHwSize = ToolCatalog.byCategory(ToolCategory.HARDWARE).size
+                    val hiddenCount = allHwSize - categoryTools.size
+                    if (hiddenCount > 0 || model.showAllHardwareTools) {
+                        item(key = "hw_filter_bar", contentType = "filter_bar") {
+                            val caps = model.workflow.capabilities
+                            val hwLabel = when {
+                                model.showAllHardwareTools -> "Showing all hardware tools"
+                                caps.isPm5 -> "Filtered for Proxmark5"
+                                caps.hasRdv4Flash || caps.hasRdv4Smartcard -> "Filtered for RDV4"
+                                else -> "Filtered for connected reader"
+                            }
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    hwLabel,
+                                    Modifier.weight(1f),
+                                    style = typography.labelMedium,
+                                    color = colorScheme.onSurfaceVariant
+                                )
+                                FilterChip(
+                                    selected = model.showAllHardwareTools,
+                                    onClick = { model.showAllHardwareTools = !model.showAllHardwareTools },
+                                    label = {
+                                        Text(
+                                            if (model.showAllHardwareTools) "Show all hardware tools"
+                                            else "Show all (+$hiddenCount)"
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                toolGroupItems(
+                    prefix = model.toolCategory.name,
+                    groups = groupedCategoryTools,
+                    onSelectTool = onSelectTool,
+                    onLoadToTerminal = onLoadToTerminal
                 )
             }
         }
+    }
+
+    // Vault Dictionary Sheets
+    if (creatingDict) {
+        CreateDictionarySheet(
+            onDismiss = { creatingDict = false },
+            onCreate = { name, initialKeys ->
+                val created = model.createKeyDictionary(name, initialKeys)
+                creatingDict = false
+                if (created != null) {
+                    editingDict = KeyDictionarySummary(
+                        name = created.nameWithoutExtension,
+                        file = created,
+                        keyCount = 0,
+                        sampleKeys = emptyList()
+                    )
+                }
+            }
+        )
+    }
+
+    editingDict?.let { dict ->
+        KeyDictionaryEditorSheet(
+            summary = dict,
+            onDismiss = { editingDict = null },
+            onAddKeys = { rawKeys -> model.addKeysToDictionary(dict.file, rawKeys) },
+            onRemoveKey = { key -> model.removeKeyFromDictionary(dict.file, key) },
+            onUseWithAutopwn = {
+                editingDict = null
+                model.runTerminalCommand("hf mf autopwn -f ${dict.name}", switchToTerminal = true)
+            }
+        )
     }
 
     // Parameter builder sheet
@@ -394,16 +542,21 @@ fun ColumnScope.ToolsScreen(
                 TextButton(onClick = {
                     val chosen = pending
                     pendingDestructive = null
-                    model.runTerminalCommand(chosen.command, switchToTerminal = chosen.switchToTerminal)
+                    val guided = chosen.guidedStep
+                    if (guided != null) {
+                        model.executeGuidedStep(guided, switchToTerminal = chosen.switchToTerminal)
+                    } else {
+                        model.runTerminalCommand(chosen.command, switchToTerminal = chosen.switchToTerminal)
+                    }
                 }) { Text("Run", color = colorScheme.error) }
             }
         )
     }
 
-    // Interactive Vault Inspector / Dump Editor / Diff sheet
+    // Interactive Vault Inspector / Dump Editor / Diff sheet (loads diff candidates off Main thread)
     model.previewFile?.let { entry ->
-        val others = remember(entry.file.absolutePath, model.savedDumps) {
-            model.otherDumpFiles(entry.file)
+        val others by produceState<List<File>>(emptyList(), entry.file.absolutePath, model.savedDumps) {
+            value = model.loadOtherDumpFiles(entry.file)
         }
         WorkspaceInspectorSheet(
             entry = entry,
@@ -447,87 +600,124 @@ fun ColumnScope.ToolsScreen(
     }
 }
 
-@Composable
-private fun ToolGroupList(
-    tools: List<ProxTool>,
+private fun LazyListScope.toolGroupItems(
+    prefix: String,
+    groups: List<Map.Entry<String, List<ProxTool>>>,
     onSelectTool: (ProxTool) -> Unit,
     onLoadToTerminal: (String) -> Unit
 ) {
-    val grouped = remember(tools) { tools.groupBy { it.group } }
-    grouped.forEach { (groupName, items) ->
-        Text(
-            groupName,
-            Modifier.padding(start = 4.dp, top = 10.dp, bottom = 8.dp),
-            style = typography.titleMedium,
-            fontWeight = FontWeight.Medium
-        )
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            items.forEachIndexed { idx, tool ->
-                Surface(
-                    onClick = { onSelectTool(tool) },
-                    shape = groupShape(idx, items.size),
-                    color = colorScheme.surfaceContainerLowest
+    groups.forEach { (groupName, items) ->
+        item(key = "${prefix}_grp_$groupName", contentType = "tool_hdr") {
+            Text(
+                groupName,
+                Modifier.padding(start = 4.dp, top = 10.dp, bottom = 6.dp),
+                style = typography.titleMedium,
+                fontWeight = FontWeight.Medium
+            )
+        }
+        itemsIndexed(
+            items = items,
+            key = { _, tool -> "${prefix}_tool_${tool.id}" },
+            contentType = { _, _ -> "tool_row" }
+        ) { idx, tool ->
+            Surface(
+                onClick = { onSelectTool(tool) },
+                shape = groupShape(idx, items.size),
+                color = colorScheme.surfaceContainerLowest,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = if (idx == items.lastIndex) 6.dp else 3.dp)
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(tool.title, style = typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                if (!tool.requiresDevice) {
-                                    Spacer(Modifier.width(6.dp))
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = colorScheme.secondaryContainer
-                                    ) {
-                                        Text(
-                                            "Offline",
-                                            Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                            fontSize = 10.sp,
-                                            color = colorScheme.onSecondaryContainer
-                                        )
-                                    }
-                                }
-                                if (tool.destructive) {
-                                    Spacer(Modifier.width(6.dp))
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = colorScheme.errorContainer
-                                    ) {
-                                        Text(
-                                            "Write",
-                                            Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                            fontSize = 10.sp,
-                                            color = colorScheme.onErrorContainer
-                                        )
-                                    }
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(tool.title, style = typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            if (!tool.requiresDevice) {
+                                Spacer(Modifier.width(6.dp))
+                                Surface(shape = CircleShape, color = colorScheme.secondaryContainer) {
+                                    Text(
+                                        "Offline",
+                                        Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                        fontSize = 10.sp,
+                                        color = colorScheme.onSecondaryContainer
+                                    )
                                 }
                             }
-                            Text(
-                                tool.command,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp,
-                                color = colorScheme.primary,
-                                modifier = Modifier.padding(top = 2.dp)
-                            )
-                            Text(
-                                tool.summary,
-                                style = typography.bodySmall,
-                                color = colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 2.dp)
-                            )
+                            if (tool.destructive) {
+                                Spacer(Modifier.width(6.dp))
+                                Surface(shape = CircleShape, color = colorScheme.errorContainer) {
+                                    Text(
+                                        "Write",
+                                        Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                        fontSize = 10.sp,
+                                        color = colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
                         }
-                        IconButton(onClick = { onLoadToTerminal(tool.command) }) {
-                            Symbol(R.drawable.ic_commands, "Edit in terminal", tint = colorScheme.onSurfaceVariant)
-                        }
+                        Text(
+                            tool.command,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            color = colorScheme.primary,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                        Text(
+                            tool.summary,
+                            style = typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
+                    IconButton(onClick = { onLoadToTerminal(tool.command) }) {
+                        Symbol(R.drawable.ic_commands, "Edit in terminal", tint = colorScheme.onSurfaceVariant)
                     }
                 }
             }
         }
-        Spacer(Modifier.height(6.dp))
+    }
+}
+
+private fun LazyListScope.scriptsItems(
+    prefix: String,
+    scripts: List<String>,
+    onSelect: (String) -> Unit
+) {
+    itemsIndexed(
+        items = scripts,
+        key = { _, name -> "${prefix}_$name" },
+        contentType = { _, _ -> "script_row" }
+    ) { idx, name ->
+        Surface(
+            onClick = { onSelect(name) },
+            shape = groupShape(idx, scripts.size),
+            color = colorScheme.surfaceContainerLowest,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 3.dp)
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 15.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    name,
+                    Modifier.weight(1f),
+                    fontFamily = FontFamily.Monospace,
+                    style = typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Symbol(R.drawable.ic_play_arrow, tint = colorScheme.primary)
+            }
+        }
     }
 }
 
@@ -542,10 +732,10 @@ private fun FirmwareFlashCard(
 ) {
     Surface(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(22.dp),
         color = colorScheme.primaryContainer
     ) {
-        Column(Modifier.padding(16.dp)) {
+        Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Symbol(R.drawable.ic_flash, tint = colorScheme.primary)
                 Spacer(Modifier.width(10.dp))
@@ -558,7 +748,7 @@ private fun FirmwareFlashCard(
                     )
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = unlockBootloader, onCheckedChange = onUnlockChanged)
                 Text("Unlock bootloader (-b)", style = typography.bodySmall)
@@ -566,7 +756,7 @@ private fun FirmwareFlashCard(
                 Checkbox(checked = forceFlash, onCheckedChange = onForceChanged)
                 Text("Force", style = typography.bodySmall)
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Button(
                 onClick = onPickAndFlash,
                 enabled = !model.busy,
@@ -575,84 +765,6 @@ private fun FirmwareFlashCard(
                 Symbol(R.drawable.ic_flash, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Select .elf Firmware & Flash")
-            }
-        }
-    }
-}
-
-@Composable
-private fun ScriptsSection(
-    luaScripts: List<String>,
-    cmdScripts: List<String>,
-    onSelectScript: (String) -> Unit,
-    onListInTerminal: () -> Unit
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            "${luaScripts.size} Lua · ${cmdScripts.size} Cmd scripts",
-            Modifier.weight(1f),
-            style = typography.titleSmall,
-            color = colorScheme.onSurfaceVariant
-        )
-        TextButton(onClick = onListInTerminal) { Text("Run script list") }
-    }
-    if (luaScripts.isEmpty() && cmdScripts.isEmpty()) {
-        EmptyToolsCard(
-            "Bundled scripts",
-            "Lua and command scripts unpack automatically from APK assets into ~/.proxmark3/."
-        )
-    } else {
-        if (luaScripts.isNotEmpty()) {
-            Text(
-                "Lua Scripts",
-                Modifier.padding(start = 4.dp, bottom = 8.dp),
-                style = typography.titleMedium,
-                fontWeight = FontWeight.Medium
-            )
-            ScriptsList(luaScripts, onSelectScript)
-        }
-        if (cmdScripts.isNotEmpty()) {
-            Text(
-                "Command Scripts",
-                Modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp),
-                style = typography.titleMedium,
-                fontWeight = FontWeight.Medium
-            )
-            ScriptsList(cmdScripts, onSelectScript)
-        }
-    }
-}
-
-@Composable
-private fun ScriptsList(scripts: List<String>, onSelect: (String) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        scripts.forEachIndexed { idx, name ->
-            Surface(
-                onClick = { onSelect(name) },
-                shape = groupShape(idx, scripts.size),
-                color = colorScheme.surfaceContainerLowest
-            ) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 15.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        name,
-                        Modifier.weight(1f),
-                        fontFamily = FontFamily.Monospace,
-                        style = typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Symbol(R.drawable.ic_play_arrow, tint = colorScheme.primary)
-                }
             }
         }
     }
@@ -911,10 +1023,10 @@ private fun ScriptRunSheet(
 internal fun EmptyToolsCard(title: String, subtitle: String) {
     Surface(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(22.dp),
         color = colorScheme.surfaceContainerLowest
     ) {
-        Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(title, style = typography.titleMedium)
             Spacer(Modifier.height(6.dp))
             Text(subtitle, style = typography.bodySmall, color = colorScheme.onSurfaceVariant)

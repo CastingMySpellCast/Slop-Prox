@@ -188,6 +188,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         set(value) { controller.showTraceTimeline = value }
     val workflow: WorkflowContext get() = controller.workflow
     val guidedLiveOutput get() = controller.guidedLiveOutput
+    val guidedLines: List<TerminalLine> get() = controller.guidedLines
     val telemetry get() = controller.telemetry
 
     // Active native Android Phone NFC task modal (works from Device, Field Mode, Tools, or Vault Editor)
@@ -240,8 +241,28 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var previewStructuredDump by mutableStateOf<StructuredDump?>(null)
         private set
 
+    private var resourcesRefreshJob: kotlinx.coroutines.Job? = null
+    private var lastResourcesRefreshMs: Long = 0L
+    private var resourcesDirty: Boolean = true
+    private var cachedVocabRef: List<String> = emptyList()
+    private var cachedVocabLower: List<Pair<String, String>> = emptyList()
+
+    private data class ResourcesSnapshot(
+        val lua: List<String>,
+        val cmd: List<String>,
+        val dumps: List<String>,
+        val keys: List<String>,
+        val traces: List<String>,
+        val dicts: List<String>,
+        val dictSummaries: List<KeyDictionarySummary>,
+        val workspace: List<WorkspaceEntry>
+    )
+
     init {
-        controller.onResourcesChanged = { viewModelScope.launch { refreshResourcesState() } }
+        controller.onResourcesChanged = {
+            resourcesDirty = true
+            refreshResourcesState(force = true)
+        }
         controller.onLastConnectionSaved = { kind, label, addr, port ->
             viewModelScope.launch { saveLastConnection(kind, label, addr, port) }
         }
@@ -252,23 +273,53 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 navigate(Page.DEVICE)
             }
         }
-        refreshResourcesState()
+        refreshResourcesState(force = true)
     }
 
     fun setUsbBootloaderPermissionHandler(handler: ((UsbDevice) -> Unit)?) {
         controller.onRequestUsbPermission = handler
     }
 
-    fun refreshResourcesState() {
-        val app = getApplication<Application>()
-        luaScripts = Pm3Resources.listLuaScripts(app)
-        cmdScripts = Pm3Resources.listCmdScripts(app)
-        savedDumps = Pm3Resources.listDumps(app)
-        savedKeys = Pm3Resources.listKeyFiles(app)
-        savedTraces = Pm3Resources.listTraces(app)
-        dictionaries = Pm3Resources.listDictionaries(app)
-        keyDictionarySummaries = KeyDictionaryStore.listDictionaries(File(Pm3Resources.pm3Dir(app), "dictionaries"))
-        workspaceEntries = Pm3Resources.listWorkspace(app, workspacePath)
+    /**
+     * Asynchronously refreshes Workspace, Dumps, Dictionaries, and Scripts on [Dispatchers.IO]
+     * so switching tabs or finishing commands NEVER blocks the Compose UI thread.
+     */
+    fun refreshResourcesState(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && !resourcesDirty && (now - lastResourcesRefreshMs) < 5_000L && dictionaries.isNotEmpty()) {
+            return
+        }
+        val path = workspacePath
+        val existingLua = luaScripts
+        val existingCmd = cmdScripts
+        val reloadScripts = force || existingLua.isEmpty() || existingCmd.isEmpty()
+        resourcesRefreshJob?.cancel()
+        resourcesRefreshJob = viewModelScope.launch {
+            val app = getApplication<Application>()
+            val snap = withContext(Dispatchers.IO) {
+                val lua = if (reloadScripts) Pm3Resources.listLuaScripts(app) else existingLua
+                val cmd = if (reloadScripts) Pm3Resources.listCmdScripts(app) else existingCmd
+                val dumps = Pm3Resources.listDumps(app)
+                val keys = Pm3Resources.listKeyFiles(app)
+                val traces = Pm3Resources.listTraces(app)
+                val dicts = Pm3Resources.listDictionaries(app)
+                val dictSummaries = KeyDictionaryStore.listDictionaries(File(Pm3Resources.pm3Dir(app), "dictionaries"))
+                val entries = Pm3Resources.listWorkspace(app, path)
+                ResourcesSnapshot(lua, cmd, dumps, keys, traces, dicts, dictSummaries, entries)
+            }
+            luaScripts = snap.lua
+            cmdScripts = snap.cmd
+            savedDumps = snap.dumps
+            savedKeys = snap.keys
+            savedTraces = snap.traces
+            dictionaries = snap.dicts
+            keyDictionarySummaries = snap.dictSummaries
+            if (workspacePath == path) {
+                workspaceEntries = snap.workspace
+            }
+            resourcesDirty = false
+            lastResourcesRefreshMs = System.currentTimeMillis()
+        }
     }
 
     fun filesForParam(kind: ParamFileKind): List<String> = when (kind) {
@@ -302,26 +353,99 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         refreshResourcesState()
     }
 
+    /** Executes either a Proxmark CLI guided step or a standalone native Phone NFC step. */
+    fun executeGuidedStep(step: dev.proxmark.pocket.tools.NextStepAction, switchToTerminal: Boolean = false) {
+        val phoneKind = step.phoneNfcKind
+        if (phoneKind == null) {
+            runTerminalCommand(step.command, switchToTerminal = switchToTerminal)
+            return
+        }
+        when (phoneKind) {
+            dev.proxmark.pocket.tools.PhoneNfcStepKind.DUMP_MIFARE_CLASSIC -> {
+                activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.DumpMifareClassic(null)
+            }
+            dev.proxmark.pocket.tools.PhoneNfcStepKind.DUMP_NTAG -> {
+                activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.DumpNtagUltralight(null)
+            }
+            dev.proxmark.pocket.tools.PhoneNfcStepKind.PROBE_DESFIRE_EMV -> {
+                activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.ProbeDesfireEmv
+            }
+            dev.proxmark.pocket.tools.PhoneNfcStepKind.DUMP_ISO15693 -> {
+                activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.DumpIso15693
+            }
+            dev.proxmark.pocket.tools.PhoneNfcStepKind.OPEN_VAULT_DUMP -> {
+                val targetName = step.fileArg ?: workflow.lastDumpFile ?: return
+                val base = Pm3Resources.pm3Dir(getApplication())
+                val file = if (File(targetName).isAbsolute) File(targetName) else File(base, targetName)
+                openVaultFile(file)
+            }
+            dev.proxmark.pocket.tools.PhoneNfcStepKind.WRITE_MIFARE_CLASSIC,
+            dev.proxmark.pocket.tools.PhoneNfcStepKind.WRITE_NTAG -> {
+                val targetName = step.fileArg ?: workflow.lastDumpFile ?: return
+                viewModelScope.launch {
+                    val base = Pm3Resources.pm3Dir(getApplication())
+                    val file = if (File(targetName).isAbsolute) File(targetName) else File(base, targetName)
+                    val bytes = withContext(Dispatchers.IO) { DumpInspector.readDumpBytes(file) }
+                    if (bytes == null) {
+                        error = "Could not load saved dump ${file.name} for Phone NFC write."
+                        return@launch
+                    }
+                    activePhoneNfcTask = if (phoneKind == dev.proxmark.pocket.tools.PhoneNfcStepKind.WRITE_MIFARE_CLASSIC) {
+                        dev.proxmark.pocket.nfc.PhoneNfcTask.WriteMifareClassic(
+                            sourceName = file.name,
+                            dumpBytes = bytes,
+                            writeBlock0Cuid = true,
+                            writeTrailers = false,
+                            dictName = null
+                        )
+                    } else {
+                        dev.proxmark.pocket.nfc.PhoneNfcTask.WriteNtagUltralight(
+                            sourceName = file.name,
+                            dumpBytes = bytes,
+                            passwordHex = null,
+                            includeConfigPages = false
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     fun ingestPhoneNfcScan(scan: PhoneNfcScanResult) {
         val text = PhoneNfcScanner.toSyntheticScanOutput(scan)
         controller.appendOutput(text)
-        controller.guidedLiveOutput = text
+        controller.setGuidedOutput(text)
         controller.workflow = TagWorkflowEngine.ingest(controller.workflow, "hf 14a info", text)
     }
 
     fun ingestPhoneNfcOpResult(result: dev.proxmark.pocket.nfc.PhoneNfcOpResult) {
         if (result.logText.isNotBlank()) {
             controller.appendOutput(result.logText)
-            controller.guidedLiveOutput = result.logText
+            controller.setGuidedOutput(result.logText)
         }
         result.scan?.let { scan ->
             val synthetic = PhoneNfcScanner.toSyntheticScanOutput(scan)
             var nextWf = TagWorkflowEngine.ingest(controller.workflow, "hf 14a info", synthetic)
-            result.savedDumpFile?.let { f -> nextWf = nextWf.copy(lastDumpFile = f.name) }
+            result.savedDumpFile?.let { f ->
+                nextWf = nextWf.copy(
+                    lastDumpFile = f.name,
+                    lastHfDump = nextWf.detectedTag?.let { dt ->
+                        dev.proxmark.pocket.tools.HfDumpArtifact(
+                            family = dt.family,
+                            title = dt.title,
+                            uidOrId = dt.uidOrId,
+                            dumpFile = f.name,
+                            keyFile = result.savedKeyFile?.name ?: nextWf.lastKeyFile,
+                            mifareSizeFlag = dt.mifareSizeFlag
+                        )
+                    } ?: nextWf.lastHfDump
+                )
+            }
             result.savedKeyFile?.let { f -> nextWf = nextWf.copy(lastKeyFile = f.name) }
             controller.workflow = nextWf
         }
-        refreshResourcesState()
+        resourcesDirty = true
+        refreshResourcesState(force = true)
     }
 
     fun openVaultFile(file: File) {
@@ -346,7 +470,15 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun openWorkspaceDir(relativePath: String) {
         workspacePath = relativePath
-        workspaceEntries = Pm3Resources.listWorkspace(getApplication(), workspacePath)
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val entries = withContext(Dispatchers.IO) {
+                Pm3Resources.listWorkspace(app, relativePath)
+            }
+            if (workspacePath == relativePath) {
+                workspaceEntries = entries
+            }
+        }
     }
 
     fun navigateWorkspaceUp() {
@@ -402,6 +534,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             .take(20)
     }
 
+    suspend fun loadOtherDumpFiles(excluding: File): List<File> = withContext(Dispatchers.IO) {
+        otherDumpFiles(excluding)
+    }
+
     fun saveModifiedDump(suggestedName: String, bytes: ByteArray, cloneCommand: String? = null): File? {
         val safeName = suggestedName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "edited_dump.bin" }
         val base = Pm3Resources.pm3Dir(getApplication())
@@ -409,7 +545,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val target = File(base, safeName)
         val saved = runCatching {
             target.writeBytes(bytes)
-            refreshResourcesState()
+            resourcesDirty = true
+            refreshResourcesState(force = true)
             target
         }.getOrNull()
         if (saved != null && !cloneCommand.isNullOrBlank()) {
@@ -426,19 +563,22 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             if (initialKeys.isNotBlank()) KeyDictionaryStore.addKeys(f, initialKeys)
             f
         }.getOrNull()
-        refreshResourcesState()
+        resourcesDirty = true
+        refreshResourcesState(force = true)
         return file
     }
 
     fun addKeysToDictionary(file: File, rawKeys: String): Pair<Int, List<String>> {
         val res = runCatching { KeyDictionaryStore.addKeys(file, rawKeys) }.getOrDefault(0 to emptyList())
-        refreshResourcesState()
+        resourcesDirty = true
+        refreshResourcesState(force = true)
         return res
     }
 
     fun removeKeyFromDictionary(file: File, key: String): Boolean {
         val ok = runCatching { KeyDictionaryStore.removeKey(file, key) }.getOrDefault(false)
-        refreshResourcesState()
+        resourcesDirty = true
+        refreshResourcesState(force = true)
         return ok
     }
 
@@ -452,7 +592,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             KeyDictionaryStore.createDictionary(dictDir, dictName)
         }
         val (added, _) = KeyDictionaryStore.addKeys(target, keys.joinToString("\n"))
-        refreshResourcesState()
+        resourcesDirty = true
+        refreshResourcesState(force = true)
         return added
     }
 
@@ -473,7 +614,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             runCatching { entry.file.deleteRecursively() }
             withContext(Dispatchers.Main) {
                 if (previewFile?.file == entry.file) closePreview()
-                refreshResourcesState()
+                resourcesDirty = true
+                refreshResourcesState(force = true)
             }
         }
     }
@@ -486,7 +628,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val target = File(targetDir, safeName)
         return runCatching {
             target.writeBytes(bytes)
-            refreshResourcesState()
+            resourcesDirty = true
+            refreshResourcesState(force = true)
             target
         }.getOrNull()
     }
@@ -703,6 +846,16 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 }
                 connect(Peer(last.label, last.address))
             }
+            TransportKind.USB_OTG -> {
+                refreshUsbDevices()
+                val match = usbDevices.firstOrNull { it.vidPid.equals(last.address, ignoreCase = true) }
+                    ?: usbDevices.firstOrNull { it.isKnownProxmark }
+                if (match != null && UsbSerialFinder.hasPermission(getApplication(), match.device)) {
+                    connectUsb(match)
+                } else {
+                    showDevices(PickerTab.USB)
+                }
+            }
             TransportKind.BLE -> {
                 if (!bleScanPermitted()) {
                     showDevices(PickerTab.BLE)
@@ -785,7 +938,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val file = File(base, "lf_capture_$stamp.pm3")
         return runCatching {
             file.writeText(samples.joinToString("\n") + "\n", Charsets.UTF_8)
-            refreshResourcesState()
+            resourcesDirty = true
+            refreshResourcesState(force = true)
             appendOutput("\u001B[32m[+] Saved ${samples.size} LF samples to Vault: ${file.name}\u001B[0m\n")
             file
         }.getOrNull()
@@ -799,7 +953,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val file = File(logsDir, "session_$stamp.log")
         return runCatching {
             file.writeText(text + "\n", Charsets.UTF_8)
-            refreshResourcesState()
+            resourcesDirty = true
+            refreshResourcesState(force = true)
             file
         }.getOrNull()
     }
@@ -842,7 +997,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
         if (cmd.equals("clear", ignoreCase = true) || cmd.equals("cls", ignoreCase = true)) {
             controller.clearOutput()
-            controller.guidedLiveOutput = ""
+            controller.setGuidedOutput("")
             terminalInput = ""
             return
         }
@@ -892,20 +1047,30 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         terminalInput = commandHistory[historyCursor]
     }
 
+    private fun vocabIndex(): List<Pair<String, String>> {
+        val current = vocabulary
+        if (current !== cachedVocabRef) {
+            cachedVocabRef = current
+            cachedVocabLower = current.map { it to it.lowercase() }
+        }
+        return cachedVocabLower
+    }
+
     fun autocompleteSuggestions(query: String): List<String> {
         val trimmedStart = query.trimStart()
         val q = trimmedStart.lowercase()
         if (q.isEmpty()) return emptyList()
+        val qTrimEnd = q.trimEnd()
 
         val flagSuggestions = flagCompletionsFor(trimmedStart)
         val exactPrefix = mutableListOf<String>()
         val containsMatch = mutableListOf<String>()
-        for (item in vocabulary) {
-            val lower = item.lowercase()
-            if (lower == q.trimEnd()) continue
+        val allowContains = q.length >= 3 && !q.contains(" -")
+        for ((item, lower) in vocabIndex()) {
+            if (lower == qTrimEnd) continue
             when {
                 lower.startsWith(q) -> exactPrefix.add(item)
-                q.length >= 3 && !q.contains(" -") && lower.contains(q.trimEnd()) -> containsMatch.add(item)
+                allowContains && lower.contains(qTrimEnd) -> containsMatch.add(item)
             }
             if (exactPrefix.size >= 10) break
         }
@@ -933,7 +1098,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             param.choices.filter { it.startsWith("-") }.forEach { flags.add(it) }
         }
         val knownCommand = matchingTools.isNotEmpty() ||
-            vocabulary.any { it.equals(lowerBase, ignoreCase = true) || lowerBase.startsWith("${it.lowercase()} ") }
+            vocabIndex().any { (_, lower) -> lower == lowerBase || lowerBase.startsWith("$lower ") }
         if (!knownCommand) return emptyList()
 
         flags.add("-h")
@@ -973,7 +1138,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                     val demoTimes = listOf(29, 34, 26, 38, 33)
                     val times = List(count) { index ->
                         controller.progress = "Ping ${index + 1} of $count"
-                        if (index != 0) delay(220)
+                        if (index != 0) delay(40)
                         val elapsed = when {
                             demo -> demoTimes[index % demoTimes.size]
                             controller.legacyRadioConnected -> controller.radio.ping()
@@ -992,7 +1157,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 }
                 TestKind.FIRMWARE -> when {
                     demo -> {
-                        delay(500)
+                        delay(200)
                         Report.firmware(deviceName, "Proxmark3 RDV4\nOS 4.9237 (sample)", 0x270B0A40, 327680, 524288, true)
                     }
                     controller.legacyRadioConnected -> {
@@ -1002,6 +1167,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                     else -> {
                         val r = session.execute("hw version") {}
                         if (!r.ok && r.output.isBlank()) throw IOException(r.error ?: "Firmware query failed")
+                        controller.ingestHardwareOutput("hw version", r.output)
                         ReportParser.parseFirmware(deviceName, r.output, false)
                     }
                 }
@@ -1009,7 +1175,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                     controller.progress = "Measuring antennas…"
                     when {
                         demo -> {
-                            delay(850)
+                            delay(250)
                             val samples = List(256) { (2 + 46 * exp(-((it - 94) / 13.0).pow(2))).toInt() }
                             Report.antenna(deviceName, 24100, 21970, 18420, 24580, 94, samples, true)
                         }
@@ -1017,6 +1183,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                         else -> {
                             val r = session.execute("hw tune") {}
                             if (!r.ok && r.output.isBlank()) throw IOException(r.error ?: "Antenna test failed")
+                            controller.ingestHardwareOutput("hw tune", r.output)
                             ReportParser.parseAntenna(deviceName, r.output, false)
                         }
                     }

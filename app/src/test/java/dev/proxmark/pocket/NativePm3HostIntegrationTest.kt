@@ -199,6 +199,55 @@ class NativePm3HostIntegrationTest {
         assertTrue("Expected H10301 in `wiegand list` output:\n$plain", plain.contains("H10301", ignoreCase = true))
     }
 
+    @Test
+    fun guidedWorkflowCommandsPassRealUpstreamCliParserAndRdv4Probe() {
+        // Offline session must report false for nativeIsRdv4Fw without throwing or crashing JNI.
+        assertFalse("Expected offline session not to report RDV4 firmware", Pm3NativeBridge.nativeIsRdv4Fw())
+
+        // Verify every core Guided Workflow command exists and parses `-h` cleanly in real upstream C CLIParser!
+        val guidedCommands = listOf(
+            "auto -h",
+            "hw version -h",
+            "hw tune -h",
+            "hf search -h",
+            "hf mf info -h",
+            "hf mf autopwn -h",
+            "hf mf cload -h",
+            "hf mf restore -h",
+            "hf mf eload -h",
+            "hf mf sim -h",
+            "hf mf csave -h",
+            "hf mfu dump -h",
+            "hf mfu restore -h",
+            "hf mfu eload -h",
+            "hf mfu sim -h",
+            "lf search -h",
+            "lf em 410x clone -h",
+            "lf hid clone -h",
+            "lf awid clone -h",
+            "lf indala clone -h",
+            "lf io clone -h",
+            "lf paradox clone -h",
+            "lf pyramid clone -h",
+            "lf viking clone -h",
+            "lf fdxb clone -h",
+            "lf t55xx detect -h",
+            "lf t55xx chk -h",
+            "lf t55xx wipe -h"
+        )
+        for (cmd in guidedCommands) {
+            val (status, raw) = exec(cmd)
+            val plain = AnsiParser.stripAnsi(raw)
+            // Upstream CLIParser returns PM3_SUCCESS (0) or PM3_ESOFT (-10) when displaying `-h` help.
+            assertTrue(
+                "Upstream CLI rejected `$cmd` with status $status:\n$plain",
+                status == 0 || status == -10
+            )
+            assertFalse("Unexpected unknown-command error for `$cmd`:\n$plain", plain.contains("unknown command", ignoreCase = true))
+            assertTrue("Expected usage text for `$cmd`, got:\n$plain", plain.contains("usage:", ignoreCase = true) || plain.contains("options:", ignoreCase = true) || plain.contains("examples", ignoreCase = true))
+        }
+    }
+
     companion object {
         private lateinit var tempHome: File
         private lateinit var pm3Dir: File

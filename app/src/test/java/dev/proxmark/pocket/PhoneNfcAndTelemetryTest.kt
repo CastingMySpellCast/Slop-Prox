@@ -176,4 +176,98 @@ class PhoneNfcAndTelemetryTest {
         assertEquals(AntennaGrade.STRONG, tel.hfGrade)
         assertNotNull(tel.lfOptimalKhz)
     }
+
+    @Test
+    fun hardwareTelemetryParsesRealUpstreamHwTuneAbsentAddonsAndLiveTuneStreams() {
+        // Real upstream `hw tune` + PM3 Easy `hw status` (`External flash............ absent`)
+        val upstreamTuneAndStatus = """
+            [=] --- Hardware Information ---
+            [=] Target............ PM3GENERIC
+            [=] uC: AT91SAM7S512
+            [=] OS................ Iceman/master/v4.23346
+            [=] External flash............ absent
+            [=] Smartcard reader.......... absent
+            [+] 125.00 kHz ........... 29.85 V
+            [+] 134.00 kHz ........... 24.12 V
+            [+] 125.00 kHz optimal.... 30.10 V
+            [+] 13.56 MHz............. 26.40 V
+        """.trimIndent()
+
+        // Start from RDV4-like true flags to confirm `absent` explicitly clears them.
+        val seeded = ProxmarkHardwareTelemetry(hasFlash = true, hasSmartcard = true)
+        val easy = HardwareTelemetryParser.ingest(seeded, upstreamTuneAndStatus, "hw tune")
+        assertEquals("Proxmark3 Easy / Generic", easy.boardLabel)
+        assertFalse(easy.hasFlash)
+        assertFalse(easy.hasSmartcard)
+        assertEquals(29850, easy.lf125Mv)
+        assertEquals(24120, easy.lf134Mv)
+        assertEquals(26400, easy.hfMv)
+        assertEquals("30.10 V @ 125.00 kHz", easy.lfOptimalKhz)
+
+        // Live `lf tune` & `hf tune` mV streams also update the meters.
+        val afterLfLive = HardwareTelemetryParser.ingest(ProxmarkHardwareTelemetry(), "# 28120 mV / 28 V\n# 29340 mV / 29 V", "lf tune")
+        assertEquals(29340, afterLfLive.lf125Mv)
+        val afterHfLive = HardwareTelemetryParser.ingest(afterLfLive, "# 19450 mV / 19 V", "hf tune")
+        assertEquals(19450, afterHfLive.hfMv)
+    }
+
+    @Test
+    fun sessionCommandChainingSocketNamesDictionaryCacheAndCatalogIndexWork() {
+        // Semicolon chaining preserves quoted arguments and ignores empty segments.
+        assertEquals(
+            listOf("hf mf eload -f \"my;card.bin\"", "hf mf sim --1k -u 04A1B2C3"),
+            SessionController.splitChainedCommands("hf mf eload -f \"my;card.bin\"; ; hf mf sim --1k -u 04A1B2C3 ;")
+        )
+        assertEquals(
+            listOf("hf search"),
+            SessionController.splitChainedCommands("  hf search  ")
+        )
+
+        // AbstractSocketBridge tags names by transport so pm3_jni.c selects tuned RX timeouts.
+        assertTrue(
+            dev.proxmark.pocket.transport.AbstractSocketBridge
+                .defaultSocketName(dev.proxmark.pocket.transport.TransportKind.USB_OTG)
+                .startsWith("slop_prox_usb_")
+        )
+        assertTrue(
+            dev.proxmark.pocket.transport.AbstractSocketBridge
+                .defaultSocketName(dev.proxmark.pocket.transport.TransportKind.BLE)
+                .startsWith("slop_prox_ble_")
+        )
+        assertTrue(
+            dev.proxmark.pocket.transport.AbstractSocketBridge
+                .defaultSocketName(dev.proxmark.pocket.transport.TransportKind.BLUETOOTH_CLASSIC)
+                .startsWith("slop_prox_bt_")
+        )
+
+        // KeyDictionaryStore fast cache summarizes keys cleanly and invalidates on edits.
+        val tmpDir = java.nio.file.Files.createTempDirectory("pm3-dict-cache-").toFile()
+        try {
+            val dic = dev.proxmark.pocket.tools.KeyDictionaryStore.createDictionary(tmpDir, "test_fast")
+            dev.proxmark.pocket.tools.KeyDictionaryStore.addKeys(dic, "FFFFFFFFFFFF\nA0A1A2A3A4A5\n# comment\nINVALID")
+            val first = dev.proxmark.pocket.tools.KeyDictionaryStore.listDictionaries(tmpDir)
+            assertEquals(1, first.size)
+            assertEquals(2, first[0].keyCount)
+            assertEquals(listOf("FFFFFFFFFFFF", "A0A1A2A3A4A5"), first[0].sampleKeys)
+
+            // Cached repeat call returns identical summary
+            val cached = dev.proxmark.pocket.tools.KeyDictionaryStore.listDictionaries(tmpDir)
+            assertEquals(2, cached[0].keyCount)
+
+            // Adding a new key updates mtime/length and immediately invalidates the cache
+            dev.proxmark.pocket.tools.KeyDictionaryStore.addKeys(dic, "D3F7D3F7D3F7")
+            val updated = dev.proxmark.pocket.tools.KeyDictionaryStore.listDictionaries(tmpDir)
+            assertEquals(3, updated[0].keyCount)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+
+        // ToolCatalog precomputed search & category maps return exact matches cleanly.
+        val hfTools = dev.proxmark.pocket.tools.ToolCatalog.byCategory(dev.proxmark.pocket.tools.ToolCategory.HF)
+        assertTrue(hfTools.isNotEmpty())
+        assertTrue(hfTools.all { it.category == dev.proxmark.pocket.tools.ToolCategory.HF })
+        val autopwnHits = dev.proxmark.pocket.tools.ToolCatalog.search("autopwn")
+        assertTrue(autopwnHits.any { it.command.contains("hf mf autopwn") })
+        assertTrue(dev.proxmark.pocket.tools.ToolCatalog.search("   ").isEmpty())
+    }
 }

@@ -614,11 +614,13 @@ private fun MfcWriteConfigSheet(
     onStart: (PhoneNfcTask.WriteMifareClassic) -> Unit
 ) {
     val pm3Dir = remember { Pm3Resources.pm3Dir(model.getApplication()) }
-    val mfcFiles = remember(model.savedDumps) {
-        model.savedDumps.mapNotNull { rel ->
-            val f = File(pm3Dir, rel)
-            val bytes = DumpInspector.readDumpBytes(f)
-            if (bytes != null && DumpInspector.inspectBytes(bytes) != null) f to bytes else null
+    val mfcFiles by produceState<List<Pair<File, ByteArray>>>(emptyList(), model.savedDumps) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            model.savedDumps.mapNotNull { rel ->
+                val f = File(pm3Dir, rel)
+                val bytes = DumpInspector.readDumpBytes(f)
+                if (bytes != null && DumpInspector.inspectBytes(bytes) != null) f to bytes else null
+            }
         }
     }
     var selectedIdx by remember { mutableIntStateOf(0) }
@@ -722,11 +724,13 @@ private fun NtagWriteConfigSheet(
     onStart: (PhoneNfcTask.WriteNtagUltralight) -> Unit
 ) {
     val pm3Dir = remember { Pm3Resources.pm3Dir(model.getApplication()) }
-    val ntagFiles = remember(model.savedDumps) {
-        model.savedDumps.mapNotNull { rel ->
-            val f = File(pm3Dir, rel)
-            val bytes = DumpInspector.readDumpBytes(f)
-            if (bytes != null && DumpInspector.inspectAnyBytes(bytes) is StructuredDump.Ntag) f to bytes else null
+    val ntagFiles by produceState<List<Pair<File, ByteArray>>>(emptyList(), model.savedDumps) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            model.savedDumps.mapNotNull { rel ->
+                val f = File(pm3Dir, rel)
+                val bytes = DumpInspector.readDumpBytes(f)
+                if (bytes != null && DumpInspector.inspectAnyBytes(bytes) is StructuredDump.Ntag) f to bytes else null
+            }
         }
     }
     var selectedIdx by remember { mutableIntStateOf(0) }

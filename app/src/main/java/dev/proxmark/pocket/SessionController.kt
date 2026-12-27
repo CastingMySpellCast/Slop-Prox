@@ -5,7 +5,7 @@ import android.hardware.usb.UsbDevice
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import dev.proxmark.pocket.nativebridge.Pm3Resources
+import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 import dev.proxmark.pocket.terminal.TerminalLine
 import dev.proxmark.pocket.terminal.TerminalLineBuffer
@@ -13,19 +13,20 @@ import dev.proxmark.pocket.tools.DeviceCapabilities
 import dev.proxmark.pocket.tools.TagWorkflowEngine
 import dev.proxmark.pocket.tools.WorkflowContext
 import dev.proxmark.pocket.transport.BleDeviceInfo
-import dev.proxmark.pocket.transport.BleScanner
 import dev.proxmark.pocket.transport.HardwareLink
 import dev.proxmark.pocket.transport.TransportKind
 import dev.proxmark.pocket.transport.UsbReaderDevice
 import dev.proxmark.pocket.transport.UsbSerialFinder
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -45,11 +46,22 @@ class SessionController(
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal val radio = Radio(appContext)
     internal val lineBuffer = TerminalLineBuffer()
+    internal val guidedLineBuffer = TerminalLineBuffer(maxLines = GUIDED_MAX_LINES)
 
     private var task: Job? = null
+    private var probeJob: Job? = null
     private var disconnectJob: Job? = null
     private var execGeneration: Long = 0L
     internal var legacyRadioConnected = false
+
+    // Coalesced stream chunk staging so high-throughput commands (`hf mf autopwn`, `trace list`,
+    // `lf tune`) batch UI updates cleanly instead of launching hundreds of Main coroutines/sec.
+    private val pendingLock = Any()
+    private val pendingAll = StringBuilder()
+    private val pendingGuided = StringBuilder()
+    private val pendingTune = StringBuilder()
+    private var pendingGuidedGen: Long = -1L
+    private val flushScheduled = AtomicBoolean(false)
 
     // UI/ViewModel hooks (safely nullable so background runs continue even with no attached Activity)
     @Volatile var onResourcesChanged: (() -> Unit)? = null
@@ -105,6 +117,7 @@ class SessionController(
     var showTraceTimeline by mutableStateOf(false)
     var workflow by mutableStateOf(WorkflowContext())
     var guidedLiveOutput by mutableStateOf("")
+    var guidedLines by mutableStateOf<List<TerminalLine>>(emptyList())
     var telemetry by mutableStateOf(ProxmarkHardwareTelemetry())
 
     init {
@@ -124,7 +137,7 @@ class SessionController(
                     session.openOffline()
                 }
                 clientVersion = session.clientVersion()
-                vocabulary = session.vocabulary(onlyAvailable = false)
+                ensureVocabularyLoaded()
                 onResourcesChanged?.invoke()
                 resourcesReady = true
             } catch (t: Throwable) {
@@ -133,6 +146,70 @@ class SessionController(
                 resourcesReady = false
                 appendOutput("\u001B[31m[!] Engine initialization failed: ${t.message ?: t::class.java.simpleName}\u001B[0m\n")
             }
+        }
+    }
+
+    private suspend fun ensureVocabularyLoaded() {
+        if (vocabulary.isEmpty()) {
+            vocabulary = session.vocabulary(onlyAvailable = false)
+        }
+    }
+
+    private fun enqueueStreamChunk(chunk: String, guidedGen: Long? = null, isTuneCmd: Boolean = false) {
+        if (chunk.isEmpty()) return
+        synchronized(pendingLock) {
+            pendingAll.append(chunk)
+            if (guidedGen != null) {
+                if (pendingGuidedGen != guidedGen) {
+                    pendingGuided.setLength(0)
+                    pendingGuidedGen = guidedGen
+                }
+                pendingGuided.append(chunk)
+            }
+            if (isTuneCmd) {
+                pendingTune.append(chunk)
+            }
+        }
+        if (flushScheduled.compareAndSet(false, true)) {
+            scope.launch {
+                delay(STREAM_FLUSH_INTERVAL_MS)
+                flushScheduled.set(false)
+                flushPendingOutput()
+            }
+        }
+    }
+
+    private fun flushPendingOutput() {
+        val chunkAll: String
+        val chunkGuided: String
+        val chunkGuidedGen: Long
+        val chunkTune: String
+        synchronized(pendingLock) {
+            chunkAll = pendingAll.toString()
+            pendingAll.setLength(0)
+            chunkGuided = pendingGuided.toString()
+            chunkGuidedGen = pendingGuidedGen
+            pendingGuided.setLength(0)
+            chunkTune = pendingTune.toString()
+            pendingTune.setLength(0)
+        }
+        if (chunkAll.isNotEmpty()) {
+            appendOutput(chunkAll)
+        }
+        if (chunkGuided.isNotEmpty() && chunkGuidedGen == execGeneration) {
+            appendGuidedOutput(chunkGuided)
+        }
+        if (chunkTune.isNotEmpty()) {
+            ingestTuneChunk(chunkTune)
+        }
+    }
+
+    private fun clearPendingOutput() {
+        synchronized(pendingLock) {
+            pendingAll.setLength(0)
+            pendingGuided.setLength(0)
+            pendingTune.setLength(0)
+            pendingGuidedGen = -1L
         }
     }
 
@@ -148,8 +225,30 @@ class SessionController(
         }
     }
 
+    fun setGuidedOutput(text: String) {
+        guidedLineBuffer.clear()
+        if (text.isNotEmpty()) {
+            guidedLineBuffer.append(text)
+        }
+        guidedLines = guidedLineBuffer.snapshot()
+        guidedLiveOutput = if (text.length > GUIDED_MAX_CHARS) text.takeLast(GUIDED_MAX_CHARS) else text
+    }
+
+    fun appendGuidedOutput(chunk: String) {
+        if (chunk.isEmpty()) return
+        guidedLineBuffer.append(chunk)
+        guidedLines = guidedLineBuffer.snapshot()
+        val combined = guidedLiveOutput + chunk
+        guidedLiveOutput = if (combined.length > GUIDED_MAX_CHARS) {
+            combined.takeLast(GUIDED_MAX_CHARS)
+        } else {
+            combined
+        }
+    }
+
     fun clearOutput() {
         if (!busy) {
+            clearPendingOutput()
             lineBuffer.clear()
             terminalLines = emptyList()
             output = ""
@@ -163,16 +262,25 @@ class SessionController(
             lastDumpFile = null,
             lastKeyFile = null,
             lastTraceProtocol = null,
-            hasRawLfSamples = false
+            hasRawLfSamples = false,
+            lastWriteSucceeded = false
         )
-        guidedLiveOutput = ""
+        setGuidedOutput("")
     }
 
     fun plainOutputText(): String = lineBuffer.plainText()
 
-    private fun syncConnectedCapabilities(fromNative: Boolean = session.hasNativeEngine) {
+    /** Feeds any hardware command output (`hw version`, `hw status`, `hw tune`, Diagnostics checks) into live telemetry & capabilities. */
+    fun ingestHardwareOutput(command: String, rawOutput: String) {
+        if (rawOutput.isBlank()) return
+        telemetry = HardwareTelemetryParser.ingest(telemetry, rawOutput, command)
+        workflow = TagWorkflowEngine.ingest(workflow, command, rawOutput)
+    }
+
+    private fun syncConnectedCapabilities(fromNative: Boolean = session.hasNativeEngine, handshakeOutput: String = "") {
         val nativeFlash = fromNative && session.hasFlash()
         val nativeSmart = fromNative && session.hasSmartcard()
+        val nativeRdv4Fw = fromNative && session.isRdv4Fw()
         workflow = workflow.copy(
             capabilities = workflow.capabilities.copy(
                 isPm5 = isPm5,
@@ -182,17 +290,43 @@ class SessionController(
                 detected = true
             )
         )
-        telemetry = telemetry.copy(
+        var nextTel = telemetry.copy(
             boardLabel = when {
                 isPm5 -> "Proxmark5"
-                nativeFlash || nativeSmart -> "Proxmark3 RDV4"
+                nativeRdv4Fw || nativeFlash || nativeSmart -> "Proxmark3 RDV4"
+                fromNative -> "Proxmark3 Easy / Generic"
                 else -> telemetry.boardLabel
             },
-            hasFlash = nativeFlash || telemetry.hasFlash,
-            hasSmartcard = nativeSmart || telemetry.hasSmartcard,
+            hasFlash = nativeFlash,
+            hasSmartcard = nativeSmart,
             hasBtAddon = transport == TransportKind.BLUETOOTH_CLASSIC || telemetry.hasBtAddon,
             isPm5 = isPm5
         )
+        if (handshakeOutput.isNotBlank()) {
+            nextTel = HardwareTelemetryParser.ingest(nextTel, handshakeOutput, "connect")
+        }
+        telemetry = nextTel
+    }
+
+    /**
+     * Lightweight, cancel-safe background `hw version` probe run right after connect finishes
+     * so `ProxmarkLiveDeck` displays real MCU, OS version, and board details automatically
+     * without adding latency to the connect handshake itself.
+     */
+    private fun schedulePostConnectTelemetryProbe() {
+        probeJob?.cancel()
+        if (!session.hasNativeEngine || !hardwareConnected || demo) return
+        val probeGen = execGeneration
+        probeJob = scope.launch {
+            delay(80)
+            if (!hardwareConnected || busy || execGeneration != probeGen) return@launch
+            runCatching {
+                val res = session.execute("hw version") {}
+                if (res.ok && hardwareConnected && execGeneration == probeGen) {
+                    ingestHardwareOutput("hw version", res.output)
+                }
+            }
+        }
     }
 
     fun syncForegroundService() {
@@ -226,6 +360,7 @@ class SessionController(
 
     fun connectClassic(device: Peer, onLog: (String) -> Unit = {}) {
         if (busy || connected) return
+        probeJob?.cancel()
         clearOutput()
         peer = device
         activeDeviceLabel = device.name
@@ -236,17 +371,18 @@ class SessionController(
             if (session.hasNativeEngine) {
                 val link = radio.openClassicLink(device)
                 val start = System.nanoTime()
-                session.openHardwareLink(
+                val openRes = session.openHardwareLink(
                     link = link,
                     onDisconnected = { scope.launch { lostConnection(onLog) } },
-                    onChunk = { chunk -> scope.launch { appendOutput(chunk) } }
+                    onChunk = { chunk -> enqueueStreamChunk(chunk) }
                 )
+                flushPendingOutput()
                 latency = ((System.nanoTime() - start + 999_999) / 1_000_000).toInt().coerceAtLeast(1)
                 isPm5 = session.isPm5()
                 clientVersion = session.clientVersion()
-                vocabulary = session.vocabulary(onlyAvailable = false)
+                ensureVocabularyLoaded()
                 legacyRadioConnected = false
-                syncConnectedCapabilities(fromNative = true)
+                syncConnectedCapabilities(fromNative = true, handshakeOutput = openRes.output)
             } else {
                 latency = radio.connect(device)
                 legacyRadioConnected = true
@@ -255,11 +391,13 @@ class SessionController(
             onLastConnectionSaved?.invoke(TransportKind.BLUETOOTH_CLASSIC, device.name, device.address, 18888)
             connecting = false
             syncForegroundService()
+            schedulePostConnectTelemetryProbe()
         }
     }
 
     fun connectUsb(reader: UsbReaderDevice, onLog: (String) -> Unit = {}) {
         if (busy || connected) return
+        probeJob?.cancel()
         clearOutput()
         activeUsbDevice = reader.device
         activeDeviceLabel = reader.name
@@ -272,27 +410,31 @@ class SessionController(
             }
             val start = System.nanoTime()
             if (session.hasNativeEngine) {
-                session.openHardwareLink(
+                val openRes = session.openHardwareLink(
                     link = link,
                     onDisconnected = { scope.launch { lostConnection(onLog) } },
-                    onChunk = { chunk -> scope.launch { appendOutput(chunk) } }
+                    onChunk = { chunk -> enqueueStreamChunk(chunk) }
                 )
+                flushPendingOutput()
                 latency = ((System.nanoTime() - start + 999_999) / 1_000_000).toInt().coerceAtLeast(1)
                 isPm5 = session.isPm5()
                 clientVersion = session.clientVersion()
-                vocabulary = session.vocabulary(onlyAvailable = false)
-                syncConnectedCapabilities(fromNative = true)
+                ensureVocabularyLoaded()
+                syncConnectedCapabilities(fromNative = true, handshakeOutput = openRes.output)
             } else {
                 link.close()
                 throw IOException("USB OTG requires the native Proxmark3 engine.")
             }
+            onLastConnectionSaved?.invoke(TransportKind.USB_OTG, reader.name, reader.vidPid, 0)
             connecting = false
             syncForegroundService()
+            schedulePostConnectTelemetryProbe()
         }
     }
 
     fun connectBle(device: BleDeviceInfo, onLog: (String) -> Unit = {}) {
         if (busy || connected) return
+        probeJob?.cancel()
         clearOutput()
         activeDeviceLabel = device.name
         transport = TransportKind.BLE
@@ -300,20 +442,21 @@ class SessionController(
         launchAction(onLog) {
             awaitPendingDisconnect()
             val link = withContext(Dispatchers.IO) {
-                BleScanner.connect(appContext, device.address, device.name)
+                dev.proxmark.pocket.transport.BleScanner.connect(appContext, device.address, device.name)
             }
             val start = System.nanoTime()
             if (session.hasNativeEngine) {
-                session.openHardwareLink(
+                val openRes = session.openHardwareLink(
                     link = link,
                     onDisconnected = { scope.launch { lostConnection(onLog) } },
-                    onChunk = { chunk -> scope.launch { appendOutput(chunk) } }
+                    onChunk = { chunk -> enqueueStreamChunk(chunk) }
                 )
+                flushPendingOutput()
                 latency = ((System.nanoTime() - start + 999_999) / 1_000_000).toInt().coerceAtLeast(1)
                 isPm5 = session.isPm5()
                 clientVersion = session.clientVersion()
-                vocabulary = session.vocabulary(onlyAvailable = false)
-                syncConnectedCapabilities(fromNative = true)
+                ensureVocabularyLoaded()
+                syncConnectedCapabilities(fromNative = true, handshakeOutput = openRes.output)
             } else {
                 link.close()
                 throw IOException("BLE requires the native Proxmark3 engine.")
@@ -321,11 +464,13 @@ class SessionController(
             onLastConnectionSaved?.invoke(TransportKind.BLE, device.name, device.address, 18888)
             connecting = false
             syncForegroundService()
+            schedulePostConnectTelemetryProbe()
         }
     }
 
     fun connectTcp(host: String, portNum: Int, onLog: (String) -> Unit = {}) {
         if (busy || connected) return
+        probeJob?.cancel()
         clearOutput()
         activeDeviceLabel = "$host:$portNum"
         transport = TransportKind.WIFI_TCP
@@ -334,25 +479,28 @@ class SessionController(
             awaitPendingDisconnect()
             val start = System.nanoTime()
             if (session.hasNativeEngine) {
-                session.openTcp(host, portNum) { chunk ->
-                    scope.launch { appendOutput(chunk) }
+                val openRes = session.openTcp(host, portNum) { chunk ->
+                    enqueueStreamChunk(chunk)
                 }
+                flushPendingOutput()
                 latency = ((System.nanoTime() - start + 999_999) / 1_000_000).toInt().coerceAtLeast(1)
                 isPm5 = session.isPm5()
                 clientVersion = session.clientVersion()
-                vocabulary = session.vocabulary(onlyAvailable = false)
-                syncConnectedCapabilities(fromNative = true)
+                ensureVocabularyLoaded()
+                syncConnectedCapabilities(fromNative = true, handshakeOutput = openRes.output)
             } else {
                 throw IOException("Wi-Fi TCP requires the native Proxmark3 engine.")
             }
             onLastConnectionSaved?.invoke(TransportKind.WIFI_TCP, "$host:$portNum", host, portNum)
             connecting = false
             syncForegroundService()
+            schedulePostConnectTelemetryProbe()
         }
     }
 
     fun startDemo() {
         if (busy || connected) return
+        probeJob?.cancel()
         clearOutput()
         demo = true
         transport = TransportKind.DEMO
@@ -366,18 +514,22 @@ class SessionController(
                 detected = true
             )
         )
-        guidedLiveOutput = ""
+        setGuidedOutput("")
         scope.launch {
             awaitPendingDisconnect()
-            session.openDemo { chunk -> scope.launch { appendOutput(chunk) } }
+            session.openDemo { chunk -> enqueueStreamChunk(chunk) }
+            flushPendingOutput()
             clientVersion = session.clientVersion()
-            vocabulary = session.vocabulary(onlyAvailable = false)
+            ensureVocabularyLoaded()
         }
     }
 
     fun disconnect() {
+        probeJob?.cancel()
+        probeJob = null
         task?.cancel()
         execGeneration++
+        clearPendingOutput()
         session.abortBridgeNonBlocking()
         radio.close()
         legacyRadioConnected = false
@@ -394,7 +546,7 @@ class SessionController(
         transport = TransportKind.OFFLINE
         workflow = WorkflowContext()
         telemetry = ProxmarkHardwareTelemetry()
-        guidedLiveOutput = ""
+        setGuidedOutput("")
         liveTune = liveTune?.copy(active = false)
         val wasDemo = demo
         if (wasDemo) {
@@ -419,13 +571,14 @@ class SessionController(
                 if (!connected && !connecting) {
                     session.openOffline()
                     clientVersion = session.clientVersion()
-                    vocabulary = session.vocabulary(onlyAvailable = false)
+                    ensureVocabularyLoaded()
                 }
             }
         }
     }
 
     fun cancel(onLog: (String) -> Unit = {}) {
+        probeJob?.cancel()
         if (activeCommandLabel != null && !connecting && !cancelRequested) {
             cancelRequested = true
             session.cancel()
@@ -489,17 +642,24 @@ class SessionController(
     }
 
     fun executeCommand(cmd: String) {
-        val lowerCmd = cmd.lowercase()
+        probeJob?.cancel()
+        probeJob = null
+        val subCommands = splitChainedCommands(cmd)
+        if (subCommands.isEmpty()) return
+        val lowerFull = cmd.lowercase()
         val gen = ++execGeneration
         val header = "\u001B[1;36m[$promptTag] pm3 -->\u001B[0m $cmd\n"
         appendOutput(header)
-        guidedLiveOutput = header
+        setGuidedOutput(header)
 
-        val isTuneCmd = lowerCmd.startsWith("lf tune") || lowerCmd.startsWith("hf tune") || lowerCmd.startsWith("hw tune")
+        val isTuneCmd = subCommands.any { sub ->
+            val l = sub.lowercase()
+            l.startsWith("lf tune") || l.startsWith("hf tune") || l.startsWith("hw tune")
+        }
         if (isTuneCmd) {
             val band = when {
-                lowerCmd.startsWith("hf tune") -> "HF"
-                lowerCmd.startsWith("hw tune") -> "LF / HF"
+                lowerFull.contains("hf tune") -> "HF"
+                lowerFull.contains("hw tune") -> "LF / HF"
                 else -> "LF"
             }
             liveTune = LiveTuneState(active = true, band = band)
@@ -512,20 +672,56 @@ class SessionController(
         task = scope.launch {
             try {
                 awaitPendingDisconnect()
-                val res = session.execute(cmd) { chunk ->
-                    scope.launch {
-                        if (execGeneration != gen) return@launch
-                        appendOutput(chunk)
-                        if (isTuneCmd) ingestTuneChunk(chunk)
-                        val nextGuided = guidedLiveOutput + chunk
-                        guidedLiveOutput = if (nextGuided.length > 16_384) nextGuided.takeLast(16_384) else nextGuided
+                val combinedOutput = StringBuilder()
+                var lastSubCmd = subCommands.first()
+                var lastRes = Pm3Result(0, "")
+
+                for ((idx, sub) in subCommands.withIndex()) {
+                    if (execGeneration != gen || cancelRequested) break
+                    lastSubCmd = sub
+                    if (subCommands.size > 1) {
+                        progress = "Step ${idx + 1}/${subCommands.size}: $sub"
+                        if (idx > 0) {
+                            val sep = "\u001B[36m[→] $sub\u001B[0m\n"
+                            appendOutput(sep)
+                            appendGuidedOutput(sep)
+                        }
                     }
+                    val subLower = sub.lowercase()
+                    val subIsTune = subLower.startsWith("lf tune") ||
+                        subLower.startsWith("hf tune") ||
+                        subLower.startsWith("hw tune")
+
+                    val res = session.execute(sub) { chunk ->
+                        enqueueStreamChunk(chunk, guidedGen = gen, isTuneCmd = subIsTune)
+                    }
+                    flushPendingOutput()
+                    lastRes = res
+                    if (res.output.isNotEmpty()) {
+                        combinedOutput.append(res.output)
+                        if (!res.output.endsWith("\n")) combinedOutput.append('\n')
+                    }
+                    if (execGeneration == gen) {
+                        telemetry = HardwareTelemetryParser.ingest(telemetry, res.output, sub)
+                        workflow = TagWorkflowEngine.ingest(workflow, sub, res.output)
+                            .let { updated ->
+                                updated.copy(
+                                    capabilities = updated.capabilities.copy(
+                                        isPm5 = isPm5 || updated.capabilities.isPm5,
+                                        hasRdv4Flash = session.hasFlash() || updated.capabilities.hasRdv4Flash,
+                                        hasRdv4Smartcard = session.hasSmartcard() || updated.capabilities.hasRdv4Smartcard
+                                    )
+                                )
+                            }
+                    }
+                    if (!res.ok) break
                 }
+
                 if (execGeneration == gen) {
-                    if (!res.ok && res.error != null) {
-                        val errLine = "\u001B[31m[!] ${res.error}\u001B[0m\n"
+                    if (!lastRes.ok && lastRes.error != null) {
+                        val errLine = "\u001B[31m[!] ${lastRes.error}\u001B[0m\n"
                         appendOutput(errLine)
-                        guidedLiveOutput += errLine
+                        appendGuidedOutput(errLine)
                     }
                     if (output.isNotEmpty() && !output.endsWith("\n")) {
                         appendOutput("\n")
@@ -533,33 +729,28 @@ class SessionController(
                     if (isTuneCmd) {
                         liveTune = liveTune?.copy(active = false)
                     }
-                    telemetry = HardwareTelemetryParser.ingest(telemetry, res.output)
-                    workflow = TagWorkflowEngine.ingest(workflow, cmd, res.output)
-                        .let { updated ->
-                            updated.copy(
-                                capabilities = updated.capabilities.copy(
-                                    isPm5 = isPm5 || updated.capabilities.isPm5,
-                                    hasRdv4Flash = session.hasFlash() || updated.capabilities.hasRdv4Flash,
-                                    hasRdv4Smartcard = session.hasSmartcard() || updated.capabilities.hasRdv4Smartcard
-                                )
-                            )
-                        }
-                    if (lowerCmd.startsWith("trace list") || lowerCmd.contains(" list -t")) {
-                        val parsedTrace = TraceTimelineParser.parse(res.output)
+                    val fullOut = combinedOutput.toString()
+                    val lowerLast = lastSubCmd.lowercase()
+                    if (lowerLast.startsWith("trace list") || lowerLast.contains(" list -t")) {
+                        val parsedTrace = TraceTimelineParser.parse(fullOut)
                         if (parsedTrace.isNotEmpty()) {
                             traceFrames = parsedTrace
                             showTraceTimeline = true
                         }
                     }
-                    if (lowerCmd.startsWith("lf read") || lowerCmd.startsWith("data load") ||
-                        lowerCmd.startsWith("lf ") || lowerCmd.startsWith("data ")
-                    ) {
+                    val needsGraphFetch = showWaveformPlot ||
+                        lowerLast.startsWith("lf read") ||
+                        lowerLast.startsWith("data load") ||
+                        lowerLast.startsWith("data plot") ||
+                        lowerLast.startsWith("data rawdemod") ||
+                        lowerLast.startsWith("lf sniff")
+                    if (needsGraphFetch) {
                         val samples = runCatching { session.graphBuffer() }.getOrDefault(IntArray(0))
                         val demod = runCatching { session.demodBuffer() }.getOrDefault(ByteArray(0))
                         if (samples.isNotEmpty()) {
                             waveformSamples = samples
                             waveformDemodBits = demod
-                            if (lowerCmd.startsWith("lf read") || lowerCmd.startsWith("data load")) {
+                            if (lowerLast.startsWith("lf read") || lowerLast.startsWith("data load")) {
                                 showWaveformPlot = true
                             }
                         } else if (demod.isNotEmpty()) {
@@ -569,12 +760,14 @@ class SessionController(
                     onResourcesChanged?.invoke()
                 }
             } catch (e: IOException) {
+                flushPendingOutput()
                 if (execGeneration == gen) {
                     val errLine = "\u001B[31m[!] ${e.message ?: "Command failed"}\u001B[0m\n"
                     appendOutput(errLine)
-                    guidedLiveOutput += errLine
+                    appendGuidedOutput(errLine)
                 }
             } finally {
+                flushPendingOutput()
                 if (isTuneCmd) {
                     liveTune = liveTune?.copy(active = false)
                 }
@@ -629,6 +822,7 @@ class SessionController(
         tcpPort: Int
     ) {
         if (busy || imagePaths.isEmpty()) return
+        probeJob?.cancel()
         val names = imagePaths.joinToString(", ") { File(it).name }
         appendOutput("\u001B[1;33m[flash]\u001B[0m Flashing $names…\n")
         progress = "Flashing firmware…"
@@ -642,7 +836,7 @@ class SessionController(
                 awaitPendingDisconnect()
                 val res = when {
                     demo -> session.flashOverTcp("demo", 18888, imagePaths, unlockBootloader, force) { c ->
-                        scope.launch { appendOutput(c) }
+                        enqueueStreamChunk(c)
                     }
                     activeUsbDevice != null -> {
                         val dev = activeUsbDevice!!
@@ -653,18 +847,19 @@ class SessionController(
                             unlockBootloader = unlockBootloader,
                             force = force
                         ) { c ->
-                            scope.launch { appendOutput(c) }
+                            enqueueStreamChunk(c)
                         }
                     }
                     transport == TransportKind.WIFI_TCP -> {
                         session.flashOverTcp(tcpHost, tcpPort, imagePaths, unlockBootloader, force) { c ->
-                            scope.launch { appendOutput(c) }
+                            enqueueStreamChunk(c)
                         }
                     }
                     else -> {
                         throw IOException("Connect via USB OTG or Wi-Fi TCP before flashing firmware.")
                     }
                 }
+                flushPendingOutput()
                 if (res.ok) {
                     appendOutput("\u001B[32m[+] Firmware flash finished. Reconnect to resume.\u001B[0m\n")
                 } else {
@@ -674,9 +869,11 @@ class SessionController(
                     disconnect()
                 }
             } catch (e: IOException) {
+                flushPendingOutput()
                 appendOutput("\u001B[31m[-] ${e.message ?: "Flash failed"}\u001B[0m\n")
                 error = e.message
             } finally {
+                flushPendingOutput()
                 flashing = false
                 progress = null
                 activeCommandLabel = null
@@ -721,8 +918,10 @@ class SessionController(
     fun shutdown() {
         Pm3ForegroundService.onStopRequested = null
         Pm3ForegroundService.stop(appContext)
+        probeJob?.cancel()
         task?.cancel()
         disconnectJob?.cancel()
+        clearPendingOutput()
         session.abortBridgeNonBlocking()
         radio.close()
         scope.cancel()
@@ -731,5 +930,40 @@ class SessionController(
 
     companion object {
         private const val TERMINAL_MAX_CHARS = 65_536
+        private const val GUIDED_MAX_CHARS = 16_384
+        private const val GUIDED_MAX_LINES = 64
+        private const val STREAM_FLUSH_INTERVAL_MS = 24L
+
+        /**
+         * Splits semicolon-chained Proxmark CLI commands (e.g. `hf mf eload -f dump.bin; hf mf sim --1k`)
+         * while preserving semicolons inside single or double quotes.
+         */
+        internal fun splitChainedCommands(raw: String): List<String> {
+            val out = mutableListOf<String>()
+            val cur = StringBuilder()
+            var inSingle = false
+            var inDouble = false
+            for (ch in raw) {
+                when {
+                    ch == '\'' && !inDouble -> {
+                        inSingle = !inSingle
+                        cur.append(ch)
+                    }
+                    ch == '"' && !inSingle -> {
+                        inDouble = !inDouble
+                        cur.append(ch)
+                    }
+                    ch == ';' && !inSingle && !inDouble -> {
+                        val part = cur.toString().trim()
+                        if (part.isNotEmpty()) out.add(part)
+                        cur.setLength(0)
+                    }
+                    else -> cur.append(ch)
+                }
+            }
+            val tail = cur.toString().trim()
+            if (tail.isNotEmpty()) out.add(tail)
+            return out
+        }
     }
 }

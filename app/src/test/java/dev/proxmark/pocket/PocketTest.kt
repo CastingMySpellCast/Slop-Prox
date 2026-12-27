@@ -12,12 +12,15 @@ import android.os.Looper
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.core.view.allViews
 import androidx.core.view.drawToBitmap
@@ -293,7 +296,8 @@ class PocketTest {
         // Now hf-mf-04A1B2C3-dump.bin is captured; opening Magic Gen1A Load auto-prefills it and shows tap-to-pick chip
         tap("Tools")
         ui.onNodeWithText("HF / NFC").performScrollTo().performClick()
-        ui.onNodeWithText("Magic Gen1A Load (cload)").performScrollTo().performClick()
+        ui.onNodeWithTag("tools_lazy_list").performScrollToNode(hasText("Magic Gen1A Load (cload)"))
+        ui.onNodeWithText("Magic Gen1A Load (cload)").performClick()
         ui.onNodeWithText("Tap to pick saved dump:").assertIsDisplayed()
         ui.onNodeWithText("hf mf cload -f hf-mf-04A1B2C3-dump.bin").assertIsDisplayed()
         ui.runOnIdle {
@@ -304,22 +308,24 @@ class PocketTest {
 
         // Switch to LF / T55xx and verify destructive write confirmation with placement guidance
         ui.onNodeWithText("LF / T55xx").performScrollTo().performClick()
-        ui.onNodeWithText("T55xx Wipe / Reset").performScrollTo().performClick()
+        ui.onNodeWithTag("tools_lazy_list").performScrollToNode(hasText("T55xx Wipe / Reset"))
+        ui.onNodeWithText("T55xx Wipe / Reset").performClick()
         ui.onNodeWithText("Confirm T55xx Wipe / Reset?").assertIsDisplayed()
         ui.onNodeWithText("Card & Antenna Placement").assertIsDisplayed()
         tap("Cancel")
 
         // Verify Hardware flasher card & RDV4 hardware-aware filtering (hides Proxmark5 BWM until toggled)
         ui.onNodeWithText("Hardware").performScrollTo().performClick()
-        ui.onNodeWithText("Firmware Flasher").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("Filtered for RDV4").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Firmware Flasher").assertIsDisplayed()
+        ui.onNodeWithText("Filtered for RDV4").assertIsDisplayed()
         ui.onNodeWithText("Proxmark5 BWM Status").assertDoesNotExist()
-        ui.onNodeWithText("Show all (+1)").performScrollTo().performClick()
-        ui.onNodeWithText("Proxmark5 BWM Status").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Show all (+1)").performClick()
+        ui.onNodeWithTag("tools_lazy_list").performScrollToNode(hasText("Proxmark5 BWM Status"))
+        ui.onNodeWithText("Proxmark5 BWM Status").assertIsDisplayed()
 
         // Verify Vault tab
         ui.onNodeWithText("Vault").performScrollTo().performClick()
-        ui.onNodeWithText("~/.proxmark3/", substring = true).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("~/.proxmark3/", substring = true).assertIsDisplayed()
     }
 
     @SuppressLint("MissingPermission")
@@ -497,5 +503,38 @@ class PocketTest {
         tap("Full UI")
         assertFalse(model.fieldMode)
         ui.onNodeWithText("Dual-Band Antenna Meters").assertIsDisplayed()
+    }
+
+    @Test fun disconnectedPhoneNfcScanSurfacesExecutableStepsAndToolsSearchWorks() {
+        val model = ViewModelProvider(ui.activity)[PocketModel::class.java]
+        tap("Tools")
+        // Simulate a phone NFC tap while disconnected
+        ui.runOnIdle {
+            model.ingestPhoneNfcScan(
+                PhoneNfcScanResult(
+                    uidHex = "04 A1 B2 C3",
+                    uidCompact = "04A1B2C3",
+                    atqaHex = "00 04",
+                    sakHex = "08",
+                    techNames = listOf("NfcA", "MifareClassic"),
+                    cardTypeHint = "MIFARE Classic 1K",
+                    ndefPreview = null
+                )
+            )
+        }
+        ui.waitForIdle()
+        ui.onNodeWithText("MIFARE Classic 1K").assertIsDisplayed()
+        ui.onNodeWithText("Dictionary Dump via Phone NFC").performScrollTo().assertIsDisplayed()
+        // Tapping Run with Phone NFC launches native Phone NFC Dump sheet directly!
+        ui.onNodeWithText("Run with Phone NFC").performScrollTo().performClick()
+        ui.waitForIdle()
+        assertTrue(model.activePhoneNfcTask is dev.proxmark.pocket.nfc.PhoneNfcTask.DumpMifareClassic)
+        ui.runOnIdle { model.activePhoneNfcTask = null }
+        ui.waitForIdle()
+
+        // Search filter across virtualized ToolsScreen returns instant matches cleanly
+        ui.onNodeWithText("Filter tools, commands, or Lua scripts…").performTextInput("autopwn")
+        ui.onNodeWithText("MIFARE Classic Autopwn").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Clear filter").performClick()
     }
 }

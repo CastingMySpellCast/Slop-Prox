@@ -67,16 +67,28 @@ internal class AndroidLocalBridgeServer(name: String) : BridgeServer {
 class AbstractSocketBridge internal constructor(
     private val link: HardwareLink,
     private val onDisconnect: () -> Unit = {},
-    val socketName: String = "slop_prox_${UUID.randomUUID().toString().replace("-", "").take(16)}",
+    val socketName: String = defaultSocketName(link.kind),
     private val server: BridgeServer = AndroidLocalBridgeServer(socketName)
 ) : Closeable {
     constructor(link: HardwareLink, onDisconnect: () -> Unit = {}) : this(
         link = link,
         onDisconnect = onDisconnect,
-        socketName = "slop_prox_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        socketName = defaultSocketName(link.kind)
     )
 
     val pm3PortSpec: String get() = "socket:$socketName"
+
+    companion object {
+        internal fun defaultSocketName(kind: TransportKind): String {
+            val prefix = when (kind) {
+                TransportKind.USB_OTG -> "slop_prox_usb_"
+                TransportKind.BLE -> "slop_prox_ble_"
+                TransportKind.BLUETOOTH_CLASSIC -> "slop_prox_bt_"
+                else -> "slop_prox_"
+            }
+            return prefix + UUID.randomUUID().toString().replace("-", "").take(16)
+        }
+    }
 
     private val closed = AtomicBoolean(false)
     @Volatile private var clientSocket: BridgeEndpoint? = null

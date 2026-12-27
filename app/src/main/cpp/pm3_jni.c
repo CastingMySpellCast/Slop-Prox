@@ -33,6 +33,7 @@
 #include "preferences.h"
 #include "proxmark3.h"
 #include "ui.h"
+#include "uart/uart.h"
 #include "usart_defs.h"
 #include "util.h"
 #include "util_posix.h"
@@ -53,6 +54,7 @@ static bool g_initialized = false;
 static atomic_bool g_opened = false;
 static atomic_bool g_offline = false;
 static atomic_bool g_is_pm5 = false;
+static atomic_bool g_is_rdv4_fw = false;
 static atomic_bool g_has_flash = false;
 static atomic_bool g_has_smartcard = false;
 static int g_stdin_write_fd = -1;
@@ -78,6 +80,7 @@ static void clear_error(void) {
 static void sync_capabilities_locked(void) {
     bool present = atomic_load(&g_opened) && !atomic_load(&g_offline) && g_session.pm3_present;
     atomic_store(&g_is_pm5, present && IfPm5());
+    atomic_store(&g_is_rdv4_fw, present && IfPm3Rdv4Fw());
     atomic_store(&g_has_flash, present && IfPm3Flash());
     atomic_store(&g_has_smartcard, present && IfPm3Smartcard());
 }
@@ -488,6 +491,16 @@ Java_dev_proxmark_pocket_nativebridge_Pm3NativeBridge_nativeOpen(
             CloseProxmark(g_session.current_device);
             g_session.pm3_present = false;
             free_current_device_locked();
+        } else if (strncmp(c_port, "socket:", 7) == 0 && !g_conn.send_via_fpc_usart) {
+            // TestProxmark drops non-FPC links to 20 ms (UART_USB_CLIENT_RX_TIMEOUT_MS),
+            // which can fragment frames across Android LocalSocket + BLE GATT or USB bulk
+            // hops. select() still wakes immediately on arrival; only mid-frame wait rises.
+            if (strncmp(c_port, "socket:slop_prox_ble_", 21) == 0 ||
+                strncmp(c_port, "socket:slop_prox_bt_", 20) == 0) {
+                uart_reconfigure_timeouts(UART_NET_CLIENT_RX_TIMEOUT_MS);
+            } else {
+                uart_reconfigure_timeouts(60);
+            }
         }
     }
 
@@ -540,6 +553,12 @@ JNIEXPORT jboolean JNICALL
 Java_dev_proxmark_pocket_nativebridge_Pm3NativeBridge_nativeIsPm5(
     JNIEnv *env, jobject thiz) {
     return atomic_load(&g_is_pm5) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_dev_proxmark_pocket_nativebridge_Pm3NativeBridge_nativeIsRdv4Fw(
+    JNIEnv *env, jobject thiz) {
+    return atomic_load(&g_is_rdv4_fw) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL

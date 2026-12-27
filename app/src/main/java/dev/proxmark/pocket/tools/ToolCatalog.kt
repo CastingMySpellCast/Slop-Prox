@@ -684,5 +684,20 @@ object ToolCatalog {
         )
     )
 
-    fun byCategory(category: ToolCategory): List<ProxTool> = tools.filter { it.category == category }
+    private val toolsByCategoryMap: Map<ToolCategory, List<ProxTool>> =
+        tools.groupBy { it.category }
+
+    private val searchIndex: List<Pair<ProxTool, String>> =
+        tools.map { tool ->
+            tool to "${tool.title}\n${tool.command}\n${tool.summary}\n${tool.group}".lowercase()
+        }
+
+    fun byCategory(category: ToolCategory): List<ProxTool> =
+        toolsByCategoryMap[category].orEmpty()
+
+    fun search(query: String): List<ProxTool> {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return emptyList()
+        return searchIndex.mapNotNull { (tool, blob) -> if (blob.contains(q)) tool else null }
+    }
 }

@@ -64,7 +64,11 @@ class TagWorkflowEngineTest {
             step2[1].command
         )
         assertTrue(step2[1].isDestructive)
-        assertTrue(step2.any { it.command == "hf mf sim --1k -u 04A1B2C3" })
+        assertTrue(
+            step2.any {
+                it.command == "hf mf eload -f /data/user/0/dev.proxmark.pocket/files/.proxmark3/hf-mf-04A1B2C3-dump.bin; hf mf sim --1k -u 04A1B2C3"
+            }
+        )
         assertTrue(step2.any { it.command.startsWith("hf mf view -f ") })
     }
 
@@ -349,5 +353,184 @@ class TagWorkflowEngineTest {
         assertEquals("hf mf cload -f \"my card dump.bin\"", steps[0].command)
         assertEquals("hf mf restore --1k -f \"my card dump.bin\" -k \"my card key.bin\"", steps[1].command)
         assertTrue(steps.any { it.command == "hf mf view -f \"my card dump.bin\"" })
+    }
+
+    @Test fun parsesVerbatimUpstreamHfDotPaddedOutputsAndPrefersBinDump() {
+        // 1. ISO 15693: upstream `hf 15` uses dot-padded `UID.......` with no colon
+        val iso15 = TagWorkflowEngine.parseTag("[+]  UID....... E0 04 01 50 11 22 33 44\n[+]  TYPE...... NXP ICODE SLIX")
+        assertNotNull(iso15)
+        assertEquals(TagFamily.ISO15693, iso15!!.family)
+        assertEquals("E004015011223344", iso15.uidOrId)
+
+        // 2. ISO 14443-B: upstream `hf 14b` uses dot-padded `PUPI.....`
+        val iso14b = TagWorkflowEngine.parseTag("[+]  PUPI..... 11 22 33 44")
+        assertNotNull(iso14b)
+        assertEquals(TagFamily.ISO14443B, iso14b!!.family)
+        assertEquals("11223344", iso14b.uidOrId)
+
+        // 3. iCLASS: upstream `hf iclass` uses dot-padded `CSN...`
+        val iclass = TagWorkflowEngine.parseTag("[+]  CSN....... 01 02 03 04 05 06 07 08\n[+]  iCLASS Legacy")
+        assertNotNull(iclass)
+        assertEquals(TagFamily.ICLASS, iclass!!.family)
+        assertEquals("0102030405060708", iclass.uidOrId)
+
+        // 4. FeliCa: upstream `hf felica` uses dot-padded `IDm............`
+        val felica = TagWorkflowEngine.parseTag("[+]  IDm............ 01 2E 3A 4B 5C 6D 7E 8F")
+        assertNotNull(felica)
+        assertEquals(TagFamily.FELICA, felica!!.family)
+        assertEquals("012E3A4B5C6D7E8F", felica.uidOrId)
+
+        // 5. Hard PRNG (`Prng detection..... hard`) + Q5/T5555 + EM410x XL + Pyramid 37-bit
+        val hardMfc = TagWorkflowEngine.parseTag("[+] UID: 04 11 22 33\n[+] SAK: 08\n[+] Prng detection..... hard\n[+] MIFARE Classic 1K")
+        assertEquals("Hard", hardMfc?.prngStrength)
+
+        val q5 = TagWorkflowEngine.parseTag("[=]  Chip type......... Q5/T5555\n[=]  Modulation........ ASK\n[=]  Bit rate.......... RF/64\n[=]  Password set...... No")
+        assertEquals(TagFamily.T55XX, q5?.family)
+
+        val emXl = TagWorkflowEngine.parseTag("[+] EM 410x XL ID 0102030405060708090A")
+        assertEquals(TagFamily.EM410X, emXl?.family)
+        assertEquals("0102030405060708090A", emXl?.uidOrId)
+
+        val pyr35 = TagWorkflowEngine.parseTag("[+] Pyramid - len: 35, FC: 1000 Card: 123 - Wiegand: 12345")
+        assertEquals("lf pyramid clone --fmt 35 --fc 1000 --cn 123", pyr35?.cloneCommand)
+
+        val awid50 = TagWorkflowEngine.parseTag("[+] AWID - len: 50 FC: 123 Card: 4567 - Raw: 0123456789abcdef")
+        assertEquals("lf awid clone --fmt 50 --fc 123 --cn 4567", awid50?.cloneCommand)
+
+        // 6. When a command emits BOTH `.bin` and `.json`, Guided Workflow must pick `.bin`
+        val bothFiles = """
+            [+] UID: 04 AA BB CC
+            [+] SAK: 08
+            [+] MIFARE Classic 1K
+            [+] Saved 1024 bytes to binary file `hf-mf-04AABBCC-dump.bin`
+            [+] Saved to json file `hf-mf-04AABBCC-dump.json`
+        """.trimIndent()
+        val afterBoth = TagWorkflowEngine.ingest(WorkflowContext(), "hf mf autopwn --1k", bothFiles)
+        assertEquals("hf-mf-04AABBCC-dump.bin", afterBoth.lastDumpFile)
+        assertEquals("hf-mf-04AABBCC-dump.bin", afterBoth.lastHfDump?.dumpFile)
+    }
+
+    @Test fun twoCardHfCloningGen1aInstantDumpAndVerifyCloneWorkEndToEnd() {
+        // 1. Scan & dump source MIFARE Classic 1K card
+        val srcScan = TagWorkflowEngine.ingest(
+            WorkflowContext(),
+            "auto",
+            "[+] UID: 04 11 22 33\n[+] SAK: 08\n[+] MIFARE Classic 1K"
+        )
+        val afterDump = TagWorkflowEngine.ingest(
+            srcScan,
+            "hf mf autopwn --1k -f mfc_default_keys",
+            "[+] Saved 192 bytes to binary file `hf-mf-04112233-key.bin`\n" +
+                "[+] Saved 1024 bytes to binary file `hf-mf-04112233-dump.bin`"
+        )
+        assertNotNull(afterDump.lastHfDump)
+
+        // 2. User swaps to a Gen1A magic blank (different UID!) and scans it -> immediate 1-tap Gen1A cload!
+        val onGen1aBlank = TagWorkflowEngine.ingest(
+            afterDump,
+            "hf mf info",
+            "[+] UID: 11 22 33 44\n[+] SAK: 08\n[+] MIFARE Classic 1K\n[+] Magic capabilities... Gen 1a"
+        )
+        assertNull(onGen1aBlank.lastDumpFile) // current blank hasn't been dumped
+        assertNotNull(onGen1aBlank.lastHfDump) // source dump is remembered!
+        val gen1aSteps = onGen1aBlank.nextSteps()
+        assertEquals("hf mf cload -f hf-mf-04112233-dump.bin", gen1aSteps.first().command)
+        assertTrue(gen1aSteps.first().isPrimary)
+        assertTrue(gen1aSteps.first().isDestructive)
+
+        // 3. After cload completes cleanly, Step 3 Verify Clone appears at the top!
+        val afterWrite = TagWorkflowEngine.ingest(
+            onGen1aBlank,
+            "hf mf cload -f hf-mf-04112233-dump.bin",
+            "[+] Loaded 64 blocks from file `hf-mf-04112233-dump.bin`\n[+] Done!"
+        )
+        assertTrue(afterWrite.lastWriteSucceeded)
+        val verifySteps = afterWrite.nextSteps()
+        assertEquals("Step 3 · Verify Clone", verifySteps.first().stepBadge)
+        assertEquals("hf mf info", verifySteps.first().command)
+        assertTrue(verifySteps.first().isPrimary)
+
+        // 4. Swapping to a Gen2/CUID blank offers 1-tap `hf mf restore --1k -f ... -k ...`
+        val onGen2Blank = TagWorkflowEngine.ingest(
+            afterDump,
+            "hf 14a info",
+            "[+] UID: 55 66 77 88\n[+] SAK: 08\n[+] MIFARE Classic 1K"
+        )
+        assertEquals(
+            "hf mf restore --1k -f hf-mf-04112233-dump.bin -k hf-mf-04112233-key.bin",
+            onGen2Blank.nextSteps().first().command
+        )
+
+        // 5. Scanning a Gen1A card fresh (no pending dump) offers instant `hf mf csave --1k` first!
+        val freshGen1a = TagWorkflowEngine.ingest(
+            WorkflowContext(),
+            "hf mf info",
+            "[+] UID: AA BB CC DD\n[+] SAK: 08\n[+] MIFARE Classic 1K\n[+] Chinese magic backdoor commands (GEN 1a) detected"
+        )
+        assertEquals("hf mf csave --1k", freshGen1a.nextSteps().first().command)
+        assertTrue(freshGen1a.nextSteps().first().isPrimary)
+
+        // 6. NTAG dump offers chained `hf mfu eload; hf mfu sim -t 7`
+        val ntagDump = TagWorkflowEngine.ingest(
+            WorkflowContext(),
+            "hf search",
+            "[+] UID: 04 55 66 77 88 99 00\n[+] SAK: 00\n[+] NTAG 215"
+        ).let {
+            TagWorkflowEngine.ingest(it, "hf mfu dump", "[+] Saved 540 bytes to binary file `hf-mfu-04556677889900-dump.bin`")
+        }
+        assertTrue(
+            ntagDump.nextSteps().any {
+                it.command == "hf mfu eload -f hf-mfu-04556677889900-dump.bin; hf mfu sim -t 7"
+            }
+        )
+    }
+
+    @Test fun standalonePhoneNfcGuidedStepsOfferLiveNativeActionsAndTwoCardClone() {
+        // 1. Disconnected MIFARE Classic Phone NFC scan -> offers native Phone NFC Dump (NOT offline `hf mf autopwn`)
+        val phoneMfc = TagWorkflowEngine.ingest(
+            WorkflowContext(),
+            "hf 14a info",
+            "[=] Scanned via Android Phone NFC (NfcA, MifareClassic)\n[+]  UID: 04 A1 B2 C3\n[+] ATQA: 00 04\n[+]  SAK: 08\n[+] MIFARE Classic 1K"
+        )
+        val offlineSteps = phoneMfc.nextSteps(connected = false)
+        assertEquals(1, offlineSteps.size)
+        assertEquals(PhoneNfcStepKind.DUMP_MIFARE_CLASSIC, offlineSteps[0].phoneNfcKind)
+        assertTrue(offlineSteps[0].isPrimary)
+
+        // 2. Once dumped on Phone NFC, tapping a blank Gen2/CUID card offers 1-tap Phone NFC Write!
+        val afterPhoneDump = phoneMfc.copy(
+            lastDumpFile = "phone-mfc-04A1B2C3-dump.bin",
+            lastHfDump = HfDumpArtifact(
+                family = TagFamily.MIFARE_CLASSIC,
+                title = "MIFARE Classic 1K",
+                uidOrId = "04A1B2C3",
+                dumpFile = "phone-mfc-04A1B2C3-dump.bin",
+                mifareSizeFlag = "--1k"
+            )
+        )
+        val tappedBlank = TagWorkflowEngine.ingest(
+            afterPhoneDump,
+            "hf 14a info",
+            "[=] Scanned via Android Phone NFC (NfcA, MifareClassic)\n[+]  UID: 99 88 77 66\n[+]  SAK: 08\n[+] MIFARE Classic 1K"
+        )
+        val cloneSteps = tappedBlank.nextSteps(connected = false)
+        assertEquals(PhoneNfcStepKind.WRITE_MIFARE_CLASSIC, cloneSteps.first().phoneNfcKind)
+        assertEquals("phone-mfc-04A1B2C3-dump.bin", cloneSteps.first().fileArg)
+
+        // 3. Disconnected ISO 15693 & DESFire & FeliCa Phone NFC scans classify cleanly
+        val phone15 = TagWorkflowEngine.ingest(
+            WorkflowContext(),
+            "hf 14a info",
+            "[=] Scanned via Android Phone NFC (NfcV)\n[+]  UID: E0 04 01 50 11 22 33 44\n[+] ISO 15693"
+        )
+        assertEquals(TagFamily.ISO15693, phone15.detectedTag?.family)
+        assertEquals(PhoneNfcStepKind.DUMP_ISO15693, phone15.nextSteps(connected = false).first().phoneNfcKind)
+
+        val phoneFelica = TagWorkflowEngine.ingest(
+            WorkflowContext(),
+            "hf 14a info",
+            "[=] Scanned via Android Phone NFC (NfcF)\n[+]  UID: 01 2E 3A 4B 5C 6D 7E 8F\n[+] FeliCa"
+        )
+        assertEquals(TagFamily.FELICA, phoneFelica.detectedTag?.family)
     }
 }

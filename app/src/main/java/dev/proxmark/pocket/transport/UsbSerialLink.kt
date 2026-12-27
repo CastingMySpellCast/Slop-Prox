@@ -138,14 +138,22 @@ object UsbSerialFinder {
         // SET_CONTROL_LINE_STATE: DTR (0x01) | RTS (0x02)
         conn.controlTransfer(0x21, 0x22, 0x03, ctrlIndex, null, 0, 1000)
 
+        // Drain any stale RX bytes lingering in the Proxmark USB FIFO from a prior session
+        // so the initial TestProxmark CMD_PING handshake starts cleanly on frame boundary.
+        val drainBuf = ByteArray(maxOf(inEp.maxPacketSize, 512))
+        for (i in 0 until 4) {
+            val drained = conn.bulkTransfer(inEp, drainBuf, drainBuf.size, 15)
+            if (drained <= 0) break
+        }
+
         val name = device.productName?.trim().orEmpty().ifEmpty { "Proxmark USB" }
         return UsbSerialLink(name, conn, controlIface, dataIface, inEp, outEp)
     }
 }
 
 /**
- * Bulk-IN InputStream that distinguishes normal 250 ms idle read timeouts from immediate
- * `-1` ENODEV/stall failures (which return in < 50 ms) so unplugging USB exits cleanly
+ * Bulk-IN InputStream that distinguishes normal 120 ms idle read timeouts from immediate
+ * `-1` ENODEV/stall failures (which return in < 30 ms) so unplugging USB exits cleanly
  * with EOF instead of burning 100% CPU in a tight loop.
  */
 internal class UsbBulkInputStream(
@@ -155,7 +163,7 @@ internal class UsbBulkInputStream(
     private val nanoClock: () -> Long = System::nanoTime,
     private val sleepMs: (Long) -> Unit = { Thread.sleep(it) }
 ) : InputStream() {
-    private val packetBuf = ByteArray(maxOf(packetBufferSize, 512))
+    private val packetBuf = ByteArray(maxOf(packetBufferSize, 4096))
     private var pos = 0
     private var limit = 0
     private var consecutiveImmediateErrors = 0
@@ -202,8 +210,8 @@ internal class UsbBulkInputStream(
     }
 
     companion object {
-        private const val READ_TIMEOUT_MS = 250
-        private const val IMMEDIATE_ERROR_THRESHOLD_MS = 50L
+        private const val READ_TIMEOUT_MS = 120
+        private const val IMMEDIATE_ERROR_THRESHOLD_MS = 30L
         private const val MAX_IMMEDIATE_ERRORS = 3
     }
 }

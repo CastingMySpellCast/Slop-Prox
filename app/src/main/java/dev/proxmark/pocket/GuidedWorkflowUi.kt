@@ -42,7 +42,7 @@ internal fun GuidedWorkflowSection(
 ) {
     val workflow = model.workflow
     val tag = workflow.detectedTag
-    val steps = remember(workflow) { workflow.nextSteps() }
+    val steps = remember(workflow, model.connected) { workflow.nextSteps(model.connected) }
     var savingTag by remember { mutableStateOf(false) }
     var keySyncNotice by remember(workflow.lastDumpFile, workflow.lastKeyFile) { mutableStateOf<String?>(null) }
 
@@ -213,7 +213,27 @@ internal fun GuidedWorkflowSection(
             color = colorScheme.secondaryContainer.copy(alpha = 0.7f)
         ) {
             Text(
-                "Remembered LF credential: ${rememberedLf.title} (${rememberedLf.summaryBadge}). Swap to a blank T5577 and tap T5577 Blank for 1-tap cloning.",
+                "Remembered LF credential: ${rememberedLf.title} (${rememberedLf.summaryBadge}). Swap to a blank T5577 and tap T5577 for 1-tap cloning.",
+                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                style = typography.bodySmall,
+                color = colorScheme.onSecondaryContainer
+            )
+        }
+    }
+
+    // Remembered HF dump pill for 2-card HF cloning across Gen1A / Gen2 / NTAG blanks
+    val rememberedHf = workflow.lastHfDump
+    if (rememberedHf != null &&
+        (tag == null || (!tag.uidOrId.equals(rememberedHf.uidOrId, ignoreCase = true) && tag.family != rememberedHf.family))
+    ) {
+        Spacer(Modifier.height(8.dp))
+        Surface(
+            Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = colorScheme.secondaryContainer.copy(alpha = 0.7f)
+        ) {
+            Text(
+                "Ready HF dump: ${rememberedHf.title} (${rememberedHf.dumpFile.substringAfterLast('/')}). Swap to a blank card and tap HF to clone in 1 tap.",
                 Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 style = typography.bodySmall,
                 color = colorScheme.onSecondaryContainer
@@ -256,7 +276,7 @@ internal fun GuidedWorkflowSection(
     }
 
     // Inline Live ANSI Output Console so users stay in Guided view while steps run
-    if (model.guidedLiveOutput.isNotBlank() || model.busy) {
+    if (model.guidedLines.isNotEmpty() || model.busy) {
         Spacer(Modifier.height(14.dp))
         GuidedLiveConsole(model = model)
     }
@@ -302,23 +322,13 @@ internal fun SavedTagWalletSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                item.label,
-                                style = typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (item.demo) {
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    "Sample",
-                                    style = typography.labelSmall,
-                                    color = colorScheme.primary
-                                )
-                            }
-                        }
+                        Text(
+                            item.label,
+                            style = typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Text(
                             "${item.frequency.label}  ·  ${item.summaryBadge}",
                             fontFamily = FontFamily.Monospace,
@@ -689,11 +699,13 @@ private fun GuidedStepCard(
                     )
                 }
                 Spacer(Modifier.weight(1f))
-                IconButton(
-                    onClick = onEdit,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Symbol(R.drawable.ic_commands, "Edit in terminal", modifier = Modifier.size(18.dp), tint = colorScheme.onSurfaceVariant)
+                if (step.phoneNfcKind == null) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Symbol(R.drawable.ic_commands, "Edit in terminal", modifier = Modifier.size(18.dp), tint = colorScheme.onSurfaceVariant)
+                    }
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -737,7 +749,14 @@ private fun GuidedStepCard(
                 ) {
                     Symbol(R.drawable.ic_play_arrow, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (step.isDestructive) "Swap Card & Write" else "Run Next Step")
+                    Text(
+                        when {
+                            step.phoneNfcKind != null && step.isDestructive -> "Tap Card to Write"
+                            step.phoneNfcKind != null -> "Run with Phone NFC"
+                            step.isDestructive -> "Swap Card & Write"
+                            else -> "Run Next Step"
+                        }
+                    )
                 }
             }
         }
@@ -759,7 +778,7 @@ private fun GuidedIntroCard() {
             )
             GuidedIntroStep("1", "Scan", "Tap Scan Tag (Auto) above. Pocket identifies HF (13.56 MHz) and LF (125/134 kHz) cards automatically.")
             GuidedIntroStep("2", "Attack or Dump", "Only the attacks that apply to your exact card appear next, with card size, UID, and dictionaries pre-filled.")
-            GuidedIntroStep("3", "Clone or Emulate", "After cracking/dumping, tap Step 2 to write onto a Gen1A, Gen2/CUID, or T5577 blank with swap-card prompts.")
+            GuidedIntroStep("3", "Clone & Verify", "After cracking/dumping, tap Step 2 to write onto a Gen1A, Gen2/CUID, or T5577 blank — then tap Step 3 to verify.")
         }
     }
 }
@@ -792,16 +811,15 @@ private fun GuidedIntroStep(number: String, title: String, detail: String) {
 @Composable
 private fun GuidedLiveConsole(model: PocketModel) {
     val extras = LocalPocketExtras.current
-    val text = model.guidedLiveOutput
+    val lines = model.guidedLines
     val scroll = rememberScrollState()
-    val styled = remember(text) {
-        if (text.isBlank()) null else AnsiParser.parse(text.trimEnd())
+    LaunchedEffect(lines.size, lines.lastOrNull()?.raw) {
+        scroll.scrollTo(scroll.maxValue)
     }
-    LaunchedEffect(text, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
 
     Surface(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(20.dp),
         color = extras.terminalBackground,
         contentColor = extras.terminalText,
         border = BorderStroke(1.dp, extras.terminalDivider)
@@ -856,20 +874,26 @@ private fun GuidedLiveConsole(model: PocketModel) {
                 }
             }
             HorizontalDivider(color = extras.terminalDivider)
-            if (styled != null) {
+            if (lines.isNotEmpty()) {
+                val tailLines = remember(lines) { lines.takeLast(32) }
                 SelectionContainer {
-                    Text(
-                        text = styled,
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 8.dp)
                             .heightIn(min = 76.dp, max = 210.dp)
-                            .verticalScroll(scroll),
-                        style = typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        lineHeight = 17.sp,
-                        color = extras.terminalText
-                    )
+                            .verticalScroll(scroll)
+                    ) {
+                        tailLines.forEach { line ->
+                            Text(
+                                text = line.styled,
+                                style = typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                lineHeight = 17.sp,
+                                color = extras.terminalText
+                            )
+                        }
+                    }
                 }
             }
         }

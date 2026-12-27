@@ -51,7 +51,7 @@ internal fun FieldModeScreen(
     val extras = LocalPocketExtras.current
     val workflow = model.workflow
     val tag = workflow.detectedTag
-    val steps = remember(workflow) { workflow.nextSteps() }
+    val steps = remember(workflow, model.connected) { workflow.nextSteps(model.connected) }
     val wallet = model.visibleSavedTags
 
     var savingTag by remember { mutableStateOf(false) }
@@ -221,7 +221,7 @@ internal fun FieldModeScreen(
                 )
             }
 
-            // 4. Smart Next-Step Actions (or Phone NFC Dump shortcuts when Proxmark is disconnected)
+            // 4. Smart Next-Step Actions (adapts live between Phone NFC and Proxmark)
             if (steps.isNotEmpty()) {
                 Text(
                     "NEXT ACTIONS",
@@ -238,8 +238,8 @@ internal fun FieldModeScreen(
                         busy = model.busy,
                         extras = extras,
                         onRun = {
-                            if (step.isDestructive) pendingStep = step
-                            else model.runTerminalCommand(step.command, switchToTerminal = false)
+                            if (step.isDestructive && step.phoneNfcKind == null) pendingStep = step
+                            else model.executeGuidedStep(step, switchToTerminal = false)
                         },
                         onEdit = {
                             model.terminalInput = step.command
@@ -276,10 +276,10 @@ internal fun FieldModeScreen(
                 }
             }
 
-            // 6. Compact Mini Live Output Strip
-            if (model.guidedLiveOutput.isNotBlank()) {
+            // 6. Compact Mini Live Output Strip (uses pre-parsed incremental lines)
+            if (model.guidedLines.isNotEmpty()) {
                 FieldMiniConsole(
-                    text = model.guidedLiveOutput,
+                    lines = model.guidedLines,
                     extras = extras,
                     onOpenFullTerminal = {
                         model.setFieldMode(false)
@@ -354,7 +354,7 @@ internal fun FieldModeScreen(
                 TextButton(onClick = {
                     val chosen = step
                     pendingStep = null
-                    model.runTerminalCommand(chosen.command, switchToTerminal = false)
+                    model.executeGuidedStep(chosen, switchToTerminal = false)
                 }) { Text("Run Write", color = colorScheme.error) }
             }
         )
@@ -466,21 +466,23 @@ private fun FieldRunningCard(model: PocketModel, extras: PocketExtras) {
                 )
             }
             LinearProgressIndicator(Modifier.fillMaxWidth())
-            val tail = remember(model.guidedLiveOutput) {
-                AnsiParser.stripAnsi(model.guidedLiveOutput)
-                    .lines()
-                    .filter { it.isNotBlank() }
-                    .takeLast(3)
-                    .joinToString("\n")
+            val tailLines = remember(model.guidedLines) {
+                model.guidedLines.filter { it.styled.text.isNotBlank() }.takeLast(3)
             }
-            if (tail.isNotBlank()) {
-                Text(
-                    tail,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp,
-                    color = extras.terminalText.copy(alpha = 0.85f)
-                )
+            if (tailLines.isNotEmpty()) {
+                Column {
+                    tailLines.forEach { line ->
+                        Text(
+                            line.styled,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            color = extras.terminalText.copy(alpha = 0.85f)
+                        )
+                    }
+                }
             }
             Row(
                 Modifier.fillMaxWidth(),
@@ -762,13 +764,15 @@ private fun FieldStepCard(
                     color = if (prominent && !step.isDestructive) colorScheme.onPrimaryContainer else colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(onClick = onEdit, modifier = Modifier.size(28.dp)) {
-                    Symbol(
-                        R.drawable.ic_commands,
-                        "Edit in terminal",
-                        modifier = Modifier.size(16.dp),
-                        tint = colorScheme.onSurfaceVariant
-                    )
+                if (step.phoneNfcKind == null) {
+                    IconButton(onClick = onEdit, modifier = Modifier.size(28.dp)) {
+                        Symbol(
+                            R.drawable.ic_commands,
+                            "Edit in terminal",
+                            modifier = Modifier.size(16.dp),
+                            tint = colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
             Text(
@@ -793,7 +797,12 @@ private fun FieldStepCard(
                     Symbol(R.drawable.ic_play_arrow, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        if (step.isDestructive) "Swap Card & Write" else "Run Now",
+                        when {
+                            step.phoneNfcKind != null && step.isDestructive -> "Tap Card to Write"
+                            step.phoneNfcKind != null -> "Run with Phone NFC"
+                            step.isDestructive -> "Swap Card & Write"
+                            else -> "Run Now"
+                        },
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -836,12 +845,11 @@ private fun FieldWalletChip(
 
 @Composable
 private fun FieldMiniConsole(
-    text: String,
+    lines: List<dev.proxmark.pocket.terminal.TerminalLine>,
     extras: PocketExtras,
     onOpenFullTerminal: () -> Unit
 ) {
-    val tail = remember(text) { text.trimEnd().lines().takeLast(7).joinToString("\n") }
-    val styled = remember(tail) { AnsiParser.parse(tail) }
+    val tailLines = remember(lines) { lines.takeLast(7) }
 
     Surface(
         Modifier.fillMaxWidth(),
@@ -867,14 +875,17 @@ private fun FieldMiniConsole(
             }
             HorizontalDivider(color = extras.terminalDivider)
             SelectionContainer {
-                Text(
-                    text = styled,
-                    modifier = Modifier.padding(top = 6.dp),
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp,
-                    color = extras.terminalText
-                )
+                Column(Modifier.padding(top = 6.dp)) {
+                    tailLines.forEach { line ->
+                        Text(
+                            text = line.styled,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            color = extras.terminalText
+                        )
+                    }
+                }
             }
         }
     }

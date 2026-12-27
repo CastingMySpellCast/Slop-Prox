@@ -1,6 +1,10 @@
 package dev.proxmark.pocket
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -17,222 +21,206 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.proxmark.pocket.tools.KeyDictionaryStore
 import dev.proxmark.pocket.tools.KeyDictionarySummary
-import java.io.File
+import dev.proxmark.pocket.tools.ParsedDictionary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-private enum class VaultTab(val label: String) {
+internal enum class VaultTab(val label: String) {
     FILES("Workspace Files"),
     DICTS("Key Dictionaries")
 }
 
-@Composable
-internal fun VaultSection(
+internal fun LazyListScope.vaultSectionItems(
     model: PocketModel,
-    pickImportFile: () -> Unit
+    vaultTab: VaultTab,
+    onSelectTab: (VaultTab) -> Unit,
+    pickImportFile: () -> Unit,
+    onCreateDict: () -> Unit,
+    onEditDict: (KeyDictionarySummary) -> Unit
 ) {
-    var vaultTab by remember { mutableStateOf(VaultTab.FILES) }
-    var editingDict by remember { mutableStateOf<KeyDictionarySummary?>(null) }
-    var creatingDict by remember { mutableStateOf(false) }
-
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
-        VaultTab.entries.forEachIndexed { idx, tab ->
-            SegmentedButton(
-                selected = vaultTab == tab,
-                onClick = {
-                    vaultTab = tab
-                    model.refreshResourcesState()
-                },
-                shape = SegmentedButtonDefaults.itemShape(idx, VaultTab.entries.size),
-                icon = {}
-            ) {
-                Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    item(key = "vault_tabs", contentType = "vault_tabs") {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+            VaultTab.entries.forEachIndexed { idx, tab ->
+                SegmentedButton(
+                    selected = vaultTab == tab,
+                    onClick = { onSelectTab(tab) },
+                    shape = SegmentedButtonDefaults.itemShape(idx, VaultTab.entries.size),
+                    icon = {}
+                ) {
+                    Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }
 
     if (vaultTab == VaultTab.FILES) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (model.workspacePath.isNotEmpty()) {
-                IconButton(onClick = model::navigateWorkspaceUp) {
-                    Symbol(R.drawable.ic_arrow_back, "Up folder")
+        item(key = "vault_files_bar", contentType = "vault_bar") {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (model.workspacePath.isNotEmpty()) {
+                    IconButton(onClick = model::navigateWorkspaceUp) {
+                        Symbol(R.drawable.ic_arrow_back, "Up folder")
+                    }
                 }
-            }
-            Text(
-                "~/.proxmark3/" + model.workspacePath,
-                Modifier.weight(1f),
-                fontFamily = FontFamily.Monospace,
-                style = typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            FilledTonalButton(onClick = pickImportFile) {
-                Text("Import")
+                Text(
+                    "~/.proxmark3/" + model.workspacePath,
+                    Modifier.weight(1f),
+                    fontFamily = FontFamily.Monospace,
+                    style = typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                FilledTonalButton(onClick = pickImportFile) {
+                    Text("Import")
+                }
             }
         }
 
         val entries = model.workspaceEntries
         if (entries.isEmpty()) {
-            EmptyToolsCard(
-                "Folder is empty",
-                "Saved tag dumps (.bin/.json/.eml), traces (.trace), keys, and imported files appear here."
-            )
+            item(key = "vault_files_empty", contentType = "empty") {
+                EmptyToolsCard(
+                    "Folder is empty",
+                    "Saved tag dumps (.bin/.json/.eml), traces (.trace), keys, and imported files appear here."
+                )
+            }
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                entries.forEachIndexed { idx, entry ->
-                    Surface(
-                        onClick = { model.previewWorkspaceEntry(entry) },
-                        shape = groupShape(idx, entries.size),
-                        color = colorScheme.surfaceContainerLowest
+            itemsIndexed(
+                items = entries,
+                key = { _, e -> "wf_${e.relativePath}" },
+                contentType = { _, _ -> "vault_file" }
+            ) { idx, entry ->
+                Surface(
+                    onClick = { model.previewWorkspaceEntry(entry) },
+                    shape = groupShape(idx, entries.size),
+                    color = colorScheme.surfaceContainerLowest,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 3.dp)
+                ) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
+                        Symbol(
+                            if (entry.isDirectory) R.drawable.ic_folder else R.drawable.ic_memory,
+                            tint = if (entry.isDirectory) colorScheme.primary else colorScheme.onSurfaceVariant
+                        )
+                        Column(
                             Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .weight(1f)
+                                .padding(horizontal = 12.dp)
                         ) {
-                            Symbol(
-                                if (entry.isDirectory) R.drawable.ic_folder else R.drawable.ic_memory,
-                                tint = if (entry.isDirectory) colorScheme.primary else colorScheme.onSurfaceVariant
+                            Text(
+                                entry.name,
+                                fontFamily = FontFamily.Monospace,
+                                style = typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Column(
-                                Modifier
-                                    .weight(1f)
-                                    .padding(horizontal = 12.dp)
-                            ) {
-                                Text(
-                                    entry.name,
-                                    fontFamily = FontFamily.Monospace,
-                                    style = typography.bodyMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    if (entry.isDirectory) "Directory" else formatBytes(entry.sizeBytes),
-                                    style = typography.bodySmall,
-                                    color = colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Symbol(R.drawable.ic_chevron_right, tint = colorScheme.onSurfaceVariant)
+                            Text(
+                                if (entry.isDirectory) "Directory" else formatBytes(entry.sizeBytes),
+                                style = typography.bodySmall,
+                                color = colorScheme.onSurfaceVariant
+                            )
                         }
+                        Symbol(R.drawable.ic_chevron_right, tint = colorScheme.onSurfaceVariant)
                     }
                 }
             }
         }
     } else {
-        // Key Dictionary Manager (.dic files inside ~/.proxmark3/dictionaries/)
         val dicts = model.keyDictionarySummaries
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "${dicts.size} Key Dictionaries (.dic)",
-                    style = typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    "Manage MIFARE (12 hex), T5577 (8 hex), iCLASS (16 hex), or AES-128 (32 hex) keylists.",
-                    style = typography.bodySmall,
-                    color = colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            FilledTonalButton(onClick = { creatingDict = true }) {
-                Text("New .dic")
+        item(key = "vault_dicts_bar", contentType = "vault_bar") {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "${dicts.size} Key Dictionaries (.dic)",
+                        style = typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "Manage MIFARE (12 hex), T5577 (8 hex), iCLASS (16 hex), or AES-128 (32 hex) keylists.",
+                        style = typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                FilledTonalButton(onClick = onCreateDict) {
+                    Text("New .dic")
+                }
             }
         }
 
         if (dicts.isEmpty()) {
-            EmptyToolsCard(
-                "No dictionaries yet",
-                "Tap New .dic to create a custom key dictionary, or wait for bundled Iceman dictionaries to unpack."
-            )
+            item(key = "vault_dicts_empty", contentType = "empty") {
+                EmptyToolsCard(
+                    "No dictionaries yet",
+                    "Tap New .dic to create a custom key dictionary, or wait for bundled Iceman dictionaries to unpack."
+                )
+            }
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                dicts.forEachIndexed { idx, dict ->
-                    Surface(
-                        onClick = { editingDict = dict },
-                        shape = groupShape(idx, dicts.size),
-                        color = colorScheme.surfaceContainerLowest
+            itemsIndexed(
+                items = dicts,
+                key = { _, d -> "dic_${d.file.absolutePath}" },
+                contentType = { _, _ -> "vault_dict" }
+            ) { idx, dict ->
+                Surface(
+                    onClick = { onEditDict(dict) },
+                    shape = groupShape(idx, dicts.size),
+                    color = colorScheme.surfaceContainerLowest,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 3.dp)
+                ) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    "${dict.name}.dic",
-                                    fontFamily = FontFamily.Monospace,
-                                    style = typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    "${dict.keyCount} keys" + if (dict.sampleKeys.isNotEmpty()) {
-                                        "  ·  ${dict.sampleKeys.take(2).joinToString(", ")}"
-                                    } else "",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp,
-                                    color = colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Symbol(R.drawable.ic_chevron_right, tint = colorScheme.onSurfaceVariant)
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "${dict.name}.dic",
+                                fontFamily = FontFamily.Monospace,
+                                style = typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "${dict.keyCount} keys" + if (dict.sampleKeys.isNotEmpty()) {
+                                    "  ·  ${dict.sampleKeys.take(2).joinToString(", ")}"
+                                } else "",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                color = colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
+                        Symbol(R.drawable.ic_chevron_right, tint = colorScheme.onSurfaceVariant)
                     }
                 }
             }
         }
     }
-
-    if (creatingDict) {
-        CreateDictionarySheet(
-            onDismiss = { creatingDict = false },
-            onCreate = { name, initialKeys ->
-                val created = model.createKeyDictionary(name, initialKeys)
-                creatingDict = false
-                if (created != null) {
-                    editingDict = model.keyDictionarySummaries.firstOrNull { it.file.absolutePath == created.absolutePath }
-                }
-            }
-        )
-    }
-
-    editingDict?.let { dict ->
-        KeyDictionaryEditorSheet(
-            summary = dict,
-            onDismiss = { editingDict = null },
-            onAddKeys = { rawKeys ->
-                val result = model.addKeysToDictionary(dict.file, rawKeys)
-                editingDict = model.keyDictionarySummaries.firstOrNull { it.file.absolutePath == dict.file.absolutePath }
-                result
-            },
-            onRemoveKey = { key ->
-                model.removeKeyFromDictionary(dict.file, key)
-                editingDict = model.keyDictionarySummaries.firstOrNull { it.file.absolutePath == dict.file.absolutePath }
-            },
-            onUseWithAutopwn = {
-                editingDict = null
-                model.runTerminalCommand("hf mf autopwn -f ${dict.name}", switchToTerminal = true)
-            }
-        )
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CreateDictionarySheet(
+internal fun CreateDictionarySheet(
     onDismiss: () -> Unit,
     onCreate: (name: String, initialKeys: String) -> Unit
 ) {
@@ -290,7 +278,7 @@ private fun CreateDictionarySheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun KeyDictionaryEditorSheet(
+internal fun KeyDictionaryEditorSheet(
     summary: KeyDictionarySummary,
     onDismiss: () -> Unit,
     onAddKeys: (String) -> Pair<Int, List<String>>,
@@ -302,8 +290,13 @@ private fun KeyDictionaryEditorSheet(
     var feedback by remember(summary.file.absolutePath) { mutableStateOf<String?>(null) }
     var reloadNonce by remember(summary.file.absolutePath) { mutableIntStateOf(0) }
 
-    val parsed = remember(summary.file.absolutePath, summary.keyCount, reloadNonce) {
-        KeyDictionaryStore.read(summary.file)
+    // Parse `.dic` file asynchronously on Dispatchers.IO so huge dictionaries never stutter the sheet open.
+    val parsed by produceState(
+        initialValue = ParsedDictionary(emptyList(), emptyList()),
+        summary.file.absolutePath,
+        reloadNonce
+    ) {
+        value = withContext(Dispatchers.IO) { KeyDictionaryStore.read(summary.file) }
     }
     val visibleKeys = remember(parsed.keys, filter) {
         val q = filter.trim().uppercase()
@@ -318,8 +311,7 @@ private fun KeyDictionaryEditorSheet(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 28.dp),
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -394,20 +386,20 @@ private fun KeyDictionaryEditorSheet(
                     .fillMaxWidth()
                     .heightIn(min = 100.dp, max = 260.dp)
             ) {
-                Column(
-                    Modifier
-                        .padding(10.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (visibleKeys.isEmpty()) {
+                if (visibleKeys.isEmpty()) {
+                    Box(Modifier.padding(14.dp)) {
                         Text(
                             "No keys match.",
                             style = typography.bodySmall,
                             color = colorScheme.onSurfaceVariant
                         )
-                    } else {
-                        visibleKeys.take(200).forEach { key ->
+                    }
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        items(visibleKeys, key = { it }) { key ->
                             Row(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
@@ -433,13 +425,6 @@ private fun KeyDictionaryEditorSheet(
                                     )
                                 }
                             }
-                        }
-                        if (visibleKeys.size > 200) {
-                            Text(
-                                "… showing first 200 of ${visibleKeys.size} keys (filter above to narrow)",
-                                style = typography.labelSmall,
-                                color = colorScheme.onSurfaceVariant
-                            )
                         }
                     }
                 }

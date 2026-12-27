@@ -81,12 +81,18 @@ internal fun WorkspaceInspectorSheet(
         mutableStateOf(otherDumps.firstOrNull())
     }
     var diffOnlyChanged by remember { mutableStateOf(true) }
-    val diffResult: DumpDiffResult? = remember(workingBytes, diffTarget) {
-        val base = workingBytes ?: return@remember null
-        val targetFile = diffTarget ?: return@remember null
-        val otherBytes = DumpInspector.readDumpBytes(targetFile) ?: return@remember null
-        val rowW = if (structured is StructuredDump.Ntag || structured is StructuredDump.T55xx) 4 else 16
-        DumpDiff.diff(entry.name, base, targetFile.name, otherBytes, rowWidth = rowW)
+    val diffResult: DumpDiffResult? by produceState<DumpDiffResult?>(null, workingBytes, diffTarget, structured) {
+        val base = workingBytes
+        val targetFile = diffTarget
+        if (base == null || targetFile == null) {
+            value = null
+        } else {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val otherBytes = DumpInspector.readDumpBytes(targetFile) ?: return@withContext null
+                val rowW = if (structured is StructuredDump.Ntag || structured is StructuredDump.T55xx) 4 else 16
+                DumpDiff.diff(entry.name, base, targetFile.name, otherBytes, rowWidth = rowW)
+            }
+        }
     }
 
     val canSyncKeys = remember(entry.file.absolutePath, structured) {
