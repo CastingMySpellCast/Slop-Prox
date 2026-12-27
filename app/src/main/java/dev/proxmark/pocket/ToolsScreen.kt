@@ -24,13 +24,16 @@ import androidx.compose.ui.unit.sp
 import dev.proxmark.pocket.nativebridge.WorkspaceEntry
 import dev.proxmark.pocket.terminal.AnsiParser
 import dev.proxmark.pocket.tools.DetectedTag
+import dev.proxmark.pocket.tools.MifareDumpSummary
 import dev.proxmark.pocket.tools.NextStepAction
 import dev.proxmark.pocket.tools.ParamFileKind
 import dev.proxmark.pocket.tools.ProxTool
+import dev.proxmark.pocket.tools.SavedTag
 import dev.proxmark.pocket.tools.TagFamily
 import dev.proxmark.pocket.tools.TagWorkflowEngine
 import dev.proxmark.pocket.tools.ToolCatalog
 import dev.proxmark.pocket.tools.ToolCategory
+import java.io.File
 
 private data class PendingWrite(
     val title: String,
@@ -45,7 +48,7 @@ fun ColumnScope.ToolsScreen(
     connect: () -> Unit,
     pickImportFile: () -> Unit,
     pickFirmwareFiles: (unlockBootloader: Boolean, force: Boolean) -> Unit,
-    shareFileText: (String) -> Unit
+    shareFile: (File) -> Unit
 ) {
     var activeTool by remember { mutableStateOf<ProxTool?>(null) }
     var pendingDestructive by remember { mutableStateOf<PendingWrite?>(null) }
@@ -179,8 +182,7 @@ fun ColumnScope.ToolsScreen(
             model.toolCategory == ToolCategory.VAULT -> {
                 VaultSection(
                     model = model,
-                    pickImportFile = pickImportFile,
-                    shareFileText = shareFileText
+                    pickImportFile = pickImportFile
                 )
             }
             else -> {
@@ -388,8 +390,9 @@ fun ColumnScope.ToolsScreen(
         WorkspacePreviewDialog(
             entry = entry,
             content = model.previewContent,
+            dumpSummary = model.previewDumpSummary,
             onDismiss = model::closePreview,
-            onShare = { shareFileText(model.previewContent) },
+            onShare = { shareFile(entry.file) },
             onDelete = { model.deleteWorkspaceEntry(entry) },
             onRunCommand = { cmd ->
                 model.closePreview()
@@ -409,6 +412,7 @@ private fun GuidedWorkflowSection(
     val workflow = model.workflow
     val tag = workflow.detectedTag
     val steps = remember(workflow) { workflow.nextSteps() }
+    var savingTag by remember { mutableStateOf(false) }
 
     if (!model.connected) {
         Surface(
@@ -505,6 +509,24 @@ private fun GuidedWorkflowSection(
         }
     }
 
+    // Live RF Tune Gauge / LF Waveform Plot if active
+    model.liveTune?.let { tuneState ->
+        Spacer(Modifier.height(12.dp))
+        LiveTuneCard(
+            state = tuneState,
+            onResetPeak = model::resetLiveTunePeak,
+            onDismiss = model::dismissLiveTune
+        )
+    }
+    if (model.showWaveformPlot && model.waveformSamples.isNotEmpty()) {
+        Spacer(Modifier.height(12.dp))
+        WaveformPlotCard(
+            samples = model.waveformSamples,
+            onRefresh = { model.refreshWaveform(autoShow = true) },
+            onDismiss = { model.showWaveformPlot = false }
+        )
+    }
+
     // Detected Card Banner
     if (tag != null) {
         Spacer(Modifier.height(12.dp))
@@ -512,6 +534,7 @@ private fun GuidedWorkflowSection(
             tag = tag,
             dumpFile = workflow.lastDumpFile,
             keyFile = workflow.lastKeyFile,
+            onSave = { savingTag = true },
             onClear = model::clearWorkflowTag
         )
     }
@@ -559,10 +582,172 @@ private fun GuidedWorkflowSection(
         GuidedIntroCard()
     }
 
+    // Persistent Saved Tag Wallet for 1-tap reload into Clone / Emulate / Dump Inspect
+    val wallet = model.visibleSavedTags
+    if (wallet.isNotEmpty()) {
+        Spacer(Modifier.height(16.dp))
+        SavedTagWalletSection(
+            tags = wallet,
+            onLoad = model::loadSavedTagIntoWorkflow,
+            onDelete = model::deleteSavedTag
+        )
+    }
+
     // Inline Live ANSI Output Console so users stay in Guided view while steps run
     if (model.guidedLiveOutput.isNotBlank() || model.busy) {
         Spacer(Modifier.height(14.dp))
         GuidedLiveConsole(model = model)
+    }
+
+    if (savingTag && tag != null) {
+        SaveTagDialog(
+            defaultLabel = "${tag.title} (${tag.uidOrId})",
+            onDismiss = { savingTag = false },
+            onSave = { label, notes ->
+                model.saveCurrentTagToWallet(label, notes)
+                savingTag = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun SavedTagWalletSection(
+    tags: List<SavedTag>,
+    onLoad: (SavedTag) -> Unit,
+    onDelete: (String) -> Unit
+) {
+    Text(
+        "Saved Tag Wallet (${tags.size})",
+        Modifier.padding(start = 4.dp, bottom = 8.dp),
+        style = typography.titleMedium,
+        fontWeight = FontWeight.SemiBold
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        tags.forEachIndexed { idx, item ->
+            Surface(
+                onClick = { onLoad(item) },
+                shape = groupShape(idx, tags.size),
+                color = colorScheme.surfaceContainerLowest
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                item.label,
+                                style = typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (item.demo) {
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "Sample",
+                                    style = typography.labelSmall,
+                                    color = colorScheme.primary
+                                )
+                            }
+                        }
+                        Text(
+                            "${item.frequency.label}  ·  ${item.summaryBadge}",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (item.notes.isNotBlank()) {
+                            Text(
+                                item.notes,
+                                style = typography.bodySmall,
+                                color = colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (!item.dumpFile.isNullOrBlank()) {
+                            Text(
+                                "Dump: ${item.dumpFile.substringAfterLast('/')}",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                color = colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    IconButton(onClick = { onDelete(item.id) }) {
+                        Symbol(R.drawable.ic_delete_outline, "Remove saved tag", tint = colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SaveTagDialog(
+    defaultLabel: String,
+    onDismiss: () -> Unit,
+    onSave: (label: String, notes: String) -> Unit
+) {
+    var label by remember(defaultLabel) { mutableStateOf(defaultLabel) }
+    var notes by remember { mutableStateOf("") }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(
+            Modifier
+                .padding(horizontal = 20.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("Save to Tag Wallet", style = typography.headlineSmall)
+            Text(
+                "Keep this card’s UID/ID, clone/sim command, and linked dump/key ready for 1-tap reuse.",
+                style = typography.bodySmall,
+                color = colorScheme.onSurfaceVariant
+            )
+            OutlinedTextField(
+                value = label,
+                onValueChange = { label = it },
+                label = { Text("Card label") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { notes = it },
+                label = { Text("Notes (optional)") },
+                placeholder = { Text("e.g. Office badge, garage fob") },
+                maxLines = 2,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f)
+                ) { Text("Cancel") }
+                Button(
+                    onClick = { onSave(label, notes) },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Save") }
+            }
+        }
     }
 }
 
@@ -571,6 +756,7 @@ private fun DetectedTagBanner(
     tag: DetectedTag,
     dumpFile: String?,
     keyFile: String?,
+    onSave: () -> Unit,
     onClear: () -> Unit
 ) {
     Surface(
@@ -597,6 +783,10 @@ private fun DetectedTagBanner(
                     )
                 }
                 Spacer(Modifier.weight(1f))
+                TextButton(
+                    onClick = onSave,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) { Text("Save to Wallet", fontSize = 12.sp) }
                 TextButton(
                     onClick = onClear,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
@@ -1121,8 +1311,7 @@ private fun ScriptsList(scripts: List<String>, onSelect: (String) -> Unit) {
 @Composable
 private fun VaultSection(
     model: PocketModel,
-    pickImportFile: () -> Unit,
-    shareFileText: (String) -> Unit
+    pickImportFile: () -> Unit
 ) {
     Row(
         Modifier
@@ -1443,12 +1632,16 @@ private fun ScriptRunDialog(
 private fun WorkspacePreviewDialog(
     entry: WorkspaceEntry,
     content: String,
+    dumpSummary: MifareDumpSummary?,
     onDismiss: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
     onRunCommand: (String) -> Unit
 ) {
     val ext = entry.file.extension.lowercase()
+    var showSectors by remember(entry.file.absolutePath, dumpSummary != null) {
+        mutableStateOf(dumpSummary != null)
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(entry.name, fontFamily = FontFamily.Monospace, fontSize = 15.sp) },
@@ -1472,6 +1665,18 @@ private fun WorkspacePreviewDialog(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (dumpSummary != null) {
+                        FilterChip(
+                            selected = showSectors,
+                            onClick = { showSectors = true },
+                            label = { Text("Sectors") }
+                        )
+                        FilterChip(
+                            selected = !showSectors,
+                            onClick = { showSectors = false },
+                            label = { Text("Raw Hex") }
+                        )
+                    }
                     if (ext in listOf("bin", "eml", "json", "mfd")) {
                         AssistChip(
                             onClick = { onRunCommand("hf mf view -f $safePath") },
@@ -1496,24 +1701,89 @@ private fun WorkspacePreviewDialog(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFF1A1614),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 120.dp, max = 300.dp)
-                ) {
-                    SelectionContainer {
-                        Text(
-                            content.ifBlank { "(empty file)" },
+                if (showSectors && dumpSummary != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFF1A1614),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 160.dp, max = 340.dp)
+                    ) {
+                        Column(
                             Modifier
                                 .padding(10.dp)
                                 .verticalScroll(rememberScrollState()),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp,
-                            color = Color(0xFFF4EEE8)
-                        )
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                dumpSummary.cardSizeLabel,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = Color(0xFF69DB7C)
+                            )
+                            Text(
+                                "UID: ${dumpSummary.uidHex}  ·  SAK: ${dumpSummary.sakHex}  ·  ATQA: ${dumpSummary.atqaHex}" +
+                                    if (dumpSummary.bccValid == true) "  ·  BCC OK" else "",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                color = Color(0xFFFFD43B)
+                            )
+                            HorizontalDivider(color = Color(0xFF3E3733))
+                            dumpSummary.sectors.forEach { sector ->
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        "Sector ${sector.index.toString().padStart(2, '0')} (blocks ${sector.startBlock}–${sector.trailerBlock})",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF66D9E8)
+                                    )
+                                    sector.dataBlocks.forEach { (blk, hex) ->
+                                        Text(
+                                            "${blk.toString().padStart(3, ' ')}: $hex",
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.sp,
+                                            color = Color(0xFFF4EEE8)
+                                        )
+                                    }
+                                    Text(
+                                        "KeyA ${sector.keyA} | Acc ${sector.accessBytes} (${sector.userByte}) | KeyB ${sector.keyB}",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        color = if (sector.accessValid) Color(0xFFFFB693) else Color(0xFFFF6B6B)
+                                    )
+                                    Text(
+                                        "  ${sector.accessSummary}",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        color = if (sector.accessValid) Color(0xFFAFA49C) else Color(0xFFFF6B6B)
+                                    )
+                                }
+                                HorizontalDivider(color = Color(0xFF2D2724))
+                            }
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFF1A1614),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 120.dp, max = 300.dp)
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                content.ifBlank { "(empty file)" },
+                                Modifier
+                                    .padding(10.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp,
+                                color = Color(0xFFF4EEE8)
+                            )
+                        }
                     }
                 }
             }
@@ -1521,7 +1791,7 @@ private fun WorkspacePreviewDialog(
         dismissButton = {
             Row {
                 TextButton(onClick = onDelete) { Text("Delete", color = colorScheme.error) }
-                TextButton(onClick = onShare) { Text("Share") }
+                TextButton(onClick = onShare) { Text("Export file") }
             }
         },
         confirmButton = {

@@ -158,6 +158,11 @@ class Pm3SessionManager(
         }
     }
 
+    suspend fun graphBuffer(maxSamples: Int = 65_536): IntArray = withContext(Dispatchers.IO) {
+        ensureReady()
+        engine.graphBuffer(maxSamples)
+    }
+
     /**
      * Flashes firmware over USB OTG using a ReconnectableSocketBridge so upstream `pm3_flash`
      * can trigger `CMD_START_FLASH`, close connection #1, and reconnect to the re-enumerated

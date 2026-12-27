@@ -24,6 +24,7 @@
 #include "commonutil.h"
 #include "comms.h"
 #include "flash.h"
+#include "graph.h"
 #include "pm3.h"
 #include "pm3line_vocabulary.h"
 #include "preferences.h"
@@ -747,4 +748,23 @@ Java_dev_proxmark_pocket_nativebridge_Pm3NativeBridge_nativeFlash(
     (*env)->ReleaseStringUTFChars(env, port, c_port);
     pthread_mutex_unlock(&g_api_lock);
     return status;
+}
+
+JNIEXPORT jintArray JNICALL
+Java_dev_proxmark_pocket_nativebridge_Pm3NativeBridge_nativeGetGraphBuffer(
+    JNIEnv *env, jobject thiz, jint maxSamples) {
+    pthread_mutex_lock(&g_api_lock);
+    size_t len = g_GraphTraceLen;
+    if (len > MAX_GRAPH_TRACE_LEN) {
+        len = MAX_GRAPH_TRACE_LEN;
+    }
+    if (maxSamples > 0 && len > (size_t)maxSamples) {
+        len = (size_t)maxSamples;
+    }
+    jintArray out = (*env)->NewIntArray(env, (jsize)len);
+    if (out != NULL && len > 0) {
+        (*env)->SetIntArrayRegion(env, out, 0, (jsize)len, (const jint *)g_GraphBuffer);
+    }
+    pthread_mutex_unlock(&g_api_lock);
+    return out != NULL ? out : (*env)->NewIntArray(env, 0);
 }

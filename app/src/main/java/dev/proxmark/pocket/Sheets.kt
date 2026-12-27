@@ -23,6 +23,7 @@ fun DevicePicker(
     model: PocketModel,
     bluetooth: () -> Unit,
     permissions: () -> Unit,
+    requestBluetoothPermission: () -> Unit = permissions,
     requestBleScanPermission: () -> Unit,
     connectUsb: (UsbReaderDevice) -> Unit
 ) {
@@ -57,7 +58,7 @@ fun DevicePicker(
             Spacer(Modifier.height(14.dp))
 
             when (model.pickerTab) {
-                PickerTab.CLASSIC -> ClassicPickerBody(model, bluetooth, permissions)
+                PickerTab.CLASSIC -> ClassicPickerBody(model, bluetooth, permissions, requestBluetoothPermission)
                 PickerTab.USB -> UsbPickerBody(model, connectUsb)
                 PickerTab.BLE -> BlePickerBody(model, bluetooth, requestBleScanPermission)
                 PickerTab.TCP -> TcpPickerBody(model)
@@ -70,7 +71,8 @@ fun DevicePicker(
 private fun ColumnScope.ClassicPickerBody(
     model: PocketModel,
     bluetooth: () -> Unit,
-    permissions: () -> Unit
+    permissions: () -> Unit,
+    requestBluetoothPermission: () -> Unit
 ) {
     val title = when (model.picker) {
         Picker.PERMISSION -> "Allow Nearby devices"
@@ -79,7 +81,7 @@ private fun ColumnScope.ClassicPickerBody(
         else -> "Paired devices"
     }
     val description = when (model.picker) {
-        Picker.PERMISSION -> "Enable Nearby devices under Permissions to see paired readers. Pocket doesn’t use location."
+        Picker.PERMISSION -> "Grant Nearby devices permission to list paired Bluetooth Classic readers (USB OTG and Wi-Fi TCP work without Bluetooth permission)."
         Picker.OFF -> "Turn on Bluetooth, then pair your Proxmark3 in Android settings."
         Picker.UNAVAILABLE -> "This phone doesn’t have a Bluetooth adapter. You can still use USB OTG, Wi-Fi TCP, Offline Engine, or Demo."
         else -> if (model.paired.isEmpty()) "No paired Bluetooth Classic devices. Pair your reader in Android settings first."
@@ -114,7 +116,14 @@ private fun ColumnScope.ClassicPickerBody(
     }
     when (model.picker) {
         Picker.UNAVAILABLE -> Action("Try demo", R.drawable.ic_play_arrow, model::startDemo)
-        Picker.PERMISSION -> Action("App settings", R.drawable.ic_settings, permissions)
+        Picker.PERMISSION -> {
+            Action("Grant Bluetooth permission", R.drawable.ic_bluetooth, requestBluetoothPermission)
+            Spacer(Modifier.height(8.dp))
+            TextButton(
+                onClick = permissions,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            ) { Text("Open App settings") }
+        }
         else -> Action("Bluetooth settings", R.drawable.ic_bluetooth, bluetooth)
     }
     if (model.picker == Picker.PAIRED || model.picker == Picker.OFF) {

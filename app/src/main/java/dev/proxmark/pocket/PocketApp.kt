@@ -61,12 +61,14 @@ fun PocketApp(
     connectTab: (PickerTab) -> Unit = { connect() },
     bluetooth: () -> Unit,
     permissions: () -> Unit,
+    requestBluetoothPermission: () -> Unit = permissions,
     requestBleScanPermission: () -> Unit = permissions,
     connectUsb: (UsbReaderDevice) -> Unit = model::connectUsb,
     pickImportFile: () -> Unit = {},
     pickFirmwareFiles: (unlockBootloader: Boolean, force: Boolean) -> Unit = { _, _ -> },
     share: (Report) -> Unit,
-    shareText: (String) -> Unit = {}
+    shareText: (String) -> Unit = {},
+    shareFile: (java.io.File) -> Unit = { file -> shareText(file.name) }
 ) {
     var viewing by rememberSaveable { mutableStateOf(false) }
     if (viewing) {
@@ -142,7 +144,7 @@ fun PocketApp(
             contentAlignment = Alignment.TopCenter
         ) {
             key(model.page, detailKind) {
-                if (detailKind == null && model.page == Page.TOOLS) {
+                if (detailKind == null && (model.page == Page.TOOLS || model.page == Page.COMMANDS)) {
                     Column(
                         Modifier
                             .widthIn(max = 560.dp)
@@ -150,13 +152,17 @@ fun PocketApp(
                             .padding(horizontal = 18.dp)
                             .padding(top = 6.dp)
                     ) {
-                        ToolsScreen(
-                            model = model,
-                            connect = connect,
-                            pickImportFile = pickImportFile,
-                            pickFirmwareFiles = pickFirmwareFiles,
-                            shareFileText = shareText
-                        )
+                        if (model.page == Page.TOOLS) {
+                            ToolsScreen(
+                                model = model,
+                                connect = connect,
+                                pickImportFile = pickImportFile,
+                                pickFirmwareFiles = pickFirmwareFiles,
+                                shareFile = shareFile
+                            )
+                        } else {
+                            Commands(model, connect, shareText)
+                        }
                     }
                 } else {
                     Column(
@@ -169,8 +175,13 @@ fun PocketApp(
                     ) {
                         when {
                             detailKind != null -> CheckScreen(model, detailKind, connect)
-                            model.page == Page.DEVICE -> Device(model, connect, connectTab) { viewing = true }
-                            model.page == Page.COMMANDS -> Commands(model, connect, shareText)
+                            model.page == Page.DEVICE -> Device(
+                                model = model,
+                                connect = connect,
+                                connectTab = connectTab,
+                                requestBluetoothPermission = requestBluetoothPermission,
+                                explore = { viewing = true }
+                            )
                             model.page == Page.HISTORY -> HistoryScreen(model)
                             else -> Guide(bluetooth)
                         }
@@ -185,6 +196,7 @@ fun PocketApp(
             model = model,
             bluetooth = bluetooth,
             permissions = permissions,
+            requestBluetoothPermission = requestBluetoothPermission,
             requestBleScanPermission = requestBleScanPermission,
             connectUsb = connectUsb
         )
@@ -244,6 +256,7 @@ private fun Device(
     model: PocketModel,
     connect: () -> Unit,
     connectTab: (PickerTab) -> Unit,
+    requestBluetoothPermission: () -> Unit,
     explore: () -> Unit
 ) {
     val status = when {
@@ -324,6 +337,22 @@ private fun Device(
                 )
             } else {
                 Action("Connect device", R.drawable.ic_bluetooth, onClick = connect)
+                model.lastConnection?.let { last ->
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { model.reconnectLast(requestBluetoothPermission) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val lastIcon = when (last.kind) {
+                            TransportKind.USB_OTG -> R.drawable.ic_usb
+                            TransportKind.WIFI_TCP -> R.drawable.ic_wifi
+                            else -> R.drawable.ic_bluetooth
+                        }
+                        Symbol(lastIcon, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Reconnect ${last.label}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 Row(
                     Modifier.fillMaxWidth(),

@@ -240,6 +240,8 @@ class MainActivity : ComponentActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
+        handleUsbAttachIntent(intent)
+
         setContent {
             val dark = when (model.theme) {
                 Theme.System -> isSystemInDarkTheme()
@@ -250,21 +252,19 @@ class MainActivity : ComponentActivity() {
                 val bar = if (dark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0x22000000)
                 enableEdgeToEdge(bar, bar)
             }
+            // Keep screen awake during long RF operations (hardnested, sniff) and firmware flashing.
+            LaunchedEffect(model.busy, model.flashing) {
+                if (model.busy || model.flashing) {
+                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
             PocketTheme(dark) {
                 PocketApp(
                     model = model,
-                    connect = {
-                        if (Build.VERSION.SDK_INT >= 31 && !model.permitted()) {
-                            nearby.launch(Manifest.permission.BLUETOOTH_CONNECT)
-                        } else model.showDevices(PickerTab.CLASSIC)
-                    },
-                    connectTab = { tab ->
-                        if (tab == PickerTab.CLASSIC && Build.VERSION.SDK_INT >= 31 && !model.permitted()) {
-                            nearby.launch(Manifest.permission.BLUETOOTH_CONNECT)
-                        } else {
-                            model.showDevices(tab)
-                        }
-                    },
+                    connect = { model.showDevices(null) },
+                    connectTab = { tab -> model.showDevices(tab) },
                     bluetooth = { settings(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) },
                     permissions = {
                         settings(
@@ -273,6 +273,13 @@ class MainActivity : ComponentActivity() {
                                 Uri.parse("package:$packageName")
                             )
                         )
+                    },
+                    requestBluetoothPermission = {
+                        if (Build.VERSION.SDK_INT >= 31) {
+                            nearby.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                        } else {
+                            model.showDevices(PickerTab.CLASSIC)
+                        }
                     },
                     requestBleScanPermission = {
                         if (Build.VERSION.SDK_INT >= 31) {
@@ -294,9 +301,29 @@ class MainActivity : ComponentActivity() {
                         pickFirmwareDocuments.launch(arrayOf("*/*"))
                     },
                     share = { report -> sharePlainText(report.shareText(), "Share diagnostic report") },
-                    shareText = { text -> sharePlainText(text, "Share Proxmark output") }
+                    shareText = { text -> sharePlainText(text, "Share Proxmark output") },
+                    shareFile = { file -> shareWorkspaceFile(file) }
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleUsbAttachIntent(intent)
+    }
+
+    private fun handleUsbAttachIntent(intent: Intent?) {
+        if (intent?.action != UsbManager.ACTION_USB_DEVICE_ATTACHED) return
+        if (model.connected || model.busy) return
+        @Suppress("DEPRECATION")
+        val attached = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE) ?: return
+        model.refreshUsbDevices()
+        val match = model.usbDevices.firstOrNull { it.device.deviceId == attached.deviceId }
+            ?: UsbSerialFinder.connectedDevices(this).firstOrNull { it.device.deviceId == attached.deviceId }
+        if (match != null) {
+            requestAndConnectUsb(match)
         }
     }
 
@@ -322,6 +349,34 @@ class MainActivity : ComponentActivity() {
             if (c.moveToFirst()) c.getString(0) else null
         } ?: uri.lastPathSegment?.substringAfterLast('/')
     }.getOrNull()
+
+    private fun shareWorkspaceFile(file: File) {
+        if (!file.isFile) {
+            model.error = "File is no longer available to share."
+            return
+        }
+        try {
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                this,
+                "$packageName.fileprovider",
+                file
+            )
+            val mime = when (file.extension.lowercase()) {
+                "json" -> "application/json"
+                "eml", "dic", "lua", "cmd", "txt", "log" -> "text/plain"
+                else -> "application/octet-stream"
+            }
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, file.name)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, "Export ${file.name}"))
+        } catch (t: Throwable) {
+            model.error = "Could not export ${file.name}: ${t.message ?: t::class.java.simpleName}"
+        }
+    }
 
     private fun sharePlainText(text: String, chooserTitle: String) {
         val intent = Intent(Intent.ACTION_SEND).apply {

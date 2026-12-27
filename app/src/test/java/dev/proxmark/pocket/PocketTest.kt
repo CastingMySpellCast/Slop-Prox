@@ -341,4 +341,54 @@ class PocketTest {
         tap("History")
         ui.onNodeWithText("Firmware details").assertIsDisplayed()
     }
+
+    @Test fun connectPickerOpensWithoutBluetoothPermissionSoUsbAndTcpStayAccessible() {
+        // Without BLUETOOTH_CONNECT granted on API 35, tapping Connect device MUST still open
+        // the multi-transport picker so USB OTG and Wi-Fi TCP users are never blocked.
+        tap("Connect device")
+        ui.onNodeWithText("Connect Proxmark").assertIsDisplayed()
+        ui.onNodeWithText("Grant Bluetooth permission").assertIsDisplayed()
+        ui.onAllNodesWithText("USB OTG").let { nodes ->
+            nodes[nodes.fetchSemanticsNodes().lastIndex].performClick()
+        }
+        ui.onNodeWithText("USB OTG Serial Readers").assertIsDisplayed()
+        tap("Wi-Fi / TCP")
+        ui.onNodeWithText("Wi-Fi / TCP Endpoint").assertIsDisplayed()
+    }
+
+    @Test fun tagWalletLiveTuneAndWaveformPlotWorkEndToEndInDemoMode() {
+        tap("Try demo")
+        // 1. Scan tag in Guided, save it to Wallet, clear active tag, then reload from Wallet
+        tap("Auto Scan")
+        ui.waitUntil(5000) {
+            ui.onAllNodesWithText("MIFARE Classic 1K").fetchSemanticsNodes().isNotEmpty()
+        }
+        tap("Save to Wallet")
+        ui.onNodeWithText("Save to Tag Wallet").assertIsDisplayed()
+        tap("Save")
+        ui.onNodeWithText("Saved Tag Wallet (1)").performScrollTo().assertIsDisplayed()
+
+        // Clear active card and reload directly from Saved Tag Wallet
+        ui.onNodeWithText("Clear").performScrollTo().performClick()
+        ui.onNodeWithText("MIFARE Classic 1K (04A1B2C3)").performScrollTo().performClick()
+        ui.onNodeWithText("Crack Keys & Dump Card").performScrollTo().assertIsDisplayed()
+
+        // 2. Terminal: test Wrap/Wide toggle, Live RF Tune Meter (`lf tune`), and Waveform Plot (`lf read`)
+        tap("Terminal")
+        ui.onNodeWithText("Wrap").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Wide").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Wrap").assertIsDisplayed()
+
+        ui.onNodeWithText("lf tune").performScrollTo().performClick()
+        ui.waitUntil(5000) {
+            ui.onAllNodesWithText("LF Live Antenna Meter").fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.onNodeWithText("24.58 V").assertIsDisplayed()
+
+        ui.onNodeWithText("lf read").performScrollTo().performClick()
+        ui.waitUntil(5000) {
+            ui.onAllNodesWithText("LF Waveform Plot (GraphBuffer)").fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.onNodeWithText("4096 samples", substring = true).assertIsDisplayed()
+    }
 }

@@ -159,6 +159,27 @@ class DemoPm3Engine : Pm3Engine {
                     "  C1k48s   HID Corporate 1000 48-bit\n" +
                     "  H10302   HID H10302 37-bit\n" +
                     "  H10304   HID H10304 37-bit\n"
+            lower.startsWith("lf read") -> {
+                demoSamples = IntArray(4096) { i ->
+                    // Simulated Manchester-encoded EM410x ASK waveform (RF/64, 64 samples/bit)
+                    val bitIdx = i / 64
+                    val halfBit = (i % 64) < 32
+                    val bit = ((0xA55A3C96L ushr (bitIdx % 32)) and 1L) == 1L
+                    val high = if (bit) halfBit else !halfBit
+                    if (high) 96 + (i % 7) - 3 else -92 + (i % 7) - 3
+                }
+                "[=] Capturing 4096 LF samples into GraphBuffer (demo)...\n" +
+                    "\u001B[32m[+]\u001B[0m Done! Open the Waveform Plot or run `data rawdemod --ab`.\n"
+            }
+            lower.startsWith("lf tune") ->
+                "[=] Measuring LF antenna at 125.00 kHz (demo)\n" +
+                    "[=] 23800 mV / 23 V / 24 Vmax   \r" +
+                    "[=] 24120 mV / 24 V / 24 Vmax   \r" +
+                    "[=] 24580 mV / 24 V / 24 Vmax   \r\n"
+            lower.startsWith("hf tune") ->
+                "[=] Measuring HF antenna (demo)\n" +
+                    "[=] 17900 mV / 17 V / 18 Vmax   \r" +
+                    "[=] 18420 mV / 18 V / 18 Vmax   \r\n"
             lower.startsWith("script list") ->
                 "[=] Bundled Lua scripts (demo preview — connect or switch to Offline Engine for full list):\n" +
                     "  hf_mf_uidkeycalc.lua\n" +
@@ -171,6 +192,13 @@ class DemoPm3Engine : Pm3Engine {
         }
         onChunk(response)
         return Pm3Result(0, response)
+    }
+
+    @Volatile private var demoSamples: IntArray = IntArray(0)
+
+    override fun graphBuffer(maxSamples: Int): IntArray {
+        val buf = demoSamples
+        return if (buf.size <= maxSamples) buf.copyOf() else buf.copyOf(maxSamples)
     }
 
     override fun cancel() {

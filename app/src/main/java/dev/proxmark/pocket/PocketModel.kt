@@ -15,8 +15,14 @@ import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 import dev.proxmark.pocket.nativebridge.WorkspaceEntry
 import dev.proxmark.pocket.terminal.AnsiParser
+import dev.proxmark.pocket.terminal.TerminalLine
+import dev.proxmark.pocket.terminal.TerminalLineBuffer
 import dev.proxmark.pocket.tools.DeviceCapabilities
+import dev.proxmark.pocket.tools.DumpInspector
+import dev.proxmark.pocket.tools.MifareDumpSummary
 import dev.proxmark.pocket.tools.ParamFileKind
+import dev.proxmark.pocket.tools.SavedTag
+import dev.proxmark.pocket.tools.TagWalletStore
 import dev.proxmark.pocket.tools.TagWorkflowEngine
 import dev.proxmark.pocket.tools.ToolCategory
 import dev.proxmark.pocket.tools.WorkflowContext
@@ -28,6 +34,7 @@ import dev.proxmark.pocket.transport.UsbSerialFinder
 import java.io.File
 import java.io.IOException
 import kotlin.math.exp
+import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -54,11 +61,28 @@ enum class PickerTab(val label: String) {
     TCP("Wi-Fi / TCP")
 }
 
+data class LastConnection(
+    val kind: TransportKind,
+    val label: String,
+    val address: String,
+    val port: Int = 18888
+) {
+    fun toPickerTab(): PickerTab = when (kind) {
+        TransportKind.BLUETOOTH_CLASSIC -> PickerTab.CLASSIC
+        TransportKind.USB_OTG -> PickerTab.USB
+        TransportKind.BLE -> PickerTab.BLE
+        TransportKind.WIFI_TCP -> PickerTab.TCP
+        else -> PickerTab.CLASSIC
+    }
+}
+
 class PocketModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("pocket", Context.MODE_PRIVATE)
     private val history = History(prefs)
+    private val walletStore = TagWalletStore(prefs)
     private val radio = Radio(app)
     internal val session = Pm3SessionManager(app)
+    private val lineBuffer = TerminalLineBuffer()
     private var task: Job? = null
     private var disconnectJob: Job? = null
     private var execGeneration: Long = 0L
@@ -87,6 +111,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         private set
     var tcpHost by mutableStateOf(prefs.getString("tcp_host", "192.168.4.1") ?: "192.168.4.1")
     var tcpPort by mutableStateOf(prefs.getString("tcp_port", "18888") ?: "18888")
+    var lastConnection by mutableStateOf(loadLastConnection())
+        private set
 
     var peer by mutableStateOf<Peer?>(null)
         private set
@@ -146,6 +172,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     // Interactive terminal state
     var output by mutableStateOf("")
         private set
+    var terminalLines by mutableStateOf<List<TerminalLine>>(emptyList())
+        private set
+    var terminalWordWrap by mutableStateOf(true)
     var terminalInput by mutableStateOf("")
     var commandHistory by mutableStateOf(loadCommandHistory())
         private set
@@ -157,7 +186,14 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var cancelRequested by mutableStateOf(false)
         private set
 
-    // Tools, Guided Workflow, Lua scripts & Workspace Vault state
+    // Live RF tune gauge & LF waveform plotter state
+    var liveTune by mutableStateOf<LiveTuneState?>(null)
+        private set
+    var waveformSamples by mutableStateOf(IntArray(0))
+        private set
+    var showWaveformPlot by mutableStateOf(false)
+
+    // Tools, Guided Workflow, Saved Tag Wallet, Lua scripts & Workspace Vault state
     var toolCategory by mutableStateOf(ToolCategory.GUIDED)
     var toolSearch by mutableStateOf("")
     var showAllHardwareTools by mutableStateOf(false)
@@ -165,6 +201,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         private set
     var guidedLiveOutput by mutableStateOf("")
         private set
+    var savedTags by mutableStateOf(walletStore.load())
+        private set
+    private var demoSavedTags by mutableStateOf<List<SavedTag>>(emptyList())
+    val visibleSavedTags: List<SavedTag> get() = if (demo) demoSavedTags else savedTags
     var luaScripts by mutableStateOf<List<String>>(emptyList())
         private set
     var cmdScripts by mutableStateOf<List<String>>(emptyList())
@@ -185,8 +225,13 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         private set
     var previewContent by mutableStateOf("")
         private set
+    var previewDumpSummary by mutableStateOf<MifareDumpSummary?>(null)
+        private set
 
     init {
+        Pm3ForegroundService.onStopRequested = {
+            viewModelScope.launch { cancel() }
+        }
         viewModelScope.launch {
             try {
                 session.ensureReady()
@@ -263,9 +308,14 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             return
         }
         previewFile = entry
+        previewDumpSummary = null
         viewModelScope.launch {
-            previewContent = withContext(Dispatchers.IO) {
-                Pm3Resources.formatPreview(entry.file)
+            val (text, dump) = withContext(Dispatchers.IO) {
+                Pm3Resources.formatPreview(entry.file) to DumpInspector.inspectFile(entry.file)
+            }
+            if (previewFile?.file == entry.file) {
+                previewContent = text
+                previewDumpSummary = dump
             }
         }
     }
@@ -273,6 +323,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun closePreview() {
         previewFile = null
         previewContent = ""
+        previewDumpSummary = null
     }
 
     fun deleteWorkspaceEntry(entry: WorkspaceEntry) {
@@ -298,6 +349,35 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }.getOrNull()
     }
 
+    fun saveCurrentTagToWallet(label: String, notes: String = ""): SavedTag? {
+        val saved = SavedTag.fromWorkflow(workflow, label, notes, demo = demo) ?: return null
+        if (demo) {
+            demoSavedTags = (listOf(saved) + demoSavedTags).take(TagWalletStore.LIMIT)
+        } else {
+            val next = (listOf(saved) + savedTags).take(TagWalletStore.LIMIT)
+            savedTags = next
+            walletStore.save(next)
+        }
+        return saved
+    }
+
+    fun loadSavedTagIntoWorkflow(saved: SavedTag) {
+        workflow = saved.toWorkflowContext(workflow.capabilities)
+        page = Page.TOOLS
+        toolCategory = ToolCategory.GUIDED
+        toolSearch = ""
+    }
+
+    fun deleteSavedTag(id: String) {
+        if (demo) {
+            demoSavedTags = demoSavedTags.filterNot { it.id == id }
+        } else {
+            val next = savedTags.filterNot { it.id == id }
+            savedTags = next
+            walletStore.save(next)
+        }
+    }
+
     fun choose(kind: TestKind) {
         if (!busy) command = kind
     }
@@ -307,11 +387,17 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearOutput() {
-        if (!busy) output = ""
+        if (!busy) {
+            lineBuffer.clear()
+            terminalLines = emptyList()
+            output = ""
+        }
     }
 
     fun appendOutput(chunk: String) {
         if (chunk.isEmpty()) return
+        lineBuffer.append(chunk)
+        terminalLines = lineBuffer.snapshot()
         val combined = output + chunk
         output = if (combined.length > TERMINAL_MAX_CHARS) {
             combined.takeLast(TERMINAL_MAX_CHARS)
@@ -399,15 +485,20 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun showDevices(initialTab: PickerTab = PickerTab.CLASSIC) {
+    fun showDevices(initialTab: PickerTab? = null) {
         if (connected || busy) return
-        pickerTab = initialTab
         refreshUsbDevices()
-        if (initialTab == PickerTab.CLASSIC) {
+        val chosen = initialTab ?: when {
+            usbDevices.isNotEmpty() -> PickerTab.USB
+            lastConnection != null -> lastConnection!!.toPickerTab()
+            else -> PickerTab.CLASSIC
+        }
+        pickerTab = chosen
+        if (chosen == PickerTab.CLASSIC) {
             refreshClassicDevices()
         } else {
             picker = Picker.PAIRED
-            if (initialTab == PickerTab.BLE) startBleScanning()
+            if (chosen == PickerTab.BLE) startBleScanning()
         }
     }
 
@@ -457,6 +548,63 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    private fun syncForegroundService() {
+        val app = getApplication<Application>()
+        if (hardwareConnected || flashing || (activeCommandLabel != null && !demo)) {
+            val title = if (flashing) "Flashing Proxmark firmware"
+            else "$deviceName (${transport.shortLabel})"
+            val detail = activeCommandLabel?.let { "Running: $it" }
+                ?: progress
+                ?: "Connected — tap to open"
+            Pm3ForegroundService.update(app, title, detail, busy = activeCommandLabel != null || flashing)
+        } else {
+            Pm3ForegroundService.stop(app)
+        }
+    }
+
+    private fun loadLastConnection(): LastConnection? {
+        val kindName = prefs.getString("last_transport", null) ?: return null
+        val kind = runCatching { TransportKind.valueOf(kindName) }.getOrNull() ?: return null
+        val label = prefs.getString("last_label", null)?.takeIf { it.isNotBlank() } ?: return null
+        val addr = prefs.getString("last_address", null)?.takeIf { it.isNotBlank() } ?: return null
+        val port = prefs.getInt("last_port", 18888)
+        return LastConnection(kind, label, addr, port)
+    }
+
+    private fun saveLastConnection(kind: TransportKind, label: String, address: String, port: Int = 18888) {
+        val conn = LastConnection(kind, label, address, port)
+        lastConnection = conn
+        prefs.edit()
+            .putString("last_transport", kind.name)
+            .putString("last_label", label)
+            .putString("last_address", address)
+            .putInt("last_port", port)
+            .apply()
+    }
+
+    fun reconnectLast(onNeedBluetoothPermission: () -> Unit = {}) {
+        if (busy || connected) return
+        val last = lastConnection ?: return
+        when (last.kind) {
+            TransportKind.BLUETOOTH_CLASSIC -> {
+                if (!permitted()) {
+                    onNeedBluetoothPermission()
+                    return
+                }
+                connect(Peer(last.label, last.address))
+            }
+            TransportKind.BLE -> {
+                if (!bleScanPermitted()) {
+                    showDevices(PickerTab.BLE)
+                    return
+                }
+                connectBle(BleDeviceInfo(last.label, last.address, 0))
+            }
+            TransportKind.WIFI_TCP -> connectTcp(last.address, last.port.toString())
+            else -> showDevices(last.toPickerTab())
+        }
+    }
+
     private suspend fun awaitPendingDisconnect() {
         disconnectJob?.join()
         disconnectJob = null
@@ -491,7 +639,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 legacyRadioConnected = true
                 syncConnectedCapabilities(fromNative = false)
             }
+            saveLastConnection(TransportKind.BLUETOOTH_CLASSIC, device.name, device.address)
             connecting = false
+            syncForegroundService()
         }
     }
 
@@ -525,6 +675,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 throw IOException("USB OTG requires the native Proxmark3 engine.")
             }
             connecting = false
+            syncForegroundService()
         }
     }
 
@@ -556,7 +707,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 link.close()
                 throw IOException("BLE requires the native Proxmark3 engine.")
             }
+            saveLastConnection(TransportKind.BLE, device.name, device.address)
             connecting = false
+            syncForegroundService()
         }
     }
 
@@ -590,7 +743,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             } else {
                 throw IOException("Wi-Fi TCP requires the native Proxmark3 engine.")
             }
+            saveLastConnection(TransportKind.WIFI_TCP, "$tcpHost:$portNum", tcpHost, portNum)
             connecting = false
+            syncForegroundService()
         }
     }
 
@@ -640,13 +795,21 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         transport = TransportKind.OFFLINE
         workflow = WorkflowContext()
         guidedLiveOutput = ""
+        liveTune = liveTune?.copy(active = false)
         if (test != null) result = null
         if (demo) {
             demo = false
             examples = emptyList()
+            demoSavedTags = emptyList()
+            lineBuffer.clear()
+            terminalLines = emptyList()
             output = ""
+            liveTune = null
+            waveformSamples = IntArray(0)
+            showWaveformPlot = false
             navigate(Page.DEVICE)
         }
+        syncForegroundService()
         val prevDisconnect = disconnectJob
         disconnectJob = viewModelScope.launch {
             prevDisconnect?.join()
@@ -672,6 +835,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 progress = null
                 activeCommandLabel = null
                 cancelRequested = false
+                liveTune = liveTune?.copy(active = false)
+                syncForegroundService()
             }
             return
         }
@@ -683,6 +848,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             progress = null
             activeCommandLabel = null
             cancelRequested = false
+            liveTune = liveTune?.copy(active = false)
             log("Cancelled.")
         }
     }
@@ -699,10 +865,44 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         error = "The reader connection closed. Check power, cable or wireless range and reconnect."
     }
 
+    fun resetLiveTunePeak() {
+        liveTune = liveTune?.let { it.copy(peakMv = it.latestMv) }
+    }
+
+    fun dismissLiveTune() {
+        liveTune = null
+    }
+
+    fun refreshWaveform(autoShow: Boolean = true) {
+        viewModelScope.launch {
+            val samples = runCatching { session.graphBuffer() }.getOrDefault(IntArray(0))
+            waveformSamples = samples
+            if (autoShow && samples.isNotEmpty()) {
+                showWaveformPlot = true
+            }
+        }
+    }
+
+    private fun ingestTuneChunk(chunk: String) {
+        val readings = TuneStreamParser.extractReadings(chunk)
+        if (readings.isEmpty()) return
+        val current = liveTune ?: LiveTuneState(active = true)
+        var peak = current.peakMv
+        var latest = current.latestMv
+        val history = current.historyMv.toMutableList()
+        for (r in readings) {
+            latest = r.mv
+            peak = max(peak, max(r.mv, r.maxMv))
+            history.add(r.mv)
+        }
+        val trimmed = if (history.size > 120) history.takeLast(120) else history
+        liveTune = current.copy(latestMv = latest, peakMv = peak, historyMv = trimmed)
+    }
+
     /**
      * Runs any arbitrary RRG/Iceman command in the interactive pm3> terminal or Guided flow,
      * streaming ANSI-colored output live from libpm3_jni.so (or DemoPm3Engine) and updating
-     * WorkflowContext automatically with detected tags, dumps, keys, and follow-up actions.
+     * WorkflowContext automatically with detected tags, dumps, keys, live RF tuning, and waveforms.
      */
     fun runTerminalCommand(raw: String, switchToTerminal: Boolean = false) {
         val cmd = raw.trim()
@@ -714,9 +914,20 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
         if (cmd.equals("clear", ignoreCase = true) || cmd.equals("cls", ignoreCase = true)) {
             execGeneration++
+            lineBuffer.clear()
+            terminalLines = emptyList()
             output = ""
             guidedLiveOutput = ""
             terminalInput = ""
+            return
+        }
+        val lowerCmd = cmd.lowercase()
+        // Allow `data plot` to open our native Android touch-zoomable GraphBuffer plotter directly.
+        if (lowerCmd == "data plot") {
+            recordCommandHistory(cmd)
+            terminalInput = ""
+            appendOutput("\u001B[1;36m[$promptTag] pm3 -->\u001B[0m $cmd\n")
+            refreshWaveform(autoShow = true)
             return
         }
         recordCommandHistory(cmd)
@@ -729,17 +940,27 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
         // If connected via legacy Radio Diagnostics (JVM test mode without native .so), handle hw commands directly.
         if (legacyRadioConnected && !session.hasNativeEngine) {
-            val lower = cmd.lowercase()
             when {
-                lower.startsWith("hw version") -> { command = TestKind.FIRMWARE; runCheck(); return }
-                lower.startsWith("hw tune") -> { command = TestKind.ANTENNA; runCheck(); return }
-                lower.startsWith("hw ping") -> { command = TestKind.LINK; runCheck(); return }
+                lowerCmd.startsWith("hw version") -> { command = TestKind.FIRMWARE; runCheck(); return }
+                lowerCmd.startsWith("hw tune") -> { command = TestKind.ANTENNA; runCheck(); return }
+                lowerCmd.startsWith("hw ping") -> { command = TestKind.LINK; runCheck(); return }
             }
+        }
+
+        val isTuneCmd = lowerCmd.startsWith("lf tune") || lowerCmd.startsWith("hf tune") || lowerCmd.startsWith("hw tune")
+        if (isTuneCmd) {
+            val band = when {
+                lowerCmd.startsWith("hf tune") -> "HF"
+                lowerCmd.startsWith("hw tune") -> "LF / HF"
+                else -> "LF"
+            }
+            liveTune = LiveTuneState(active = true, band = band)
         }
 
         progress = "Running $cmd…"
         activeCommandLabel = cmd
         cancelRequested = false
+        syncForegroundService()
         task = viewModelScope.launch {
             try {
                 awaitPendingDisconnect()
@@ -747,6 +968,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                     viewModelScope.launch {
                         if (execGeneration != gen) return@launch
                         appendOutput(chunk)
+                        if (isTuneCmd) ingestTuneChunk(chunk)
                         val nextGuided = guidedLiveOutput + chunk
                         guidedLiveOutput = if (nextGuided.length > 16_384) nextGuided.takeLast(16_384) else nextGuided
                     }
@@ -760,6 +982,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                     if (output.isNotEmpty() && !output.endsWith("\n")) {
                         appendOutput("\n")
                     }
+                    if (isTuneCmd) {
+                        liveTune = liveTune?.copy(active = false)
+                    }
                     workflow = TagWorkflowEngine.ingest(workflow, cmd, res.output)
                         .let { updated ->
                             updated.copy(
@@ -770,6 +995,15 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                                 )
                             )
                         }
+                    if (lowerCmd.startsWith("lf read") || lowerCmd.startsWith("data load") || lowerCmd.startsWith("lf ")) {
+                        val samples = runCatching { session.graphBuffer() }.getOrDefault(IntArray(0))
+                        if (samples.isNotEmpty()) {
+                            waveformSamples = samples
+                            if (lowerCmd.startsWith("lf read") || lowerCmd.startsWith("data load")) {
+                                showWaveformPlot = true
+                            }
+                        }
+                    }
                     refreshResourcesState()
                 }
             } catch (e: IOException) {
@@ -779,11 +1013,25 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                     guidedLiveOutput += errLine
                 }
             } finally {
+                if (isTuneCmd) {
+                    liveTune = liveTune?.copy(active = false)
+                }
                 progress = null
                 activeCommandLabel = null
                 cancelRequested = false
+                syncForegroundService()
             }
         }
+    }
+
+    fun sendTerminalInput(text: String) {
+        if (activeCommandLabel == null) return
+        val payload = text.trimEnd('\r', '\n')
+        session.sendInput("$payload\n")
+        if (payload.isNotEmpty()) {
+            appendOutput("\u001B[33m> $payload\u001B[0m\n")
+        }
+        terminalInput = ""
     }
 
     fun sendTerminalEnter() {
@@ -856,6 +1104,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         activeCommandLabel = "pm3_flash"
         cancelRequested = false
         flashing = true
+        syncForegroundService()
         task = viewModelScope.launch {
             try {
                 awaitPendingDisconnect()
@@ -900,6 +1149,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 progress = null
                 activeCommandLabel = null
                 cancelRequested = false
+                syncForegroundService()
             }
         }
     }
@@ -1008,9 +1258,11 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putString("cmd_history", JSONArray(next).toString()).apply()
     }
 
-    fun plainOutputText(): String = AnsiParser.stripAnsi(output).trimEnd()
+    fun plainOutputText(): String = lineBuffer.plainText()
 
     override fun onCleared() {
+        Pm3ForegroundService.onStopRequested = null
+        Pm3ForegroundService.stop(getApplication())
         stopBleScanning()
         task?.cancel()
         disconnectJob?.cancel()

@@ -58,6 +58,7 @@ object Pm3NativeBridge {
         force: Boolean,
         listener: Pm3OutputListener?
     ): Int
+    external fun nativeGetGraphBuffer(maxSamples: Int): IntArray
 }
 
 interface Pm3Engine {
@@ -74,6 +75,7 @@ interface Pm3Engine {
     fun cancel()
     fun sendInput(text: String): Boolean
     fun vocabulary(onlyAvailable: Boolean = true): List<String>
+    fun graphBuffer(maxSamples: Int = 65_536): IntArray = IntArray(0)
     fun flash(
         port: String,
         imagePaths: List<String>,
@@ -195,6 +197,9 @@ class NativePm3Engine : Pm3Engine {
 
     override fun vocabulary(onlyAvailable: Boolean): List<String> =
         if (Pm3NativeBridge.loaded) Pm3NativeBridge.nativeVocabulary(onlyAvailable).toList() else emptyList()
+
+    override fun graphBuffer(maxSamples: Int): IntArray =
+        if (Pm3NativeBridge.loaded) Pm3NativeBridge.nativeGetGraphBuffer(maxSamples) else IntArray(0)
 
     override fun flash(
         port: String,

@@ -40,7 +40,8 @@ object AnsiParser {
     )
 
     /**
-     * Normalizes `\r\n` to `\n` and collapses bare `\r` progress overwrites within a line.
+     * Normalizes `\r\n` to `\n` and collapses bare `\r` progress overwrites within a line
+     * while preserving text before a trailing `\r` when nothing follows to overwrite it.
      */
     fun normalizeCarriageReturns(raw: String): String {
         if (!raw.contains('\r')) return raw
@@ -48,14 +49,22 @@ object AnsiParser {
         if (!normalized.contains('\r')) return normalized
         val out = StringBuilder(normalized.length)
         var lineStart = 0
+        var pendingOverwrite = false
         for (ch in normalized) {
             when (ch) {
-                '\r' -> out.setLength(lineStart)
+                '\r' -> pendingOverwrite = true
                 '\n' -> {
                     out.append('\n')
                     lineStart = out.length
+                    pendingOverwrite = false
                 }
-                else -> out.append(ch)
+                else -> {
+                    if (pendingOverwrite) {
+                        out.setLength(lineStart)
+                        pendingOverwrite = false
+                    }
+                    out.append(ch)
+                }
             }
         }
         return out.toString()

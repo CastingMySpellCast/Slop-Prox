@@ -628,6 +628,13 @@ object TagWorkflowEngine {
                 isPrimary = true
             )
             steps += NextStepAction(
+                id = "lf_raw_plot",
+                stepBadge = "Visualize",
+                title = "Plot Captured LF Waveform",
+                subtitle = "Inspect raw samples with pinch-zoom and bit-clock grid lines.",
+                command = "data plot"
+            )
+            steps += NextStepAction(
                 id = "lf_search_offline",
                 stepBadge = "Identify",
                 title = "Search Captured Buffer",

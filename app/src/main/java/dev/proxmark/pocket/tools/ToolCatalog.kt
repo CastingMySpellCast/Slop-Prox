@@ -670,6 +670,12 @@ object ToolCatalog {
             requiresDevice = false
         ),
         ProxTool(
+            "data_plot", "Plot LF Waveform (GraphBuffer)", "data plot",
+            "Open the touch-zoomable waveform graph for samples captured with `lf read` or `data load`",
+            ToolCategory.ANALYZE, "NFC & Data",
+            requiresDevice = false
+        ),
+        ProxTool(
             "prefs_show", "Show Client Preferences", "prefs show",
             "Inspect current Iceman client settings, paths, and timeouts",
             ToolCategory.ANALYZE, "Client Info",

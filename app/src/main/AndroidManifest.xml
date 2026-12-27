@@ -15,6 +15,11 @@
     <!-- Local Wi-Fi / TCP endpoint support (Proxmark5 BWM / TCP-UART bridge) -->
     <uses-permission android:name="android.permission.INTERNET"/>
 
+    <!-- Keep active USB/BT/BLE sessions and long RF/flash jobs alive in background -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+
     <application
         android:label="Proxmark Pocket"
         android:allowBackup="false"
@@ -24,6 +29,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -36,5 +42,20 @@
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                 android:resource="@xml/usb_device_filter"/>
         </activity>
+
+        <service
+            android:name=".Pm3ForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice"/>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths"/>
+        </provider>
     </application>
 </manifest>

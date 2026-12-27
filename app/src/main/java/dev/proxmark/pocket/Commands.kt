@@ -5,13 +5,15 @@ import android.content.ClipboardManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
@@ -30,17 +32,17 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.proxmark.pocket.terminal.AnsiParser
 import dev.proxmark.pocket.tools.NextStepAction
 import dev.proxmark.pocket.transport.TransportKind
+import kotlinx.coroutines.launch
 
 private val quickTerminalCommands = listOf(
     "help", "auto", "lf search", "hf search", "hf mf autopwn",
-    "hw version", "hw status", "hw tune", "lf t55xx detect", "script list"
+    "lf tune", "hf tune", "lf read", "hw version", "hw status", "hw tune", "script list"
 )
 
 @Composable
-fun Commands(
+fun ColumnScope.Commands(
     model: PocketModel,
     connect: () -> Unit,
     shareText: (String) -> Unit = {}
@@ -58,7 +60,7 @@ fun Commands(
         Modifier
             .fillMaxWidth()
             .padding(start = 4.dp, bottom = 6.dp)
-            .heightIn(min = 44.dp),
+            .heightIn(min = 42.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         val statusIcon = when {
@@ -77,26 +79,54 @@ fun Commands(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+        if (model.waveformSamples.isNotEmpty() && !model.showWaveformPlot) {
+            TextButton(
+                onClick = { model.showWaveformPlot = true },
+                contentPadding = PaddingValues(horizontal = 8.dp)
+            ) { Text("Plot", fontSize = 12.sp) }
+        }
         if (!model.busy) {
             when {
                 model.demo -> TextButton(onClick = model::disconnect) { Text("Exit demo") }
                 model.hardwareConnected -> TextButton(onClick = model::disconnect) { Text("Disconnect") }
-                else -> {
-                    TextButton(onClick = connect) { Text("Connect") }
-                }
+                else -> TextButton(onClick = connect) { Text("Connect") }
             }
         }
     }
 
-    // Main interactive ANSI terminal console
+    // Live RF antenna voltage meter during/after `lf tune`, `hf tune`, or `hw tune`
+    model.liveTune?.let { tuneState ->
+        LiveTuneCard(
+            state = tuneState,
+            onResetPeak = model::resetLiveTunePeak,
+            onDismiss = model::dismissLiveTune,
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+    }
+
+    // Native touch-zoomable LF waveform plot from upstream g_GraphBuffer
+    if (model.showWaveformPlot) {
+        WaveformPlotCard(
+            samples = model.waveformSamples,
+            onRefresh = { model.refreshWaveform(autoShow = true) },
+            onDismiss = { model.showWaveformPlot = false },
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+    }
+
+    // Full-height interactive ANSI terminal console with O(1) LazyColumn lines,
+    // wrap/wide horizontal scroll toggle, and thumb-friendly auto-scroll.
     TerminalConsole(
         model = model,
-        shareText = shareText
+        shareText = shareText,
+        modifier = Modifier
+            .fillMaxWidth()
+            .weight(1f)
     )
 
-    Spacer(Modifier.height(10.dp))
+    Spacer(Modifier.height(8.dp))
 
-    // Contextual 1-line "If This → Then That" suggestion bar for the detected tag or trace
+    // Contextual 1-line autocomplete OR "If This → Then That" suggestion bar
     val nextSteps = remember(model.workflow) { model.workflow.nextSteps().take(3) }
     val suggestions = remember(model.terminalInput, model.vocabulary) {
         model.autocompleteSuggestions(model.terminalInput)
@@ -106,7 +136,7 @@ fun Commands(
             Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(bottom = 8.dp),
+                .padding(bottom = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             suggestions.forEach { candidate ->
@@ -127,7 +157,7 @@ fun Commands(
             Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(bottom = 8.dp),
+                .padding(bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -199,28 +229,29 @@ fun Commands(
         )
     }
 
-    // Command input bar with prompt badge, history arrows, Send / Stop controls
+    // Command & live stdin input bar
+    val interactiveStdin = model.busy && model.activeCommandLabel != null
     Surface(
         color = colorScheme.surfaceContainerLowest,
         shape = RoundedCornerShape(22.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(12.dp)) {
+        Column(Modifier.padding(10.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = colorScheme.primaryContainer
+                    color = if (interactiveStdin) colorScheme.tertiaryContainer else colorScheme.primaryContainer
                 ) {
                     Text(
-                        "[${model.promptTag}] pm3>",
-                        Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        if (interactiveStdin) "stdin>" else "[${model.promptTag}] pm3>",
+                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
-                        color = colorScheme.onPrimaryContainer
+                        color = if (interactiveStdin) colorScheme.onTertiaryContainer else colorScheme.onPrimaryContainer
                     )
                 }
                 Spacer(Modifier.weight(1f))
@@ -236,7 +267,7 @@ fun Commands(
                 ) { Text("↓ Next", fontSize = 12.sp) }
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
 
             Row(
                 Modifier.fillMaxWidth(),
@@ -247,11 +278,12 @@ fun Commands(
                     value = model.terminalInput,
                     onValueChange = { model.terminalInput = it },
                     modifier = Modifier.weight(1f),
-                    enabled = !model.busy,
+                    enabled = !model.connecting,
                     singleLine = true,
                     placeholder = {
                         Text(
-                            "Type any pm3 command (e.g. hf search, help)",
+                            if (interactiveStdin) "Send input to running command…"
+                            else "Type any pm3 command (e.g. hf search, help)",
                             fontFamily = FontFamily.Monospace,
                             fontSize = 13.sp,
                             maxLines = 1,
@@ -266,10 +298,28 @@ fun Commands(
                         imeAction = ImeAction.Send
                     ),
                     keyboardActions = KeyboardActions(
-                        onSend = { model.runTerminalCommand(model.terminalInput) }
+                        onSend = {
+                            if (interactiveStdin) model.sendTerminalInput(model.terminalInput)
+                            else model.runTerminalCommand(model.terminalInput)
+                        }
                     )
                 )
-                if (model.busy) {
+                if (interactiveStdin) {
+                    FilledTonalIconButton(
+                        onClick = { model.sendTerminalInput(model.terminalInput) }
+                    ) {
+                        Symbol(R.drawable.ic_send, "Send stdin")
+                    }
+                    FilledTonalIconButton(
+                        onClick = model::cancel,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = colorScheme.errorContainer,
+                            contentColor = colorScheme.onErrorContainer
+                        )
+                    ) {
+                        Symbol(R.drawable.ic_stop, "Stop command")
+                    }
+                } else if (model.busy) {
                     FilledTonalIconButton(
                         onClick = model::cancel,
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
@@ -290,12 +340,12 @@ fun Commands(
             }
 
             if (model.busy) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(Modifier.fillMaxWidth())
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp),
+                        .padding(top = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -325,7 +375,7 @@ fun Commands(
         }
     }
 
-    Spacer(Modifier.height(10.dp))
+    Spacer(Modifier.height(6.dp))
 
     // One-tap quick command chips
     Row(
@@ -345,15 +395,17 @@ fun Commands(
         }
     }
 
-    Spacer(Modifier.height(10.dp))
+    Spacer(Modifier.height(6.dp))
 
     // Collapsible Quick Diagnostics card (saves structured reports to History)
     Surface(
         color = colorScheme.surfaceContainerLowest,
-        shape = RoundedCornerShape(22.dp),
-        modifier = Modifier.fillMaxWidth()
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp)
     ) {
-        Column(Modifier.padding(14.dp)) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -370,7 +422,7 @@ fun Commands(
             }
             if (showQuickChecks) {
                 val kind = model.command
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     TestKind.entries.forEachIndexed { index, option ->
                         SegmentedButton(
@@ -408,7 +460,7 @@ fun Commands(
                         color = colorScheme.onSurfaceVariant
                     )
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 when {
                     model.busy -> Action("Stop", R.drawable.ic_stop, model::cancel)
                     model.connected -> Action("Run " + kind.command, R.drawable.ic_play_arrow, model::runCheck)
@@ -422,24 +474,47 @@ fun Commands(
 @Composable
 private fun TerminalConsole(
     model: PocketModel,
-    shareText: (String) -> Unit
+    shareText: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val text = model.output
-    val scroll = rememberScrollState()
+    val lines = model.terminalLines
+    val listState = rememberLazyListState()
+    val horizScroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var copied by remember(text) { mutableStateOf(false) }
-    val styled = remember(text) {
-        if (text.isBlank()) null else AnsiParser.parse(text.trimEnd())
+    var copied by remember(lines.size) { mutableStateOf(false) }
+
+    // Track whether the viewport is pinned to the live tail so scrolling up to read earlier output
+    // is never overridden by incoming streaming chunks.
+    val atBottom by remember {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            if (total == 0) true
+            else {
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible >= total - 2
+            }
+        }
     }
-    LaunchedEffect(text, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+    var followTail by remember { mutableStateOf(true) }
+    LaunchedEffect(listState.isScrollInProgress, atBottom) {
+        if (listState.isScrollInProgress) {
+            followTail = atBottom
+        }
+    }
+    LaunchedEffect(lines.size, lines.lastOrNull()?.raw) {
+        if (followTail && lines.isNotEmpty()) {
+            listState.scrollToItem(lines.lastIndex)
+        }
+    }
 
     Surface(
-        Modifier.fillMaxWidth(),
+        modifier = modifier,
         color = Color(0xFF1A1614),
         contentColor = Color(0xFFFFF8F4),
-        shape = RoundedCornerShape(24.dp)
+        shape = RoundedCornerShape(22.dp)
     ) {
-        Column(Modifier.padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 16.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 14.dp).padding(top = 2.dp, bottom = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier
@@ -458,12 +533,21 @@ private fun TerminalConsole(
                     "pm3 terminal",
                     Modifier.weight(1f),
                     style = typography.titleSmall,
-                    fontFamily = FontFamily.Monospace
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 val colors = ButtonDefaults.textButtonColors(
                     contentColor = Color(0xFFFFB693),
                     disabledContentColor = Color(0xFF8C827B)
                 )
+                TextButton(
+                    onClick = { model.terminalWordWrap = !model.terminalWordWrap },
+                    colors = colors,
+                    contentPadding = PaddingValues(horizontal = 6.dp)
+                ) {
+                    Text(if (model.terminalWordWrap) "Wrap" else "Wide", fontSize = 11.sp)
+                }
                 TextButton(
                     onClick = {
                         context.getSystemService(ClipboardManager::class.java)?.let { clipboard ->
@@ -471,60 +555,82 @@ private fun TerminalConsole(
                             copied = true
                         }
                     },
-                    enabled = text.isNotBlank(),
+                    enabled = lines.isNotEmpty(),
                     colors = colors,
-                    contentPadding = PaddingValues(horizontal = 8.dp)
+                    contentPadding = PaddingValues(horizontal = 6.dp)
                 ) {
-                    Text(if (copied) "Copied" else "Copy", fontSize = 12.sp)
+                    Text(if (copied) "Copied" else "Copy", fontSize = 11.sp)
                 }
                 TextButton(
                     onClick = { shareText(model.plainOutputText()) },
-                    enabled = text.isNotBlank(),
+                    enabled = lines.isNotEmpty(),
                     colors = colors,
-                    contentPadding = PaddingValues(horizontal = 8.dp)
+                    contentPadding = PaddingValues(horizontal = 6.dp)
                 ) {
-                    Text("Share", fontSize = 12.sp)
+                    Text("Share", fontSize = 11.sp)
                 }
                 TextButton(
                     onClick = model::clearOutput,
-                    enabled = text.isNotBlank() && !model.busy,
+                    enabled = lines.isNotEmpty() && !model.busy,
                     colors = colors,
-                    contentPadding = PaddingValues(horizontal = 8.dp)
+                    contentPadding = PaddingValues(horizontal = 6.dp)
                 ) {
-                    Text("Clear", fontSize = 12.sp)
+                    Text("Clear", fontSize = 11.sp)
                 }
             }
             HorizontalDivider(color = Color(0xFF3E3733))
-            SelectionContainer {
-                if (styled == null) {
-                    Text(
-                        "Ready. Run any RRG/Iceman command below (type `help` or tap a chip).\n" +
-                            "Offline tools, Lua scripts, Wiegand, trace and dump analyzers work without hardware.",
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp)
-                            .heightIn(min = 200.dp, max = 340.dp)
-                            .verticalScroll(scroll)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                        style = typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        lineHeight = 19.sp,
-                        color = Color(0xFFAFA49C)
-                    )
-                } else {
-                    Text(
-                        text = styled,
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                SelectionContainer(Modifier.fillMaxSize()) {
+                    if (lines.isEmpty()) {
+                        Text(
+                            "Ready. Run any RRG/Iceman command below (type `help` or tap a chip).\n" +
+                                "Offline tools, Lua scripts, Wiegand, trace and dump analyzers work without hardware.",
+                            Modifier
+                                .fillMaxSize()
+                                .padding(top = 10.dp)
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                            style = typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            lineHeight = 19.sp,
+                            color = Color(0xFFAFA49C)
+                        )
+                    } else {
+                        val listModifier = if (model.terminalWordWrap) {
+                            Modifier.fillMaxSize()
+                        } else {
+                            Modifier.fillMaxSize().horizontalScroll(horizScroll)
+                        }
+                        LazyColumn(
+                            state = listState,
+                            modifier = listModifier.padding(top = 8.dp),
+                            contentPadding = PaddingValues(bottom = 8.dp)
+                        ) {
+                            items(lines, key = { it.id }) { line ->
+                                Text(
+                                    text = line.styled,
+                                    softWrap = model.terminalWordWrap,
+                                    style = typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    lineHeight = 18.sp,
+                                    color = Color(0xFFF4EEE8)
+                                )
+                            }
+                        }
+                    }
+                }
+                if (!followTail && lines.isNotEmpty()) {
+                    FilledTonalButton(
+                        onClick = {
+                            followTail = true
+                            scope.launch { listState.scrollToItem(lines.lastIndex) }
+                        },
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp)
-                            .heightIn(min = 200.dp, max = 340.dp)
-                            .verticalScroll(scroll)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                        style = typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        lineHeight = 18.sp,
-                        color = Color(0xFFF4EEE8)
-                    )
+                            .align(Alignment.BottomEnd)
+                            .padding(6.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text("↓ Follow", fontSize = 11.sp)
+                    }
                 }
             }
         }
