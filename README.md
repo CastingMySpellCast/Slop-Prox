@@ -62,7 +62,7 @@ Requirements: JDK 17, Android SDK Platform 35, Build Tools 35.0.0, Android NDK `
 ./gradlew -PsplitAbis=true assembleRelease
 ```
 
-Optional release signing can be supplied via environment variables or Gradle `-P` properties (`PM3_KEYSTORE_PATH`, `PM3_KEYSTORE_PASSWORD`, `PM3_KEY_ALIAS`, `PM3_KEY_PASSWORD`); when unset, `assembleRelease` produces unsigned APKs cleanly.
+Optional private release signing can be supplied via environment variables or Gradle `-P` properties (`PM3_KEYSTORE_PATH`, `PM3_KEYSTORE_PASSWORD`, `PM3_KEY_ALIAS`, `PM3_KEY_PASSWORD`); when unset, `assembleRelease` falls back to the public `app/test-release.keystore` so release APKs are immediately installable and upgrade-compatible.
 
 ## License & Credits
 
