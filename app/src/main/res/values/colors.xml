@@ -1,0 +1,5 @@
+<resources>
+    <color name="icon_background">#BB431A</color>
+    <!-- Shown while the app opens. Matches surface in ui/Theme.kt. -->
+    <color name="launch_background">#FFFFFF</color>
+</resources>

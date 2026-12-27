@@ -12,7 +12,7 @@ if ($('embedded')) {
 }
 const reduced = matchMedia('(prefers-reduced-motion:reduce)');
 const modes = ['closed', 'open', 'exploded'];
-const defaults = {shark:true, board:0, mode:'open', selected:'', yaw:.24, tilt:.77, zoom:1};
+const defaults = {shark:true, board:0, mode:'open', selected:'', yaw:Math.PI+.3, tilt:.77, zoom:1};
 const state = {...defaults};
 const angle = value => value % (2*Math.PI);
 const clampZoom = value => Math.max(.65, Math.min(2.6, value));
@@ -44,25 +44,26 @@ function saveAfterGesture() {
 
 function parts() {
   const items = [
-    ['base','Reader','The RDV4 base carries the antenna mounts, USB connector and buttons. Remove Blue Shark in this view to see the control panel.']
+    ['base','Reader','The bottom shell holds the main board with its processor, the antenna mounts, the USB port and the lanyard loop.']
   ];
   if (!state.board) {
-    items.push(['hf','HF board','The larger 13.56 MHz antenna sits underneath the smaller black board.'],
+    items.push(['hf','HF board','The larger 13.56 MHz antenna runs around the edge of this board, under the smaller LF board.'],
       ['lf','LF board','The raised low-frequency antenna sits on top of the HF board. It supports 125 and 134 kHz.']);
   } else {
     const board = boards[state.board];
     items.push(['accessory',board.name,(board.band === 'LF' ?
       'Low-frequency board with tuning switches.' : 'High-frequency board for 13.56 MHz.') +
-      (wide() ? ' Its larger loop extends beyond the case, so the lid stays off.' : ' The medium board fits under the antenna lid.')]);
+      (wide() ? ' Its larger loop extends beyond the case, so the lid stays off.' : ' The medium board fits under the lid.')]);
   }
   if (state.shark) {
-    items.push(['battery','Blue Shark','This add-on supplies battery power and a Bluetooth Classic connection. The printed zigzag is the radio antenna.'],
+    items.push(['battery','Blue Shark','This add-on replaces the control cover and supplies battery power and a Bluetooth Classic connection. The fins shed heat and the gold zigzag is the radio antenna.'],
       ['cell','Battery cell','A rechargeable 3.7 V lithium-polymer cell fits inside the Blue Shark housing.'],
-      ['switches','Switches','The two small sliders on the Blue Shark edge control battery power and Bluetooth independently.']);
+      ['switches','Switches','Two sliders under the edge of the glass turn the battery and Bluetooth on and off separately.']);
   } else {
-    items.push(['leds','LEDs','The reader’s indicator lights sit beside the control buttons. Their appearance here is illustrative.']);
+    items.push(['panel','Control cover','This cover sits over the button and lights. It comes off to fit the Blue Shark.'],
+      ['leds','LEDs','Four mode lights, marked A to D, and four power lights sit along the lanyard end.']);
   }
-  items.push(['usb','USB','The reader’s USB connector sits along the long edge of the case, below the Blue Shark switches when fitted.']);
+  items.push(['usb','USB','The USB port is on the long edge of the case, on the opposite side from the Blue Shark switches.']);
   if (!wide()) items.push(['cover','Lid','The removable lid protects the antenna stack. Choose Open to see the boards underneath.']);
   return items;
 }
@@ -97,7 +98,7 @@ async function init() {
     else save();
   }
   function cameraHome() {
-    state.yaw = exploded() ? .34 : defaults.yaw;
+    state.yaw = exploded() ? Math.PI + .34 : defaults.yaw;
     state.tilt = exploded() ? .31 : defaults.tilt;
     state.zoom = 1;
   }
@@ -118,16 +119,16 @@ async function init() {
     state.selected = state.selected === id ? '' : id;
     if (state.selected && (reveal || special.includes(id))) {
       if (id === 'cover') state.mode = 'closed';
-      else if (id === 'cell' || id === 'hf') state.mode = 'exploded';
+      else if (id === 'cell' || id === 'hf' || id === 'base') state.mode = 'exploded';
       else if (state.mode === 'closed' && (id === 'lf' || id === 'accessory')) state.mode = 'open';
       cameraHome();
-      if (id === 'base' && !exploded()) state.tilt = -.36;
-      if (id === 'battery' && !exploded()) state.tilt = 1.15;
+      if ((id === 'battery' || id === 'panel') && !exploded()) state.tilt = 1.15;
       if (special.includes(id)) {
         state.mode = 'open';
-        state.yaw = .035;
-        state.tilt = id === 'usb' ? .07 : id === 'switches' ? .44 : 1.22;
-        state.zoom = id === 'leds' ? 1.65 : 2.4;
+        // Switches are on the far side of the default view.
+        state.yaw = id === 'switches' ? .035 : Math.PI - .035;
+        state.tilt = id === 'usb' ? .12 : id === 'switches' ? .62 : 1.22;
+        state.zoom = id === 'leds' ? 1.8 : 2.4;
       }
       if (matchMedia('(max-width:799px)').matches) $('stage').scrollIntoView({block:'nearest'});
     }

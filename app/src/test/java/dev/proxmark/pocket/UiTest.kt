@@ -1,0 +1,231 @@
+package dev.proxmark.pocket
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.graphics.Bitmap
+import android.view.View
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.core.view.drawToBitmap
+import androidx.lifecycle.ViewModelProvider
+import dev.proxmark.pocket.ui.darkColors
+import dev.proxmark.pocket.ui.iconCatalog
+import dev.proxmark.pocket.ui.lightColors
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
+
+/** Holds the framework described in docs/UI.md together. New pages are covered without editing this. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class UiTest {
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    private fun screen(name: String) = save(name) { ui.activity.window.decorView }
+    private fun dialog(name: String) = save(name) { ShadowDialog.getLatestDialog().window!!.decorView }
+
+    private fun save(name: String, view: () -> View) {
+        val path = System.getProperty("pocket.screens") ?: return
+        ui.waitForIdle()
+        val image = ui.runOnIdle { view().drawToBitmap() }
+        File(path, "$name.png").outputStream().use {
+            check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+    }
+
+    private val model get() = ViewModelProvider(ui.activity)[PocketModel::class.java]
+    private fun inMenu(page: Page) = ui.onNode(hasText(page.title) and hasClickAction())
+
+    @Before fun reset() = ui.runOnIdle {
+        model.appearance(Theme.Light)
+        model.showModelOnDevice(true)
+        Page.entries.forEach { model.showInMenu(it, true) }
+    }
+
+    private fun openEveryPage(suffix: String) {
+        for (theme in listOf(Theme.Light, Theme.Dark)) {
+            ui.runOnIdle { model.appearance(theme) }
+            for (page in Page.entries) {
+                ui.runOnIdle {
+                    model.navigate(Page.start)
+                    model.navigate(page)
+                }
+                ui.onAllNodesWithText(page.heading)[0].assertIsDisplayed()
+                screen("page-${page.name.lowercase()}-${theme.name.lowercase()}$suffix")
+                if (page in model.menu) inMenu(page).assertIsSelected()
+                else {
+                    ui.onNodeWithContentDescription("Back").performClick()
+                    ui.runOnIdle { assertEquals(Page.start, model.page) }
+                }
+            }
+        }
+    }
+
+    @Test fun everyPageOpensAndGoesBack() = openEveryPage("")
+
+    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi", fontScale = 1.3f)
+    fun everyPageOpensOnASmallPhoneWithLargeText() = openEveryPage("-small")
+
+    @Test @Config(qualifiers = "w892dp-h412dp-land-xhdpi")
+    fun everyPageOpensOnAWideScreen() = openEveryPage("-wide")
+
+    @Test fun pagesAreRegisteredWithinTheRules() {
+        val fixed = Page.entries.count { it.place == Place.Menu }
+        val optional = Page.entries.count { it.place == Place.OptionalMenu }
+        assertTrue("Three to five pages fit the quick menu. Place others under a page.", fixed >= 3 && fixed + optional <= 5)
+        assertEquals("The start page is always in the quick menu", Place.Menu, Page.start.place)
+        for (page in Page.entries) {
+            val listed = page.place is Place.Under || page.place == Place.OptionalMenu
+            assertEquals("${page.name} needs a summary only if a page lists it", listed, page.summary.isNotEmpty())
+            (page.place as? Place.Under)?.let {
+                assertTrue("${page.name} is under a page that can't list it", it.parent.scrolls && it.parent != page)
+            }
+        }
+    }
+
+    /** Reaches every listed page through the rows that lead to it, then goes back the same way. */
+    @Test fun backRetracesNestedPages() {
+        for (page in Page.entries.filter { it.place is Place.Under }) {
+            val path = generateSequence(page) { (it.place as? Place.Under)?.parent }.toList().reversed()
+            ui.runOnIdle {
+                model.navigate(Page.start)
+                model.navigate(path.first())
+            }
+            for (next in path.drop(1)) ui.onNodeWithText(next.summary).performScrollTo().performClick()
+            for (previous in path.dropLast(1).reversed()) {
+                ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+                ui.runOnIdle { assertEquals(previous, model.page) }
+            }
+        }
+    }
+
+    @Test fun optionalPagesLeaveTheQuickMenuButStayInSettings() {
+        for (page in Page.entries.filter { it.place == Place.OptionalMenu }) {
+            inMenu(page).assertIsDisplayed()
+            ui.onNodeWithContentDescription("Settings").performClick()
+            ui.onNodeWithText("${page.title} in quick menu").performScrollTo().assertIsOn().performClick().assertIsOff()
+            // The activity and its model can use different preference caches under Robolectric.
+            assertFalse("Saved for the next launch", page in PocketModel(model.getApplication()).menu)
+            ui.onNodeWithText(page.summary).performScrollTo().assertIsDisplayed()
+            screen("settings-${page.name.lowercase()}-hidden")
+            ui.onNodeWithContentDescription("Back").performClick()
+            inMenu(page).assertDoesNotExist()
+        }
+    }
+
+    @Test fun modelGreetsOnceAndCanBeBroughtBack() {
+        ui.runOnIdle { model.navigate(Page.DEVICE) }
+        ui.onNodeWithContentDescription("Hide 3D model").performClick()
+        ui.onNodeWithContentDescription("Explore in 3D").assertDoesNotExist()
+        screen("device-model-hidden")
+        ui.onNodeWithText("Undo").performClick()
+        ui.onNodeWithContentDescription("Explore in 3D").assertIsDisplayed().performClick()
+        ui.runOnIdle { assertEquals(Page.VIEWER, model.page) }
+        ui.runOnIdle {
+            model.showModelOnDevice(false)
+            model.navigate(Page.SETTINGS)
+        }
+        ui.onNodeWithText("3D model on Device").performScrollTo().assertIsOff().performClick().assertIsOn()
+    }
+
+    @Test fun textColorsMeetContrastGuidelines() {
+        fun contrast(a: Color, b: Color): Float {
+            val (dark, light) = listOf(a.luminance(), b.luminance()).sorted()
+            return (light + .05f) / (dark + .05f)
+        }
+        for (colors in listOf(lightColors, darkColors)) with(colors) {
+            for ((name, text, behind) in listOf(
+                Triple("onSurface", onSurface, surfaceContainer), Triple("onSurfaceVariant", onSurfaceVariant, surface),
+                Triple("onSurfaceVariant in a panel", onSurfaceVariant, surfaceContainer),
+                Triple("onSurface when chosen", onSurface, surfaceBright), Triple("primary", primary, surface),
+                Triple("onPrimary", onPrimary, primary), Triple("onPrimaryContainer", onPrimaryContainer, primaryContainer),
+                Triple("onSecondaryContainer", onSecondaryContainer, secondaryContainer), Triple("error", error, surfaceContainerHigh),
+                Triple("inversePrimary", inversePrimary, inverseSurface)
+            )) assertTrue("$name is ${contrast(text, behind)}:1", contrast(text, behind) >= 4.5f)
+        }
+    }
+
+    @Test fun launchScreenMatchesTheTheme() = assertLaunchColor(lightColors.surface)
+
+    @Test @Config(qualifiers = "+night") fun darkLaunchScreenMatchesTheTheme() = assertLaunchColor(darkColors.surface)
+
+    private fun assertLaunchColor(expected: Color) =
+        assertEquals(expected.toArgb(), ui.activity.getColor(R.color.launch_background))
+
+    @Test fun iconCatalogIsComplete() {
+        val shipped = R.drawable::class.java.fields.filter { it.name.startsWith("ic_") }.map { it.getInt(null) }
+        assertEquals("List new icons in ui/Icons.kt", shipped.toSet(), iconCatalog.toSet())
+        assertEquals("Listed twice", iconCatalog.size, iconCatalog.toSet().size)
+    }
+
+    @Test fun viewerUsesTheSameColorsAsTheApp() {
+        val css = ui.activity.assets.open("viewer/viewer.css").bufferedReader().readText()
+        for ((selector, colors) in listOf(":root{" to lightColors, ":root.dark{" to darkColors)) {
+            val block = css.substringAfter(selector).substringBefore("}")
+            fun hex(color: Color) = "#%06x".format(color.toArgb() and 0xFFFFFF)
+            for ((name, color) in mapOf("bg" to colors.surface, "text" to colors.onSurface,
+                "sub" to colors.onSurfaceVariant, "brand" to colors.primary, "onBrand" to colors.onPrimary,
+                "panel" to colors.surfaceContainer, "raised" to colors.surfaceBright,
+                "line" to colors.outlineVariant, "edge" to colors.outline)) {
+                val value = Regex("--$name:(#[0-9a-f]+)").find(block)?.groupValues?.get(1)
+                    ?.let { if (it.length == 4) "#" + it.drop(1).map { c -> "$c$c" }.joinToString("") else it }
+                assertEquals("$selector --$name", hex(color), value)
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    @Test fun sheetsAndDialogsOpen() {
+        shadowOf(ui.activity.application).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+        val adapter = ui.activity.getSystemService(BluetoothManager::class.java)!!.adapter
+        shadowOf(adapter).setState(BluetoothAdapter.STATE_ON)
+        shadowOf(adapter).setBondedDevices(listOf("PM3_RDV4.0", "Bench reader").mapIndexed { index, name ->
+            adapter.getRemoteDevice("00:11:22:33:44:5$index").also {
+                shadowOf(it).setName(name)
+                shadowOf(it).setType(BluetoothDevice.DEVICE_TYPE_CLASSIC)
+            }
+        }.toSet())
+        ui.onNodeWithText("Connect device").performClick()
+        ui.onNodeWithText("Bench reader").assertIsDisplayed()
+        dialog("sheet-devices")
+        ui.runOnIdle { model.dismissPicker() }
+
+        ui.runOnIdle { model.error = "Example" }
+        ui.onNodeWithText("Pairing guide").performClick()
+        ui.runOnIdle { assertEquals(Page.GUIDE, model.page) }
+    }
+
+    // The picture in docs/UI.md.
+    @Test @Config(qualifiers = "w412dp-h3600dp-xhdpi") fun kitFitsOnePicture() {
+        ui.runOnIdle { model.navigate(Page.KIT) }
+        ui.onNodeWithText("BarChart").assertIsDisplayed()
+        screen("ui-kit")
+    }
+}

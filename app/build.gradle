@@ -23,7 +23,18 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = '17' }
-    testOptions.unitTests.includeAndroidResources = true
+    testOptions.unitTests {
+        includeAndroidResources = true
+        // ./gradlew testDebugUnitTest -Pscreens=build/screens saves a picture of every screen.
+        all {
+            if (project.hasProperty('screens')) {
+                def folder = rootProject.file(project.property('screens'))
+                systemProperty 'pocket.screens', folder.path
+                outputs.dir(folder)
+                doFirst { folder.mkdirs() }
+            }
+        }
+    }
 }
 
 dependencies {

@@ -3,7 +3,7 @@
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
     <application android:label="Proxmark Pocket" android:allowBackup="false"
-        android:icon="@drawable/pocket" android:theme="@style/Theme.Pocket"
+        android:icon="@mipmap/ic_launcher" android:enableOnBackInvokedCallback="true" android:theme="@style/Theme.Pocket"
         android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>

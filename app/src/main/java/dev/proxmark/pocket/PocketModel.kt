@@ -18,13 +18,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class Page(val title: String, val icon: Int) {
-    DEVICE("Device", R.drawable.ic_developer_board),
-    COMMANDS("Commands", R.drawable.ic_commands),
-    HISTORY("History", R.drawable.ic_history),
-    GUIDE("Guide", R.drawable.ic_help_outline)
-}
-
 enum class Theme { System, Light, Dark }
 enum class Picker { NONE, PERMISSION, OFF, UNAVAILABLE, PAIRED }
 
@@ -36,8 +29,18 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     var theme by mutableStateOf(Theme.valueOf(prefs.getString("theme", "System")!!))
         private set
-    var page by mutableStateOf(Page.DEVICE)
+    /** Open pages with the current one last. The start page is always first. */
+    private var stack by mutableStateOf(listOf(Page.start))
+    val page get() = stack.last()
+    private var hiddenPages by mutableStateOf(prefs.getStringSet("hidden", emptySet())!!.toSet())
+    /** Pages in the quick menu. */
+    val menu get() = Page.available.filter {
+        it.place == Place.Menu || (it.place == Place.OptionalMenu && it.name !in hiddenPages)
+    }
+    /** The 3D model greets people on Device until their first connection, or until they hide it. */
+    var showModel by mutableStateOf(prefs.getBoolean("model", true))
         private set
+    var notice by mutableStateOf<Notice?>(null)
     var test by mutableStateOf<TestKind?>(null)
         private set
     var result by mutableStateOf<Report?>(null)
@@ -93,13 +96,31 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putString("theme", value.name).apply()
     }
 
+    fun showInMenu(page: Page, show: Boolean) {
+        hiddenPages = if (show) hiddenPages - page.name else hiddenPages + page.name
+        prefs.edit().putStringSet("hidden", hiddenPages).apply()
+    }
+
+    fun showModelOnDevice(show: Boolean) {
+        showModel = show
+        prefs.edit().putBoolean("model", show).apply()
+    }
+
+    /** Opens a page from a menu, or returns to it if it's already open. Closes any diagnostic. */
     fun navigate(destination: Page) {
         if (progress != null) return
-        page = destination
+        stack = when (destination) {
+            in menu -> listOf(Page.start, destination).distinct()
+            in stack -> stack.take(stack.indexOf(destination) + 1)
+            else -> stack + destination
+        }
         test = null
         result = null
         picker = Picker.NONE
     }
+
+    /** Closes the diagnostic if one is open, otherwise the current page. */
+    fun back() = navigate(if (detail) page else stack.getOrElse(stack.size - 2) { Page.start })
 
     fun select(kind: TestKind) {
         test = kind
@@ -154,6 +175,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         perform {
             latency = radio.connect(device)
             connecting = false
+            // Someone who turned it back on in Settings keeps it.
+            if (!prefs.contains("model")) showModelOnDevice(false)
         }
     }
 
@@ -177,7 +200,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             demo = false
             examples = emptyList()
             output = ""
-            navigate(Page.DEVICE)
+            navigate(Page.start)
         }
     }
 

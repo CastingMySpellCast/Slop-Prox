@@ -21,6 +21,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.content.ContextCompat
+import dev.proxmark.pocket.ui.PocketTheme
 
 class MainActivity : ComponentActivity() {
     private val model: PocketModel by viewModels()
@@ -48,6 +49,22 @@ class MainActivity : ComponentActivity() {
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
         }, ContextCompat.RECEIVER_EXPORTED)
+        val scope = AppScope(model,
+            connect = {
+                if (Build.VERSION.SDK_INT >= 31 && !model.permitted()) {
+                    nearby.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                } else model.showDevices()
+            },
+            openBluetooth = { settings(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) },
+            openPermissions = { settings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName"))) },
+            share = { report ->
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, report.shareText())
+                }
+                startActivity(Intent.createChooser(intent, "Share diagnostic report"))
+            })
         setContent {
             val dark = when (model.theme) {
                 Theme.System -> isSystemInDarkTheme()
@@ -59,22 +76,7 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(bar, bar)
             }
             PocketTheme(dark) {
-                PocketApp(model,
-                    connect = {
-                        if (Build.VERSION.SDK_INT >= 31 && !model.permitted()) {
-                            nearby.launch(Manifest.permission.BLUETOOTH_CONNECT)
-                        } else model.showDevices()
-                    },
-                    bluetooth = { settings(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) },
-                    permissions = { settings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.parse("package:$packageName"))) },
-                    share = { report ->
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, report.shareText())
-                        }
-                        startActivity(Intent.createChooser(intent, "Share diagnostic report"))
-                    })
+                PocketApp(scope)
             }
         }
     }

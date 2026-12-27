@@ -2,6 +2,7 @@ package dev.proxmark.pocket
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Application
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
@@ -48,6 +49,10 @@ class PocketTest {
             val model = ViewModelProvider(ui.activity)[PocketModel::class.java]
             model.appearance(Theme.Light)
             model.clearHistory()
+            // As on a new install: shown, with no choice saved.
+            model.showModelOnDevice(true)
+            model.getApplication<Application>().getSharedPreferences("pocket", Context.MODE_PRIVATE)
+                .edit().remove("model").commit()
         }
     }
 
@@ -146,11 +151,7 @@ class PocketTest {
         tap("Device")
         ui.onNodeWithContentDescription("Settings").performClick()
         tap("Dark")
-        ui.runOnIdle {
-            @Suppress("DEPRECATION")
-            org.robolectric.shadows.ShadowDialog.getLatestDialog().onBackPressed()
-        }
-        ui.waitForIdle()
+        back()
         assertEquals(Theme.Dark, ViewModelProvider(ui.activity)[PocketModel::class.java].theme)
         screen("dark")
     }
@@ -220,6 +221,7 @@ class PocketTest {
         // Robolectric reuses a single in-memory RFCOMM socket per test.
         val socket = shadowOf(reader.createRfcommSocketToServiceRecord(
             UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")))
+        ui.onNodeWithContentDescription("Explore in 3D").assertIsDisplayed()
         tap("Connect device")
         ui.onNodeWithText("BLE only").assertDoesNotExist()
         tap("PM3_RDV4.0")
@@ -234,6 +236,7 @@ class PocketTest {
         socket.inputStreamFeeder.write(reply)
         socket.inputStreamFeeder.flush()
         ui.waitUntil(5000) { ui.onAllNodesWithText("Connected").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithContentDescription("Explore in 3D").assertDoesNotExist()
         tap("Commands")
         tap("Version")
         assertEquals(0, socket.outputStreamSink.available())
