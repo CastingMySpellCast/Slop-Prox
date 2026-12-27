@@ -18,6 +18,7 @@ Proxmark Pocket statically compiles and embeds the real upstream [`RfidResearchG
   - **Live RF Oscilloscope & Trace Timeline**: Real-time `hw tune` voltage sparkline + peak meter, pinch-zoomable `g_GraphBuffer` LF oscilloscope with A/B measurement cursors (Δ samples, μs, estimated bitrate) and `g_DemodBuffer` decoded bit strip, plus a visual **Trace Timeline** dissecting Rdr→Tag / Tag→Rdr frames with CRC badges and tap-to-inspect detail.
   - **Interactive Dump Editor, Diff & Cross-Format Vault**: Browse `~/.proxmark3/`, inspect and edit MIFARE Classic (UID/BCC auto-recalc, Key A/B, access-bits presets, value blocks), NTAG/Ultralight (ASCII/NDEF pages, config/lock bytes), and T5577 (block 0 bitrate/modulation/blocks/password) dumps, compare any two dumps side-by-side (`Diff`), convert/export across **`.bin` / `.mfd`**, **upstream Iceman `.json`** (`mfc v2`/`v3`, `mfu`, `t55x7`), **`.eml`**, **Flipper Zero `.nfc` & `.rfid`** (with 1-tap T5577 clone/sim), and **MIFARE Classic Tool `.mct`**, manage custom `.dic` key dictionaries, and export files via Android `FileProvider`.
   - **Search & Auto / HF / LF / Hardware / Scripts**: Full parameterized tools for MIFARE Classic/Ultralight/NTAG/DESFire/Plus, ISO 14443-A/B, ISO 15693, iCLASS, FeliCa, LEGIC, Topaz, EMV/PIV/FIDO, EM410x/HID/AWID/Indala/IOProx/Paradox/Pyramid/Viking/FDX-B/Hitag, T55xx, RDV4 SPI flash & ISO-7816 smartcard (with automatic RDV4/PM5 capability filtering), bundled Lua & cmd scripts, and `.elf` **Firmware Flasher** (`pm3_flash`) with USB OTG bootloader re-enumeration permission handoff.
+- **Focused Field Mode & 6 Simple Themes**: Toggle **Field** from the top bar (or Settings) for a distraction-free one-handed cockpit with a sticky bottom thumb scan dock (`SCAN AUTO`, `Phone NFC`, `HF`, `LF`, `T5577`), tap-to-copy UID focus card, oversized Next Actions, and quick Tag Wallet strip. Switch instantly between **Terracotta**, **Slate**, **OLED Black** (true `#000000` stealth), **Phosphor**, **Amber Lab**, and **Daylight** (high-contrast outdoor) palettes.
 - **Process-Scoped Session Resilience**: Active connections, long-running RF attacks (`hardnested`, `sniff`), firmware flashes, and streaming terminal buffers live in a process-scoped `SessionController` backed by `Pm3ForegroundService` so sessions survive Activity rotation/recreation and backgrounding.
 - **Offline Engine & Demo Mode**: Offline Iceman commands (`help`, `wiegand`, `analyse`, `trace`, `hf mf view`, `nfc decode`, Lua scripts) run locally in the native engine even with no reader attached. **Try demo** supplies sample data without hardware.
 
@@ -43,7 +44,7 @@ git clone --recurse-submodules https://github.com/CastingMySpellCast/Slop-Prox.g
 cd Slop-Prox
 ```
 
-Requirements: JDK 17, Android SDK Platform 35, Build Tools 35.0.0, Android NDK `27.2.12479018`, CMake `3.22.1+`, `awk`, and `liblz4-dev` (for the host Linux native JNI integration tests).
+Requirements: JDK 17, Android SDK Platform 35, Build Tools 35.0.0, Android NDK `27.2.12479018`, CMake `3.22.1+`, `awk`, `libbz2-dev`, and `liblz4-dev` (for the host Linux native JNI integration tests).
 
 ```sh
 # Unit tests + real host-compiled libpm3_jni.so integration tests + debug APK

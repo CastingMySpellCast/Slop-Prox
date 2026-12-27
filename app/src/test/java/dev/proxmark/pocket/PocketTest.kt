@@ -51,6 +51,8 @@ class PocketTest {
             model.clearOutput()
             model.clearWorkflowTag()
             model.error = null
+            model.setFieldMode(false)
+            model.setThemeStyle(ThemeStyle.TERRACOTTA)
             model.navigate(Page.DEVICE)
             model.appearance(Theme.Light)
             model.clearHistory()
@@ -424,5 +426,54 @@ class PocketTest {
         ui.onNodeWithText("Vault").performScrollTo().performClick()
         ui.onNodeWithText("Key Dictionaries").assertIsDisplayed().performClick()
         ui.onNodeWithText("New .dic").assertIsDisplayed()
+    }
+
+    @Test fun fieldModeCockpitAndSimpleThemesWorkEndToEnd() {
+        // 1. Open Settings and switch through simple themes (OLED Black, Daylight)
+        ui.onNodeWithContentDescription("Settings").performClick()
+        ui.onNodeWithText("OLED Black").performScrollTo().performClick()
+        val model = ViewModelProvider(ui.activity)[PocketModel::class.java]
+        assertEquals(ThemeStyle.OLED, model.themeStyle)
+        assertTrue(resolveEffectiveDark(Theme.Light, ThemeStyle.OLED, systemDark = false))
+
+        ui.onNodeWithText("Daylight").performScrollTo().performClick()
+        assertEquals(ThemeStyle.DAYLIGHT, model.themeStyle)
+        assertFalse(resolveEffectiveDark(Theme.Dark, ThemeStyle.DAYLIGHT, systemDark = true))
+
+        ui.onNodeWithText("Phosphor").performScrollTo().performClick()
+        assertEquals(ThemeStyle.PHOSPHOR, model.themeStyle)
+        ui.runOnIdle {
+            @Suppress("DEPRECATION")
+            org.robolectric.shadows.ShadowDialog.getLatestDialog().onBackPressed()
+        }
+        ui.waitForIdle()
+
+        // 2. Enter Field Mode from top bar pill
+        tap("Field")
+        assertTrue(model.fieldMode)
+        ui.onNodeWithText("Field Cockpit").assertIsDisplayed()
+        ui.onNodeWithText("SCAN AUTO").assertIsDisplayed()
+        ui.onNodeWithText("Full UI").assertIsDisplayed()
+
+        // 3. Start demo right from Field Mode, tap SCAN AUTO, verify focus card & Next Actions
+        tap("Try demo mode")
+        ui.onNodeWithText("Ready for Field Scan").assertIsDisplayed()
+        tap("SCAN AUTO")
+        ui.waitUntil(5000) {
+            ui.onAllNodesWithText("MIFARE Classic 1K").fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.onNodeWithText("Tap to copy").assertIsDisplayed()
+        ui.onNodeWithText("NEXT ACTIONS").assertIsDisplayed()
+        ui.onNodeWithText("Crack Keys & Dump Card").assertExists()
+
+        // 4. Save tag to Wallet right from Field Mode and exit cleanly back to Full UI
+        tap("Save Tag")
+        ui.onNodeWithText("Save to Tag Wallet").assertIsDisplayed()
+        tap("Save")
+        ui.onNodeWithText("TAG WALLET (1)").performScrollTo().assertIsDisplayed()
+
+        tap("Full UI")
+        assertFalse(model.fieldMode)
+        ui.onNodeWithText("Demo mode").assertIsDisplayed()
     }
 }

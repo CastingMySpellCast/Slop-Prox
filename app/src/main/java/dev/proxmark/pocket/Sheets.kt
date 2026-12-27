@@ -300,6 +300,7 @@ private fun ColumnScope.TcpPickerBody(model: PocketModel) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Appearance(model: PocketModel, dismiss: () -> Unit) {
+    val extras = LocalPocketExtras.current
     ModalBottomSheet(
         onDismissRequest = dismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -310,8 +311,35 @@ fun Appearance(model: PocketModel, dismiss: () -> Unit) {
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 30.dp)
         ) {
-            Text("Settings", style = typography.headlineSmall)
-            Text("Appearance", Modifier.padding(top = 24.dp, bottom = 8.dp), style = typography.titleMedium)
+            Text("Settings", style = typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+
+            // Workspace Layout: Full Suite vs Focused 1-Hand Field Mode
+            Text("Interface Mode", Modifier.padding(top = 20.dp, bottom = 8.dp), style = typography.titleMedium)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                SegmentedButton(
+                    selected = !model.fieldMode,
+                    onClick = { model.setFieldMode(false) },
+                    shape = SegmentedButtonDefaults.itemShape(0, 2)
+                ) { Text("Full Suite") }
+                SegmentedButton(
+                    selected = model.fieldMode,
+                    onClick = { model.setFieldMode(true) },
+                    shape = SegmentedButtonDefaults.itemShape(1, 2)
+                ) { Text("Field Mode") }
+            }
+            Text(
+                if (model.fieldMode) {
+                    "Focused 1-hand cockpit: oversized Scan / Phone NFC thumb dock, live UID focus card, and instant Next Actions."
+                } else {
+                    "Complete 5-tab suite with Tools catalog, Vault Dump Editor, Oscilloscope, Trace Timeline, and 3D viewer."
+                },
+                Modifier.padding(top = 6.dp),
+                style = typography.bodySmall,
+                color = colorScheme.onSurfaceVariant
+            )
+
+            // Brightness (System / Light / Dark)
+            Text("Appearance", Modifier.padding(top = 20.dp, bottom = 8.dp), style = typography.titleMedium)
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 Theme.entries.forEachIndexed { i, mode ->
                     SegmentedButton(
@@ -323,7 +351,79 @@ fun Appearance(model: PocketModel, dismiss: () -> Unit) {
                     }
                 }
             }
-            Text("Embedded Iceman Engine", Modifier.padding(top = 24.dp, bottom = 6.dp), style = typography.titleMedium)
+            if (model.themeStyle.forcesDark || model.themeStyle.forcesLight) {
+                Text(
+                    if (model.themeStyle.forcesDark) "${model.themeStyle.label} always uses true dark surfaces."
+                    else "${model.themeStyle.label} always uses high-contrast light surfaces.",
+                    Modifier.padding(top = 6.dp),
+                    style = typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant
+                )
+            }
+
+            // Simple Theme Palette Swatches (2-column grid)
+            Text("Theme", Modifier.padding(top = 20.dp, bottom = 8.dp), style = typography.titleMedium)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ThemeStyle.entries.chunked(2).forEach { rowItems ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowItems.forEach { style ->
+                            val selected = model.themeStyle == style
+                            Surface(
+                                onClick = { model.setThemeStyle(style) },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (selected) colorScheme.primaryContainer else colorScheme.surfaceContainerLowest,
+                                border = BorderStroke(
+                                    width = if (selected) 2.dp else 1.dp,
+                                    color = if (selected) colorScheme.primary
+                                    else colorScheme.outlineVariant.copy(alpha = extras.cardBorderAlpha)
+                                )
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .size(26.dp)
+                                            .background(style.swatchBackground, CircleShape)
+                                            .border(1.5.dp, colorScheme.outlineVariant, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .size(12.dp)
+                                                .background(style.swatchPrimary, CircleShape)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            style.label,
+                                            style = typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            style.subtitle,
+                                            style = typography.labelSmall,
+                                            color = if (selected) colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                            else colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text("Embedded Iceman Engine", Modifier.padding(top = 22.dp, bottom = 6.dp), style = typography.titleMedium)
             Text(
                 "Engine: ${model.clientVersion}\n" +
                     "Bundled resources: ${model.luaScripts.size} Lua scripts, ${model.cmdScripts.size} cmd scripts, full key dictionaries & ATR/AID tables.\n" +
@@ -331,13 +431,13 @@ fun Appearance(model: PocketModel, dismiss: () -> Unit) {
                 style = typography.bodyMedium,
                 color = colorScheme.onSurfaceVariant
             )
-            Text("Data on this phone", Modifier.padding(top = 20.dp, bottom = 6.dp), style = typography.titleMedium)
+            Text("Data on this phone", Modifier.padding(top = 18.dp, bottom = 6.dp), style = typography.titleMedium)
             Text(
                 "The last 40 diagnostic reports and 100 terminal history entries stay on this device. Dumps, traces and imported files stay in private storage under Tools → Vault. Clear reports in History.",
                 style = typography.bodyMedium,
                 color = colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(20.dp))
             Text(
                 "Proxmark Pocket  ·  ${BuildConfig.VERSION_NAME}  ·  GPLv3",
                 style = typography.labelMedium,

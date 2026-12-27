@@ -366,7 +366,7 @@ internal fun SavedTagWalletSection(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SaveTagDialog(
+internal fun SaveTagDialog(
     defaultLabel: String,
     onDismiss: () -> Unit,
     onSave: (label: String, notes: String) -> Unit
@@ -799,6 +799,7 @@ private fun GuidedIntroStep(number: String, title: String, detail: String) {
 
 @Composable
 private fun GuidedLiveConsole(model: PocketModel) {
+    val extras = LocalPocketExtras.current
     val text = model.guidedLiveOutput
     val scroll = rememberScrollState()
     val styled = remember(text) {
@@ -809,8 +810,9 @@ private fun GuidedLiveConsole(model: PocketModel) {
     Surface(
         Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
-        color = Color(0xFF1A1614),
-        contentColor = Color(0xFFFFF8F4)
+        color = extras.terminalBackground,
+        contentColor = extras.terminalText,
+        border = BorderStroke(1.dp, extras.terminalDivider)
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Row(
@@ -821,7 +823,7 @@ private fun GuidedLiveConsole(model: PocketModel) {
                     Modifier
                         .size(8.dp)
                         .background(
-                            if (model.busy) Color(0xFFFFD43B) else Color(0xFF69DB7C),
+                            if (model.busy) Color(0xFFFFD43B) else extras.statusConnected,
                             CircleShape
                         )
                 )
@@ -836,7 +838,7 @@ private fun GuidedLiveConsole(model: PocketModel) {
                 )
                 TextButton(
                     onClick = { model.navigate(Page.COMMANDS) },
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFFB693)),
+                    colors = ButtonDefaults.textButtonColors(contentColor = extras.terminalAccent),
                     contentPadding = PaddingValues(horizontal = 8.dp)
                 ) { Text("Full Terminal", fontSize = 12.sp) }
             }
@@ -851,7 +853,7 @@ private fun GuidedLiveConsole(model: PocketModel) {
                 ) {
                     TextButton(
                         onClick = model::sendTerminalEnter,
-                        colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFFB693)),
+                        colors = ButtonDefaults.textButtonColors(contentColor = extras.terminalAccent),
                         contentPadding = PaddingValues(horizontal = 8.dp)
                     ) { Text("Send Enter", fontSize = 12.sp) }
                     TextButton(
@@ -861,7 +863,7 @@ private fun GuidedLiveConsole(model: PocketModel) {
                     ) { Text("Stop (^C)", fontSize = 12.sp) }
                 }
             }
-            HorizontalDivider(color = Color(0xFF3E3733))
+            HorizontalDivider(color = extras.terminalDivider)
             if (styled != null) {
                 SelectionContainer {
                     Text(
@@ -874,7 +876,7 @@ private fun GuidedLiveConsole(model: PocketModel) {
                         style = typography.bodySmall,
                         fontFamily = FontFamily.Monospace,
                         lineHeight = 17.sp,
-                        color = Color(0xFFF4EEE8)
+                        color = extras.terminalText
                     )
                 }
             }

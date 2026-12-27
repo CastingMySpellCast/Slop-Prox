@@ -101,7 +101,16 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     private var historyCursor = -1
 
     // UI navigation & sheet state
-    var theme by mutableStateOf(Theme.valueOf(prefs.getString("theme", "System")!!))
+    var theme by mutableStateOf(
+        runCatching { Theme.valueOf(prefs.getString("theme", "System")!!) }.getOrDefault(Theme.System)
+    )
+        private set
+    var themeStyle by mutableStateOf(
+        runCatching { ThemeStyle.valueOf(prefs.getString("theme_style", ThemeStyle.TERRACOTTA.name)!!) }
+            .getOrDefault(ThemeStyle.TERRACOTTA)
+    )
+        private set
+    var fieldMode by mutableStateOf(prefs.getBoolean("field_mode", false))
         private set
     var page by mutableStateOf(Page.DEVICE)
         private set
@@ -483,6 +492,18 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun appearance(value: Theme) {
         theme = value
         prefs.edit().putString("theme", value.name).apply()
+    }
+
+    @JvmName("updateThemeStyle")
+    fun setThemeStyle(value: ThemeStyle) {
+        themeStyle = value
+        prefs.edit().putString("theme_style", value.name).apply()
+    }
+
+    @JvmName("updateFieldMode")
+    fun setFieldMode(enabled: Boolean) {
+        fieldMode = enabled
+        prefs.edit().putBoolean("field_mode", enabled).apply()
     }
 
     fun navigate(destination: Page) {

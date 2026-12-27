@@ -2,6 +2,7 @@ package dev.proxmark.pocket
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -579,14 +580,16 @@ private fun TerminalConsole(
         }
     }
 
+    val extras = LocalPocketExtras.current
     val fontSizeSp = model.terminalFontSizeSp.sp
     val lineHeightSp = (model.terminalFontSizeSp + 6).sp
 
     Surface(
         modifier = modifier,
-        color = Color(0xFF1A1614),
-        contentColor = Color(0xFFFFF8F4),
-        shape = RoundedCornerShape(22.dp)
+        color = extras.terminalBackground,
+        contentColor = extras.terminalText,
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, extras.terminalDivider)
     ) {
         Column(Modifier.fillMaxSize().padding(horizontal = 14.dp).padding(top = 2.dp, bottom = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -595,9 +598,9 @@ private fun TerminalConsole(
                         .size(8.dp)
                         .background(
                             when {
-                                model.hardwareConnected -> Color(0xFF69DB7C)
+                                model.hardwareConnected -> extras.statusConnected
                                 model.demo -> Color(0xFFFFD43B)
-                                else -> Color(0xFF74C0FC)
+                                else -> extras.terminalAccent
                             },
                             CircleShape
                         )
@@ -612,8 +615,8 @@ private fun TerminalConsole(
                     overflow = TextOverflow.Ellipsis
                 )
                 val colors = ButtonDefaults.textButtonColors(
-                    contentColor = Color(0xFFFFB693),
-                    disabledContentColor = Color(0xFF8C827B)
+                    contentColor = extras.terminalAccent,
+                    disabledContentColor = extras.terminalText.copy(alpha = 0.42f)
                 )
                 TextButton(
                     onClick = { model.terminalWordWrap = !model.terminalWordWrap },
@@ -708,13 +711,13 @@ private fun TerminalConsole(
                         },
                         textStyle = typography.bodySmall.copy(
                             fontFamily = FontFamily.Monospace,
-                            color = Color(0xFFFFF8F4)
+                            color = extras.terminalText
                         ),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color(0xFFFFB693),
-                            unfocusedBorderColor = Color(0xFF5A504B),
-                            focusedTextColor = Color(0xFFFFF8F4),
-                            unfocusedTextColor = Color(0xFFFFF8F4)
+                            focusedBorderColor = extras.terminalAccent,
+                            unfocusedBorderColor = extras.terminalDivider,
+                            focusedTextColor = extras.terminalText,
+                            unfocusedTextColor = extras.terminalText
                         )
                     )
                     Text(
@@ -731,7 +734,7 @@ private fun TerminalConsole(
                             }
                         },
                         enabled = matchingIndices.isNotEmpty(),
-                        colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFFB693)),
+                        colors = ButtonDefaults.textButtonColors(contentColor = extras.terminalAccent),
                         contentPadding = PaddingValues(horizontal = 5.dp)
                     ) { Text("↑", fontSize = 13.sp) }
                     TextButton(
@@ -742,13 +745,13 @@ private fun TerminalConsole(
                             }
                         },
                         enabled = matchingIndices.isNotEmpty(),
-                        colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFFB693)),
+                        colors = ButtonDefaults.textButtonColors(contentColor = extras.terminalAccent),
                         contentPadding = PaddingValues(horizontal = 5.dp)
                     ) { Text("↓", fontSize = 13.sp) }
                 }
             }
 
-            HorizontalDivider(color = Color(0xFF3E3733))
+            HorizontalDivider(color = extras.terminalDivider)
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 SelectionContainer(Modifier.fillMaxSize()) {
                     if (lines.isEmpty()) {
@@ -763,7 +766,7 @@ private fun TerminalConsole(
                             fontFamily = FontFamily.Monospace,
                             fontSize = fontSizeSp,
                             lineHeight = lineHeightSp,
-                            color = Color(0xFFAFA49C)
+                            color = extras.terminalText.copy(alpha = 0.65f)
                         )
                     } else {
                         val matchSet = remember(matchingIndices) { matchingIndices.toHashSet() }
@@ -794,7 +797,7 @@ private fun TerminalConsole(
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = fontSizeSp,
                                     lineHeight = lineHeightSp,
-                                    color = Color(0xFFF4EEE8)
+                                    color = extras.terminalText
                                 )
                             }
                         }

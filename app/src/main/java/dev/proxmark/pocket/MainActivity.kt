@@ -255,11 +255,7 @@ class MainActivity : ComponentActivity() {
         handleUsbAttachIntent(intent)
 
         setContent {
-            val dark = when (model.theme) {
-                Theme.System -> isSystemInDarkTheme()
-                Theme.Light -> false
-                Theme.Dark -> true
-            }
+            val dark = resolveEffectiveDark(model.theme, model.themeStyle, isSystemInDarkTheme())
             LaunchedEffect(dark) {
                 val bar = if (dark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0x22000000)
                 enableEdgeToEdge(bar, bar)
@@ -285,7 +281,7 @@ class MainActivity : ComponentActivity() {
                     notificationsPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
-            PocketTheme(dark) {
+            PocketTheme(night = dark, style = model.themeStyle) {
                 PocketApp(
                     model = model,
                     connect = { model.showDevices(null) },

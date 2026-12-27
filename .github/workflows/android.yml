@@ -16,8 +16,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install host native test deps (liblz4-dev, ninja)
-        run: sudo apt-get update && sudo apt-get install -y liblz4-dev ninja-build
+      - name: Install host native test deps (libbz2-dev, liblz4-dev, zlib1g-dev, pkg-config, ninja)
+        run: sudo apt-get update && sudo apt-get install -y libbz2-dev liblz4-dev zlib1g-dev pkg-config ninja-build
       - name: Install Android NDK and CMake
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"

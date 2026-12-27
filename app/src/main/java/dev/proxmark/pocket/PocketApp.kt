@@ -23,32 +23,6 @@ import androidx.compose.ui.unit.sp
 import dev.proxmark.pocket.transport.TransportKind
 import dev.proxmark.pocket.transport.UsbReaderDevice
 
-private val light = lightColorScheme(
-    primary = Color(0xFFAF3C12), onPrimary = Color.White,
-    primaryContainer = Color(0xFFFFE2D1), onPrimaryContainer = Color(0xFF411B0D),
-    secondary = Color(0xFF82523D), secondaryContainer = Color(0xFFFFD6BE),
-    onSecondaryContainer = Color(0xFF582307), background = Color(0xFFFFF8F4),
-    surface = Color(0xFFFFF8F4), onSurface = Color(0xFF271D19), onBackground = Color(0xFF271D19),
-    onSurfaceVariant = Color(0xFF705F56), surfaceContainerLowest = Color.White,
-    surfaceContainer = Color(0xFFF9EDE6), surfaceContainerLow = Color(0xFFFDF1EA),
-    surfaceContainerHigh = Color(0xFFFFF8F4), outlineVariant = Color(0xFFEBDCD4)
-)
-private val dark = darkColorScheme(
-    primary = Color(0xFFFFB693), onPrimary = Color(0xFF541D00),
-    primaryContainer = Color(0xFF493025), onPrimaryContainer = Color(0xFFFFE1D3),
-    secondary = Color(0xFFE7BDA7), secondaryContainer = Color(0xFF723819),
-    onSecondaryContainer = Color(0xFFFFDCC8), background = Color(0xFF181311),
-    surface = Color(0xFF181311), onSurface = Color(0xFFFFEDE5), onBackground = Color(0xFFFFEDE5),
-    onSurfaceVariant = Color(0xFFD3C2B9), surfaceContainerLowest = Color(0xFF28211F),
-    surfaceContainer = Color(0xFF302521), surfaceContainerLow = Color(0xFF241C18),
-    surfaceContainerHigh = Color(0xFF2D2521), outlineVariant = Color(0xFF51423C)
-)
-
-@Composable
-fun PocketTheme(night: Boolean, content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (night) dark else light, content = content)
-}
-
 @Composable
 fun Symbol(id: Int, description: String? = null, modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
     Icon(painterResource(id), description, modifier.size(24.dp), tint)
@@ -78,112 +52,179 @@ fun PocketApp(
     var settings by rememberSaveable { mutableStateOf(false) }
     var clearing by remember(model.demo, model.page) { mutableStateOf(false) }
     var stopping by remember(model.progress != null) { mutableStateOf(false) }
-    val back = {
-        when {
-            model.progress != null -> stopping = true
-            model.detail -> model.navigate(model.page)
-            else -> model.navigate(Page.DEVICE)
+    val extras = LocalPocketExtras.current
+
+    if (model.fieldMode && !model.detail) {
+        BackHandler(true) {
+            if (model.progress != null) stopping = true
+            else model.setFieldMode(false)
         }
-    }
-    BackHandler(model.detail || model.page != Page.DEVICE) { back() }
-    val detailKind = model.test ?: model.result?.kind
-    Scaffold(
-        topBar = {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .heightIn(min = 68.dp)
-                    .padding(start = if (model.detail) 8.dp else 20.dp, end = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (model.detail) {
-                    IconButton(onClick = back) { Symbol(R.drawable.ic_arrow_back, "Back") }
-                } else if (model.page == Page.DEVICE) {
-                    Image(painterResource(R.drawable.pocket), null, Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)))
-                    Spacer(Modifier.width(10.dp))
-                }
-                val title = detailKind?.title ?: when (model.page) {
-                    Page.DEVICE -> "Proxmark Pocket"
-                    else -> model.page.title
-                }
-                Text(title, Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.65).sp)
-                if (model.detail) {
-                    model.result?.let { report ->
-                        IconButton(onClick = { share(report) }) { Symbol(R.drawable.ic_share, "Share report") }
-                    }
-                } else {
-                    if (model.page == Page.HISTORY && model.visibleHistory.isNotEmpty()) {
-                        IconButton(onClick = { clearing = true }) { Symbol(R.drawable.ic_delete_outline, "Clear history") }
-                    }
-                    IconButton(onClick = { settings = true }) { Symbol(R.drawable.ic_settings, "Settings") }
-                }
-            }
-        },
-        bottomBar = {
-            if (!model.detail) {
-                NavigationBar(containerColor = colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
-                    Page.entries.forEach { destination ->
-                        NavigationBarItem(
-                            selected = model.page == destination,
-                            enabled = model.progress == null || destination == Page.COMMANDS,
-                            onClick = { model.navigate(destination) },
-                            icon = { Symbol(destination.icon) },
-                            label = { Text(destination.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                        )
-                    }
-                }
+        FieldModeScreen(
+            model = model,
+            connect = connect,
+            requestBluetoothPermission = requestBluetoothPermission,
+            onOpenSettings = { settings = true },
+            onExitFieldMode = { model.setFieldMode(false) }
+        )
+    } else {
+        val back = {
+            when {
+                model.progress != null -> stopping = true
+                model.detail -> model.navigate(model.page)
+                else -> model.navigate(Page.DEVICE)
             }
         }
-    ) { padding ->
-        Box(
-            Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .imePadding(),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            key(model.page, detailKind) {
-                if (detailKind == null && (model.page == Page.TOOLS || model.page == Page.COMMANDS)) {
-                    Column(
-                        Modifier
-                            .widthIn(max = 560.dp)
-                            .fillMaxSize()
-                            .padding(horizontal = 18.dp)
-                            .padding(top = 6.dp)
-                    ) {
-                        if (model.page == Page.TOOLS) {
-                            ToolsScreen(
-                                model = model,
-                                connect = connect,
-                                pickImportFile = pickImportFile,
-                                pickFirmwareFiles = pickFirmwareFiles,
-                                shareFile = shareFile
+        BackHandler(model.detail || model.page != Page.DEVICE) { back() }
+        val detailKind = model.test ?: model.result?.kind
+        Scaffold(
+            topBar = {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .heightIn(min = 64.dp)
+                        .padding(start = if (model.detail) 8.dp else 18.dp, end = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (model.detail) {
+                        IconButton(onClick = back) { Symbol(R.drawable.ic_arrow_back, "Back") }
+                    } else if (model.page == Page.DEVICE) {
+                        Image(painterResource(R.drawable.pocket), null, Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)))
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    val title = detailKind?.title ?: when (model.page) {
+                        Page.DEVICE -> "Proxmark Pocket"
+                        else -> model.page.title
+                    }
+                    Text(
+                        title,
+                        Modifier.weight(1f),
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-.55).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (model.detail) {
+                        model.result?.let { report ->
+                            IconButton(onClick = { share(report) }) { Symbol(R.drawable.ic_share, "Share report") }
+                        }
+                    } else {
+                        if (model.page != Page.DEVICE) {
+                            val dot = when {
+                                model.hardwareConnected -> extras.statusConnected
+                                model.demo || model.connecting -> colorScheme.primary
+                                else -> colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                            }
+                            val badgeLabel = when {
+                                model.hardwareConnected -> model.transport.shortLabel
+                                model.demo -> "Demo"
+                                model.connecting -> "…"
+                                else -> "Offline"
+                            }
+                            Surface(
+                                onClick = { if (!model.connected) connect() },
+                                shape = CircleShape,
+                                color = colorScheme.surfaceContainerLowest,
+                                border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = extras.cardBorderAlpha))
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(Modifier.size(7.dp).background(dot, CircleShape))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(badgeLabel, style = typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        if (model.page == Page.HISTORY && model.visibleHistory.isNotEmpty()) {
+                            IconButton(onClick = { clearing = true }) { Symbol(R.drawable.ic_delete_outline, "Clear history") }
+                        }
+                        Surface(
+                            onClick = { model.setFieldMode(true) },
+                            shape = CircleShape,
+                            color = colorScheme.primaryContainer,
+                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f))
+                        ) {
+                            Text(
+                                "Field",
+                                Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                style = typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onPrimaryContainer
                             )
-                        } else {
-                            Commands(model, connect, shareText)
+                        }
+                        IconButton(onClick = { settings = true }) { Symbol(R.drawable.ic_settings, "Settings") }
+                    }
+                }
+            },
+            bottomBar = {
+                if (!model.detail) {
+                    NavigationBar(containerColor = colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
+                        Page.entries.forEach { destination ->
+                            NavigationBarItem(
+                                selected = model.page == destination,
+                                enabled = model.progress == null || destination == Page.COMMANDS,
+                                onClick = { model.navigate(destination) },
+                                icon = { Symbol(destination.icon) },
+                                label = { Text(destination.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            )
                         }
                     }
-                } else {
-                    Column(
-                        Modifier
-                            .widthIn(max = 560.dp)
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 18.dp)
-                            .padding(top = 6.dp, bottom = 26.dp)
-                    ) {
-                        when {
-                            detailKind != null -> CheckScreen(model, detailKind, connect)
-                            model.page == Page.DEVICE -> Device(
-                                model = model,
-                                connect = connect,
-                                connectTab = connectTab,
-                                requestBluetoothPermission = requestBluetoothPermission,
-                                explore = { viewing = true }
-                            )
-                            model.page == Page.HISTORY -> HistoryScreen(model)
-                            else -> Guide(bluetooth)
+                }
+            }
+        ) { padding ->
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .imePadding(),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                key(model.page, detailKind) {
+                    if (detailKind == null && (model.page == Page.TOOLS || model.page == Page.COMMANDS)) {
+                        Column(
+                            Modifier
+                                .widthIn(max = 560.dp)
+                                .fillMaxSize()
+                                .padding(horizontal = 18.dp)
+                                .padding(top = 6.dp)
+                        ) {
+                            if (model.page == Page.TOOLS) {
+                                ToolsScreen(
+                                    model = model,
+                                    connect = connect,
+                                    pickImportFile = pickImportFile,
+                                    pickFirmwareFiles = pickFirmwareFiles,
+                                    shareFile = shareFile
+                                )
+                            } else {
+                                Commands(model, connect, shareText)
+                            }
+                        }
+                    } else {
+                        Column(
+                            Modifier
+                                .widthIn(max = 560.dp)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 18.dp)
+                                .padding(top = 6.dp, bottom = 26.dp)
+                        ) {
+                            when {
+                                detailKind != null -> CheckScreen(model, detailKind, connect)
+                                model.page == Page.DEVICE -> Device(
+                                    model = model,
+                                    connect = connect,
+                                    connectTab = connectTab,
+                                    requestBluetoothPermission = requestBluetoothPermission,
+                                    explore = { viewing = true }
+                                )
+                                model.page == Page.HISTORY -> HistoryScreen(model)
+                                else -> Guide(bluetooth)
+                            }
                         }
                     }
                 }
@@ -244,6 +285,7 @@ fun PocketApp(
             confirmButton = {
                 TextButton(onClick = {
                     model.error = null
+                    model.setFieldMode(false)
                     model.navigate(Page.GUIDE)
                 }) { Text("Pairing guide") }
             }
@@ -421,6 +463,7 @@ private fun Device(
         )
     }
 
+    val extras = LocalPocketExtras.current
     Text(
         "Diagnostics",
         Modifier.padding(start = 5.dp, top = 22.dp, bottom = 12.dp),
@@ -433,7 +476,8 @@ private fun Device(
             Surface(
                 onClick = { model.select(kind) },
                 shape = groupShape(i, TestKind.entries.size),
-                color = colorScheme.surfaceContainerLowest
+                color = colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = extras.cardBorderAlpha))
             ) {
                 Row(
                     Modifier
@@ -461,10 +505,12 @@ private fun QuickTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val extras = LocalPocketExtras.current
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(22.dp),
         color = colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = extras.cardBorderAlpha)),
         modifier = modifier
     ) {
         Column(
@@ -496,10 +542,19 @@ fun Action(label: String, icon: Int, onClick: () -> Unit) {
 
 @Composable
 fun BadgeIcon(kind: TestKind) {
-    val (base, foreground) = when (kind) {
-        TestKind.LINK -> Color(0xFFDCEDE5) to Color(0xFF245E4B)
-        TestKind.ANTENNA -> Color(0xFFFFE6CD) to Color(0xFF963C02)
-        TestKind.FIRMWARE -> Color(0xFFE8E3FA) to Color(0xFF564483)
+    val isDark = LocalPocketExtras.current.isDark
+    val (base, foreground) = if (isDark) {
+        when (kind) {
+            TestKind.LINK -> Color(0xFF143127) to Color(0xFF6EE7B7)
+            TestKind.ANTENNA -> Color(0xFF3A2310) to Color(0xFFFDBA74)
+            TestKind.FIRMWARE -> Color(0xFF261E3C) to Color(0xFFC4B5FD)
+        }
+    } else {
+        when (kind) {
+            TestKind.LINK -> Color(0xFFDCEDE5) to Color(0xFF245E4B)
+            TestKind.ANTENNA -> Color(0xFFFFE6CD) to Color(0xFF963C02)
+            TestKind.FIRMWARE -> Color(0xFFE8E3FA) to Color(0xFF564483)
+        }
     }
     Box(Modifier.size(44.dp).background(base, CircleShape), contentAlignment = Alignment.Center) {
         Symbol(kind.icon, tint = foreground)

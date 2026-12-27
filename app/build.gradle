@@ -79,18 +79,21 @@ tasks.register('buildHostPm3Jni') {
         cfgCmd.addAll([
             '-S', file('src/main/cpp').absolutePath,
             '-B', buildDir.absolutePath,
-            '-DCMAKE_BUILD_TYPE=Release'
+            '-DCMAKE_BUILD_TYPE=Release',
+            "-DJAVA_HOME=${System.getProperty('java.home')}".toString()
         ])
-        def cfgProc = new ProcessBuilder(cfgCmd).inheritIO().start()
+        def cfgProc = new ProcessBuilder(cfgCmd).redirectErrorStream(true).start()
+        def cfgOut = cfgProc.inputStream.getText('UTF-8')
         if (cfgProc.waitFor() != 0) {
-            throw new GradleException('Host CMake configure failed (ensure cmake and liblz4-dev are installed).')
+            throw new GradleException("Host CMake configure failed (ensure cmake, libbz2-dev, and liblz4-dev are installed):\n${cfgOut}")
         }
         def jobs = Runtime.runtime.availableProcessors().toString()
         def buildProc = new ProcessBuilder(
             'cmake', '--build', buildDir.absolutePath, '--target', 'pm3_jni', '-j', jobs
-        ).inheritIO().start()
+        ).redirectErrorStream(true).start()
+        def buildOut = buildProc.inputStream.getText('UTF-8')
         if (buildProc.waitFor() != 0) {
-            throw new GradleException('Host libpm3_jni build failed.')
+            throw new GradleException("Host libpm3_jni build failed:\n${buildOut}")
         }
     }
 }
@@ -104,8 +107,8 @@ android {
         applicationId 'dev.proxmark.pocket'
         minSdk 26
         targetSdk 35
-        versionCode 6
-        versionName '1.1.0'
+        versionCode 7
+        versionName '1.2.0'
 
         if (!project.hasProperty('splitAbis')) {
             ndk {
