@@ -1,6 +1,7 @@
 package dev.proxmark.pocket.tools
 
 enum class ToolCategory(val title: String) {
+    GUIDED("Guided"),
     SEARCH("Search"),
     HF("HF / NFC"),
     LF("LF / T55xx"),
@@ -10,6 +11,10 @@ enum class ToolCategory(val title: String) {
     VAULT("Vault")
 }
 
+enum class ParamFileKind { NONE, DUMP, KEY, DICTIONARY, TRACE }
+
+enum class HardwareScope { ANY, RDV4, PM5 }
+
 data class ToolParam(
     val id: String,
     val label: String,
@@ -18,7 +23,8 @@ data class ToolParam(
     val defaultValue: String = "",
     val required: Boolean = false,
     val isFlagOnly: Boolean = false,
-    val choices: List<String> = emptyList()
+    val choices: List<String> = emptyList(),
+    val fileKind: ParamFileKind = ParamFileKind.NONE
 )
 
 data class ProxTool(
@@ -30,7 +36,9 @@ data class ProxTool(
     val group: String,
     val params: List<ToolParam> = emptyList(),
     val requiresDevice: Boolean = true,
-    val destructive: Boolean = false
+    val destructive: Boolean = false,
+    val hardwareScope: HardwareScope = HardwareScope.ANY,
+    val placementHint: String? = null
 ) {
     fun buildCommand(values: Map<String, String>): String {
         if (params.isEmpty()) return command
@@ -122,9 +130,10 @@ object ToolCatalog {
             ToolCategory.HF, "MIFARE Classic",
             params = listOf(
                 ToolParam("size", "Card size", "", defaultValue = "", choices = listOf("", "--1k", "--2k", "--4k", "--mini")),
-                ToolParam("dict", "Key dictionary", "-f", placeholder = "mfc_default_keys", defaultValue = "mfc_default_keys"),
+                ToolParam("dict", "Key dictionary", "-f", placeholder = "mfc_default_keys", defaultValue = "mfc_default_keys", fileKind = ParamFileKind.DICTIONARY),
                 ToolParam("key", "Known key (hex)", "-k", placeholder = "FFFFFFFFFFFF")
-            )
+            ),
+            placementHint = "Place the original MIFARE Classic card steady on the HF (flat) antenna."
         ),
         ProxTool(
             "hf_mf_chk", "MIFARE Key Check", "hf mf chk",
@@ -132,7 +141,7 @@ object ToolCatalog {
             ToolCategory.HF, "MIFARE Classic",
             params = listOf(
                 ToolParam("size", "Card size", "", defaultValue = "--1k", choices = listOf("--1k", "--2k", "--4k", "--mini")),
-                ToolParam("dict", "Dictionary file", "-f", defaultValue = "mfc_default_keys"),
+                ToolParam("dict", "Dictionary file", "-f", defaultValue = "mfc_default_keys", fileKind = ParamFileKind.DICTIONARY),
                 ToolParam("dump", "Save found keys", "--dump", defaultValue = "true", isFlagOnly = true)
             )
         ),
@@ -141,29 +150,31 @@ object ToolCatalog {
             "Dump all sectors using a recovered key file",
             ToolCategory.HF, "MIFARE Classic",
             params = listOf(
-                ToolParam("keys", "Key file", "-k", placeholder = "hf-mf-UID-key.bin"),
+                ToolParam("keys", "Key file", "-k", placeholder = "hf-mf-UID-key.bin", fileKind = ParamFileKind.KEY),
                 ToolParam("out", "Output filename", "-f", placeholder = "dump_name")
             )
         ),
         ProxTool(
             "hf_mf_restore", "MIFARE Classic Restore", "hf mf restore",
-            "Write a saved dump file back onto a card",
+            "Write a saved dump file back onto a card (Gen2 / CUID or standard card)",
             ToolCategory.HF, "MIFARE Classic",
             params = listOf(
                 ToolParam("size", "Card size", "", defaultValue = "--1k", choices = listOf("--1k", "--2k", "--4k")),
-                ToolParam("file", "Dump file", "-f", placeholder = "hf-mf-UID-dump.bin", required = true),
-                ToolParam("keys", "Target key file", "-k", placeholder = "hf-mf-UID-key.bin")
+                ToolParam("file", "Dump file", "-f", placeholder = "hf-mf-UID-dump.bin", required = true, fileKind = ParamFileKind.DUMP),
+                ToolParam("keys", "Target key file", "-k", placeholder = "hf-mf-UID-key.bin", fileKind = ParamFileKind.KEY)
             ),
-            destructive = true
+            destructive = true,
+            placementHint = "Place a Gen2 / CUID magic blank (or writable card) on the HF (flat) antenna."
         ),
         ProxTool(
             "hf_mf_cload", "Magic Gen1A Load (cload)", "hf mf cload",
             "Write a full dump directly to a Gen1A magic MIFARE Classic card",
             ToolCategory.HF, "MIFARE Classic",
             params = listOf(
-                ToolParam("file", "Dump file (.bin/.eml)", "-f", placeholder = "hf-mf-UID-dump.bin", required = true)
+                ToolParam("file", "Dump file (.bin/.eml)", "-f", placeholder = "hf-mf-UID-dump.bin", required = true, fileKind = ParamFileKind.DUMP)
             ),
-            destructive = true
+            destructive = true,
+            placementHint = "Place a Chinese Gen1A magic blank on the HF (flat) antenna."
         ),
         ProxTool(
             "hf_mf_csetuid", "Magic Gen1A Set UID", "hf mf csetuid",
@@ -174,7 +185,8 @@ object ToolCatalog {
                 ToolParam("atqa", "ATQA (hex)", "--atqa", placeholder = "0004"),
                 ToolParam("sak", "SAK (hex)", "--sak", placeholder = "08")
             ),
-            destructive = true
+            destructive = true,
+            placementHint = "Place a Gen1A magic card on the HF (flat) antenna."
         ),
         ProxTool(
             "hf_mf_sim", "MIFARE Classic Simulate", "hf mf sim",
@@ -190,7 +202,7 @@ object ToolCatalog {
             "Decode and inspect a saved MIFARE Classic dump file offline",
             ToolCategory.HF, "MIFARE Classic",
             params = listOf(
-                ToolParam("file", "Dump file", "-f", placeholder = "hf-mf-UID-dump.bin", required = true)
+                ToolParam("file", "Dump file", "-f", placeholder = "hf-mf-UID-dump.bin", required = true, fileKind = ParamFileKind.DUMP)
             ),
             requiresDevice = false
         ),
@@ -217,6 +229,16 @@ object ToolCatalog {
                 ToolParam("key", "Password / key (optional hex)", "-k", placeholder = "FFFFFFFF"),
                 ToolParam("file", "Output filename", "-f", placeholder = "ntag_dump")
             )
+        ),
+        ProxTool(
+            "hf_mfu_restore", "Ultralight / NTAG Restore", "hf mfu restore",
+            "Write a saved Ultralight / NTAG dump onto a blank tag",
+            ToolCategory.HF, "Ultralight & NTAG",
+            params = listOf(
+                ToolParam("file", "Dump file", "-f", placeholder = "hf-mfu-UID-dump.bin", required = true, fileKind = ParamFileKind.DUMP)
+            ),
+            destructive = true,
+            placementHint = "Place a blank Ultralight / NTAG tag on the HF (flat) antenna."
         ),
         ProxTool(
             "hf_mfu_ndefread", "Ultralight / NTAG NDEF Read", "hf mfu ndefread",
@@ -287,7 +309,7 @@ object ToolCatalog {
             "Run Loclass key recovery on a captured iCLASS MAC trace",
             ToolCategory.HF, "ISO / iCLASS / Smart",
             params = listOf(
-                ToolParam("file", "Trace file", "-f", placeholder = "iclass_mac_attack.bin")
+                ToolParam("file", "Trace file", "-f", placeholder = "iclass_mac_attack.bin", fileKind = ParamFileKind.TRACE)
             ),
             requiresDevice = false
         ),
@@ -320,7 +342,8 @@ object ToolCatalog {
             params = listOf(
                 ToolParam("id", "EM410x ID (10 hex)", "--id", placeholder = "0F0368568B", required = true)
             ),
-            destructive = true
+            destructive = true,
+            placementHint = "Place a blank T5577 fob/card on the LF (coil) antenna."
         ),
         ProxTool(
             "lf_em_sim", "EM410x Simulate", "lf em 410x sim",
@@ -345,7 +368,8 @@ object ToolCatalog {
                 ToolParam("fc", "Facility code", "--fc", placeholder = "101"),
                 ToolParam("cn", "Card number", "--cn", placeholder = "4242")
             ),
-            destructive = true
+            destructive = true,
+            placementHint = "Place a blank T5577 fob/card on the LF (coil) antenna."
         ),
         ProxTool(
             "lf_hid_sim", "HID Prox Simulate", "lf hid sim",
@@ -372,7 +396,8 @@ object ToolCatalog {
                 ToolParam("fc", "Facility code", "--fc", placeholder = "123", required = true),
                 ToolParam("cn", "Card number", "--cn", placeholder = "4567", required = true)
             ),
-            destructive = true
+            destructive = true,
+            placementHint = "Place a blank T5577 fob/card on the LF (coil) antenna."
         ),
         ProxTool(
             "lf_indala_reader", "Indala Read", "lf indala reader",
@@ -432,7 +457,7 @@ object ToolCatalog {
             "Test default T55xx passwords dictionary against a locked tag",
             ToolCategory.LF, "T55xx Workbench",
             params = listOf(
-                ToolParam("dict", "Password dictionary", "-f", defaultValue = "t55xx_default_pwds")
+                ToolParam("dict", "Password dictionary", "-f", defaultValue = "t55xx_default_pwds", fileKind = ParamFileKind.DICTIONARY)
             )
         ),
         ProxTool(
@@ -453,13 +478,15 @@ object ToolCatalog {
                 ToolParam("data", "32-bit hex data", "-d", placeholder = "00000000", required = true),
                 ToolParam("pwd", "Password (optional 8 hex)", "-p", placeholder = "00000000")
             ),
-            destructive = true
+            destructive = true,
+            placementHint = "Place the target T5577 tag on the LF (coil) antenna."
         ),
         ProxTool(
             "lf_t55xx_wipe", "T55xx Wipe / Reset", "lf t55xx wipe",
             "Reset a T5577 tag back to clean factory defaults",
             ToolCategory.LF, "T55xx Workbench",
-            destructive = true
+            destructive = true,
+            placementHint = "Place the T5577 tag to erase on the LF (coil) antenna."
         ),
         ProxTool(
             "lf_read", "LF Raw Sample Capture", "lf read",
@@ -491,7 +518,8 @@ object ToolCatalog {
         ProxTool(
             "hw_tune", "Full Antenna Tune", "hw tune",
             "Measure LF 125/134 kHz peak resonance and HF 13.56 MHz voltage",
-            ToolCategory.HARDWARE, "Device Diagnostics"
+            ToolCategory.HARDWARE, "Device Diagnostics",
+            placementHint = "Move all cards, tags, and metal away from both antennas."
         ),
         ProxTool(
             "hw_ping", "Hardware Ping", "hw ping",
@@ -506,38 +534,45 @@ object ToolCatalog {
         ProxTool(
             "hw_bwm_status", "Proxmark5 BWM Status", "hw bwm info",
             "Query Proxmark5 BLE/Wi-Fi Module battery, wireless, and firmware info",
-            ToolCategory.HARDWARE, "Proxmark5 BWM"
+            ToolCategory.HARDWARE, "Proxmark5 BWM",
+            hardwareScope = HardwareScope.PM5
         ),
         ProxTool(
             "mem_info", "RDV4 SPI Flash Info", "mem info",
             "Inspect RDV4 external SPI flash chip and signature",
-            ToolCategory.HARDWARE, "RDV4 Flash Memory"
+            ToolCategory.HARDWARE, "RDV4 Flash Memory",
+            hardwareScope = HardwareScope.RDV4
         ),
         ProxTool(
             "mem_spiffs_info", "RDV4 SPIFFS Status", "mem spiffs info",
             "Show SPIFFS filesystem capacity and usage",
-            ToolCategory.HARDWARE, "RDV4 Flash Memory"
+            ToolCategory.HARDWARE, "RDV4 Flash Memory",
+            hardwareScope = HardwareScope.RDV4
         ),
         ProxTool(
             "mem_spiffs_tree", "RDV4 SPIFFS File List", "mem spiffs tree",
             "List all files stored on RDV4 SPI flash",
-            ToolCategory.HARDWARE, "RDV4 Flash Memory"
+            ToolCategory.HARDWARE, "RDV4 Flash Memory",
+            hardwareScope = HardwareScope.RDV4
         ),
         ProxTool(
             "mem_spiffs_wipe", "RDV4 Wipe SPIFFS", "mem spiffs wipe",
             "Erase all files from RDV4 SPIFFS flash storage",
             ToolCategory.HARDWARE, "RDV4 Flash Memory",
-            destructive = true
+            destructive = true,
+            hardwareScope = HardwareScope.RDV4
         ),
         ProxTool(
             "smart_info", "RDV4 Smartcard Info", "smart info",
             "Query ISO-7816 SIM/smartcard module and ATR",
-            ToolCategory.HARDWARE, "RDV4 Smartcard"
+            ToolCategory.HARDWARE, "RDV4 Smartcard",
+            hardwareScope = HardwareScope.RDV4
         ),
         ProxTool(
             "smart_reader", "RDV4 Smartcard Reader", "smart reader",
             "Read inserted ISO-7816 smartcard status",
-            ToolCategory.HARDWARE, "RDV4 Smartcard"
+            ToolCategory.HARDWARE, "RDV4 Smartcard",
+            hardwareScope = HardwareScope.RDV4
         ),
 
         // ==================== ANALYZE / TRACE / DATA ====================
@@ -567,7 +602,7 @@ object ToolCatalog {
             "Load a saved .trace file for offline dissection",
             ToolCategory.ANALYZE, "Trace Analysis",
             params = listOf(
-                ToolParam("file", "Trace filename", "-f", placeholder = "capture.trace", required = true)
+                ToolParam("file", "Trace filename", "-f", placeholder = "capture.trace", required = true, fileKind = ParamFileKind.TRACE)
             ),
             requiresDevice = false
         ),
@@ -621,7 +656,7 @@ object ToolCatalog {
             ToolCategory.ANALYZE, "NFC & Data",
             params = listOf(
                 ToolParam("data", "Hex payload (optional)", "-d", placeholder = "D1010D55046769746875622E636F6D"),
-                ToolParam("file", "File path (optional)", "-f", placeholder = "dump.bin")
+                ToolParam("file", "File path (optional)", "-f", placeholder = "dump.bin", fileKind = ParamFileKind.DUMP)
             ),
             requiresDevice = false
         ),

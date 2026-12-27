@@ -111,11 +111,12 @@ class DemoPm3Engine : Pm3Engine {
                     "[+]  LF optimal: 24.58 V @ 126.32 kHz (divisor 94)\n" +
                     "[+]  HF antenna: 18.42 V @ 13.56 MHz\n" +
                     "\u001B[32m[+]\u001B[0m LF + HF antennas OK\n"
-            lower == "auto" || lower.startsWith("hf search") ->
+            lower == "auto" || lower.startsWith("hf search") || lower.startsWith("hf 14a info") ->
                 "[=] Checking for known tags (demo)...\n" +
                     "\u001B[32m[+]\u001B[0m UID: 04 A1 B2 C3\n" +
                     "[+] ATQA: 00 04\n" +
                     "[+]  SAK: 08 [2]\n" +
+                    "[+] Prng detection: weak\n" +
                     "\u001B[32m[+]\u001B[0m Valid ISO 14443-A tag found: MIFARE Classic 1K (demo)\n"
             lower.startsWith("lf search") || lower.startsWith("lf em 410x reader") ->
                 "[=] Checking for known LF tags (demo)...\n" +
@@ -133,7 +134,8 @@ class DemoPm3Engine : Pm3Engine {
                 "[=] Running MIFARE Classic autopwn (demo)...\n" +
                     "\u001B[32m[+]\u001B[0m Target: MIFARE Classic 1K (16 sectors)\n" +
                     "[+]  Dictionary check: 32/32 keys found (FFFFFFFFFFFF)\n" +
-                    "\u001B[32m[+]\u001B[0m Saved dump to hf-mf-04A1B2C3-dump.bin (demo)\n"
+                    "[+]  Saved keys to hf-mf-04A1B2C3-key.bin\n" +
+                    "\u001B[32m[+]\u001B[0m Saved dump to hf-mf-04A1B2C3-dump.bin\n"
             lower.startsWith("mem info") ->
                 "\u001B[32m[+]\u001B[0m RDV4 Flash Memory Information (demo)\n" +
                     "[+]  JEDEC ID: EF 40 12 (Winbond W25Q20CL, 256 KiB)\n"

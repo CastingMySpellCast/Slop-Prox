@@ -193,10 +193,49 @@ class PocketTest {
         ui.onNodeWithText("Ready. Run any RRG/Iceman command", substring = true).assertIsDisplayed()
     }
 
+    @Test fun guidedWorkflowChainsScanCrackAndCloneWithPlacementPrompt() {
+        tap("Try demo")
+        // Tapping Home's Auto Scan launches straight into Tools -> Guided and scans immediately
+        tap("Auto Scan")
+        ui.waitUntil(5000) {
+            ui.onAllNodesWithText("MIFARE Classic 1K").fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.onNodeWithText("Crack Keys & Dump Card").performScrollTo().assertIsDisplayed()
+
+        // Step 1: Crack keys & dump card right inside Guided view
+        ui.onNodeWithText("Run Next Step").performScrollTo().performClick()
+        ui.waitUntil(5000) {
+            ui.onAllNodesWithText("Clone to Gen1A Magic Card").fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.onNodeWithText("Dump: hf-mf-04A1B2C3-dump.bin").performScrollTo().assertIsDisplayed()
+
+        // Step 2: Destructive clone shows card-swap placement guidance before running
+        ui.onNodeWithText("Swap Card & Write").performScrollTo().performClick()
+        ui.onNodeWithText("Confirm Clone to Gen1A Magic Card?").assertIsDisplayed()
+        ui.onNodeWithText("Card & Antenna Placement").assertIsDisplayed()
+        assertTrue(
+            ui.onAllNodesWithText("hf mf cload -f hf-mf-04A1B2C3-dump.bin")
+                .fetchSemanticsNodes().size >= 2
+        )
+        tap("Cancel")
+
+        // Terminal also surfaces the contextual 1-line next-step suggestion bar
+        tap("Terminal")
+        ui.onNodeWithText("MIFARE Classic 1K").assertIsDisplayed()
+        ui.onNodeWithText("Clone to Gen1A Magic Card").assertIsDisplayed()
+    }
+
     @Test fun toolsSuiteNavigatesCategoriesAndLaunchesCommandsIntoTerminal() {
+        tap("Try demo")
         tap("Tools")
+        // Guided is the default first tab
+        ui.onNodeWithText("Scan & Identify Tag").assertIsDisplayed()
+
+        // Search category holds flat scan commands
+        tap("Search")
         ui.onNodeWithText("Auto Detect").assertIsDisplayed()
-        // Switch to HF / NFC and open parameterized tool dialog
+
+        // Switch to HF / NFC and open parameterized tool sheet (with placement hint)
         tap("HF / NFC")
         ui.onNodeWithText("MIFARE Classic Autopwn").assertIsDisplayed().performClick()
         ui.onNodeWithText("Edit in Terminal").assertIsDisplayed()
@@ -204,15 +243,35 @@ class PocketTest {
         ui.waitUntil(5000) {
             ui.onAllNodesWithText("hf mf autopwn", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
-        // Switch to Tools -> LF / T55xx and verify destructive write confirmation
+
+        // Now hf-mf-04A1B2C3-dump.bin is captured; opening Magic Gen1A Load auto-prefills it and shows tap-to-pick chip
         tap("Tools")
+        tap("HF / NFC")
+        ui.onNodeWithText("Magic Gen1A Load (cload)").performScrollTo().performClick()
+        ui.onNodeWithText("Tap to pick saved dump:").assertIsDisplayed()
+        ui.onNodeWithText("hf mf cload -f hf-mf-04A1B2C3-dump.bin").assertIsDisplayed()
+        ui.runOnIdle {
+            @Suppress("DEPRECATION")
+            org.robolectric.shadows.ShadowDialog.getLatestDialog().onBackPressed()
+        }
+        ui.waitForIdle()
+
+        // Switch to LF / T55xx and verify destructive write confirmation with placement guidance
         tap("LF / T55xx")
         ui.onNodeWithText("T55xx Wipe / Reset").performScrollTo().performClick()
         ui.onNodeWithText("Confirm T55xx Wipe / Reset?").assertIsDisplayed()
+        ui.onNodeWithText("Card & Antenna Placement").assertIsDisplayed()
         tap("Cancel")
-        // Verify Hardware flasher card & Vault tab
+
+        // Verify Hardware flasher card & RDV4 hardware-aware filtering (hides Proxmark5 BWM until toggled)
         ui.onNodeWithText("Hardware").performScrollTo().performClick()
         ui.onNodeWithText("Firmware Flasher").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Filtered for RDV4").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Proxmark5 BWM Status").assertDoesNotExist()
+        ui.onNodeWithText("Show all (+1)").performScrollTo().performClick()
+        ui.onNodeWithText("Proxmark5 BWM Status").performScrollTo().assertIsDisplayed()
+
+        // Verify Vault tab
         ui.onNodeWithText("Vault").performScrollTo().performClick()
         ui.onNodeWithText("~/.proxmark3/", substring = true).performScrollTo().assertIsDisplayed()
     }

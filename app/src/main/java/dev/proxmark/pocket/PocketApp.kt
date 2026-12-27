@@ -371,10 +371,10 @@ private fun Device(
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         QuickTile(
             title = "Auto Scan",
-            subtitle = "LF + HF",
+            subtitle = "Guided flow",
             icon = R.drawable.ic_sensors,
             modifier = Modifier.weight(1f),
-            onClick = { model.runTerminalCommand("auto", switchToTerminal = true) }
+            onClick = { model.startGuidedScan("auto") }
         )
         QuickTile(
             title = "All Tools",

@@ -15,7 +15,11 @@ import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 import dev.proxmark.pocket.nativebridge.WorkspaceEntry
 import dev.proxmark.pocket.terminal.AnsiParser
+import dev.proxmark.pocket.tools.DeviceCapabilities
+import dev.proxmark.pocket.tools.ParamFileKind
+import dev.proxmark.pocket.tools.TagWorkflowEngine
 import dev.proxmark.pocket.tools.ToolCategory
+import dev.proxmark.pocket.tools.WorkflowContext
 import dev.proxmark.pocket.transport.BleDeviceInfo
 import dev.proxmark.pocket.transport.BleScanner
 import dev.proxmark.pocket.transport.TransportKind
@@ -149,12 +153,25 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var cancelRequested by mutableStateOf(false)
         private set
 
-    // Tools, Lua scripts & Workspace Vault state
-    var toolCategory by mutableStateOf(ToolCategory.SEARCH)
+    // Tools, Guided Workflow, Lua scripts & Workspace Vault state
+    var toolCategory by mutableStateOf(ToolCategory.GUIDED)
     var toolSearch by mutableStateOf("")
+    var showAllHardwareTools by mutableStateOf(false)
+    var workflow by mutableStateOf(WorkflowContext())
+        private set
+    var guidedLiveOutput by mutableStateOf("")
+        private set
     var luaScripts by mutableStateOf<List<String>>(emptyList())
         private set
     var cmdScripts by mutableStateOf<List<String>>(emptyList())
+        private set
+    var savedDumps by mutableStateOf<List<String>>(emptyList())
+        private set
+    var savedKeys by mutableStateOf<List<String>>(emptyList())
+        private set
+    var savedTraces by mutableStateOf<List<String>>(emptyList())
+        private set
+    var dictionaries by mutableStateOf<List<String>>(emptyList())
         private set
     var workspacePath by mutableStateOf("")
         private set
@@ -182,7 +199,42 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         luaScripts = Pm3Resources.listLuaScripts(app)
         cmdScripts = Pm3Resources.listCmdScripts(app)
+        savedDumps = Pm3Resources.listDumps(app)
+        savedKeys = Pm3Resources.listKeyFiles(app)
+        savedTraces = Pm3Resources.listTraces(app)
+        dictionaries = Pm3Resources.listDictionaries(app)
         workspaceEntries = Pm3Resources.listWorkspace(app, workspacePath)
+    }
+
+    fun filesForParam(kind: ParamFileKind): List<String> = when (kind) {
+        ParamFileKind.DUMP -> (listOfNotNull(workflow.lastDumpFile) + savedDumps).distinct()
+        ParamFileKind.KEY -> (listOfNotNull(workflow.lastKeyFile) + savedKeys).distinct()
+        ParamFileKind.DICTIONARY -> dictionaries
+        ParamFileKind.TRACE -> savedTraces
+        ParamFileKind.NONE -> emptyList()
+    }
+
+    fun clearWorkflowTag() {
+        workflow = workflow.copy(
+            detectedTag = null,
+            lastDumpFile = null,
+            lastKeyFile = null,
+            lastTraceProtocol = null,
+            hasRawLfSamples = false
+        )
+        guidedLiveOutput = ""
+    }
+
+    fun startGuidedScan(scanCmd: String = "auto") {
+        page = Page.TOOLS
+        toolCategory = ToolCategory.GUIDED
+        toolSearch = ""
+        test = null
+        result = null
+        refreshResourcesState()
+        if (connected) {
+            runTerminalCommand(scanCmd, switchToTerminal = false)
+        }
     }
 
     fun openWorkspaceDir(relativePath: String) {
@@ -382,6 +434,15 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun syncConnectedCapabilities() {
+        workflow = workflow.copy(
+            capabilities = workflow.capabilities.copy(
+                isPm5 = isPm5,
+                detected = true
+            )
+        )
+    }
+
     fun connect(device: Peer) {
         if (busy || connected) return
         dismissPicker()
@@ -404,9 +465,11 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 clientVersion = session.clientVersion()
                 vocabulary = session.vocabulary(onlyAvailable = false)
                 legacyRadioConnected = false
+                syncConnectedCapabilities()
             } else {
                 latency = radio.connect(device)
                 legacyRadioConnected = true
+                syncConnectedCapabilities()
             }
             connecting = false
         }
@@ -435,6 +498,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 isPm5 = session.isPm5()
                 clientVersion = session.clientVersion()
                 vocabulary = session.vocabulary(onlyAvailable = false)
+                syncConnectedCapabilities()
             } else {
                 link.close()
                 throw IOException("USB OTG requires the native Proxmark3 engine.")
@@ -465,6 +529,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 isPm5 = session.isPm5()
                 clientVersion = session.clientVersion()
                 vocabulary = session.vocabulary(onlyAvailable = false)
+                syncConnectedCapabilities()
             } else {
                 link.close()
                 throw IOException("BLE requires the native Proxmark3 engine.")
@@ -498,6 +563,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 isPm5 = session.isPm5()
                 clientVersion = session.clientVersion()
                 vocabulary = session.vocabulary(onlyAvailable = false)
+                syncConnectedCapabilities()
             } else {
                 throw IOException("Wi-Fi TCP requires the native Proxmark3 engine.")
             }
@@ -512,6 +578,16 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         demo = true
         transport = TransportKind.DEMO
         latency = 32
+        workflow = WorkflowContext(
+            capabilities = DeviceCapabilities(
+                isPm5 = false,
+                hasRdv4Flash = true,
+                hasRdv4Smartcard = true,
+                checkedRdv4Addons = true,
+                detected = true
+            )
+        )
+        guidedLiveOutput = ""
         viewModelScope.launch {
             session.openDemo { chunk -> viewModelScope.launch { appendOutput(chunk) } }
             vocabulary = session.vocabulary(onlyAvailable = false)
@@ -534,6 +610,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         isPm5 = false
         latency = null
         transport = TransportKind.OFFLINE
+        workflow = WorkflowContext()
+        guidedLiveOutput = ""
         if (test != null) result = null
         if (demo) {
             demo = false
@@ -588,8 +666,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Runs any arbitrary RRG/Iceman command in the interactive pm3> terminal,
-     * streaming ANSI-colored output live from libpm3_jni.so (or DemoPm3Engine).
+     * Runs any arbitrary RRG/Iceman command in the interactive pm3> terminal or Guided flow,
+     * streaming ANSI-colored output live from libpm3_jni.so (or DemoPm3Engine) and updating
+     * WorkflowContext automatically with detected tags, dumps, keys, and follow-up actions.
      */
     fun runTerminalCommand(raw: String, switchToTerminal: Boolean = false) {
         val cmd = raw.trim()
@@ -601,13 +680,16 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
         if (cmd.equals("clear", ignoreCase = true) || cmd.equals("cls", ignoreCase = true)) {
             output = ""
+            guidedLiveOutput = ""
             terminalInput = ""
             return
         }
         recordCommandHistory(cmd)
         historyCursor = -1
         terminalInput = ""
-        appendOutput("\u001B[1;36m[$promptTag] pm3 -->\u001B[0m $cmd\n")
+        val header = "\u001B[1;36m[$promptTag] pm3 -->\u001B[0m $cmd\n"
+        appendOutput(header)
+        guidedLiveOutput = header
 
         // If connected via legacy Radio Diagnostics (JVM test mode without native .so), handle hw commands directly.
         if (legacyRadioConnected && !session.hasNativeEngine) {
@@ -625,17 +707,33 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         task = viewModelScope.launch {
             try {
                 val res = session.execute(cmd) { chunk ->
-                    viewModelScope.launch { appendOutput(chunk) }
+                    viewModelScope.launch {
+                        appendOutput(chunk)
+                        val nextGuided = guidedLiveOutput + chunk
+                        guidedLiveOutput = if (nextGuided.length > 16_384) nextGuided.takeLast(16_384) else nextGuided
+                    }
                 }
                 if (!res.ok && res.error != null) {
-                    appendOutput("\u001B[31m[!] ${res.error}\u001B[0m\n")
+                    val errLine = "\u001B[31m[!] ${res.error}\u001B[0m\n"
+                    appendOutput(errLine)
+                    guidedLiveOutput += errLine
                 }
                 if (output.isNotEmpty() && !output.endsWith("\n")) {
                     appendOutput("\n")
                 }
+                workflow = TagWorkflowEngine.ingest(workflow, cmd, res.output)
+                    .let { updated ->
+                        updated.copy(
+                            capabilities = updated.capabilities.copy(
+                                isPm5 = isPm5 || updated.capabilities.isPm5
+                            )
+                        )
+                    }
                 refreshResourcesState()
             } catch (e: IOException) {
-                appendOutput("\u001B[31m[!] ${e.message ?: "Command failed"}\u001B[0m\n")
+                val errLine = "\u001B[31m[!] ${e.message ?: "Command failed"}\u001B[0m\n"
+                appendOutput(errLine)
+                guidedLiveOutput += errLine
             } finally {
                 progress = null
                 activeCommandLabel = null

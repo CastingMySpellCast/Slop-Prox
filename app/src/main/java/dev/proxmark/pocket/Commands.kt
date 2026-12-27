@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.proxmark.pocket.terminal.AnsiParser
+import dev.proxmark.pocket.tools.NextStepAction
 import dev.proxmark.pocket.transport.TransportKind
 
 private val quickTerminalCommands = listOf(
@@ -51,6 +52,7 @@ fun Commands(
         else -> "Offline Iceman Engine  ·  ${model.clientVersion}"
     }
     var showQuickChecks by remember { mutableStateOf(false) }
+    var pendingStep by remember { mutableStateOf<NextStepAction?>(null) }
 
     Row(
         Modifier
@@ -94,7 +96,8 @@ fun Commands(
 
     Spacer(Modifier.height(10.dp))
 
-    // Live autocomplete suggestions when typing
+    // Contextual 1-line "If This → Then That" suggestion bar for the detected tag or trace
+    val nextSteps = remember(model.workflow) { model.workflow.nextSteps().take(3) }
     val suggestions = remember(model.terminalInput, model.vocabulary) {
         model.autocompleteSuggestions(model.terminalInput)
     }
@@ -119,6 +122,81 @@ fun Commands(
                 )
             }
         }
+    } else if (nextSteps.isNotEmpty() && !model.busy) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = colorScheme.primaryContainer
+            ) {
+                Text(
+                    model.workflow.detectedTag?.title ?: "Next",
+                    Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                    style = typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onPrimaryContainer,
+                    maxLines = 1
+                )
+            }
+            nextSteps.forEach { step ->
+                AssistChip(
+                    onClick = {
+                        if (step.isDestructive) pendingStep = step
+                        else model.runTerminalCommand(step.command)
+                    },
+                    label = {
+                        Text(
+                            step.title,
+                            fontSize = 12.sp,
+                            maxLines = 1
+                        )
+                    }
+                )
+            }
+        }
+    }
+
+    pendingStep?.let { step ->
+        AlertDialog(
+            onDismissRequest = { pendingStep = null },
+            title = { Text("Confirm ${step.title}?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!step.placementPrompt.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = colorScheme.primaryContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                step.placementPrompt,
+                                Modifier.padding(10.dp),
+                                style = typography.bodySmall,
+                                color = colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                    Text("This command writes or erases tag memory:", style = typography.bodySmall)
+                    Text(step.command, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingStep = null }) { Text("Cancel") }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val chosen = step
+                    pendingStep = null
+                    model.runTerminalCommand(chosen.command)
+                }) { Text("Run", color = colorScheme.error) }
+            }
+        )
     }
 
     // Command input bar with prompt badge, history arrows, Send / Stop controls

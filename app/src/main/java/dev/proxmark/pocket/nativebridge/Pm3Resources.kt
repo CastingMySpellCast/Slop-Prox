@@ -101,6 +101,51 @@ object Pm3Resources {
             .toList()
     }
 
+    fun listDictionaries(context: Context): List<String> {
+        val root = File(pm3Dir(context), "dictionaries")
+        if (!root.isDirectory) {
+            return listOf("mfc_default_keys", "t55xx_default_pwds", "iclass_default_keys", "mf_ultralight_default_keys")
+        }
+        val priority = listOf("mfc_default_keys", "t55xx_default_pwds", "iclass_default_keys", "mf_ultralight_default_keys")
+        val all = root.listFiles().orEmpty()
+            .filter { it.isFile && it.extension.equals("dic", ignoreCase = true) }
+            .map { it.nameWithoutExtension }
+            .sorted()
+        val head = priority.filter { it in all }
+        return (head + all.filterNot { it in head }).take(30)
+    }
+
+    fun listDumps(context: Context): List<String> {
+        val base = pm3Dir(context)
+        if (!base.isDirectory) return emptyList()
+        val exts = setOf("bin", "eml", "json", "mfd")
+        return base.listFiles().orEmpty()
+            .filter { it.isFile && it.extension.lowercase() in exts && !it.name.contains("key", ignoreCase = true) && !it.name.startsWith("preferences") }
+            .sortedByDescending { it.lastModified() }
+            .map { it.name }
+            .take(20)
+    }
+
+    fun listKeyFiles(context: Context): List<String> {
+        val base = pm3Dir(context)
+        if (!base.isDirectory) return emptyList()
+        return base.listFiles().orEmpty()
+            .filter { it.isFile && (it.name.contains("key", ignoreCase = true) || it.extension.equals("dic", ignoreCase = true)) }
+            .sortedByDescending { it.lastModified() }
+            .map { it.name }
+            .take(20)
+    }
+
+    fun listTraces(context: Context): List<String> {
+        val base = pm3Dir(context)
+        if (!base.isDirectory) return emptyList()
+        return base.listFiles().orEmpty()
+            .filter { it.isFile && it.extension.equals("trace", ignoreCase = true) }
+            .sortedByDescending { it.lastModified() }
+            .map { it.name }
+            .take(20)
+    }
+
     fun listWorkspace(context: Context, subPath: String = ""): List<WorkspaceEntry> {
         val base = pm3Dir(context).canonicalFile
         val dir = if (subPath.isBlank()) base else File(base, subPath).canonicalFile
