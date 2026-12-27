@@ -93,6 +93,38 @@ class Radio(context: Context) {
             result
         }
 
+    suspend fun openClassicLink(peer: Peer): dev.proxmark.pocket.transport.HardwareLink {
+        val session = Session()
+        current.getAndSet(session)?.close()
+        val socket = session.runIo("Bluetooth connection", 15_000) {
+            if (!enabled()) throw IOException("Turn on Bluetooth and try again.")
+            val device = bonded().firstOrNull { it.address == peer.address }
+                ?: throw IOException("Pair your Proxmark3 in Bluetooth settings first.")
+            val rfcomm = device.createRfcommSocketToServiceRecord(serialPort)
+            session.socket = rfcomm
+            if (current.get() !== session) {
+                session.close()
+                throw IOException("Connection cancelled.")
+            }
+            try {
+                rfcomm.connect()
+            } catch (e: IOException) {
+                throw IOException("Check the adapter power and close other Bluetooth clients.", e)
+            }
+            rfcomm
+        }
+        return object : dev.proxmark.pocket.transport.HardwareLink {
+            override val label: String = peer.name
+            override val kind = dev.proxmark.pocket.transport.TransportKind.BLUETOOTH_CLASSIC
+            override val input = socket.inputStream
+            override val output = socket.outputStream
+            override fun close() {
+                session.close()
+                current.compareAndSet(session, null)
+            }
+        }
+    }
+
     fun close() {
         current.getAndSet(null)?.close()
     }

@@ -11,18 +11,19 @@ import android.net.Uri
 import android.os.Looper
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
-import androidx.core.view.allViews
-import androidx.core.view.drawToBitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.core.view.allViews
+import androidx.core.view.drawToBitmap
 import androidx.lifecycle.ViewModelProvider
-import java.io.File
 import java.io.DataInputStream
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
@@ -67,7 +68,6 @@ class PocketTest {
         tap("Try demo")
         repeat(2) { attempt ->
             ui.onNodeWithContentDescription("Explore in 3D").assertIsDisplayed().performClick()
-            // Robolectric supplies an inert WebView. Exercise the native navigation around it.
             ui.onNodeWithText("Proxmark3 RDV4").assertIsDisplayed()
             ui.onNodeWithText("Device").assertDoesNotExist()
             if (attempt == 0) back()
@@ -87,7 +87,6 @@ class PocketTest {
             assertFalse(web.settings.allowContentAccess)
             assertFalse(web.settings.allowFileAccess)
 
-            // Exercise the installed client even though Robolectric never runs Chromium.
             fun load(requestUrl: String, requestMethod: String = "GET") = requireNotNull(
                 web.webViewClient.shouldInterceptRequest(web, object : WebResourceRequest {
                     override fun getUrl() = Uri.parse(requestUrl)
@@ -169,40 +168,53 @@ class PocketTest {
         assertTrue(history.load().isEmpty())
     }
 
-    @Test fun commandOutputIsLocalAndClearingItPreservesHistory() {
-        tap("Commands")
-        ui.onNodeWithText("Waiting for a command…").assertIsDisplayed()
-        ui.onNodeWithText("Run hw ping").assertDoesNotExist()
-        tap("Try demo")
-        tap("5")
-        tap("Run hw ping")
-        shadowOf(Looper.getMainLooper()).idleFor(2, TimeUnit.SECONDS)
-        ui.onNodeWithText("Reply 5/5", substring = true).assertExists()
-        screen("commands")
+    @Test fun interactiveTerminalRunsCommandsWithHistoryAndAutocomplete() {
+        tap("Terminal")
+        ui.onNodeWithText("pm3 terminal").assertIsDisplayed()
+        // Run an interactive command directly in offline/demo terminal
+        ui.onNodeWithText("Type any pm3 command (e.g. hf search, help)").performTextInput("wiegand list")
+        ui.onNodeWithContentDescription("Run command").performClick()
+        ui.waitUntil(5000) {
+            ui.onAllNodesWithText("H10301", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        // Recall command from history
+        tap("↑ Prev")
+        ui.onNodeWithText("wiegand list").assertExists()
+
+        // Copy output strips ANSI cleanly
         tap("Copy")
         val clipboard = ui.activity.getSystemService(android.content.ClipboardManager::class.java)!!
         val copied = clipboard.primaryClip!!.getItemAt(0).text.toString()
-        assertTrue(copied.startsWith("[DEMO]  hw ping"))
-        assertTrue(copied.contains("Reply 5/5"))
+        assertTrue(copied.contains("wiegand list"))
+        assertTrue(copied.contains("H10301"))
+
+        // Clear output
         tap("Clear")
-        ui.onNodeWithText("Waiting for a command…").assertIsDisplayed()
-        tap("Tune")
-        ui.onNodeWithText("Move cards", substring = true).assertIsDisplayed()
-        tap("Run hw tune")
+        ui.onNodeWithText("Ready. Run any RRG/Iceman command", substring = true).assertIsDisplayed()
+    }
+
+    @Test fun toolsSuiteNavigatesCategoriesAndLaunchesCommandsIntoTerminal() {
+        tap("Tools")
+        ui.onNodeWithText("Auto Detect").assertIsDisplayed()
+        // Switch to HF / NFC and open parameterized tool dialog
+        tap("HF / NFC")
+        ui.onNodeWithText("MIFARE Classic Autopwn").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Edit in Terminal").assertIsDisplayed()
+        tap("Run")
+        ui.waitUntil(5000) {
+            ui.onAllNodesWithText("hf mf autopwn", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        // Switch to Tools -> LF / T55xx and verify destructive write confirmation
+        tap("Tools")
+        tap("LF / T55xx")
+        ui.onNodeWithText("T55xx Wipe / Reset").performScrollTo().performClick()
+        ui.onNodeWithText("Confirm T55xx Wipe / Reset?").assertIsDisplayed()
         tap("Cancel")
-        ui.onNodeWithText("Cancelled.", substring = true).assertExists()
-        tap("Version")
-        tap("Run hw version")
-        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
-        ui.onNodeWithText("Firmware 4.9237", substring = true).assertExists()
-        tap("History")
-        ui.onNodeWithText("Connection test").assertIsDisplayed()
-        ui.onNodeWithText("Antenna test").assertDoesNotExist()
-        ui.onNodeWithText("Firmware info").assertIsDisplayed()
-        tap("Commands")
-        tap("Exit demo")
-        tap("Commands")
-        ui.onNodeWithText("Waiting for a command…").assertIsDisplayed()
+        // Verify Hardware flasher card & Vault tab
+        ui.onNodeWithText("Hardware").performScrollTo().performClick()
+        ui.onNodeWithText("Firmware Flasher").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Vault").performScrollTo().performClick()
+        ui.onNodeWithText("~/.proxmark3/", substring = true).performScrollTo().assertIsDisplayed()
     }
 
     @SuppressLint("MissingPermission")
@@ -217,7 +229,6 @@ class PocketTest {
         shadowOf(ble).setName("BLE only")
         shadowOf(ble).setType(BluetoothDevice.DEVICE_TYPE_LE)
         shadowOf(adapter).setBondedDevices(setOf(ble, reader))
-        // Robolectric reuses a single in-memory RFCOMM socket per test.
         val socket = shadowOf(reader.createRfcommSocketToServiceRecord(
             UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")))
         tap("Connect device")
@@ -234,7 +245,8 @@ class PocketTest {
         socket.inputStreamFeeder.write(reply)
         socket.inputStreamFeeder.flush()
         ui.waitUntil(5000) { ui.onAllNodesWithText("Connected").fetchSemanticsNodes().isNotEmpty() }
-        tap("Commands")
+        tap("Terminal")
+        tap("Show")
         tap("Version")
         assertEquals(0, socket.outputStreamSink.available())
         tap("Run hw version")

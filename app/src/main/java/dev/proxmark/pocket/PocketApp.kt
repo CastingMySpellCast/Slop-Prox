@@ -20,6 +20,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.proxmark.pocket.transport.TransportKind
+import dev.proxmark.pocket.transport.UsbReaderDevice
 
 private val light = lightColorScheme(
     primary = Color(0xFFAF3C12), onPrimary = Color.White,
@@ -53,8 +55,19 @@ fun Symbol(id: Int, description: String? = null, modifier: Modifier = Modifier, 
 }
 
 @Composable
-fun PocketApp(model: PocketModel, connect: () -> Unit, bluetooth: () -> Unit,
-              permissions: () -> Unit, share: (Report) -> Unit) {
+fun PocketApp(
+    model: PocketModel,
+    connect: () -> Unit,
+    connectTab: (PickerTab) -> Unit = { connect() },
+    bluetooth: () -> Unit,
+    permissions: () -> Unit,
+    requestBleScanPermission: () -> Unit = permissions,
+    connectUsb: (UsbReaderDevice) -> Unit = model::connectUsb,
+    pickImportFile: () -> Unit = {},
+    pickFirmwareFiles: (unlockBootloader: Boolean, force: Boolean) -> Unit = { _, _ -> },
+    share: (Report) -> Unit,
+    shareText: (String) -> Unit = {}
+) {
     var viewing by rememberSaveable { mutableStateOf(false) }
     if (viewing) {
         ViewerScreen { viewing = false }
@@ -74,9 +87,14 @@ fun PocketApp(model: PocketModel, connect: () -> Unit, bluetooth: () -> Unit,
     val detailKind = model.test ?: model.result?.kind
     Scaffold(
         topBar = {
-            Row(Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 68.dp)
-                .padding(start = if (model.detail) 8.dp else 20.dp, end = 10.dp),
-                verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .heightIn(min = 68.dp)
+                    .padding(start = if (model.detail) 8.dp else 20.dp, end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 if (model.detail) {
                     IconButton(onClick = back) { Symbol(R.drawable.ic_arrow_back, "Back") }
                 } else if (model.page == Page.DEVICE) {
@@ -106,86 +124,153 @@ fun PocketApp(model: PocketModel, connect: () -> Unit, bluetooth: () -> Unit,
                     Page.entries.forEach { destination ->
                         NavigationBarItem(
                             selected = model.page == destination,
-                            enabled = model.progress == null,
+                            enabled = model.progress == null || destination == Page.COMMANDS,
                             onClick = { model.navigate(destination) },
                             icon = { Symbol(destination.icon) },
-                            label = { Text(destination.title) }
+                            label = { Text(destination.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         )
                     }
                 }
             }
         }
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .imePadding(),
+            contentAlignment = Alignment.TopCenter
+        ) {
             key(model.page, detailKind) {
-                Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp).padding(top = 6.dp, bottom = 26.dp)) {
-                    when {
-                        detailKind != null -> CheckScreen(model, detailKind, connect)
-                        model.page == Page.DEVICE -> Device(model, connect) { viewing = true }
-                        model.page == Page.COMMANDS -> Commands(model, connect)
-                        model.page == Page.HISTORY -> HistoryScreen(model)
-                        else -> Guide(bluetooth)
+                if (detailKind == null && model.page == Page.TOOLS) {
+                    Column(
+                        Modifier
+                            .widthIn(max = 560.dp)
+                            .fillMaxSize()
+                            .padding(horizontal = 18.dp)
+                            .padding(top = 6.dp)
+                    ) {
+                        ToolsScreen(
+                            model = model,
+                            connect = connect,
+                            pickImportFile = pickImportFile,
+                            pickFirmwareFiles = pickFirmwareFiles,
+                            shareFileText = shareText
+                        )
+                    }
+                } else {
+                    Column(
+                        Modifier
+                            .widthIn(max = 560.dp)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 18.dp)
+                            .padding(top = 6.dp, bottom = 26.dp)
+                    ) {
+                        when {
+                            detailKind != null -> CheckScreen(model, detailKind, connect)
+                            model.page == Page.DEVICE -> Device(model, connect, connectTab) { viewing = true }
+                            model.page == Page.COMMANDS -> Commands(model, connect, shareText)
+                            model.page == Page.HISTORY -> HistoryScreen(model)
+                            else -> Guide(bluetooth)
+                        }
                     }
                 }
             }
         }
     }
     if (settings) Appearance(model) { settings = false }
-    if (model.picker != Picker.NONE) DevicePicker(model, bluetooth, permissions)
+    if (model.picker != Picker.NONE) {
+        DevicePicker(
+            model = model,
+            bluetooth = bluetooth,
+            permissions = permissions,
+            requestBleScanPermission = requestBleScanPermission,
+            connectUsb = connectUsb
+        )
+    }
     if (stopping && model.progress != null) {
-        AlertDialog(onDismissRequest = { stopping = false }, title = { Text("Stop the command?") },
-            text = { Text(if (model.demo) "Your previous demo reports will stay available."
-                else "Stopping closes the Bluetooth connection. A measurement in progress may finish on the reader.") },
+        AlertDialog(
+            onDismissRequest = { stopping = false },
+            title = { Text("Stop the command?") },
+            text = {
+                Text(
+                    if (model.demo) "Your previous demo reports will stay available."
+                    else if (model.activeCommandLabel != null) "Sends a stop signal (Ctrl+C) to the running Iceman command."
+                    else "Stopping closes the connection. A measurement in progress may finish on the reader."
+                )
+            },
             dismissButton = { TextButton(onClick = { stopping = false }) { Text("Keep running") } },
-            confirmButton = { TextButton(onClick = {
-                stopping = false
-                model.cancel()
-            }) { Text("Stop", color = colorScheme.error) } })
+            confirmButton = {
+                TextButton(onClick = {
+                    stopping = false
+                    model.cancel()
+                }) { Text("Stop", color = colorScheme.error) }
+            }
+        )
     }
     if (clearing && model.page == Page.HISTORY) {
-        AlertDialog(onDismissRequest = { clearing = false }, title = { Text("Clear history?") },
+        AlertDialog(
+            onDismissRequest = { clearing = false },
+            title = { Text("Clear history?") },
             text = { Text("This permanently removes the reports shown here.") },
             dismissButton = { TextButton(onClick = { clearing = false }) { Text("Cancel") } },
-            confirmButton = { TextButton(onClick = {
-                model.clearHistory()
-                clearing = false
-            }) { Text("Clear", color = colorScheme.error) } })
+            confirmButton = {
+                TextButton(onClick = {
+                    model.clearHistory()
+                    clearing = false
+                }) { Text("Clear", color = colorScheme.error) }
+            }
+        )
     }
     model.error?.let { message ->
-        AlertDialog(onDismissRequest = { model.error = null },
-            title = { Text("Connection ended") }, text = { Text(message) },
+        AlertDialog(
+            onDismissRequest = { model.error = null },
+            title = { Text("Connection ended") },
+            text = { Text(message) },
             dismissButton = { TextButton(onClick = { model.error = null }) { Text("Close") } },
-            confirmButton = { TextButton(onClick = {
-                model.error = null
-                model.navigate(Page.GUIDE)
-            }) { Text("Pairing guide") } })
+            confirmButton = {
+                TextButton(onClick = {
+                    model.error = null
+                    model.navigate(Page.GUIDE)
+                }) { Text("Pairing guide") }
+            }
+        )
     }
 }
 
 @Composable
-private fun Device(model: PocketModel, connect: () -> Unit, explore: () -> Unit) {
+private fun Device(
+    model: PocketModel,
+    connect: () -> Unit,
+    connectTab: (PickerTab) -> Unit,
+    explore: () -> Unit
+) {
     val status = when {
         model.demo -> "Demo mode"
         model.connecting -> "Connecting…"
-        model.connected -> "Connected"
+        model.hardwareConnected -> "Connected"
         else -> "Disconnected"
     }
     val description = when {
         model.demo -> "Sample data  ·  No Bluetooth"
         model.connecting -> "Waiting for the reader to reply"
-        model.connected -> "Bluetooth Classic  ·  ${model.latency} ms"
-        else -> "RDV4  ·  Blue Shark  ·  Bluetooth Classic"
+        model.hardwareConnected -> "${model.transport.label}  ·  ${model.latency ?: 0} ms"
+        else -> "RDV4 · PM3 Easy · Proxmark5  ·  ${model.clientVersion}"
     }
     Surface(shape = RoundedCornerShape(32.dp), color = colorScheme.primaryContainer) {
-        Column(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier
+                .padding(horizontal = 16.dp)
+                .padding(top = 8.dp, bottom = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Surface(shape = CircleShape, color = colorScheme.surface.copy(alpha = .78f)) {
                     Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         val dot = when {
                             model.demo || model.connecting -> colorScheme.primary
-                            model.connected -> Color(0xFF369568)
+                            model.hardwareConnected -> Color(0xFF369568)
                             else -> colorScheme.onSurfaceVariant
                         }
                         Box(Modifier.size(7.dp).background(dot, CircleShape))
@@ -199,33 +284,134 @@ private fun Device(model: PocketModel, connect: () -> Unit, explore: () -> Unit)
                         Symbol(R.drawable.ic_play_arrow, modifier = Modifier.size(18.dp))
                         Text("Try demo", fontWeight = FontWeight.SemiBold)
                     }
-                } else if (model.connecting) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                else Symbol(R.drawable.ic_bluetooth_connected, tint = colorScheme.primary)
+                } else if (model.connecting) {
+                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                } else {
+                    val connectedIcon = when (model.transport) {
+                        TransportKind.USB_OTG -> R.drawable.ic_usb
+                        TransportKind.WIFI_TCP -> R.drawable.ic_wifi
+                        else -> R.drawable.ic_bluetooth_connected
+                    }
+                    Symbol(connectedIcon, tint = colorScheme.primary)
+                }
             }
             ViewerLauncher(explore)
-            Text(model.deviceName, style = typography.headlineSmall, fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-.6).sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-            Text(description, style = typography.bodyMedium, textAlign = TextAlign.Center,
-                color = colorScheme.onPrimaryContainer.copy(alpha = .77f))
+            Text(
+                model.deviceName,
+                style = typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-.6).sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                description,
+                style = typography.bodyMedium,
+                textAlign = TextAlign.Center,
+                color = colorScheme.onPrimaryContainer.copy(alpha = .77f)
+            )
             Spacer(Modifier.height(17.dp))
             if (model.connected || model.connecting) {
-                Action(when {
-                    model.demo -> "Exit demo"
-                    model.connecting -> "Cancel"
-                    else -> "Disconnect"
-                }, if (model.demo || model.connecting) R.drawable.ic_close else R.drawable.ic_bluetooth_disabled,
-                    onClick = model::disconnect)
-            } else Action("Connect device", R.drawable.ic_bluetooth, onClick = connect)
+                Action(
+                    when {
+                        model.demo -> "Exit demo"
+                        model.connecting -> "Cancel"
+                        else -> "Disconnect"
+                    },
+                    if (model.demo || model.connecting) R.drawable.ic_close else R.drawable.ic_bluetooth_disabled,
+                    onClick = model::disconnect
+                )
+            } else {
+                Action("Connect device", R.drawable.ic_bluetooth, onClick = connect)
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = { connectTab(PickerTab.USB) },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                    ) {
+                        Symbol(R.drawable.ic_usb, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("USB OTG", maxLines = 1)
+                    }
+                    FilledTonalButton(
+                        onClick = { connectTab(PickerTab.BLE) },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                    ) {
+                        Symbol(R.drawable.ic_bluetooth, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("BLE", maxLines = 1)
+                    }
+                    FilledTonalButton(
+                        onClick = { connectTab(PickerTab.TCP) },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                    ) {
+                        Symbol(R.drawable.ic_wifi, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Wi-Fi", maxLines = 1)
+                    }
+                }
+            }
         }
     }
-    Text("Diagnostics", Modifier.padding(start = 5.dp, top = 24.dp, bottom = 12.dp),
-        style = typography.titleLarge, fontWeight = FontWeight.Medium, letterSpacing = (-.45).sp)
+
+    Text(
+        "Quick Suite",
+        Modifier.padding(start = 5.dp, top = 22.dp, bottom = 10.dp),
+        style = typography.titleLarge,
+        fontWeight = FontWeight.Medium,
+        letterSpacing = (-.45).sp
+    )
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        QuickTile(
+            title = "Auto Scan",
+            subtitle = "LF + HF",
+            icon = R.drawable.ic_sensors,
+            modifier = Modifier.weight(1f),
+            onClick = { model.runTerminalCommand("auto", switchToTerminal = true) }
+        )
+        QuickTile(
+            title = "All Tools",
+            subtitle = "HF · LF · Lua",
+            icon = R.drawable.ic_tools,
+            modifier = Modifier.weight(1f),
+            onClick = { model.navigate(Page.TOOLS) }
+        )
+        QuickTile(
+            title = "Console",
+            subtitle = "pm3> CLI",
+            icon = R.drawable.ic_commands,
+            modifier = Modifier.weight(1f),
+            onClick = { model.navigate(Page.COMMANDS) }
+        )
+    }
+
+    Text(
+        "Diagnostics",
+        Modifier.padding(start = 5.dp, top = 22.dp, bottom = 12.dp),
+        style = typography.titleLarge,
+        fontWeight = FontWeight.Medium,
+        letterSpacing = (-.45).sp
+    )
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         TestKind.entries.forEachIndexed { i, kind ->
-            Surface(onClick = { model.select(kind) }, shape = groupShape(i, TestKind.entries.size),
-                color = colorScheme.surfaceContainerLowest) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 15.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
+            Surface(
+                onClick = { model.select(kind) },
+                shape = groupShape(i, TestKind.entries.size),
+                color = colorScheme.surfaceContainerLowest
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 15.dp, vertical = 15.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     BadgeIcon(kind)
                     Column(Modifier.weight(1f).padding(horizontal = 13.dp)) {
                         Text(kind.title, style = typography.titleMedium, letterSpacing = (-.2).sp)
@@ -234,6 +420,32 @@ private fun Device(model: PocketModel, connect: () -> Unit, explore: () -> Unit)
                     Symbol(R.drawable.ic_chevron_right, tint = colorScheme.onSurfaceVariant)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun QuickTile(
+    title: String,
+    subtitle: String,
+    icon: Int,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(22.dp),
+        color = colorScheme.surfaceContainerLowest,
+        modifier = modifier
+    ) {
+        Column(
+            Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Symbol(icon, tint = colorScheme.primary)
+            Spacer(Modifier.height(6.dp))
+            Text(title, style = typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(subtitle, style = typography.labelSmall, color = colorScheme.onSurfaceVariant, maxLines = 1)
         }
     }
 }

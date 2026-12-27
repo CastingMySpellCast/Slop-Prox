@@ -1,0 +1,183 @@
+package dev.proxmark.pocket.nativebridge
+
+import java.io.File
+
+/**
+ * Simulated RRG/Iceman engine for Demo Mode and JVM Robolectric tests where the ARM
+ * native library is not loaded. Mirrors real Iceman command syntax and ANSI output.
+ */
+class DemoPm3Engine : Pm3Engine {
+    override val isNativeAvailable: Boolean = true
+    @Volatile private var connected = false
+    @Volatile private var cancelled = false
+
+    private val defaultCommands = listOf(
+        "auto", "clear", "help", "hints", "msleep", "prefs show", "rem", "reveng",
+        "hw version", "hw status", "hw tune", "hw ping", "hw dbg", "hw standalone", "hw connect", "hw disconnect",
+        "lf search", "lf read", "lf sniff", "lf tune", "lf config",
+        "lf em 410x reader", "lf em 410x clone", "lf em 410x sim", "lf em 410x watch",
+        "lf hid reader", "lf hid clone", "lf hid sim", "lf hid watch",
+        "lf awid reader", "lf awid clone", "lf awid sim",
+        "lf indala reader", "lf indala clone", "lf indala sim",
+        "lf io reader", "lf io clone", "lf io sim",
+        "lf paradox reader", "lf paradox clone", "lf pyramid reader", "lf pyramid clone",
+        "lf viking reader", "lf viking clone", "lf fdxb reader", "lf fdxb clone",
+        "lf paxton reader", "lf keri reader", "lf hitag info", "lf hitag reader",
+        "lf t55xx detect", "lf t55xx info", "lf t55xx dump", "lf t55xx chk", "lf t55xx wipe", "lf t55xx read", "lf t55xx write",
+        "hf search", "hf tune", "hf list",
+        "hf 14a info", "hf 14a reader", "hf 14a sniff", "hf 14a sim", "hf 14a apdu", "hf 14a list",
+        "hf 14b info", "hf 14b reader", "hf 14b sniff",
+        "hf 15 info", "hf 15 reader", "hf 15 dump", "hf 15 sniff",
+        "hf mf info", "hf mf autopwn", "hf mf chk", "hf mf dump", "hf mf restore", "hf mf cload",
+        "hf mf csetuid", "hf mf sim", "hf mf view", "hf mf mad", "hf mf ndefread", "hf mf nested", "hf mf hardnested", "hf mf darkside",
+        "hf mfu info", "hf mfu dump", "hf mfu ndefread", "hf mfu sim", "hf mfu restore",
+        "hf mfdes info", "hf mfdes lsapp", "hf mfp info", "hf mfp chk",
+        "hf iclass info", "hf iclass dump", "hf iclass loclass", "hf iclass sniff",
+        "hf felica info", "hf felica reader", "hf legic info", "hf topaz info",
+        "hf emv scan", "hf piv scan", "hf fido info",
+        "mem info", "mem load", "mem dump", "mem wipe", "mem spiffs info", "mem spiffs tree", "mem spiffs dump", "mem spiffs wipe",
+        "smart info", "smart reader", "smart list", "smart brute",
+        "nfc decode", "nfc type2 read", "nfc mf read",
+        "trace list", "trace load", "trace save",
+        "data plot", "data rawdemod", "data print", "data save", "data load", "data hex2bin", "data bin2hex",
+        "wiegand list", "wiegand decode", "wiegand encode",
+        "analyze chksum", "analyze crc", "analyze lcr", "analyze hid",
+        "script list", "script run"
+    )
+
+    override fun ensureInitialized(homeDir: File) {
+        homeDir.mkdirs()
+        File(homeDir, ".proxmark3").mkdirs()
+    }
+
+    override fun open(port: String?, onChunk: (String) -> Unit): Pm3Result {
+        connected = port != null
+        val banner = if (connected) {
+            "\u001B[32m[+]\u001B[0m Connected to Proxmark3 RDV4 (Demo)\n" +
+                "[=]  Iceman/master (sample session — no hardware attached)\n"
+        } else {
+            "\u001B[33m[=]\u001B[0m OFFLINE mode (Demo engine)\n"
+        }
+        onChunk(banner)
+        return Pm3Result(0, banner)
+    }
+
+    override fun close() {
+        connected = false
+    }
+
+    override fun isConnected(): Boolean = connected
+    override fun isPm5(): Boolean = false
+    override fun clientVersion(): String = "Iceman/demo"
+
+    override fun execute(command: String, onChunk: (String) -> Unit): Pm3Result {
+        cancelled = false
+        val trimmed = command.trim()
+        val lower = trimmed.lowercase()
+        val response = when {
+            lower == "help" || lower == "?" -> buildString {
+                appendLine("\u001B[1;36mhelp\u001B[0m             This help")
+                appendLine("\u001B[1;36mauto\u001B[0m             Automated detection process for unknown tags")
+                appendLine("\u001B[1;36manalyze\u001B[0m          { Analysis utilities... }")
+                appendLine("\u001B[1;36mdata\u001B[0m             { Plot window / data buffer manipulation... }")
+                appendLine("\u001B[1;36mhf\u001B[0m               { High frequency commands... }")
+                appendLine("\u001B[1;36mhw\u001B[0m               { Hardware commands... }")
+                appendLine("\u001B[1;36mlf\u001B[0m               { Low frequency commands... }")
+                appendLine("\u001B[1;36mmem\u001B[0m              { RDV4 Flash Memory manipulation... }")
+                appendLine("\u001B[1;36mnfc\u001B[0m              { NFC commands... }")
+                appendLine("\u001B[1;36mprefs\u001B[0m            { Edit client preferences... }")
+                appendLine("\u001B[1;36mscript\u001B[0m           { Scripting commands (Lua / Cmd)... }")
+                appendLine("\u001B[1;36msmart\u001B[0m            { RDV4 Smart card ISO-7816 commands... }")
+                appendLine("\u001B[1;36mtrace\u001B[0m            { Trace manipulation... }")
+                appendLine("\u001B[1;36mwiegand\u001B[0m          { Wiegand format manipulation... }")
+            }
+            lower.startsWith("hw version") ->
+                "\u001B[32m[+]\u001B[0m Proxmark3 RFID instrument\n" +
+                    "[=]  [ARM]  Proxmark3 RDV4 (sample)\n" +
+                    "[=]  [OS]   v4.23346 Iceman/master\n" +
+                    "[=]  [FPGA] LF + HF + HF_15 + HF_FELICA\n" +
+                    "[=]  [Flash] 320.0 KiB / 512 KiB (62%)\n"
+            lower.startsWith("hw status") ->
+                "\u001B[32m[+]\u001B[0m Memory: BigBuf 40000 bytes, Common area 0x00200000\n" +
+                    "[+]  RDV4 Flash Memory: Present (256 KiB)\n" +
+                    "[+]  RDV4 Smartcard: Present\n" +
+                    "[+]  Blue Shark BT Addon: Active (115200 8N1)\n"
+            lower.startsWith("hw ping") ->
+                "\u001B[32m[+]\u001B[0m Ping successful (32 ms)\n"
+            lower.startsWith("hw tune") ->
+                "\u001B[32m[+]\u001B[0m Measuring antenna characteristics (demo)...\n" +
+                    "[+]  LF antenna: 24.10 V @ 125.00 kHz\n" +
+                    "[+]  LF antenna: 21.97 V @ 134.00 kHz\n" +
+                    "[+]  LF optimal: 24.58 V @ 126.32 kHz (divisor 94)\n" +
+                    "[+]  HF antenna: 18.42 V @ 13.56 MHz\n" +
+                    "\u001B[32m[+]\u001B[0m LF + HF antennas OK\n"
+            lower == "auto" || lower.startsWith("hf search") ->
+                "[=] Checking for known tags (demo)...\n" +
+                    "\u001B[32m[+]\u001B[0m UID: 04 A1 B2 C3\n" +
+                    "[+] ATQA: 00 04\n" +
+                    "[+]  SAK: 08 [2]\n" +
+                    "\u001B[32m[+]\u001B[0m Valid ISO 14443-A tag found: MIFARE Classic 1K (demo)\n"
+            lower.startsWith("lf search") || lower.startsWith("lf em 410x reader") ->
+                "[=] Checking for known LF tags (demo)...\n" +
+                    "\u001B[32m[+]\u001B[0m EM 410x ID: 0F0368568B\n" +
+                    "[+]  Optional: lf em 410x clone --id 0F0368568B\n"
+            lower.startsWith("lf hid reader") ->
+                "\u001B[32m[+]\u001B[0m [H10301] HID H10301 26-bit  FC: 101  CN: 4242  parity ( ok )\n" +
+                    "[+]  Raw: 2004CA2125\n"
+            lower.startsWith("lf t55xx detect") ->
+                "\u001B[32m[+]\u001B[0m Chip type......... T55x7 (demo)\n" +
+                    "[+]  Modulation........ ASK\n" +
+                    "[+]  Bit rate.......... 5 - RF/64\n" +
+                    "[+]  Password mode..... No\n"
+            lower.startsWith("hf mf autopwn") ->
+                "[=] Running MIFARE Classic autopwn (demo)...\n" +
+                    "\u001B[32m[+]\u001B[0m Target: MIFARE Classic 1K (16 sectors)\n" +
+                    "[+]  Dictionary check: 32/32 keys found (FFFFFFFFFFFF)\n" +
+                    "\u001B[32m[+]\u001B[0m Saved dump to hf-mf-04A1B2C3-dump.bin (demo)\n"
+            lower.startsWith("mem info") ->
+                "\u001B[32m[+]\u001B[0m RDV4 Flash Memory Information (demo)\n" +
+                    "[+]  JEDEC ID: EF 40 12 (Winbond W25Q20CL, 256 KiB)\n"
+            lower.startsWith("smart info") ->
+                "\u001B[32m[+]\u001B[0m Smartcard module detected (demo)\n" +
+                    "[!]  No ISO-7816 SIM/smartcard inserted\n"
+            lower.startsWith("wiegand list") ->
+                "[=] Built-in Wiegand formats (sample):\n" +
+                    "  H10301   HID H10301 26-bit\n" +
+                    "  C1k35s   HID Corporate 1000 35-bit\n" +
+                    "  C1k48s   HID Corporate 1000 48-bit\n" +
+                    "  H10302   HID H10302 37-bit\n" +
+                    "  H10304   HID H10304 37-bit\n"
+            lower.startsWith("script list") ->
+                "[=] Bundled Lua scripts (demo preview — connect or switch to Offline Engine for full list):\n" +
+                    "  hf_mf_uidkeycalc.lua\n" +
+                    "  hf_read.lua\n" +
+                    "  lf_t55xx_chk.lua\n" +
+                    "  ndef_dump.lua\n"
+            else ->
+                "\u001B[33m[demo]\u001B[0m Executed `$trimmed`\n" +
+                    "[=] Switch to Offline Engine or connect hardware for full native Iceman execution.\n"
+        }
+        onChunk(response)
+        return Pm3Result(0, response)
+    }
+
+    override fun cancel() {
+        cancelled = true
+    }
+
+    override fun sendInput(text: String): Boolean = true
+
+    override fun vocabulary(onlyAvailable: Boolean): List<String> = defaultCommands
+
+    override fun flash(
+        port: String,
+        imagePaths: List<String>,
+        unlockBootloader: Boolean,
+        force: Boolean,
+        onChunk: (String) -> Unit
+    ): Pm3Result {
+        val msg = "\u001B[33m[!]\u001B[0m Firmware flashing is disabled in Demo mode.\n"
+        onChunk(msg)
+        return Pm3Result(-1, msg, "Demo mode cannot flash hardware.")
+    }
+}

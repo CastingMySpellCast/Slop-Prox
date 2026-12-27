@@ -4,16 +4,92 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 
+def pm3SubmoduleDir = rootProject.file('third_party/proxmark3')
+def pm3GeneratedLuaDir = layout.buildDirectory.dir('generated/pm3-lualibs')
+def pm3GeneratedAssetsDir = layout.buildDirectory.dir('generated/pm3-assets')
+
+tasks.register('generatePm3LuaLibs') {
+    def cmdHeader = new File(pm3SubmoduleDir, 'include/pm3_cmd.h')
+    def cmdAwk = new File(pm3SubmoduleDir, 'client/pm3_cmd_h2lua.awk')
+    def keysDic = new File(pm3SubmoduleDir, 'client/dictionaries/mfc_default_keys.dic')
+    def keysAwk = new File(pm3SubmoduleDir, 'client/default_keys_dic2lua.awk')
+    inputs.files(cmdHeader, cmdAwk, keysDic, keysAwk)
+    outputs.dir(pm3GeneratedLuaDir)
+    doLast {
+        def outDir = pm3GeneratedLuaDir.get().asFile
+        outDir.mkdirs()
+        if (cmdHeader.exists() && cmdAwk.exists()) {
+            def proc = new ProcessBuilder('awk', '-f', cmdAwk.absolutePath, cmdHeader.absolutePath)
+                .redirectErrorStream(true).start()
+            new File(outDir, 'pm3_cmd.lua').text = proc.inputStream.getText('UTF-8')
+            if (proc.waitFor() != 0) throw new GradleException('Failed generating pm3_cmd.lua')
+        }
+        if (keysDic.exists() && keysAwk.exists()) {
+            def proc = new ProcessBuilder('awk', '-f', keysAwk.absolutePath, keysDic.absolutePath)
+                .redirectErrorStream(true).start()
+            new File(outDir, 'mfc_default_keys.lua').text = proc.inputStream.getText('UTF-8')
+            if (proc.waitFor() != 0) throw new GradleException('Failed generating mfc_default_keys.lua')
+        }
+    }
+}
+
+tasks.register('packagePm3Resources', Zip) {
+    dependsOn 'generatePm3LuaLibs'
+    archiveFileName.set('pm3-resources.zip')
+    destinationDirectory.set(pm3GeneratedAssetsDir)
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+
+    def clientDir = new File(pm3SubmoduleDir, 'client')
+    ['cmdscripts', 'dictionaries', 'lualibs', 'luascripts', 'resources'].each { sub ->
+        def dir = new File(clientDir, sub)
+        if (dir.exists()) {
+            from(dir) { into(sub) }
+        }
+    }
+    from(pm3GeneratedLuaDir) { into('lualibs') }
+
+    doLast {
+        def stamp = 'pm3-' + archiveFile.get().asFile.length() + '-' +
+            (new File(pm3SubmoduleDir, 'include/pm3_cmd.h').exists()
+                ? new File(pm3SubmoduleDir, 'include/pm3_cmd.h').length() : 0)
+        new File(pm3GeneratedAssetsDir.get().asFile, 'pm3-resources.stamp').text = stamp + '\n'
+    }
+}
+
 android {
     namespace 'dev.proxmark.pocket'
     compileSdk 35
+    ndkVersion '27.2.12479018'
+
     defaultConfig {
         applicationId 'dev.proxmark.pocket'
         minSdk 26
         targetSdk 35
-        versionCode 4
-        versionName '0.3.0'
+        versionCode 5
+        versionName '1.0.0'
+
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_STL=c++_static'
+            }
+        }
     }
+
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+        }
+    }
+
+    sourceSets {
+        main {
+            assets.srcDirs += pm3GeneratedAssetsDir
+        }
+    }
+
     buildFeatures {
         compose true
         buildConfig true
@@ -24,6 +100,12 @@ android {
     }
     kotlinOptions { jvmTarget = '17' }
     testOptions.unitTests.includeAndroidResources = true
+}
+
+tasks.configureEach { t ->
+    if (t.name.startsWith('merge') && t.name.endsWith('Assets')) {
+        t.dependsOn 'packagePm3Resources'
+    }
 }
 
 dependencies {

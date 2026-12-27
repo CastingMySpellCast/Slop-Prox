@@ -1,0 +1,223 @@
+package dev.proxmark.pocket.transport
+
+import android.content.Context
+import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbDeviceConnection
+import android.hardware.usb.UsbEndpoint
+import android.hardware.usb.UsbInterface
+import android.hardware.usb.UsbManager
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicBoolean
+
+data class UsbReaderDevice(
+    val device: UsbDevice,
+    val name: String,
+    val vidPid: String,
+    val isKnownProxmark: Boolean
+)
+
+/**
+ * Pure Android UsbManager CDC-ACM serial driver supporting Proxmark3 RDV4, PM3 Easy,
+ * Generic Proxmark3, and Proxmark5 wired over USB OTG without external serial libraries.
+ */
+object UsbSerialFinder {
+    const val ACTION_USB_PERMISSION = "dev.proxmark.pocket.USB_PERMISSION"
+
+    private val KNOWN_PROXMARK_IDS = setOf(
+        0x9AC4 to 0x4B8F, // Official Proxmark3 / Proxmark5
+        0x2D2D to 0x504D  // Legacy Proxmark3
+    )
+
+    fun isSupported(device: UsbDevice): Boolean {
+        if ((device.vendorId to device.productId) in KNOWN_PROXMARK_IDS) return true
+        if (device.deviceClass == UsbConstants.USB_CLASS_COMM) return true
+        for (i in 0 until device.interfaceCount) {
+            val iface = device.getInterface(i)
+            if (iface.interfaceClass == UsbConstants.USB_CLASS_COMM ||
+                iface.interfaceClass == UsbConstants.USB_CLASS_CDC_DATA
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun connectedDevices(context: Context): List<UsbReaderDevice> {
+        val manager = context.getSystemService(UsbManager::class.java) ?: return emptyList()
+        return manager.deviceList.values
+            .filter { isSupported(it) }
+            .map { dev ->
+                val known = (dev.vendorId to dev.productId) in KNOWN_PROXMARK_IDS
+                val prod = dev.productName?.trim().orEmpty()
+                val label = when {
+                    prod.isNotEmpty() -> prod
+                    known -> "Proxmark (USB)"
+                    else -> "USB Serial (${"%04X:%04X".format(dev.vendorId, dev.productId)})"
+                }
+                UsbReaderDevice(
+                    device = dev,
+                    name = label,
+                    vidPid = "%04X:%04X".format(dev.vendorId, dev.productId),
+                    isKnownProxmark = known
+                )
+            }
+            .sortedWith(compareBy<UsbReaderDevice>({ !it.isKnownProxmark }, { it.name.lowercase() }))
+    }
+
+    fun hasPermission(context: Context, device: UsbDevice): Boolean {
+        val manager = context.getSystemService(UsbManager::class.java) ?: return false
+        return manager.hasPermission(device)
+    }
+
+    fun open(context: Context, device: UsbDevice, baudRate: Int = 115200): UsbSerialLink {
+        val manager = context.getSystemService(UsbManager::class.java)
+            ?: throw IOException("USB Host is unavailable on this device.")
+        if (!manager.hasPermission(device)) {
+            throw IOException("USB permission not granted for ${device.productName ?: "reader"}.")
+        }
+        val conn = manager.openDevice(device)
+            ?: throw IOException("Could not open USB device. Unplug and reconnect the cable.")
+
+        var controlIface: UsbInterface? = null
+        var dataIface: UsbInterface? = null
+        var inEp: UsbEndpoint? = null
+        var outEp: UsbEndpoint? = null
+
+        for (i in 0 until device.interfaceCount) {
+            val iface = device.getInterface(i)
+            if (iface.interfaceClass == UsbConstants.USB_CLASS_COMM && controlIface == null) {
+                controlIface = iface
+            }
+            var foundIn: UsbEndpoint? = null
+            var foundOut: UsbEndpoint? = null
+            for (e in 0 until iface.endpointCount) {
+                val ep = iface.getEndpoint(e)
+                if (ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK) {
+                    if (ep.direction == UsbConstants.USB_DIR_IN && foundIn == null) foundIn = ep
+                    if (ep.direction == UsbConstants.USB_DIR_OUT && foundOut == null) foundOut = ep
+                }
+            }
+            if (foundIn != null && foundOut != null) {
+                dataIface = iface
+                inEp = foundIn
+                outEp = foundOut
+                if (iface.interfaceClass == UsbConstants.USB_CLASS_CDC_DATA) break
+            }
+        }
+
+        if (dataIface == null || inEp == null || outEp == null) {
+            conn.close()
+            throw IOException("No USB CDC-ACM serial endpoints found on this device.")
+        }
+
+        if (controlIface != null && controlIface != dataIface) {
+            conn.claimInterface(controlIface, true)
+        }
+        if (!conn.claimInterface(dataIface, true)) {
+            controlIface?.let { conn.releaseInterface(it) }
+            conn.close()
+            throw IOException("Could not claim USB serial interface. Close other USB apps.")
+        }
+
+        // Standard USB CDC-ACM SET_LINE_CODING (115200, 1 stop bit, no parity, 8 data bits)
+        val ctrlIndex = controlIface?.id ?: dataIface.id
+        val lineCoding = byteArrayOf(
+            (baudRate and 0xff).toByte(),
+            ((baudRate shr 8) and 0xff).toByte(),
+            ((baudRate shr 16) and 0xff).toByte(),
+            ((baudRate shr 24) and 0xff).toByte(),
+            0x00, // 1 stop bit
+            0x00, // no parity
+            0x08  // 8 data bits
+        )
+        conn.controlTransfer(0x21, 0x20, 0, ctrlIndex, lineCoding, lineCoding.size, 1000)
+        // SET_CONTROL_LINE_STATE: DTR (0x01) | RTS (0x02)
+        conn.controlTransfer(0x21, 0x22, 0x03, ctrlIndex, null, 0, 1000)
+
+        val name = device.productName?.trim().orEmpty().ifEmpty { "Proxmark USB" }
+        return UsbSerialLink(name, conn, controlIface, dataIface, inEp, outEp)
+    }
+}
+
+class UsbSerialLink(
+    override val label: String,
+    private val connection: UsbDeviceConnection,
+    private val controlInterface: UsbInterface?,
+    private val dataInterface: UsbInterface,
+    private val inEndpoint: UsbEndpoint,
+    private val outEndpoint: UsbEndpoint
+) : HardwareLink {
+    override val kind: TransportKind = TransportKind.USB_OTG
+    private val closed = AtomicBoolean(false)
+
+    override val input: InputStream = object : InputStream() {
+        private val packetBuf = ByteArray(maxOf(inEndpoint.maxPacketSize, 512))
+        private var pos = 0
+        private var limit = 0
+
+        override fun read(): Int {
+            val single = ByteArray(1)
+            val n = read(single, 0, 1)
+            return if (n <= 0) -1 else single[0].toInt() and 0xff
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            while (!closed.get()) {
+                if (pos < limit) {
+                    val count = minOf(len, limit - pos)
+                    System.arraycopy(packetBuf, pos, b, off, count)
+                    pos += count
+                    return count
+                }
+                val n = connection.bulkTransfer(inEndpoint, packetBuf, packetBuf.size, 250)
+                if (n > 0) {
+                    pos = 0
+                    limit = n
+                } else if (n < 0 && closed.get()) {
+                    return -1
+                }
+            }
+            return -1
+        }
+    }
+
+    override val output: OutputStream = object : OutputStream() {
+        private val maxPacket = maxOf(outEndpoint.maxPacketSize, 64)
+
+        override fun write(b: Int) {
+            write(byteArrayOf(b.toByte()), 0, 1)
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            if (closed.get()) throw IOException("USB serial closed")
+            var written = 0
+            while (written < len) {
+                if (closed.get()) throw IOException("USB serial closed")
+                val chunkSize = minOf(len - written, maxPacket * 8)
+                val slice = if (off + written == 0 && chunkSize == b.size) b
+                else b.copyOfRange(off + written, off + written + chunkSize)
+                val sent = connection.bulkTransfer(outEndpoint, slice, slice.size, 2000)
+                if (sent < 0) throw IOException("USB bulk write failed ($sent)")
+                if (sent == 0) throw IOException("USB bulk write timed out")
+                written += sent
+            }
+        }
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        runCatching {
+            val ctrlIndex = controlInterface?.id ?: dataInterface.id
+            connection.controlTransfer(0x21, 0x22, 0x00, ctrlIndex, null, 0, 200)
+        }
+        runCatching { connection.releaseInterface(dataInterface) }
+        controlInterface?.let { iface ->
+            if (iface != dataInterface) runCatching { connection.releaseInterface(iface) }
+        }
+        runCatching { connection.close() }
+    }
+}
