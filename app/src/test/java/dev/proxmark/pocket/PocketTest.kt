@@ -390,5 +390,34 @@ class PocketTest {
             ui.onAllNodesWithText("LF Waveform Plot (GraphBuffer)").fetchSemanticsNodes().isNotEmpty()
         }
         ui.onNodeWithText("4096 samples", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("Cursor A").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Demod").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun flagshipUiCoversTraceTimelineWalletInHistoryAndKeyDictionaries() {
+        tap("Try demo")
+        // 1. Terminal: `trace list -t 14a` opens Visual RF Trace Timeline; Macros & Save log work
+        tap("Terminal")
+        ui.onNodeWithText("trace list -t 14a").performScrollTo().performClick()
+        ui.waitUntil(5000) {
+            ui.onAllNodesWithText("Visual RF Trace Timeline").fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.onNodeWithText("8 frames", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("REQA").assertExists()
+        tap("Close")
+        ui.onNodeWithText("Trace").assertIsDisplayed()
+        ui.onNodeWithText("Save log").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Saved log").assertIsDisplayed()
+
+        // 2. History tab exposes Saved Wallet switcher directly
+        tap("History")
+        ui.onNodeWithText("Saved Wallet (0)").assertIsDisplayed().performClick()
+        ui.onNodeWithText("No saved cards yet").assertIsDisplayed()
+
+        // 3. Vault exposes Key Dictionaries manager tab
+        tap("Tools")
+        ui.onNodeWithText("Vault").performScrollTo().performClick()
+        ui.onNodeWithText("Key Dictionaries").assertIsDisplayed().performClick()
+        ui.onNodeWithText("New .dic").assertIsDisplayed()
     }
 }

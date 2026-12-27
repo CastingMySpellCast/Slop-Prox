@@ -168,9 +168,24 @@ class DemoPm3Engine : Pm3Engine {
                     val high = if (bit) halfBit else !halfBit
                     if (high) 96 + (i % 7) - 3 else -92 + (i % 7) - 3
                 }
+                demoDemodBits = ByteArray(64) { bitIdx ->
+                    ((0xA55A3C96L ushr (bitIdx % 32)) and 1L).toByte()
+                }
                 "[=] Capturing 4096 LF samples into GraphBuffer (demo)...\n" +
                     "\u001B[32m[+]\u001B[0m Done! Open the Waveform Plot or run `data rawdemod --ab`.\n"
             }
+            lower.startsWith("trace list") ->
+                "[=] Recorded Activity (trace len = 148 bytes)\n" +
+                    "      Start |        End | Src | Data (! denotes parity error)                                           | CRC | Annotation\n" +
+                    "------------+------------+-----+-------------------------------------------------------------------------+-----+---------------------------\n" +
+                    "          0 |        992 | Rdr | 26                                                                      |     | REQA\n" +
+                    "       2228 |       4596 | Tag | 04  00                                                                  |     | ATQA\n" +
+                    "       7040 |       9472 | Rdr | 93  20                                                                  |     | ANTICOLL\n" +
+                    "      10644 |      16468 | Tag | 04  a1  b2  c3  d4                                                      |     | UID 04 A1 B2 C3\n" +
+                    "      19072 |      29536 | Rdr | 93  70  04  a1  b2  c3  d4  89  f2                                      |  ok | SELECT_UID\n" +
+                    "      30708 |      34260 | Tag | 08  b6  dd                                                              |  ok | SAK (MIFARE Classic 1K)\n" +
+                    "      37200 |      42100 | Rdr | 60  00  f5  7b                                                          |  ok | AUTH-A (Block 0)\n" +
+                    "      43280 |      48120 | Tag | 11  22  33  44                                                          |     | Nonce (nt)\n"
             lower.startsWith("lf tune") ->
                 "[=] Measuring LF antenna at 125.00 kHz (demo)\n" +
                     "[=] 23800 mV / 23 V / 24 Vmax   \r" +
@@ -195,10 +210,16 @@ class DemoPm3Engine : Pm3Engine {
     }
 
     @Volatile private var demoSamples: IntArray = IntArray(0)
+    @Volatile private var demoDemodBits: ByteArray = ByteArray(0)
 
     override fun graphBuffer(maxSamples: Int): IntArray {
         val buf = demoSamples
         return if (buf.size <= maxSamples) buf.copyOf() else buf.copyOf(maxSamples)
+    }
+
+    override fun demodBuffer(maxBits: Int): ByteArray {
+        val buf = demoDemodBits
+        return if (buf.size <= maxBits) buf.copyOf() else buf.copyOf(maxBits)
     }
 
     override fun cancel() {

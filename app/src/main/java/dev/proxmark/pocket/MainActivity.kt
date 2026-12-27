@@ -127,7 +127,11 @@ class MainActivity : ComponentActivity() {
     private var pendingFlashUnlock = false
     private var pendingFlashForce = false
 
+    private var requestedNotifications = false
+
     private val nearby = registerForActivityResult(RequestPermission()) { model.showDevices(PickerTab.CLASSIC) }
+
+    private val notificationsPermission = registerForActivityResult(RequestPermission()) { /* non-blocking */ }
 
     private val blePermissions = registerForActivityResult(RequestMultiplePermissions()) {
         if (model.bleScanPermitted()) {
@@ -258,6 +262,19 @@ class MainActivity : ComponentActivity() {
                     window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 } else {
                     window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+            // Request POST_NOTIFICATIONS once on Android 13+ when a live hardware session begins
+            // so the active foreground service notification with its Stop action is visible.
+            LaunchedEffect(model.hardwareConnected, model.flashing) {
+                if ((model.hardwareConnected || model.flashing) &&
+                    !requestedNotifications &&
+                    Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    requestedNotifications = true
+                    notificationsPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
             PocketTheme(dark) {

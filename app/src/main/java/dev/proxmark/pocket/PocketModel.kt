@@ -17,13 +17,19 @@ import dev.proxmark.pocket.nativebridge.WorkspaceEntry
 import dev.proxmark.pocket.terminal.AnsiParser
 import dev.proxmark.pocket.terminal.TerminalLine
 import dev.proxmark.pocket.terminal.TerminalLineBuffer
+import dev.proxmark.pocket.terminal.TerminalMacro
+import dev.proxmark.pocket.terminal.TerminalMacroStore
 import dev.proxmark.pocket.tools.DeviceCapabilities
 import dev.proxmark.pocket.tools.DumpInspector
+import dev.proxmark.pocket.tools.KeyDictionaryStore
+import dev.proxmark.pocket.tools.KeyDictionarySummary
 import dev.proxmark.pocket.tools.MifareDumpSummary
 import dev.proxmark.pocket.tools.ParamFileKind
 import dev.proxmark.pocket.tools.SavedTag
+import dev.proxmark.pocket.tools.StructuredDump
 import dev.proxmark.pocket.tools.TagWalletStore
 import dev.proxmark.pocket.tools.TagWorkflowEngine
+import dev.proxmark.pocket.tools.ToolCatalog
 import dev.proxmark.pocket.tools.ToolCategory
 import dev.proxmark.pocket.tools.WorkflowContext
 import dev.proxmark.pocket.transport.BleDeviceInfo
@@ -33,6 +39,10 @@ import dev.proxmark.pocket.transport.UsbReaderDevice
 import dev.proxmark.pocket.transport.UsbSerialFinder
 import java.io.File
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.pow
@@ -80,8 +90,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("pocket", Context.MODE_PRIVATE)
     private val history = History(prefs)
     private val walletStore = TagWalletStore(prefs)
+    private val macroStore = TerminalMacroStore(prefs)
     private val radio = Radio(app)
-    internal val session = Pm3SessionManager(app)
+    private val ownsSession = app !is PocketApplication
+    internal val session = (app as? PocketApplication)?.sessionManager ?: Pm3SessionManager(app)
     private val lineBuffer = TerminalLineBuffer()
     private var task: Job? = null
     private var disconnectJob: Job? = null
@@ -127,6 +139,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var clientVersion by mutableStateOf("Iceman")
         private set
     var resourcesReady by mutableStateOf(false)
+        private set
+    var extractingResources by mutableStateOf(false)
+        private set
+    var extractedFileCount by mutableStateOf(0)
         private set
     var flashing by mutableStateOf(false)
         private set
@@ -175,6 +191,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var terminalLines by mutableStateOf<List<TerminalLine>>(emptyList())
         private set
     var terminalWordWrap by mutableStateOf(true)
+    var terminalFontSizeSp by mutableStateOf(prefs.getInt("term_font_sp", 12).coerceIn(10, 18))
+        private set
+    var terminalMacros by mutableStateOf(macroStore.load())
+        private set
     var terminalInput by mutableStateOf("")
     var commandHistory by mutableStateOf(loadCommandHistory())
         private set
@@ -186,12 +206,17 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var cancelRequested by mutableStateOf(false)
         private set
 
-    // Live RF tune gauge & LF waveform plotter state
+    // Live RF tune gauge, LF oscilloscope (GraphBuffer + DemodBuffer) & Visual RF Trace Timeline
     var liveTune by mutableStateOf<LiveTuneState?>(null)
         private set
     var waveformSamples by mutableStateOf(IntArray(0))
         private set
+    var waveformDemodBits by mutableStateOf(ByteArray(0))
+        private set
     var showWaveformPlot by mutableStateOf(false)
+    var traceFrames by mutableStateOf<List<TraceFrame>>(emptyList())
+        private set
+    var showTraceTimeline by mutableStateOf(false)
 
     // Tools, Guided Workflow, Saved Tag Wallet, Lua scripts & Workspace Vault state
     var toolCategory by mutableStateOf(ToolCategory.GUIDED)
@@ -217,6 +242,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         private set
     var dictionaries by mutableStateOf<List<String>>(emptyList())
         private set
+    var keyDictionarySummaries by mutableStateOf<List<KeyDictionarySummary>>(emptyList())
+        private set
     var workspacePath by mutableStateOf("")
         private set
     var workspaceEntries by mutableStateOf<List<WorkspaceEntry>>(emptyList())
@@ -225,7 +252,11 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         private set
     var previewContent by mutableStateOf("")
         private set
+    var previewBytes by mutableStateOf<ByteArray?>(null)
+        private set
     var previewDumpSummary by mutableStateOf<MifareDumpSummary?>(null)
+        private set
+    var previewStructuredDump by mutableStateOf<StructuredDump?>(null)
         private set
 
     init {
@@ -234,13 +265,29 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             try {
-                session.ensureReady()
-                session.openOffline()
+                session.ensureReady { count ->
+                    viewModelScope.launch {
+                        extractingResources = true
+                        extractedFileCount = count
+                    }
+                }
+                extractingResources = false
+                if (!ownsSession && session.isConnected() && !session.isDemoActive) {
+                    // Reattach seamlessly to an active process-scoped hardware link after Activity recreation.
+                    transport = session.currentTransport
+                    isPm5 = session.isPm5()
+                    activeDeviceLabel = lastConnection?.label ?: session.currentTransport.label
+                    syncConnectedCapabilities(fromNative = session.hasNativeEngine)
+                    syncForegroundService()
+                } else if (!session.isConnected() && !session.isDemoActive) {
+                    session.openOffline()
+                }
                 clientVersion = session.clientVersion()
                 vocabulary = session.vocabulary(onlyAvailable = false)
                 refreshResourcesState()
                 resourcesReady = true
             } catch (t: Throwable) {
+                extractingResources = false
                 clientVersion = "Unavailable"
                 resourcesReady = false
                 appendOutput("\u001B[31m[!] Engine initialization failed: ${t.message ?: t::class.java.simpleName}\u001B[0m\n")
@@ -256,6 +303,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         savedKeys = Pm3Resources.listKeyFiles(app)
         savedTraces = Pm3Resources.listTraces(app)
         dictionaries = Pm3Resources.listDictionaries(app)
+        keyDictionarySummaries = KeyDictionaryStore.listDictionaries(File(Pm3Resources.pm3Dir(app), "dictionaries"))
         workspaceEntries = Pm3Resources.listWorkspace(app, workspacePath)
     }
 
@@ -308,14 +356,21 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             return
         }
         previewFile = entry
+        previewBytes = null
         previewDumpSummary = null
+        previewStructuredDump = null
         viewModelScope.launch {
-            val (text, dump) = withContext(Dispatchers.IO) {
-                Pm3Resources.formatPreview(entry.file) to DumpInspector.inspectFile(entry.file)
+            val loaded = withContext(Dispatchers.IO) {
+                val text = Pm3Resources.formatPreview(entry.file)
+                val bytes = DumpInspector.readDumpBytes(entry.file)
+                val structured = bytes?.let { DumpInspector.inspectAnyBytes(it) }
+                Triple(text, bytes, structured)
             }
             if (previewFile?.file == entry.file) {
-                previewContent = text
-                previewDumpSummary = dump
+                previewContent = loaded.first
+                previewBytes = loaded.second
+                previewStructuredDump = loaded.third
+                previewDumpSummary = (loaded.third as? StructuredDump.Mifare)?.summary
             }
         }
     }
@@ -323,7 +378,63 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun closePreview() {
         previewFile = null
         previewContent = ""
+        previewBytes = null
         previewDumpSummary = null
+        previewStructuredDump = null
+    }
+
+    fun otherDumpFiles(excluding: File): List<File> {
+        val base = Pm3Resources.pm3Dir(getApplication())
+        val exts = setOf("bin", "eml", "mfd", "dump")
+        return base.listFiles().orEmpty()
+            .filter {
+                it.isFile &&
+                    it.extension.lowercase() in exts &&
+                    it.absolutePath != excluding.absolutePath &&
+                    !it.name.contains("key", ignoreCase = true)
+            }
+            .sortedByDescending { it.lastModified() }
+            .take(20)
+    }
+
+    fun saveModifiedDump(suggestedName: String, bytes: ByteArray, cloneCommand: String? = null): File? {
+        val safeName = suggestedName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "edited_dump.bin" }
+        val base = Pm3Resources.pm3Dir(getApplication())
+        base.mkdirs()
+        val target = File(base, safeName)
+        val saved = runCatching {
+            target.writeBytes(bytes)
+            refreshResourcesState()
+            target
+        }.getOrNull()
+        if (saved != null && !cloneCommand.isNullOrBlank()) {
+            closePreview()
+            runTerminalCommand(cloneCommand, switchToTerminal = true)
+        }
+        return saved
+    }
+
+    fun createKeyDictionary(rawName: String, initialKeys: String): File? {
+        val dictDir = File(Pm3Resources.pm3Dir(getApplication()), "dictionaries")
+        val file = runCatching {
+            val f = KeyDictionaryStore.createDictionary(dictDir, rawName)
+            if (initialKeys.isNotBlank()) KeyDictionaryStore.addKeys(f, initialKeys)
+            f
+        }.getOrNull()
+        refreshResourcesState()
+        return file
+    }
+
+    fun addKeysToDictionary(file: File, rawKeys: String): Pair<Int, List<String>> {
+        val res = runCatching { KeyDictionaryStore.addKeys(file, rawKeys) }.getOrDefault(0 to emptyList())
+        refreshResourcesState()
+        return res
+    }
+
+    fun removeKeyFromDictionary(file: File, key: String): Boolean {
+        val ok = runCatching { KeyDictionaryStore.removeKey(file, key) }.getOrDefault(false)
+        refreshResourcesState()
+        return ok
     }
 
     fun deleteWorkspaceEntry(entry: WorkspaceEntry) {
@@ -556,7 +667,18 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             val detail = activeCommandLabel?.let { "Running: $it" }
                 ?: progress
                 ?: "Connected — tap to open"
-            Pm3ForegroundService.update(app, title, detail, busy = activeCommandLabel != null || flashing)
+            val preferConnectedDevice = transport in setOf(
+                TransportKind.USB_OTG,
+                TransportKind.BLUETOOTH_CLASSIC,
+                TransportKind.BLE
+            )
+            Pm3ForegroundService.update(
+                context = app,
+                title = title,
+                detail = detail,
+                busy = activeCommandLabel != null || flashing,
+                preferConnectedDevice = preferConnectedDevice
+            )
         } else {
             Pm3ForegroundService.stop(app)
         }
@@ -806,7 +928,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             output = ""
             liveTune = null
             waveformSamples = IntArray(0)
+            waveformDemodBits = ByteArray(0)
             showWaveformPlot = false
+            traceFrames = emptyList()
+            showTraceTimeline = false
             navigate(Page.DEVICE)
         }
         syncForegroundService()
@@ -876,11 +1001,68 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun refreshWaveform(autoShow: Boolean = true) {
         viewModelScope.launch {
             val samples = runCatching { session.graphBuffer() }.getOrDefault(IntArray(0))
+            val demod = runCatching { session.demodBuffer() }.getOrDefault(ByteArray(0))
             waveformSamples = samples
+            waveformDemodBits = demod
             if (autoShow && samples.isNotEmpty()) {
                 showWaveformPlot = true
             }
         }
+    }
+
+    fun saveWaveformToVault(): File? {
+        val samples = waveformSamples
+        if (samples.isEmpty()) return null
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val base = Pm3Resources.pm3Dir(getApplication()).apply { mkdirs() }
+        val file = File(base, "lf_capture_$stamp.pm3")
+        return runCatching {
+            file.writeText(samples.joinToString("\n") + "\n", Charsets.UTF_8)
+            refreshResourcesState()
+            appendOutput("\u001B[32m[+] Saved ${samples.size} LF samples to Vault: ${file.name}\u001B[0m\n")
+            file
+        }.getOrNull()
+    }
+
+    fun saveTranscriptToVault(): File? {
+        val text = plainOutputText()
+        if (text.isBlank()) return null
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val logsDir = File(Pm3Resources.pm3Dir(getApplication()), "logs").apply { mkdirs() }
+        val file = File(logsDir, "session_$stamp.log")
+        return runCatching {
+            file.writeText(text + "\n", Charsets.UTF_8)
+            refreshResourcesState()
+            file
+        }.getOrNull()
+    }
+
+    fun increaseTerminalFont() {
+        val next = (terminalFontSizeSp + 1).coerceAtMost(18)
+        terminalFontSizeSp = next
+        prefs.edit().putInt("term_font_sp", next).apply()
+    }
+
+    fun decreaseTerminalFont() {
+        val next = (terminalFontSizeSp - 1).coerceAtLeast(10)
+        terminalFontSizeSp = next
+        prefs.edit().putInt("term_font_sp", next).apply()
+    }
+
+    fun addTerminalMacro(label: String, command: String) {
+        val cleanLabel = label.trim()
+        val cleanCmd = command.trim()
+        if (cleanLabel.isEmpty() || cleanCmd.isEmpty()) return
+        val macro = TerminalMacro(UUID.randomUUID().toString(), cleanLabel, cleanCmd)
+        val next = (listOf(macro) + terminalMacros).take(TerminalMacroStore.LIMIT)
+        terminalMacros = next
+        macroStore.save(next)
+    }
+
+    fun deleteTerminalMacro(id: String) {
+        val next = terminalMacros.filterNot { it.id == id }
+        terminalMacros = next
+        macroStore.save(next)
     }
 
     private fun ingestTuneChunk(chunk: String) {
@@ -902,7 +1084,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     /**
      * Runs any arbitrary RRG/Iceman command in the interactive pm3> terminal or Guided flow,
      * streaming ANSI-colored output live from libpm3_jni.so (or DemoPm3Engine) and updating
-     * WorkflowContext automatically with detected tags, dumps, keys, live RF tuning, and waveforms.
+     * WorkflowContext automatically with detected tags, dumps, keys, live RF tuning, traces, and waveforms.
      */
     fun runTerminalCommand(raw: String, switchToTerminal: Boolean = false) {
         val cmd = raw.trim()
@@ -995,13 +1177,24 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                                 )
                             )
                         }
-                    if (lowerCmd.startsWith("lf read") || lowerCmd.startsWith("data load") || lowerCmd.startsWith("lf ")) {
+                    if (lowerCmd.startsWith("trace list") || lowerCmd.contains(" list -t")) {
+                        val parsedTrace = TraceTimelineParser.parse(res.output)
+                        if (parsedTrace.isNotEmpty()) {
+                            traceFrames = parsedTrace
+                            showTraceTimeline = true
+                        }
+                    }
+                    if (lowerCmd.startsWith("lf read") || lowerCmd.startsWith("data load") || lowerCmd.startsWith("lf ") || lowerCmd.startsWith("data ")) {
                         val samples = runCatching { session.graphBuffer() }.getOrDefault(IntArray(0))
+                        val demod = runCatching { session.demodBuffer() }.getOrDefault(ByteArray(0))
                         if (samples.isNotEmpty()) {
                             waveformSamples = samples
+                            waveformDemodBits = demod
                             if (lowerCmd.startsWith("lf read") || lowerCmd.startsWith("data load")) {
                                 showWaveformPlot = true
                             }
+                        } else if (demod.isNotEmpty()) {
+                            waveformDemodBits = demod
                         }
                     }
                     refreshResourcesState()
@@ -1057,20 +1250,61 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun autocompleteSuggestions(query: String): List<String> {
-        val q = query.trimStart().lowercase()
+        val trimmedStart = query.trimStart()
+        val q = trimmedStart.lowercase()
         if (q.isEmpty()) return emptyList()
+
+        // 1. Flag-level autocomplete after a complete command (e.g. "hf mf autopwn " or "hf mf autopwn -")
+        val flagSuggestions = flagCompletionsFor(trimmedStart)
+
+        // 2. Command vocabulary prefix/substring matching
         val exactPrefix = mutableListOf<String>()
         val containsMatch = mutableListOf<String>()
         for (item in vocabulary) {
             val lower = item.lowercase()
-            if (lower == q) continue
+            if (lower == q.trimEnd()) continue
             when {
                 lower.startsWith(q) -> exactPrefix.add(item)
-                q.length >= 3 && lower.contains(q) -> containsMatch.add(item)
+                q.length >= 3 && !q.contains(" -") && lower.contains(q.trimEnd()) -> containsMatch.add(item)
             }
             if (exactPrefix.size >= 10) break
         }
-        return (exactPrefix + containsMatch).take(10)
+        return (flagSuggestions + exactPrefix + containsMatch).distinct().take(10)
+    }
+
+    private fun flagCompletionsFor(trimmedStart: String): List<String> {
+        val endsWithSpace = trimmedStart.endsWith(" ")
+        val lastToken = if (endsWithSpace) "" else trimmedStart.substringAfterLast(' ', "")
+        val prefixWithoutLast = if (endsWithSpace) trimmedStart.trimEnd()
+        else if (trimmedStart.contains(' ')) trimmedStart.substringBeforeLast(' ').trimEnd()
+        else return emptyList()
+
+        val typingFlag = endsWithSpace || lastToken.startsWith("-")
+        if (!typingFlag) return emptyList()
+
+        val lowerBase = prefixWithoutLast.lowercase()
+        // Match longest tool command that is a prefix of lowerBase
+        val matchingTools = ToolCatalog.tools.filter { tool ->
+            val tc = tool.command.lowercase()
+            lowerBase == tc || lowerBase.startsWith("$tc ")
+        }.sortedByDescending { it.command.length }
+
+        val flags = LinkedHashSet<String>()
+        matchingTools.firstOrNull()?.params?.forEach { param ->
+            if (param.flag.isNotBlank()) flags.add(param.flag)
+            param.choices.filter { it.startsWith("-") }.forEach { flags.add(it) }
+        }
+        // Only suggest generic flags when the base itself is a real command in vocabulary or catalog
+        val knownCommand = matchingTools.isNotEmpty() ||
+            vocabulary.any { it.equals(lowerBase, ignoreCase = true) || lowerBase.startsWith("${it.lowercase()} ") }
+        if (!knownCommand) return emptyList()
+
+        flags.add("-h")
+        val usedTokens = lowerBase.split(Regex("\\s+")).toSet()
+        return flags
+            .filter { f -> f.lowercase() !in usedTokens && (lastToken.isEmpty() || f.startsWith(lastToken, ignoreCase = true)) }
+            .map { f -> "$prefixWithoutLast $f" }
+            .take(8)
     }
 
     private fun openBootloaderUsbLink(initialDevice: UsbDevice, attempt: Int): dev.proxmark.pocket.transport.HardwareLink? {
@@ -1261,14 +1495,23 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun plainOutputText(): String = lineBuffer.plainText()
 
     override fun onCleared() {
+        stopBleScanning()
+        val keepAlive = !ownsSession && (hardwareConnected || flashing)
+        if (keepAlive) {
+            // Keep the Application-owned Pm3SessionManager and Foreground Service alive across
+            // Activity/ViewModel teardown so background sniffs/hardnested/flashes are not dropped.
+            Pm3ForegroundService.onStopRequested = { session.cancel() }
+            return
+        }
         Pm3ForegroundService.onStopRequested = null
         Pm3ForegroundService.stop(getApplication())
-        stopBleScanning()
         task?.cancel()
         disconnectJob?.cancel()
         session.abortBridgeNonBlocking()
         radio.close()
-        Thread({ session.close() }, "pm3-cleanup").apply { isDaemon = true; start() }
+        if (ownsSession) {
+            Thread({ session.close() }, "pm3-cleanup").apply { isDaemon = true; start() }
+        }
     }
 
     companion object {

@@ -1,6 +1,7 @@
 package dev.proxmark.pocket
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -15,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -24,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.proxmark.pocket.terminal.AnsiParser
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -77,6 +80,34 @@ object TuneStreamParser {
             }
         }
         return out
+    }
+}
+
+/** Pure helper calculating oscilloscope A/B cursor deltas and inferred LF RFID bit-clock rates. */
+object WaveformCursorMath {
+    private val standardClocks = listOf(8, 16, 32, 40, 50, 64, 100, 128)
+
+    fun deltaSamples(a: Int, b: Int): Int = abs(b - a)
+
+    fun nearestRfClock(delta: Int): Int? {
+        if (delta <= 0) return null
+        val best = standardClocks.minByOrNull { abs(it - delta) } ?: return null
+        val tolerance = max(2, (best * 0.18).roundToInt())
+        return if (abs(best - delta) <= tolerance) best else null
+    }
+
+    fun formatMeasurement(a: Int, b: Int): String {
+        val delta = deltaSamples(a, b)
+        if (delta == 0) return "A=$a  B=$b  ·  Δ 0 samples"
+        val khzAt125 = 125.0 / delta.toDouble()
+        val rf = nearestRfClock(delta)
+        val halfRf = if (rf == null) nearestRfClock(delta * 2) else null
+        val clockHint = when {
+            rf != null -> "≈ RF/$rf"
+            halfRf != null -> "≈ half-bit of RF/$halfRf"
+            else -> String.format(Locale.US, "%.2f kHz @125k", khzAt125)
+        }
+        return "A=$a  B=$b  ·  Δ $delta samples ($clockHint)"
     }
 }
 
@@ -174,14 +205,24 @@ fun LiveTuneCard(
     }
 }
 
+private enum class CursorTool(val label: String) {
+    PAN("Pan"),
+    SET_A("Cursor A"),
+    SET_B("Cursor B")
+}
+
 /**
- * Touch-zoomable, pannable LF waveform plotter displaying real samples from upstream
- * `g_GraphBuffer[0..g_GraphTraceLen)` with selectable RFID bit-clock grid lines.
+ * Oscilloscope-grade LF waveform plotter displaying real samples from upstream
+ * `g_GraphBuffer[0..g_GraphTraceLen)` with pinch-zoom/pan, RFID bit-clock grid lines,
+ * interactive A/B tap measurement cursors (Δ samples + inferred RF/N clock), and a
+ * synchronized digital logic overlay from upstream `g_DemodBuffer`.
  */
 @Composable
 fun WaveformPlotCard(
     samples: IntArray,
+    demodBits: ByteArray = ByteArray(0),
     onRefresh: () -> Unit,
+    onSaveWave: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -189,6 +230,10 @@ fun WaveformPlotCard(
     var zoom by remember(total) { mutableFloatStateOf(1f) }
     var panOffset by remember(total) { mutableFloatStateOf(0f) } // in samples
     var gridClock by remember { mutableIntStateOf(64) } // 0 = off, or 16/32/40/50/64 samples/bit
+    var cursorTool by remember { mutableStateOf(CursorTool.PAN) }
+    var cursorA by remember(total) { mutableStateOf<Int?>(null) }
+    var cursorB by remember(total) { mutableStateOf<Int?>(null) }
+    var showDemod by remember(demodBits.size) { mutableStateOf(demodBits.isNotEmpty()) }
 
     val minVal = remember(samples) { samples.minOrNull() ?: -128 }
     val maxVal = remember(samples) { samples.maxOrNull() ?: 128 }
@@ -214,31 +259,70 @@ fun WaveformPlotCard(
                     )
                     Text(
                         if (total == 0) "No samples in GraphBuffer — run `lf read` first."
-                        else "$total samples  ·  window [$startIdx..$endIdx]  ·  range [$minVal..$maxVal]",
+                        else "$total samples  ·  [$startIdx..$endIdx]  ·  [$minVal..$maxVal]" +
+                            if (demodBits.isNotEmpty()) "  ·  ${demodBits.size} demod bits" else "",
                         style = typography.labelSmall,
                         fontFamily = FontFamily.Monospace,
                         color = Color(0xFFB5A9A1)
                     )
                 }
+                if (onSaveWave != null && total > 0) {
+                    TextButton(
+                        onClick = onSaveWave,
+                        colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF69DB7C)),
+                        contentPadding = PaddingValues(horizontal = 6.dp)
+                    ) { Text("Save .pm3", fontSize = 11.sp) }
+                }
                 TextButton(
                     onClick = onRefresh,
                     colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFFB693)),
-                    contentPadding = PaddingValues(horizontal = 8.dp)
-                ) { Text("Reload", fontSize = 12.sp) }
+                    contentPadding = PaddingValues(horizontal = 6.dp)
+                ) { Text("Reload", fontSize = 11.sp) }
                 TextButton(
                     onClick = onDismiss,
                     colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFFB693)),
-                    contentPadding = PaddingValues(horizontal = 8.dp)
-                ) { Text("Close", fontSize = 12.sp) }
+                    contentPadding = PaddingValues(horizontal = 6.dp)
+                ) { Text("Close", fontSize = 11.sp) }
+            }
+
+            // A/B Cursor measurement readout bar
+            val aIdx = cursorA
+            val bIdx = cursorB
+            if (aIdx != null || bIdx != null) {
+                Spacer(Modifier.height(4.dp))
+                val readout = when {
+                    aIdx != null && bIdx != null -> WaveformCursorMath.formatMeasurement(aIdx, bIdx)
+                    aIdx != null -> "Cursor A = sample $aIdx (val ${samples.getOrNull(aIdx) ?: 0})  ·  Tap Cursor B to measure Δ"
+                    bIdx != null -> "Cursor B = sample $bIdx (val ${samples.getOrNull(bIdx) ?: 0})  ·  Tap Cursor A to measure Δ"
+                    else -> ""
+                }
+                Text(
+                    readout,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    color = Color(0xFFFFD43B)
+                )
             }
 
             Spacer(Modifier.height(8.dp))
 
             if (total >= 2) {
+                val dashed = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f) }
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(170.dp)
+                        .height(174.dp)
+                        .pointerInput(total, cursorTool, startIdx, endIdx) {
+                            detectTapGestures { offset ->
+                                if (cursorTool != CursorTool.PAN && size.width > 0) {
+                                    val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                    val sampleAtTap = (startIdx + frac * (endIdx - startIdx)).roundToInt()
+                                        .coerceIn(0, total - 1)
+                                    if (cursorTool == CursorTool.SET_A) cursorA = sampleAtTap
+                                    else if (cursorTool == CursorTool.SET_B) cursorB = sampleAtTap
+                                }
+                            }
+                        }
                         .pointerInput(total) {
                             detectTransformGestures { _, pan, gestureZoom, _ ->
                                 val nextZoom = (zoom * gestureZoom).coerceIn(1f, (total / 48f).coerceAtLeast(1f))
@@ -308,9 +392,101 @@ fun WaveformPlotCard(
                             )
                         }
                     }
+
+                    // Draw Cursor A (Amber) & Cursor B (Cyan) with translucent span highlight
+                    val xA = aIdx?.takeIf { it in startIdx..endIdx }?.let { ((it - startIdx).toFloat() / count) * w }
+                    val xB = bIdx?.takeIf { it in startIdx..endIdx }?.let { ((it - startIdx).toFloat() / count) * w }
+                    if (xA != null && xB != null) {
+                        val left = min(xA, xB)
+                        val widthSpan = abs(xB - xA)
+                        drawRect(
+                            color = Color(0x22FFD43B),
+                            topLeft = Offset(left, 0f),
+                            size = androidx.compose.ui.geometry.Size(widthSpan, h)
+                        )
+                    }
+                    if (xA != null) {
+                        drawLine(Color(0xFFFFD43B), Offset(xA, 0f), Offset(xA, h), 2.5f, pathEffect = dashed)
+                    }
+                    if (xB != null) {
+                        drawLine(Color(0xFF66D9E8), Offset(xB, 0f), Offset(xB, h), 2.5f, pathEffect = dashed)
+                    }
+                }
+
+                // Synchronized g_DemodBuffer digital bitstream logic strip
+                if (showDemod && demodBits.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "DemodBuffer (${demodBits.size} bits): " +
+                            demodBits.take(48).joinToString("") { if (it.toInt() != 0) "1" else "0" } +
+                            if (demodBits.size > 48) "…" else "",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = Color(0xFF66D9E8)
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Canvas(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(32.dp)
+                    ) {
+                        val w = size.width
+                        val h = size.height
+                        val hiY = 5f
+                        val loY = h - 5f
+                        // Map visible analog window proportionally onto demod bit indices
+                        val bStart = ((startIdx.toFloat() / total.coerceAtLeast(1)) * demodBits.size)
+                            .toInt().coerceIn(0, (demodBits.size - 1).coerceAtLeast(0))
+                        val bEnd = ((endIdx.toFloat() / total.coerceAtLeast(1)) * demodBits.size)
+                            .toInt().coerceIn(bStart + 1, demodBits.size)
+                        val bCount = (bEnd - bStart).coerceAtLeast(1)
+                        val step = w / bCount.toFloat()
+                        val path = Path()
+                        for (i in 0 until bCount) {
+                            val bit = demodBits[bStart + i].toInt() != 0
+                            val y = if (bit) hiY else loY
+                            val x0 = i * step
+                            val x1 = (i + 1) * step
+                            if (i == 0) path.moveTo(x0, y) else path.lineTo(x0, y)
+                            path.lineTo(x1, y)
+                        }
+                        drawPath(path, Color(0xFF66D9E8), style = Stroke(width = 2.0f))
+                    }
                 }
 
                 Spacer(Modifier.height(8.dp))
+                // Cursor + Demod toolbar
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CursorTool.entries.forEach { tool ->
+                        FilterChip(
+                            selected = cursorTool == tool,
+                            onClick = { cursorTool = tool },
+                            label = { Text(tool.label, fontSize = 11.sp) }
+                        )
+                    }
+                    if (cursorA != null || cursorB != null) {
+                        TextButton(
+                            onClick = { cursorA = null; cursorB = null },
+                            colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFFB693)),
+                            contentPadding = PaddingValues(horizontal = 6.dp)
+                        ) { Text("Clear A/B", fontSize = 11.sp) }
+                    }
+                    if (demodBits.isNotEmpty()) {
+                        FilterChip(
+                            selected = showDemod,
+                            onClick = { showDemod = !showDemod },
+                            label = { Text("Demod", fontSize = 11.sp) }
+                        )
+                    }
+                }
+
+                // Zoom + Grid toolbar
                 Row(
                     Modifier
                         .fillMaxWidth()

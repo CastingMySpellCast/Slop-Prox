@@ -176,12 +176,63 @@ private fun DemoNotice() {
         color = colorScheme.onPrimaryContainer, style = typography.labelLarge, textAlign = TextAlign.Center)
 }
 
+private enum class HistoryTab(val label: String) {
+    REPORTS("Diagnostics"),
+    WALLET("Saved Wallet")
+}
+
 @Composable
 fun HistoryScreen(model: PocketModel) {
     if (model.demo) DemoNotice()
+    val wallet = model.visibleSavedTags
+    var tab by remember { mutableStateOf(HistoryTab.REPORTS) }
+
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
+        HistoryTab.entries.forEachIndexed { idx, option ->
+            val label = when (option) {
+                HistoryTab.REPORTS -> "${option.label} (${model.visibleHistory.size})"
+                HistoryTab.WALLET -> "${option.label} (${wallet.size})"
+            }
+            SegmentedButton(
+                selected = tab == option,
+                onClick = { tab = option },
+                shape = SegmentedButtonDefaults.itemShape(idx, HistoryTab.entries.size),
+                icon = {}
+            ) {
+                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+
+    if (tab == HistoryTab.WALLET) {
+        if (wallet.isEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(top = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(84.dp).background(colorScheme.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+                    Symbol(R.drawable.ic_sensors, modifier = Modifier.size(40.dp), tint = colorScheme.primary)
+                }
+                Text("No saved cards yet", Modifier.padding(top = 20.dp), style = typography.titleLarge)
+                Text(
+                    "Scan any HF or LF tag in Guided mode and tap Save to Wallet for 1-tap cloning or emulation later.",
+                    Modifier.padding(top = 8.dp, bottom = 14.dp),
+                    textAlign = TextAlign.Center,
+                    color = colorScheme.onSurfaceVariant
+                )
+                FilledTonalButton(onClick = { model.startGuidedScan("auto") }) { Text("Scan a tag") }
+            }
+        } else {
+            SavedTagWalletSection(
+                tags = wallet,
+                onLoad = model::loadSavedTagIntoWorkflow,
+                onDelete = model::deleteSavedTag,
+                showHeading = false
+            )
+        }
+        return
+    }
+
     val items = model.visibleHistory
     if (items.isEmpty()) {
-        Column(Modifier.fillMaxWidth().padding(top = 68.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxWidth().padding(top = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.size(84.dp).background(colorScheme.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
                 Symbol(R.drawable.ic_history, modifier = Modifier.size(40.dp), tint = colorScheme.primary)
             }

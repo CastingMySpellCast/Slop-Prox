@@ -8,9 +8,9 @@ if (NOT EXISTS "${PM3_SUBMODULE_DIR}/client/experimental_lib/CMakeLists.txt")
         "Run: git submodule update --init --recursive")
 endif()
 
-# Configure upstream client library for Android:
+# Configure upstream client library for Android or headless Linux host JNI tests:
 # - No desktop Qt, Python, BlueZ, Readline/Ncurses, Linenoise, or libgd
-# - Use bundled Jansson and Whereami; bionic libc provides pthread directly
+# - Use bundled Jansson and Whereami
 set(SKIPQT 1 CACHE BOOL "" FORCE)
 set(SKIPPYTHON 1 CACHE BOOL "" FORCE)
 set(SKIPBT 1 CACHE BOOL "" FORCE)
@@ -19,10 +19,15 @@ set(SKIPLINENOISE 1 CACHE BOOL "" FORCE)
 set(SKIPGD 1 CACHE BOOL "" FORCE)
 set(SKIPJANSSONSYSTEM 1 CACHE BOOL "" FORCE)
 set(SKIPWHEREAMISYSTEM 1 CACHE BOOL "" FORCE)
-set(SKIPPTHREAD 1 CACHE BOOL "" FORCE)
+if (ANDROID)
+    # Bionic libc provides pthread directly.
+    set(SKIPPTHREAD 1 CACHE BOOL "" FORCE)
+else()
+    set(SKIPPTHREAD 0 CACHE BOOL "" FORCE)
+endif()
 
-# Allow compiling x86/x86_64 Android ABI targets cleanly if requested.
-if (ANDROID AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|i.86")
+# Allow compiling x86/x86_64 targets cleanly (Android x86_64 or Linux host tests).
+if (CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|i.86")
     set_source_files_properties(
         "${PM3_SUBMODULE_DIR}/client/src/loclass/cipher_bs_avx2.c"
         PROPERTIES COMPILE_OPTIONS -mavx2)
@@ -42,7 +47,7 @@ add_subdirectory(
     EXCLUDE_FROM_ALL
 )
 
-# Relax upstream -Werror across NDK compiler versions while preserving warnings.
+# Relax upstream -Werror across compiler versions while preserving warnings.
 foreach(pm3_target
         pm3rrg_rdv4_static
         pm3rrg_rdv4_mbedtls
@@ -68,6 +73,11 @@ foreach(pm3_target
         if (NOT _pm3_type STREQUAL "INTERFACE_LIBRARY")
             target_compile_options(${pm3_target} PRIVATE -Wno-error)
             set_property(TARGET ${pm3_target} PROPERTY POSITION_INDEPENDENT_CODE ON)
+        endif()
+        get_target_property(_pm3_iface_opts ${pm3_target} INTERFACE_COMPILE_OPTIONS)
+        if (_pm3_iface_opts)
+            list(REMOVE_ITEM _pm3_iface_opts "-Werror")
+            set_target_properties(${pm3_target} PROPERTIES INTERFACE_COMPILE_OPTIONS "${_pm3_iface_opts}")
         endif()
     endif()
 endforeach()
@@ -101,11 +111,22 @@ target_compile_definitions(pm3_jni PRIVATE
 )
 target_compile_options(pm3_jni PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-error -O2)
 
-# Support Android 15+ 16 KB page sizes.
-target_link_options(pm3_jni PRIVATE "-Wl,-z,max-page-size=16384")
-
-find_library(ANDROID_LOG_LIB log)
-target_link_libraries(pm3_jni PRIVATE
-    pm3rrg_rdv4_static
-    ${ANDROID_LOG_LIB}
-)
+if (ANDROID)
+    # Support Android 15+ 16 KB page sizes.
+    target_link_options(pm3_jni PRIVATE "-Wl,-z,max-page-size=16384")
+    find_library(ANDROID_LOG_LIB log)
+    target_link_libraries(pm3_jni PRIVATE
+        pm3rrg_rdv4_static
+        ${ANDROID_LOG_LIB}
+    )
+else()
+    find_package(JNI REQUIRED)
+    find_package(Threads REQUIRED)
+    target_include_directories(pm3_jni PRIVATE ${JNI_INCLUDE_DIRS})
+    target_link_libraries(pm3_jni PRIVATE
+        pm3rrg_rdv4_static
+        Threads::Threads
+        m
+        dl
+    )
+endif()

@@ -37,29 +37,41 @@ class Pm3ForegroundService : Service() {
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Proxmark Pocket active"
         val detail = intent?.getStringExtra(EXTRA_DETAIL) ?: "Reader session running"
         val showStop = intent?.getBooleanExtra(EXTRA_BUSY, false) ?: false
+        val preferConnectedDevice = intent?.getBooleanExtra(EXTRA_PREFER_CONNECTED_DEVICE, true) ?: true
 
         ensureChannel()
         val notification = buildNotification(title, detail, showStop)
-        try {
-            if (Build.VERSION.SDK_INT >= 34) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
-            }
-        } catch (_: SecurityException) {
-            // Device policy or missing runtime permission for connectedDevice FGS:
-            // fail safely without crashing the app; activity wake lock still protects foreground runs.
+        val started = startForegroundSafely(notification, preferConnectedDevice)
+        if (!started) {
             stopSelf()
-            return START_NOT_STICKY
-        } catch (_: Throwable) {
-            stopSelf()
-            return START_NOT_STICKY
         }
         return START_NOT_STICKY
+    }
+
+    private fun startForegroundSafely(notification: Notification, preferConnectedDevice: Boolean): Boolean {
+        if (Build.VERSION.SDK_INT < 34) {
+            return runCatching { startForeground(NOTIFICATION_ID, notification) }.isSuccess
+        }
+        val candidates = if (preferConnectedDevice) {
+            intArrayOf(
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            intArrayOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        }
+        for (fgsType in candidates) {
+            val ok = try {
+                startForeground(NOTIFICATION_ID, notification, fgsType)
+                true
+            } catch (_: SecurityException) {
+                false
+            } catch (_: Throwable) {
+                false
+            }
+            if (ok) return true
+        }
+        return false
     }
 
     private fun ensureChannel() {
@@ -70,7 +82,7 @@ class Pm3ForegroundService : Service() {
             "Active Proxmark Session",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Keeps USB, Bluetooth, BLE, and long RF commands running when backgrounded."
+            description = "Keeps USB, Bluetooth, BLE, Wi-Fi TCP, and long RF commands running when backgrounded."
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
@@ -110,15 +122,23 @@ class Pm3ForegroundService : Service() {
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_DETAIL = "detail"
         private const val EXTRA_BUSY = "busy"
+        private const val EXTRA_PREFER_CONNECTED_DEVICE = "prefer_connected_device"
 
         @Volatile
         var onStopRequested: (() -> Unit)? = null
 
-        fun update(context: Context, title: String, detail: String, busy: Boolean) {
+        fun update(
+            context: Context,
+            title: String,
+            detail: String,
+            busy: Boolean,
+            preferConnectedDevice: Boolean = true
+        ) {
             val intent = Intent(context, Pm3ForegroundService::class.java).apply {
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_DETAIL, detail)
                 putExtra(EXTRA_BUSY, busy)
+                putExtra(EXTRA_PREFER_CONNECTED_DEVICE, preferConnectedDevice)
             }
             runCatching {
                 ContextCompat.startForegroundService(context, intent)

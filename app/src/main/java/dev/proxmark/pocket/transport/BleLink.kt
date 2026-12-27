@@ -280,6 +280,9 @@ class BleLink private constructor(
     companion object {
         internal const val PREFERRED_MTU = 517
         internal const val MAX_CHUNK_BYTES = 512
+        internal const val GATT_STATUS_133 = 133
+        internal const val MTU_NEGOTIATION_TIMEOUT_MS = 2500L
+        internal const val GATT_133_RETRY_DELAY_MS = 300L
 
         private val CCCD = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
 
@@ -325,6 +328,33 @@ class BleLink private constructor(
         )
 
         fun open(context: Context, device: BluetoothDevice, label: String): BleLink {
+            var attempt = 0
+            while (true) {
+                when (val outcome = openOnce(context, device, label)) {
+                    is OpenAttempt.Connected -> return outcome.link
+                    is OpenAttempt.Failed -> {
+                        if (BleHandshakePolicy.shouldRetryGattStatus(outcome.gattStatus, attempt)) {
+                            attempt++
+                            try {
+                                Thread.sleep(GATT_133_RETRY_DELAY_MS)
+                            } catch (_: InterruptedException) {
+                                Thread.currentThread().interrupt()
+                                throw IOException(outcome.message)
+                            }
+                            continue
+                        }
+                        throw IOException(outcome.message)
+                    }
+                }
+            }
+        }
+
+        private sealed interface OpenAttempt {
+            data class Connected(val link: BleLink) : OpenAttempt
+            data class Failed(val message: String, val gattStatus: Int?) : OpenAttempt
+        }
+
+        private fun openOnce(context: Context, device: BluetoothDevice, label: String): OpenAttempt {
             val ready = CountDownLatch(1)
             val rxQueue = ChunkQueueInputStream()
             val writeGate = BleWriteGate()
@@ -332,16 +362,28 @@ class BleLink private constructor(
             var selectedTx: BluetoothGattCharacteristic? = null
             var negotiatedChunk = 20
             var failure: String? = null
+            var failureStatus: Int? = null
             var linkRef: BleLink? = null
+            var mtuGuard: MtuFallbackGuard? = null
 
             val callback = object : BluetoothGattCallback() {
                 override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
                     if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
-                        if (!g.requestMtu(PREFERRED_MTU)) {
-                            g.discoverServices()
+                        val guard = MtuFallbackGuard(MTU_NEGOTIATION_TIMEOUT_MS) {
+                            runCatching { g.discoverServices() }
+                        }
+                        mtuGuard = guard
+                        if (g.requestMtu(PREFERRED_MTU)) {
+                            guard.start()
+                        } else {
+                            guard.triggerNow()
                         }
                     } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                        failure = failure ?: "BLE disconnected (status $status)"
+                        mtuGuard?.cancel()
+                        if (failure == null) {
+                            failure = "BLE disconnected (status $status)"
+                            failureStatus = status
+                        }
                         ready.countDown()
                         rxQueue.close()
                         writeGate.close()
@@ -353,12 +395,19 @@ class BleLink private constructor(
                         negotiatedChunk = (mtu - 3).coerceIn(20, MAX_CHUNK_BYTES)
                         linkRef?.maxChunkSize = negotiatedChunk
                     }
-                    g.discoverServices()
+                    val guard = mtuGuard
+                    if (guard != null) {
+                        guard.triggerNow()
+                    } else {
+                        g.discoverServices()
+                    }
                 }
 
                 override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+                    mtuGuard?.cancel()
                     if (status != BluetoothGatt.GATT_SUCCESS) {
                         failure = "BLE service discovery failed ($status)"
+                        failureStatus = status
                         ready.countDown()
                         return
                     }
@@ -430,6 +479,7 @@ class BleLink private constructor(
                 override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
                     if (status != BluetoothGatt.GATT_SUCCESS) {
                         failure = "Failed enabling BLE notifications ($status)"
+                        failureStatus = status
                     }
                     ready.countDown()
                 }
@@ -459,20 +509,69 @@ class BleLink private constructor(
             }
 
             val gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
-                ?: throw IOException("Could not open BLE GATT connection.")
+                ?: return OpenAttempt.Failed("Could not open BLE GATT connection.", null)
 
             val completed = ready.await(12, TimeUnit.SECONDS)
+            mtuGuard?.cancel()
             if (!completed || failure != null || selectedTx == null) {
                 runCatching { gatt.disconnect() }
                 runCatching { gatt.close() }
                 runCatching { rxQueue.close() }
                 writeGate.close()
-                throw IOException(failure ?: "BLE connection timed out.")
+                return OpenAttempt.Failed(failure ?: "BLE connection timed out.", failureStatus)
             }
 
             val link = BleLink(label, gatt, selectedTx!!, rxQueue, writeGate, negotiatedChunk)
             linkRef = link
-            return link
+            return OpenAttempt.Connected(link)
         }
+    }
+}
+
+/**
+ * Pure retry & timeout helpers for Android BLE GATT connection reliability:
+ * - Retries transient Android `GATT_ERROR (133)` once automatically.
+ * - Ensures `discoverServices()` runs exactly once even if a peripheral ignores `requestMtu(517)`.
+ */
+internal object BleHandshakePolicy {
+    fun shouldRetryGattStatus(status: Int?, attempt: Int, maxRetries: Int = 1): Boolean =
+        status == BleLink.GATT_STATUS_133 && attempt < maxRetries
+}
+
+internal class MtuFallbackGuard(
+    private val timeoutMs: Long,
+    private val onDiscover: () -> Unit
+) {
+    private val fired = AtomicBoolean(false)
+    private val cancelled = AtomicBoolean(false)
+    @Volatile private var watchdog: Thread? = null
+
+    fun start() {
+        val t = Thread({
+            try {
+                Thread.sleep(timeoutMs)
+            } catch (_: InterruptedException) {
+                return@Thread
+            }
+            if (!cancelled.get() && fired.compareAndSet(false, true)) {
+                onDiscover()
+            }
+        }, "ble-mtu-fallback").apply {
+            isDaemon = true
+            start()
+        }
+        watchdog = t
+    }
+
+    fun triggerNow() {
+        watchdog?.interrupt()
+        if (!cancelled.get() && fired.compareAndSet(false, true)) {
+            onDiscover()
+        }
+    }
+
+    fun cancel() {
+        cancelled.set(true)
+        watchdog?.interrupt()
     }
 }

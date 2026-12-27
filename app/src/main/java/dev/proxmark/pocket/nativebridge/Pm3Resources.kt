@@ -28,7 +28,7 @@ object Pm3Resources {
     fun pm3Dir(context: Context): File = File(homeDir(context), ".proxmark3")
 
     @Throws(java.io.IOException::class)
-    fun ensureExtracted(context: Context): File {
+    fun ensureExtracted(context: Context, onProgress: ((Int) -> Unit)? = null): File {
         val home = homeDir(context)
         val pm3 = pm3Dir(context)
         pm3.mkdirs()
@@ -43,38 +43,56 @@ object Pm3Resources {
             return home
         }
 
-        val canonicalRoot = pm3.canonicalFile
         context.assets.open(ASSET_ARCHIVE).use { raw ->
-            ZipInputStream(raw.buffered()).use { zip ->
-                val buf = ByteArray(16 * 1024)
-                while (true) {
-                    val entry = zip.nextEntry ?: break
-                    val target = File(pm3, entry.name)
-                    val canonicalTarget = target.canonicalFile
-                    if (!canonicalTarget.path.startsWith(canonicalRoot.path + File.separator) &&
-                        canonicalTarget.path != canonicalRoot.path
-                    ) {
-                        zip.closeEntry()
-                        continue
-                    }
-                    if (entry.isDirectory) {
-                        canonicalTarget.mkdirs()
-                    } else {
-                        canonicalTarget.parentFile?.mkdirs()
-                        FileOutputStream(canonicalTarget).use { out ->
-                            while (true) {
-                                val n = zip.read(buf)
-                                if (n <= 0) break
-                                out.write(buf, 0, n)
-                            }
-                        }
-                    }
-                    zip.closeEntry()
-                }
-            }
+            extractZipToDir(raw, pm3, onProgress)
         }
         stampFile.writeText(expectedStamp)
         return home
+    }
+
+    @Throws(java.io.IOException::class)
+    fun extractZipToDir(
+        raw: java.io.InputStream,
+        pm3: File,
+        onEntryExtracted: ((Int) -> Unit)? = null
+    ) {
+        pm3.mkdirs()
+        val canonicalRoot = pm3.canonicalFile
+        var extracted = 0
+        ZipInputStream(raw.buffered()).use { zip ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                val target = File(pm3, entry.name)
+                val canonicalTarget = target.canonicalFile
+                if (!canonicalTarget.path.startsWith(canonicalRoot.path + File.separator) &&
+                    canonicalTarget.path != canonicalRoot.path
+                ) {
+                    zip.closeEntry()
+                    continue
+                }
+                if (entry.isDirectory) {
+                    canonicalTarget.mkdirs()
+                } else {
+                    canonicalTarget.parentFile?.mkdirs()
+                    FileOutputStream(canonicalTarget).use { out ->
+                        while (true) {
+                            val n = zip.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                        }
+                    }
+                    extracted++
+                    if (onEntryExtracted != null && (extracted == 1 || extracted % 25 == 0)) {
+                        onEntryExtracted(extracted)
+                    }
+                }
+                zip.closeEntry()
+            }
+        }
+        if (onEntryExtracted != null && extracted > 0) {
+            onEntryExtracted(extracted)
+        }
     }
 
     fun listLuaScripts(context: Context): List<String> {

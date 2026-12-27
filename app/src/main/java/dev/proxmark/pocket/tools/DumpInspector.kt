@@ -1,6 +1,18 @@
 package dev.proxmark.pocket.tools
 
 import java.io.File
+import kotlin.math.max
+
+enum class AccessBitsPreset(
+    val label: String,
+    val hex3: String,
+    val summary: String
+) {
+    FACTORY("Factory Transport", "FF0780", "Key A/B full R/W (default)"),
+    MAD_NDEF("MAD / NDEF", "787788", "Read Key A/B · Write Key B"),
+    TRAILER_KEY_B("Protect Trailer (Key B)", "7F0788", "Data R/W A/B · Trailer Key B only"),
+    VALUE_BLOCK("Value / Counter", "08778F", "Read/Dec A/B · Write/Inc Key B")
+}
 
 data class MifareSector(
     val index: Int,
@@ -25,27 +37,220 @@ data class MifareDumpSummary(
     val sectors: List<MifareSector>
 )
 
+data class NtagPage(
+    val index: Int,
+    val role: String,
+    val hex: String,
+    val ascii: String
+)
+
+data class NtagDumpSummary(
+    val cardLabel: String,
+    val totalBytes: Int,
+    val pageCount: Int,
+    val uidHex: String,
+    val bcc0Valid: Boolean,
+    val bcc1Valid: Boolean,
+    val staticLockHex: String,
+    val capabilityContainerHex: String,
+    val ndefPreview: String?,
+    val pages: List<NtagPage>
+)
+
+data class T55xxConfig(
+    val rawHex: String,
+    val bitrateLabel: String,
+    val modulationLabel: String,
+    val maxBlock: Int,
+    val passwordMode: Boolean,
+    val sequenceTerminator: Boolean,
+    val xMode: Boolean,
+    val aorMode: Boolean,
+    val porDelay: Boolean
+)
+
+data class T55xxBlock(
+    val page: Int,
+    val block: Int,
+    val index: Int,
+    val role: String,
+    val hex: String
+)
+
+data class T55xxDumpSummary(
+    val cardLabel: String,
+    val totalBytes: Int,
+    val config: T55xxConfig,
+    val blocks: List<T55xxBlock>
+)
+
+sealed interface StructuredDump {
+    val label: String
+    val totalBytes: Int
+
+    data class Mifare(val summary: MifareDumpSummary) : StructuredDump {
+        override val label: String = summary.cardSizeLabel
+        override val totalBytes: Int = summary.totalBytes
+    }
+
+    data class Ntag(val summary: NtagDumpSummary) : StructuredDump {
+        override val label: String = summary.cardLabel
+        override val totalBytes: Int = summary.totalBytes
+    }
+
+    data class T55xx(val summary: T55xxDumpSummary) : StructuredDump {
+        override val label: String = summary.cardLabel
+        override val totalBytes: Int = summary.totalBytes
+    }
+}
+
+data class DiffRow(
+    val rowIndex: Int,
+    val offsetHex: String,
+    val bytesA: ByteArray?,
+    val bytesB: ByteArray?,
+    val changedByteIndices: Set<Int>
+) {
+    val hasDifference: Boolean get() = changedByteIndices.isNotEmpty()
+}
+
+data class DumpDiffResult(
+    val nameA: String,
+    val nameB: String,
+    val sizeA: Int,
+    val sizeB: Int,
+    val rowWidth: Int,
+    val differingBytes: Int,
+    val differingRows: Int,
+    val rows: List<DiffRow>
+) {
+    val identical: Boolean get() = sizeA == sizeB && differingBytes == 0
+}
+
+object DumpDiff {
+    fun diff(
+        nameA: String,
+        bytesA: ByteArray,
+        nameB: ByteArray,
+        rowWidth: Int = 16
+    ): DumpDiffResult = diff(nameA, bytesA, "Comparison", nameB, rowWidth)
+
+    fun diff(
+        nameA: String,
+        bytesA: ByteArray,
+        nameB: String,
+        bytesB: ByteArray,
+        rowWidth: Int = 16
+    ): DumpDiffResult {
+        val width = rowWidth.coerceIn(4, 16)
+        val maxLen = max(bytesA.size, bytesB.size)
+        val rowCount = if (maxLen == 0) 0 else (maxLen + width - 1) / width
+        val rows = ArrayList<DiffRow>(rowCount)
+        var diffBytes = 0
+        var diffRows = 0
+
+        for (r in 0 until rowCount) {
+            val start = r * width
+            val endA = minOf(start + width, bytesA.size)
+            val endB = minOf(start + width, bytesB.size)
+            val sliceA = if (start < bytesA.size) bytesA.copyOfRange(start, endA) else null
+            val sliceB = if (start < bytesB.size) bytesB.copyOfRange(start, endB) else null
+            val rowLen = max(sliceA?.size ?: 0, sliceB?.size ?: 0)
+            val changed = LinkedHashSet<Int>()
+            for (i in 0 until rowLen) {
+                val a = sliceA?.getOrNull(i)
+                val b = sliceB?.getOrNull(i)
+                if (a != b) {
+                    changed.add(i)
+                    diffBytes++
+                }
+            }
+            if (changed.isNotEmpty()) diffRows++
+            rows += DiffRow(
+                rowIndex = r,
+                offsetHex = "%04X".format(start),
+                bytesA = sliceA,
+                bytesB = sliceB,
+                changedByteIndices = changed
+            )
+        }
+
+        return DumpDiffResult(
+            nameA = nameA,
+            nameB = nameB,
+            sizeA = bytesA.size,
+            sizeB = bytesB.size,
+            rowWidth = width,
+            differingBytes = diffBytes,
+            differingRows = diffRows,
+            rows = rows
+        )
+    }
+}
+
 /**
- * Pure-Kotlin structural decoder for MIFARE Classic binary (`.bin`/`.mfd`) and ASCII hex (`.eml`)
- * dumps so the Vault can inspect manufacturer Block 0, sector data blocks, Keys A/B, and access bits.
+ * Pure-Kotlin structural decoder & editor for MIFARE Classic (`.bin`/`.mfd`/`.eml`),
+ * NTAG213/215/216 / Ultralight, and T5577/T55xx dumps so the Vault can inspect, edit,
+ * validate BCC/access bits, diff two dumps side-by-side, and save modified binaries back to disk.
  */
 object DumpInspector {
-    private val validSizes = mapOf(
+    private val mifareSizes = mapOf(
         320 to "MIFARE Classic Mini (320 B · 5 sectors)",
         1024 to "MIFARE Classic 1K (1024 B · 16 sectors)",
         2048 to "MIFARE Classic 2K (2048 B · 32 sectors)",
         4096 to "MIFARE Classic 4K (4096 B · 40 sectors)"
     )
 
-    fun inspectFile(file: File): MifareDumpSummary? {
+    private val ntagSizes = mapOf(
+        64 to "MIFARE Ultralight (64 B · 16 pages)",
+        80 to "MIFARE Ultralight EV1 MF0UL11 (80 B · 20 pages)",
+        164 to "MIFARE Ultralight EV1 MF0UL21 (164 B · 41 pages)",
+        180 to "NTAG213 (180 B · 45 pages)",
+        192 to "MIFARE Ultralight C (192 B · 48 pages)",
+        540 to "NTAG215 (540 B · 135 pages)",
+        924 to "NTAG216 (924 B · 231 pages)"
+    )
+
+    private val t55xxSizes = mapOf(
+        32 to "T5577 Page 0 Dump (32 B · 8 blocks)",
+        48 to "T5577 Full Dump (48 B · Page 0 + Page 1)"
+    )
+
+    fun readDumpBytes(file: File): ByteArray? {
         if (!file.isFile || file.length() > 65_536L) return null
         val ext = file.extension.lowercase()
-        val bytes = when (ext) {
-            "bin", "mfd" -> runCatching { file.readBytes() }.getOrNull()
+        return when (ext) {
+            "bin", "mfd", "dump" -> runCatching { file.readBytes() }.getOrNull()
             "eml" -> runCatching { parseEmlBytes(file.readText()) }.getOrNull()
             else -> null
-        } ?: return null
+        }
+    }
+
+    fun inspectFile(file: File): MifareDumpSummary? {
+        val bytes = readDumpBytes(file) ?: return null
         return inspectBytes(bytes)
+    }
+
+    fun inspectNtagFile(file: File): NtagDumpSummary? {
+        val bytes = readDumpBytes(file) ?: return null
+        return inspectNtagBytes(bytes)
+    }
+
+    fun inspectT55xxFile(file: File): T55xxDumpSummary? {
+        val bytes = readDumpBytes(file) ?: return null
+        return inspectT55xxBytes(bytes)
+    }
+
+    fun inspectAnyFile(file: File): StructuredDump? {
+        val bytes = readDumpBytes(file) ?: return null
+        return inspectAnyBytes(bytes)
+    }
+
+    fun inspectAnyBytes(bytes: ByteArray): StructuredDump? {
+        inspectBytes(bytes)?.let { return StructuredDump.Mifare(it) }
+        inspectNtagBytes(bytes)?.let { return StructuredDump.Ntag(it) }
+        inspectT55xxBytes(bytes)?.let { return StructuredDump.T55xx(it) }
+        return null
     }
 
     fun parseEmlBytes(text: String): ByteArray? {
@@ -61,19 +266,122 @@ object DumpInspector {
         }
     }
 
+    fun parseHexBytes(raw: String, expectedBytes: Int): ByteArray? {
+        val cleaned = raw.trim()
+            .replace(" ", "")
+            .replace(":", "")
+            .replace("-", "")
+        if (cleaned.length != expectedBytes * 2) return null
+        if (!cleaned.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
+        return ByteArray(expectedBytes) { i ->
+            cleaned.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+        }
+    }
+
+    fun toEmlString(bytes: ByteArray, rowWidth: Int = 16): String = buildString {
+        for (row in bytes.indices step rowWidth) {
+            val end = minOf(row + rowWidth, bytes.size)
+            appendLine(hexCompact(bytes, row, end - row))
+        }
+    }.trimEnd()
+
+    fun computeBcc(uid4: ByteArray): Byte {
+        require(uid4.size >= 4) { "4-byte UID required for BCC" }
+        return ((uid4[0].toInt() xor uid4[1].toInt() xor uid4[2].toInt() xor uid4[3].toInt()) and 0xFF).toByte()
+    }
+
+    fun withUpdatedBlock(bytes: ByteArray, blockIndex: Int, hex16: String): ByteArray? {
+        if (bytes.size !in mifareSizes) return null
+        val totalBlocks = bytes.size / 16
+        if (blockIndex !in 0 until totalBlocks) return null
+        val parsed = parseHexBytes(hex16, 16) ?: return null
+        val copy = bytes.copyOf()
+        System.arraycopy(parsed, 0, copy, blockIndex * 16, 16)
+        return copy
+    }
+
+    /**
+     * Updates Manufacturer Block 0's 4-byte UID and automatically recalculates BCC (byte 4),
+     * optionally updating SAK (byte 5) and ATQA (bytes 6..7).
+     */
+    fun withUpdatedUid4(
+        bytes: ByteArray,
+        uid4Hex: String,
+        sakHex: String? = null,
+        atqaHex: String? = null
+    ): ByteArray? {
+        if (bytes.size !in mifareSizes) return null
+        val uid = parseHexBytes(uid4Hex, 4) ?: return null
+        val sak = sakHex?.takeIf { it.isNotBlank() }?.let { parseHexBytes(it, 1) ?: return null }
+        val atqa = atqaHex?.takeIf { it.isNotBlank() }?.let { parseHexBytes(it, 2) ?: return null }
+        val copy = bytes.copyOf()
+        System.arraycopy(uid, 0, copy, 0, 4)
+        copy[4] = computeBcc(uid)
+        if (sak != null) copy[5] = sak[0]
+        if (atqa != null) {
+            copy[6] = atqa[0]
+            copy[7] = atqa[1]
+        }
+        return copy
+    }
+
+    /**
+     * Updates a MIFARE Classic sector trailer (Key A, Access Bits, User Byte, Key B).
+     * Rejects invalid access-bit complements so users cannot accidentally permanently lock a sector.
+     */
+    fun withUpdatedSectorTrailer(
+        bytes: ByteArray,
+        sectorIndex: Int,
+        keyAHex: String,
+        accessHex3: String,
+        userByteHex: String,
+        keyBHex: String
+    ): ByteArray? {
+        val summary = inspectBytes(bytes) ?: return null
+        val sector = summary.sectors.getOrNull(sectorIndex) ?: return null
+        val keyA = parseHexBytes(keyAHex, 6) ?: return null
+        val acc = parseHexBytes(accessHex3, 3) ?: return null
+        val user = parseHexBytes(userByteHex, 1) ?: return null
+        val keyB = parseHexBytes(keyBHex, 6) ?: return null
+        if (!isAccessBitsValid(acc[0].toInt() and 0xFF, acc[1].toInt() and 0xFF, acc[2].toInt() and 0xFF)) {
+            return null
+        }
+        val copy = bytes.copyOf()
+        val off = sector.trailerBlock * 16
+        System.arraycopy(keyA, 0, copy, off, 6)
+        System.arraycopy(acc, 0, copy, off + 6, 3)
+        copy[off + 9] = user[0]
+        System.arraycopy(keyB, 0, copy, off + 10, 6)
+        return copy
+    }
+
+    fun withUpdatedNtagPage(bytes: ByteArray, pageIndex: Int, hex4: String): ByteArray? {
+        if (bytes.size !in ntagSizes) return null
+        val totalPages = bytes.size / 4
+        if (pageIndex !in 0 until totalPages) return null
+        val parsed = parseHexBytes(hex4, 4) ?: return null
+        val copy = bytes.copyOf()
+        System.arraycopy(parsed, 0, copy, pageIndex * 4, 4)
+        return copy
+    }
+
+    fun withUpdatedT55xxBlock(bytes: ByteArray, blockIndex: Int, hex4: String): ByteArray? {
+        if (bytes.size !in t55xxSizes) return null
+        val totalBlocks = bytes.size / 4
+        if (blockIndex !in 0 until totalBlocks) return null
+        val parsed = parseHexBytes(hex4, 4) ?: return null
+        val copy = bytes.copyOf()
+        System.arraycopy(parsed, 0, copy, blockIndex * 4, 4)
+        return copy
+    }
+
     fun inspectBytes(bytes: ByteArray): MifareDumpSummary? {
-        val label = validSizes[bytes.size] ?: return null
+        val label = mifareSizes[bytes.size] ?: return null
         val block0 = bytes.copyOfRange(0, 16)
-        // Standard 4-byte UID: bytes 0..3, BCC = byte 4, SAK = byte 5, ATQA = bytes 6..7
-        val bccExpected = (block0[0].toInt() xor block0[1].toInt() xor block0[2].toInt() xor block0[3].toInt()) and 0xFF
+        val bccExpected = computeBcc(block0).toInt() and 0xFF
         val bccActual = block0[4].toInt() and 0xFF
         val is4ByteUid = bccExpected == bccActual
-        val uidHex = if (is4ByteUid) {
-            hexSpaced(block0, 0, 4)
-        } else {
-            // 7-byte UID in bytes 0..6
-            hexSpaced(block0, 0, 7)
-        }
+        val uidHex = if (is4ByteUid) hexSpaced(block0, 0, 4) else hexSpaced(block0, 0, 7)
         val sakHex = "%02X".format(block0[5].toInt() and 0xFF)
         val atqaHex = hexSpaced(block0, 6, 2)
 
@@ -91,8 +399,7 @@ object DumpInspector {
             val dataBlocks = ArrayList<Pair<Int, String>>(blocksInSector - 1)
             for (b in 0 until blocksInSector - 1) {
                 val blkIdx = blockCursor + b
-                val offset = blkIdx * 16
-                dataBlocks += blkIdx to hexSpaced(bytes, offset, 16)
+                dataBlocks += blkIdx to hexSpaced(bytes, blkIdx * 16, 16)
             }
             val trailerBlk = blockCursor + blocksInSector - 1
             val tOff = trailerBlk * 16
@@ -136,6 +443,158 @@ object DumpInspector {
         )
     }
 
+    fun inspectNtagBytes(bytes: ByteArray): NtagDumpSummary? {
+        val label = ntagSizes[bytes.size] ?: return null
+        val pageCount = bytes.size / 4
+        // 7-byte UID spans page 0 bytes 0..2 and page 1 bytes 0..3.
+        val uidBytes = byteArrayOf(
+            bytes[0], bytes[1], bytes[2],
+            bytes[4], bytes[5], bytes[6], bytes[7]
+        )
+        val bcc0Calc = (0x88 xor (bytes[0].toInt() and 0xFF) xor (bytes[1].toInt() and 0xFF) xor (bytes[2].toInt() and 0xFF)) and 0xFF
+        val bcc1Calc = ((bytes[4].toInt() and 0xFF) xor (bytes[5].toInt() and 0xFF) xor (bytes[6].toInt() and 0xFF) xor (bytes[7].toInt() and 0xFF)) and 0xFF
+        val bcc0Valid = bcc0Calc == (bytes[3].toInt() and 0xFF)
+        val bcc1Valid = bcc1Calc == (bytes[8].toInt() and 0xFF)
+        val staticLock = hexSpaced(bytes, 10, 2)
+        val cc = hexSpaced(bytes, 12, 4)
+
+        val userEndPage = when (pageCount) {
+            45 -> 39   // NTAG213: user pages 4..39, 40=DynLock, 41=CFG0, 42=CFG1, 43=PWD, 44=PACK
+            135 -> 129 // NTAG215: user pages 4..129
+            231 -> 225 // NTAG216: user pages 4..225
+            48 -> 39   // Ultralight C: user pages 4..39, 40..47 lock/cnt/3DES keys
+            else -> pageCount - 1
+        }
+
+        val pages = ArrayList<NtagPage>(pageCount)
+        for (p in 0 until pageCount) {
+            val off = p * 4
+            val role = when {
+                p == 0 -> "UID0–2 / BCC0"
+                p == 1 -> "UID3–6"
+                p == 2 -> "BCC1 / Int / Lock"
+                p == 3 -> "CC (NDEF)"
+                p <= userEndPage -> "User"
+                pageCount in setOf(45, 135, 231) && p == pageCount - 5 -> "DynLock"
+                pageCount in setOf(45, 135, 231) && p == pageCount - 4 -> "CFG0"
+                pageCount in setOf(45, 135, 231) && p == pageCount - 3 -> "CFG1"
+                pageCount in setOf(45, 135, 231) && p == pageCount - 2 -> "PWD"
+                pageCount in setOf(45, 135, 231) && p == pageCount - 1 -> "PACK"
+                else -> "Config / Key"
+            }
+            pages += NtagPage(
+                index = p,
+                role = role,
+                hex = hexSpaced(bytes, off, 4),
+                ascii = asciiPreview(bytes, off, 4)
+            )
+        }
+
+        // Extract readable ASCII runs from user pages (e.g. NDEF URI/Text payloads)
+        val userStart = 16
+        val userEnd = minOf((userEndPage + 1) * 4, bytes.size)
+        val ndefPreview = if (userEnd > userStart) {
+            val runs = Regex("[\\x20-\\x7E]{4,}")
+                .findAll(String(bytes, userStart, userEnd - userStart, Charsets.ISO_8859_1))
+                .map { it.value.trim() }
+                .filter { it.length >= 4 }
+                .take(4)
+                .toList()
+            runs.joinToString(" · ").takeIf { it.isNotBlank() }
+        } else null
+
+        return NtagDumpSummary(
+            cardLabel = label,
+            totalBytes = bytes.size,
+            pageCount = pageCount,
+            uidHex = hexSpaced(uidBytes, 0, 7),
+            bcc0Valid = bcc0Valid,
+            bcc1Valid = bcc1Valid,
+            staticLockHex = staticLock,
+            capabilityContainerHex = cc,
+            ndefPreview = ndefPreview,
+            pages = pages
+        )
+    }
+
+    fun inspectT55xxBytes(bytes: ByteArray): T55xxDumpSummary? {
+        val label = t55xxSizes[bytes.size] ?: return null
+        val blockCount = bytes.size / 4
+        val block0Word = ((bytes[0].toInt() and 0xFF) shl 24) or
+            ((bytes[1].toInt() and 0xFF) shl 16) or
+            ((bytes[2].toInt() and 0xFF) shl 8) or
+            (bytes[3].toInt() and 0xFF)
+        val config = decodeT55x7Config(block0Word)
+
+        val blocks = ArrayList<T55xxBlock>(blockCount)
+        for (i in 0 until blockCount) {
+            val page = if (i < 8) 0 else 1
+            val blk = if (i < 8) i else i - 8
+            val role = when {
+                page == 0 && blk == 0 -> "Config (Block 0)"
+                page == 0 && blk == 7 -> if (config.passwordMode) "Password (Block 7)" else "User / Password"
+                page == 0 -> "Data (P0 B$blk)"
+                page == 1 && blk == 0 -> "Traceability 1"
+                page == 1 && blk == 1 -> "Traceability 2"
+                else -> "Manufacturer (P1 B$blk)"
+            }
+            blocks += T55xxBlock(
+                page = page,
+                block = blk,
+                index = i,
+                role = role,
+                hex = hexCompact(bytes, i * 4, 4)
+            )
+        }
+        return T55xxDumpSummary(
+            cardLabel = label,
+            totalBytes = bytes.size,
+            config = config,
+            blocks = blocks
+        )
+    }
+
+    /** Decodes Atmel/Microchip T5577 Block 0 configuration word using upstream `include/protocols.h` bitmasks. */
+    fun decodeT55x7Config(word: Int): T55xxConfig {
+        val bitrate = when (word and 0x001C_0000) {
+            0x0000_0000 -> "RF/8"
+            0x0004_0000 -> "RF/16"
+            0x0008_0000 -> "RF/32"
+            0x000C_0000 -> "RF/40"
+            0x0010_0000 -> "RF/50"
+            0x0014_0000 -> "RF/64"
+            0x0018_0000 -> "RF/100"
+            0x001C_0000 -> "RF/128"
+            else -> "RF/?"
+        }
+        val mod = when (word and 0x0001_F000) {
+            0x0000_0000 -> "Direct / NRZ"
+            0x0000_1000 -> "PSK1"
+            0x0000_2000 -> "PSK2"
+            0x0000_3000 -> "PSK3"
+            0x0000_4000 -> "FSK1"
+            0x0000_5000 -> "FSK2"
+            0x0000_6000 -> "FSK1a"
+            0x0000_7000 -> "FSK2a"
+            0x0000_8000 -> "Manchester"
+            0x0001_0000 -> "Biphase"
+            0x0001_8000 -> "Diphase"
+            else -> "Mod 0x%02X".format((word ushr 12) and 0x1F)
+        }
+        val maxBlock = (word ushr 5) and 0x07
+        return T55xxConfig(
+            rawHex = "%08X".format(word),
+            bitrateLabel = bitrate,
+            modulationLabel = mod,
+            maxBlock = maxBlock,
+            passwordMode = (word and 0x0000_0010) != 0,
+            sequenceTerminator = (word and 0x0000_0008) != 0,
+            xMode = (word and 0x0002_0000) != 0,
+            aorMode = (word and 0x0000_0200) != 0,
+            porDelay = (word and 0x0000_0001) != 0
+        )
+    }
+
     /** Validates MIFARE Classic inverted complement nibbles in bytes 6, 7, 8. */
     fun isAccessBitsValid(b6: Int, b7: Int, b8: Int): Boolean {
         val c1Inv = b6 and 0x0F
@@ -150,7 +609,8 @@ object DumpInspector {
     private fun describeAccessBits(b6: Int, b7: Int, b8: Int): String {
         if (b6 == 0xFF && b7 == 0x07 && b8 == 0x80) return "Factory transport (Key A/B R/W)"
         if (b6 == 0x78 && b7 == 0x77 && b8 == 0x88) return "Read-only Key A · Write Key B (MAD/NDEF)"
-        if (b6 == 0x7F && b7 == 0x07 && b8 == 0x88) return "Read Key A/B · Write Key B"
+        if (b6 == 0x7F && b7 == 0x07 && b8 == 0x88) return "Data R/W A/B · Trailer Key B only"
+        if (b6 == 0x08 && b7 == 0x77 && b8 == 0x8F) return "Value block · Read/Dec A/B · Write Key B"
         val c1 = (b7 ushr 4) and 0x0F
         val c2 = b8 and 0x0F
         val c3 = (b8 ushr 4) and 0x0F
@@ -163,14 +623,22 @@ object DumpInspector {
         return "Valid C1C2C3: $bits"
     }
 
-    private fun hexCompact(bytes: ByteArray, offset: Int, len: Int): String =
+    private fun asciiPreview(bytes: ByteArray, offset: Int, len: Int): String =
+        buildString(len) {
+            for (i in offset until offset + len) {
+                val c = bytes[i].toInt() and 0xFF
+                append(if (c in 32..126) c.toChar() else '.')
+            }
+        }
+
+    fun hexCompact(bytes: ByteArray, offset: Int, len: Int): String =
         buildString(len * 2) {
             for (i in offset until offset + len) {
                 append("%02X".format(bytes[i].toInt() and 0xFF))
             }
         }
 
-    private fun hexSpaced(bytes: ByteArray, offset: Int, len: Int): String =
+    fun hexSpaced(bytes: ByteArray, offset: Int, len: Int): String =
         buildString(len * 3) {
             for (i in offset until offset + len) {
                 if (i > offset) append(' ')

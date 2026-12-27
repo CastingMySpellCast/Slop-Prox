@@ -22,20 +22,34 @@ data class Pm3Result(
  * JNI binding to libpm3_jni.so (upstream RRG/Iceman libpm3rrg_rdv4_static).
  */
 object Pm3NativeBridge {
-    val loaded: Boolean
-    val loadError: String?
+    @Volatile var loaded: Boolean = false
+        private set
+    @Volatile var loadError: String? = null
+        private set
 
     init {
-        var ok = false
-        var err: String? = null
         try {
             System.loadLibrary("pm3_jni")
-            ok = true
+            loaded = true
+            loadError = null
         } catch (t: Throwable) {
-            err = t.message ?: t::class.java.simpleName
+            loaded = false
+            loadError = t.message ?: t::class.java.simpleName
         }
-        loaded = ok
-        loadError = err
+    }
+
+    /** Loads a host-compiled libpm3_jni.so in JVM integration tests without altering Android runtime behavior. */
+    internal fun loadHostLibrary(file: File): Boolean {
+        if (loaded) return true
+        return try {
+            System.load(file.absolutePath)
+            loaded = true
+            loadError = null
+            true
+        } catch (t: Throwable) {
+            loadError = t.message ?: t::class.java.simpleName
+            false
+        }
     }
 
     external fun nativeInit(homeDir: String)
@@ -59,6 +73,7 @@ object Pm3NativeBridge {
         listener: Pm3OutputListener?
     ): Int
     external fun nativeGetGraphBuffer(maxSamples: Int): IntArray
+    external fun nativeGetDemodBuffer(maxBits: Int): ByteArray
 }
 
 interface Pm3Engine {
@@ -76,6 +91,7 @@ interface Pm3Engine {
     fun sendInput(text: String): Boolean
     fun vocabulary(onlyAvailable: Boolean = true): List<String>
     fun graphBuffer(maxSamples: Int = 65_536): IntArray = IntArray(0)
+    fun demodBuffer(maxBits: Int = 8192): ByteArray = ByteArray(0)
     fun flash(
         port: String,
         imagePaths: List<String>,
@@ -200,6 +216,9 @@ class NativePm3Engine : Pm3Engine {
 
     override fun graphBuffer(maxSamples: Int): IntArray =
         if (Pm3NativeBridge.loaded) Pm3NativeBridge.nativeGetGraphBuffer(maxSamples) else IntArray(0)
+
+    override fun demodBuffer(maxBits: Int): ByteArray =
+        if (Pm3NativeBridge.loaded) Pm3NativeBridge.nativeGetDemodBuffer(maxBits) else ByteArray(0)
 
     override fun flash(
         port: String,

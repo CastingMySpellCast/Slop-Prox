@@ -61,6 +61,40 @@ tasks.register('packagePm3Resources', Zip) {
     }
 }
 
+def hostPm3BuildDir = layout.buildDirectory.dir('host-jni')
+def hostPm3LibName = System.getProperty('os.name').toLowerCase().contains('mac') ? 'libpm3_jni.dylib' : 'libpm3_jni.so'
+def hostPm3LibFile = layout.buildDirectory.file("host-jni/${hostPm3LibName}")
+
+tasks.register('buildHostPm3Jni') {
+    inputs.file(file('src/main/cpp/CMakeLists.txt'))
+    inputs.file(file('src/main/cpp/pm3_jni.c'))
+    inputs.file(new File(pm3SubmoduleDir, 'include/pm3_cmd.h'))
+    outputs.file(hostPm3LibFile)
+    doLast {
+        def buildDir = hostPm3BuildDir.get().asFile
+        buildDir.mkdirs()
+        def useNinja = ['sh', '-c', 'command -v ninja >/dev/null 2>&1'].execute().waitFor() == 0
+        def cfgCmd = ['cmake']
+        if (useNinja) cfgCmd.addAll(['-G', 'Ninja'])
+        cfgCmd.addAll([
+            '-S', file('src/main/cpp').absolutePath,
+            '-B', buildDir.absolutePath,
+            '-DCMAKE_BUILD_TYPE=Release'
+        ])
+        def cfgProc = new ProcessBuilder(cfgCmd).inheritIO().start()
+        if (cfgProc.waitFor() != 0) {
+            throw new GradleException('Host CMake configure failed (ensure cmake and liblz4-dev are installed).')
+        }
+        def jobs = Runtime.runtime.availableProcessors().toString()
+        def buildProc = new ProcessBuilder(
+            'cmake', '--build', buildDir.absolutePath, '--target', 'pm3_jni', '-j', jobs
+        ).inheritIO().start()
+        if (buildProc.waitFor() != 0) {
+            throw new GradleException('Host libpm3_jni build failed.')
+        }
+    }
+}
+
 android {
     namespace 'dev.proxmark.pocket'
     compileSdk 35
@@ -70,17 +104,41 @@ android {
         applicationId 'dev.proxmark.pocket'
         minSdk 26
         targetSdk 35
-        versionCode 5
-        versionName '1.0.0'
+        versionCode 6
+        versionName '1.1.0'
 
-        ndk {
-            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        if (!project.hasProperty('splitAbis')) {
+            ndk {
+                abiFilters 'arm64-v8a', 'armeabi-v7a'
+            }
         }
         externalNativeBuild {
             cmake {
                 arguments '-DANDROID_STL=c++_static'
                 targets 'pm3_jni'
             }
+        }
+    }
+
+    if (project.hasProperty('splitAbis')) {
+        splits {
+            abi {
+                enable true
+                reset()
+                include 'arm64-v8a', 'armeabi-v7a'
+                universalApk true
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 
@@ -105,12 +163,27 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = '17' }
-    testOptions.unitTests.includeAndroidResources = true
+    testOptions {
+        unitTests {
+            includeAndroidResources = true
+            all {
+                systemProperty 'pm3.host.lib', hostPm3LibFile.get().asFile.absolutePath
+                systemProperty 'pm3.resources.zip', new File(pm3GeneratedAssetsDir.get().asFile, 'pm3-resources.zip').absolutePath
+            }
+        }
+    }
 }
 
 tasks.configureEach { t ->
-    if (t.name.startsWith('merge') && t.name.endsWith('Assets')) {
+    if ((t.name.startsWith('merge') && t.name.endsWith('Assets')) ||
+        t.name.contains('Lint') ||
+        t.name.startsWith('lint')
+    ) {
         t.dependsOn 'packagePm3Resources'
+    }
+    if (t.name.startsWith('test') && t.name.endsWith('UnitTest')) {
+        t.dependsOn 'packagePm3Resources'
+        t.dependsOn 'buildHostPm3Jni'
     }
 }
 

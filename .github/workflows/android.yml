@@ -16,15 +16,41 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Install host native test deps (liblz4-dev, ninja)
+        run: sudo apt-get update && sudo apt-get install -y liblz4-dev ninja-build
       - name: Install Android NDK and CMake
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "cmake;3.22.1"
       - uses: gradle/actions/setup-gradle@v4
-      - name: Run tests and build APK
-        run: ./gradlew testDebugUnitTest assembleDebug
+      - name: Run JVM + real host native JNI tests and build Debug & Release APKs
+        run: ./gradlew testDebugUnitTest assembleDebug assembleRelease
+      - name: Verify 16 KB ELF alignment and zero duplicate libraries
+        run: |
+          python3 - <<'PY'
+          import subprocess, zipfile
+          for apk in [
+              "app/build/outputs/apk/debug/app-debug.apk",
+              "app/build/outputs/apk/release/app-release-unsigned.apk",
+          ]:
+              with zipfile.ZipFile(apk) as z:
+                  libs = sorted(n for n in z.namelist() if n.endswith(".so"))
+                  print(apk, libs)
+                  assert not any("libpm3rrg_rdv4.so" in n for n in libs), f"Duplicate libpm3rrg_rdv4.so in {apk}"
+                  for name in libs:
+                      if "arm64-v8a" not in name:
+                          continue
+                      data = z.read(name)
+                      tmp = "/tmp/check_align.so"
+                      open(tmp, "wb").write(data)
+                      out = subprocess.check_output(["readelf", "-lW", tmp], text=True)
+                      loads = [l for l in out.splitlines() if l.strip().startswith("LOAD")]
+                      assert loads and all("0x4000" in l for l in loads), f"Non-16KB alignment in {name}:\n{out}"
+          PY
       - uses: actions/upload-artifact@v4
         with:
-          name: proxmark-pocket-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: proxmark-pocket-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error

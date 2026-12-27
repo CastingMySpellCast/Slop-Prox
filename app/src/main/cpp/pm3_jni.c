@@ -5,7 +5,9 @@
  * Licensed under GNU GPLv3 or later (see LICENSE).
  */
 #include <jni.h>
+#ifdef __ANDROID__
 #include <android/log.h>
+#endif
 
 #include <errno.h>
 #include <fcntl.h>
@@ -19,6 +21,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "cmddata.h"
 #include "cmdmain.h"
 #include "cmdparser.h"
 #include "commonutil.h"
@@ -35,8 +38,13 @@
 #include "util_posix.h"
 
 #define LOG_TAG "SlopProxPM3"
+#ifdef __ANDROID__
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+#else
+#define LOGI(...) do { fprintf(stderr, "[I/" LOG_TAG "] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
+#define LOGE(...) do { fprintf(stderr, "[E/" LOG_TAG "] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
+#endif
 
 static JavaVM *g_jvm = NULL;
 static pthread_mutex_t g_api_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -88,7 +96,9 @@ static void ensure_stdin_pipe(void) {
         return;
     }
     if (fileno(stdin) < 0) {
-        (void)freopen("/dev/null", "r", stdin);
+        if (freopen("/dev/null", "r", stdin) == NULL) {
+            LOGE("Failed to reopen stdin");
+        }
     }
     int fds[2];
     if (pipe(fds) != 0) {
@@ -179,7 +189,12 @@ static void *stream_reader_thread(void *arg) {
     if (g_jvm != NULL && reader->listener_global != NULL && reader->on_bytes_method != NULL) {
         jint rc = (*g_jvm)->GetEnv(g_jvm, (void **)&env, JNI_VERSION_1_6);
         if (rc == JNI_EDETACHED) {
-            if ((*g_jvm)->AttachCurrentThread(g_jvm, &env, NULL) == JNI_OK) {
+#ifdef __ANDROID__
+            jint attach_rc = (*g_jvm)->AttachCurrentThread(g_jvm, &env, NULL);
+#else
+            jint attach_rc = (*g_jvm)->AttachCurrentThread(g_jvm, (void **)&env, NULL);
+#endif
+            if (attach_rc == JNI_OK) {
                 attached = true;
             } else {
                 env = NULL;
@@ -217,7 +232,9 @@ static void *stream_reader_thread(void *arg) {
 
 static int save_fd_or_null(int target_fd, FILE *stream) {
     if (fileno(stream) < 0) {
-        (void)freopen("/dev/null", "w", stream);
+        if (freopen("/dev/null", "w", stream) == NULL) {
+            LOGE("Failed to reopen stream");
+        }
     }
     int saved = dup(target_fd);
     if (saved >= 0) {
@@ -401,7 +418,9 @@ Java_dev_proxmark_pocket_nativebridge_Pm3NativeBridge_nativeInit(
             char pm3_dir[1024];
             snprintf(pm3_dir, sizeof(pm3_dir), "%s/.proxmark3", c_home);
             if (chdir(pm3_dir) != 0) {
-                (void)chdir(c_home);
+                if (chdir(c_home) != 0) {
+                    // Best-effort working directory change; leave current cwd on failure.
+                }
             }
             (*env)->ReleaseStringUTFChars(env, homeDir, c_home);
         }
@@ -614,7 +633,9 @@ Java_dev_proxmark_pocket_nativebridge_Pm3NativeBridge_nativeCancel(
     atomic_store(&g_cancel_requested, true);
     if (g_stdin_write_fd >= 0) {
         const char nl = '\n';
-        (void)write(g_stdin_write_fd, &nl, 1);
+        if (write(g_stdin_write_fd, &nl, 1) < 0) {
+            // Non-blocking pipe may already be full or closed.
+        }
     }
 }
 
@@ -767,4 +788,23 @@ Java_dev_proxmark_pocket_nativebridge_Pm3NativeBridge_nativeGetGraphBuffer(
     }
     pthread_mutex_unlock(&g_api_lock);
     return out != NULL ? out : (*env)->NewIntArray(env, 0);
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_dev_proxmark_pocket_nativebridge_Pm3NativeBridge_nativeGetDemodBuffer(
+    JNIEnv *env, jobject thiz, jint maxBits) {
+    pthread_mutex_lock(&g_api_lock);
+    size_t len = g_DemodBufferLen;
+    if (len > MAX_DEMOD_BUF_LEN) {
+        len = MAX_DEMOD_BUF_LEN;
+    }
+    if (maxBits > 0 && len > (size_t)maxBits) {
+        len = (size_t)maxBits;
+    }
+    jbyteArray out = (*env)->NewByteArray(env, (jsize)len);
+    if (out != NULL && len > 0) {
+        (*env)->SetByteArrayRegion(env, out, 0, (jsize)len, (const jbyte *)g_DemodBuffer);
+    }
+    pthread_mutex_unlock(&g_api_lock);
+    return out != NULL ? out : (*env)->NewByteArray(env, 0);
 }

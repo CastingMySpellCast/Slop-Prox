@@ -19,7 +19,7 @@ class Pm3SessionManager(
     private val context: Context,
     private val nativeEngine: Pm3Engine = NativePm3Engine(),
     private val demoEngine: Pm3Engine = DemoPm3Engine(),
-    private val resourceExtractor: (Context) -> File = { Pm3Resources.ensureExtracted(it) },
+    private val resourceExtractor: ((Context) -> File)? = null,
     private val bridgeFactory: (HardwareLink, () -> Unit) -> Pair<String, Closeable> = { link, onDisc ->
         val b = AbstractSocketBridge(link) { onDisc() }
         b.start()
@@ -43,13 +43,15 @@ class Pm3SessionManager(
     private val engine: Pm3Engine
         get() = if (usingDemo) demoEngine else nativeEngine
 
-    suspend fun ensureReady(): File = withContext(Dispatchers.IO) {
+    suspend fun ensureReady(onExtractProgress: ((Int) -> Unit)? = null): File = withContext(Dispatchers.IO) {
         initializedHome?.let { return@withContext it }
         initMutex.lock()
         try {
             initializedHome?.let { return@withContext it }
             val home = if (nativeEngine.isNativeAvailable) {
-                resourceExtractor(context).also {
+                val extracted = resourceExtractor?.invoke(context)
+                    ?: Pm3Resources.ensureExtracted(context, onExtractProgress)
+                extracted.also {
                     nativeEngine.ensureInitialized(it)
                 }
             } else {
@@ -161,6 +163,11 @@ class Pm3SessionManager(
     suspend fun graphBuffer(maxSamples: Int = 65_536): IntArray = withContext(Dispatchers.IO) {
         ensureReady()
         engine.graphBuffer(maxSamples)
+    }
+
+    suspend fun demodBuffer(maxBits: Int = 8192): ByteArray = withContext(Dispatchers.IO) {
+        ensureReady()
+        engine.demodBuffer(maxBits)
     }
 
     /**

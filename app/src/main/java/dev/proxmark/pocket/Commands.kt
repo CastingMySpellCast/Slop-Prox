@@ -6,7 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
@@ -32,13 +33,14 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.proxmark.pocket.terminal.TerminalMacro
 import dev.proxmark.pocket.tools.NextStepAction
 import dev.proxmark.pocket.transport.TransportKind
 import kotlinx.coroutines.launch
 
 private val quickTerminalCommands = listOf(
     "help", "auto", "lf search", "hf search", "hf mf autopwn",
-    "lf tune", "hf tune", "lf read", "hw version", "hw status", "hw tune", "script list"
+    "trace list -t 14a", "lf tune", "hf tune", "lf read", "hw version", "hw tune", "script list"
 )
 
 @Composable
@@ -54,6 +56,7 @@ fun ColumnScope.Commands(
         else -> "Offline Iceman Engine  ·  ${model.clientVersion}"
     }
     var showQuickChecks by remember { mutableStateOf(false) }
+    var showMacrosSheet by remember { mutableStateOf(false) }
     var pendingStep by remember { mutableStateOf<NextStepAction?>(null) }
 
     Row(
@@ -82,8 +85,14 @@ fun ColumnScope.Commands(
         if (model.waveformSamples.isNotEmpty() && !model.showWaveformPlot) {
             TextButton(
                 onClick = { model.showWaveformPlot = true },
-                contentPadding = PaddingValues(horizontal = 8.dp)
+                contentPadding = PaddingValues(horizontal = 6.dp)
             ) { Text("Plot", fontSize = 12.sp) }
+        }
+        if (model.traceFrames.isNotEmpty() && !model.showTraceTimeline) {
+            TextButton(
+                onClick = { model.showTraceTimeline = true },
+                contentPadding = PaddingValues(horizontal = 6.dp)
+            ) { Text("Trace", fontSize = 12.sp) }
         }
         if (!model.busy) {
             when {
@@ -104,18 +113,29 @@ fun ColumnScope.Commands(
         )
     }
 
-    // Native touch-zoomable LF waveform plot from upstream g_GraphBuffer
+    // Oscilloscope LF waveform plot with A/B cursors & DemodBuffer overlay
     if (model.showWaveformPlot) {
         WaveformPlotCard(
             samples = model.waveformSamples,
+            demodBits = model.waveformDemodBits,
             onRefresh = { model.refreshWaveform(autoShow = true) },
+            onSaveWave = { model.saveWaveformToVault() },
             onDismiss = { model.showWaveformPlot = false },
             modifier = Modifier.padding(bottom = 8.dp)
         )
     }
 
+    // Visual RF Trace Timeline for `trace list` output
+    if (model.showTraceTimeline && model.traceFrames.isNotEmpty()) {
+        TraceTimelineCard(
+            frames = model.traceFrames,
+            onDismiss = { model.showTraceTimeline = false },
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+    }
+
     // Full-height interactive ANSI terminal console with O(1) LazyColumn lines,
-    // wrap/wide horizontal scroll toggle, and thumb-friendly auto-scroll.
+    // Find-in-output, font size stepper, wrap/wide toggle, and 1-tap Save transcript to Vault.
     TerminalConsole(
         model = model,
         shareText = shareText,
@@ -126,7 +146,7 @@ fun ColumnScope.Commands(
 
     Spacer(Modifier.height(8.dp))
 
-    // Contextual 1-line autocomplete OR "If This → Then That" suggestion bar
+    // Contextual 1-line command/flag autocomplete OR "If This → Then That" suggestion bar
     val nextSteps = remember(model.workflow) { model.workflow.nextSteps().take(3) }
     val suggestions = remember(model.terminalInput, model.vocabulary) {
         model.autocompleteSuggestions(model.terminalInput)
@@ -256,14 +276,19 @@ fun ColumnScope.Commands(
                 }
                 Spacer(Modifier.weight(1f))
                 TextButton(
+                    onClick = { showMacrosSheet = true },
+                    enabled = !model.busy,
+                    contentPadding = PaddingValues(horizontal = 6.dp)
+                ) { Text("Macros", fontSize = 12.sp) }
+                TextButton(
                     onClick = model::historyPrevious,
                     enabled = !model.busy && model.commandHistory.isNotEmpty(),
-                    contentPadding = PaddingValues(horizontal = 8.dp)
+                    contentPadding = PaddingValues(horizontal = 6.dp)
                 ) { Text("↑ Prev", fontSize = 12.sp) }
                 TextButton(
                     onClick = model::historyNext,
                     enabled = !model.busy && model.commandHistory.isNotEmpty(),
-                    contentPadding = PaddingValues(horizontal = 8.dp)
+                    contentPadding = PaddingValues(horizontal = 6.dp)
                 ) { Text("↓ Next", fontSize = 12.sp) }
             }
 
@@ -377,13 +402,23 @@ fun ColumnScope.Commands(
 
     Spacer(Modifier.height(6.dp))
 
-    // One-tap quick command chips
+    // One-tap saved macros + quick command chips
     Row(
         Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        model.terminalMacros.take(4).forEach { macro ->
+            FilledTonalButton(
+                onClick = { model.runTerminalCommand(macro.command) },
+                enabled = !model.busy,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.height(32.dp)
+            ) {
+                Text(macro.label, fontSize = 11.sp, maxLines = 1)
+            }
+        }
         quickTerminalCommands.forEach { cmd ->
             AssistChip(
                 onClick = { model.runTerminalCommand(cmd) },
@@ -469,6 +504,24 @@ fun ColumnScope.Commands(
             }
         }
     }
+
+    if (showMacrosSheet) {
+        CommandMacrosSheet(
+            macros = model.terminalMacros,
+            initialCommand = model.terminalInput.ifBlank { model.commandHistory.firstOrNull().orEmpty() },
+            onDismiss = { showMacrosSheet = false },
+            onRun = { cmd ->
+                showMacrosSheet = false
+                model.runTerminalCommand(cmd)
+            },
+            onLoad = { cmd ->
+                showMacrosSheet = false
+                model.terminalInput = cmd
+            },
+            onAdd = { label, cmd -> model.addTerminalMacro(label, cmd) },
+            onDelete = { id -> model.deleteTerminalMacro(id) }
+        )
+    }
 }
 
 @Composable
@@ -483,6 +536,24 @@ private fun TerminalConsole(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var copied by remember(lines.size) { mutableStateOf(false) }
+    var savedToast by remember(lines.size) { mutableStateOf(false) }
+    var findOpen by remember { mutableStateOf(false) }
+    var findQuery by remember { mutableStateOf("") }
+    var activeMatchCursor by remember { mutableIntStateOf(0) }
+
+    val matchingIndices = remember(lines, findQuery) {
+        val q = findQuery.trim()
+        if (q.isEmpty()) emptyList()
+        else lines.indices.filter { idx -> lines[idx].styled.text.contains(q, ignoreCase = true) }
+    }
+    LaunchedEffect(matchingIndices.size, findQuery) {
+        if (matchingIndices.isNotEmpty()) {
+            activeMatchCursor = activeMatchCursor.coerceIn(0, matchingIndices.lastIndex)
+            listState.scrollToItem(matchingIndices[activeMatchCursor])
+        } else {
+            activeMatchCursor = 0
+        }
+    }
 
     // Track whether the viewport is pinned to the live tail so scrolling up to read earlier output
     // is never overridden by incoming streaming chunks.
@@ -503,10 +574,13 @@ private fun TerminalConsole(
         }
     }
     LaunchedEffect(lines.size, lines.lastOrNull()?.raw) {
-        if (followTail && lines.isNotEmpty()) {
+        if (followTail && !findOpen && lines.isNotEmpty()) {
             listState.scrollToItem(lines.lastIndex)
         }
     }
+
+    val fontSizeSp = model.terminalFontSizeSp.sp
+    val lineHeightSp = (model.terminalFontSizeSp + 6).sp
 
     Surface(
         modifier = modifier,
@@ -544,10 +618,8 @@ private fun TerminalConsole(
                 TextButton(
                     onClick = { model.terminalWordWrap = !model.terminalWordWrap },
                     colors = colors,
-                    contentPadding = PaddingValues(horizontal = 6.dp)
-                ) {
-                    Text(if (model.terminalWordWrap) "Wrap" else "Wide", fontSize = 11.sp)
-                }
+                    contentPadding = PaddingValues(horizontal = 5.dp)
+                ) { Text(if (model.terminalWordWrap) "Wrap" else "Wide", fontSize = 11.sp) }
                 TextButton(
                     onClick = {
                         context.getSystemService(ClipboardManager::class.java)?.let { clipboard ->
@@ -557,27 +629,125 @@ private fun TerminalConsole(
                     },
                     enabled = lines.isNotEmpty(),
                     colors = colors,
-                    contentPadding = PaddingValues(horizontal = 6.dp)
-                ) {
-                    Text(if (copied) "Copied" else "Copy", fontSize = 11.sp)
-                }
+                    contentPadding = PaddingValues(horizontal = 5.dp)
+                ) { Text(if (copied) "Copied" else "Copy", fontSize = 11.sp) }
                 TextButton(
                     onClick = { shareText(model.plainOutputText()) },
                     enabled = lines.isNotEmpty(),
                     colors = colors,
-                    contentPadding = PaddingValues(horizontal = 6.dp)
-                ) {
-                    Text("Share", fontSize = 11.sp)
-                }
+                    contentPadding = PaddingValues(horizontal = 5.dp)
+                ) { Text("Share", fontSize = 11.sp) }
                 TextButton(
                     onClick = model::clearOutput,
                     enabled = lines.isNotEmpty() && !model.busy,
                     colors = colors,
-                    contentPadding = PaddingValues(horizontal = 6.dp)
+                    contentPadding = PaddingValues(horizontal = 5.dp)
+                ) { Text("Clear", fontSize = 11.sp) }
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                val colors = ButtonDefaults.textButtonColors(
+                    contentColor = Color(0xFFD9C7BD),
+                    disabledContentColor = Color(0xFF7A706A)
+                )
+                TextButton(
+                    onClick = {
+                        findOpen = !findOpen
+                        if (!findOpen) findQuery = ""
+                    },
+                    enabled = lines.isNotEmpty(),
+                    colors = colors,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    modifier = Modifier.height(30.dp)
+                ) { Text(if (findOpen) "Close Find" else "Find", fontSize = 11.sp) }
+                TextButton(
+                    onClick = model::decreaseTerminalFont,
+                    enabled = model.terminalFontSizeSp > 10,
+                    colors = colors,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    modifier = Modifier.height(30.dp)
+                ) { Text("A−", fontSize = 11.sp) }
+                TextButton(
+                    onClick = model::increaseTerminalFont,
+                    enabled = model.terminalFontSizeSp < 18,
+                    colors = colors,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    modifier = Modifier.height(30.dp)
+                ) { Text("A+", fontSize = 11.sp) }
+                TextButton(
+                    onClick = {
+                        if (model.saveTranscriptToVault() != null) savedToast = true
+                    },
+                    enabled = lines.isNotEmpty(),
+                    colors = colors,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    modifier = Modifier.height(30.dp)
+                ) { Text(if (savedToast) "Saved log" else "Save log", fontSize = 11.sp) }
+            }
+
+            if (findOpen) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text("Clear", fontSize = 11.sp)
+                    OutlinedTextField(
+                        value = findQuery,
+                        onValueChange = { findQuery = it },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        placeholder = {
+                            Text("Find in terminal output…", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                        },
+                        textStyle = typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            color = Color(0xFFFFF8F4)
+                        ),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color(0xFFFFB693),
+                            unfocusedBorderColor = Color(0xFF5A504B),
+                            focusedTextColor = Color(0xFFFFF8F4),
+                            unfocusedTextColor = Color(0xFFFFF8F4)
+                        )
+                    )
+                    Text(
+                        if (matchingIndices.isEmpty()) "0/0" else "${activeMatchCursor + 1}/${matchingIndices.size}",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = Color(0xFFFFD43B)
+                    )
+                    TextButton(
+                        onClick = {
+                            if (matchingIndices.isNotEmpty()) {
+                                activeMatchCursor = (activeMatchCursor - 1 + matchingIndices.size) % matchingIndices.size
+                                scope.launch { listState.scrollToItem(matchingIndices[activeMatchCursor]) }
+                            }
+                        },
+                        enabled = matchingIndices.isNotEmpty(),
+                        colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFFB693)),
+                        contentPadding = PaddingValues(horizontal = 5.dp)
+                    ) { Text("↑", fontSize = 13.sp) }
+                    TextButton(
+                        onClick = {
+                            if (matchingIndices.isNotEmpty()) {
+                                activeMatchCursor = (activeMatchCursor + 1) % matchingIndices.size
+                                scope.launch { listState.scrollToItem(matchingIndices[activeMatchCursor]) }
+                            }
+                        },
+                        enabled = matchingIndices.isNotEmpty(),
+                        colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFFB693)),
+                        contentPadding = PaddingValues(horizontal = 5.dp)
+                    ) { Text("↓", fontSize = 13.sp) }
                 }
             }
+
             HorizontalDivider(color = Color(0xFF3E3733))
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 SelectionContainer(Modifier.fillMaxSize()) {
@@ -591,10 +761,13 @@ private fun TerminalConsole(
                                 .semantics { liveRegion = LiveRegionMode.Polite },
                             style = typography.bodySmall,
                             fontFamily = FontFamily.Monospace,
-                            lineHeight = 19.sp,
+                            fontSize = fontSizeSp,
+                            lineHeight = lineHeightSp,
                             color = Color(0xFFAFA49C)
                         )
                     } else {
+                        val matchSet = remember(matchingIndices) { matchingIndices.toHashSet() }
+                        val activeLineIdx = matchingIndices.getOrNull(activeMatchCursor)
                         val listModifier = if (model.terminalWordWrap) {
                             Modifier.fillMaxSize()
                         } else {
@@ -605,13 +778,22 @@ private fun TerminalConsole(
                             modifier = listModifier.padding(top = 8.dp),
                             contentPadding = PaddingValues(bottom = 8.dp)
                         ) {
-                            items(lines, key = { it.id }) { line ->
+                            itemsIndexed(lines, key = { _, line -> line.id }) { idx, line ->
+                                val bg = when {
+                                    activeLineIdx == idx -> Color(0xFF4A3618)
+                                    idx in matchSet -> Color(0xFF2D251A)
+                                    else -> Color.Transparent
+                                }
                                 Text(
                                     text = line.styled,
                                     softWrap = model.terminalWordWrap,
+                                    modifier = if (bg != Color.Transparent) {
+                                        Modifier.fillMaxWidth().background(bg)
+                                    } else Modifier,
                                     style = typography.bodySmall,
                                     fontFamily = FontFamily.Monospace,
-                                    lineHeight = 18.sp,
+                                    fontSize = fontSizeSp,
+                                    lineHeight = lineHeightSp,
                                     color = Color(0xFFF4EEE8)
                                 )
                             }
@@ -630,6 +812,110 @@ private fun TerminalConsole(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                     ) {
                         Text("↓ Follow", fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CommandMacrosSheet(
+    macros: List<TerminalMacro>,
+    initialCommand: String,
+    onDismiss: () -> Unit,
+    onRun: (String) -> Unit,
+    onLoad: (String) -> Unit,
+    onAdd: (label: String, command: String) -> Unit,
+    onDelete: (String) -> Unit
+) {
+    var label by remember { mutableStateOf("") }
+    var command by remember(initialCommand) { mutableStateOf(initialCommand) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("Saved Command Macros", style = typography.headlineSmall)
+            Text(
+                "Save frequently used pm3 command sequences for 1-tap execution.",
+                style = typography.bodySmall,
+                color = colorScheme.onSurfaceVariant
+            )
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = label,
+                        onValueChange = { label = it },
+                        label = { Text("Macro name") },
+                        placeholder = { Text("e.g. Sniff & List 14A") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = command,
+                        onValueChange = { command = it },
+                        label = { Text("pm3 command") },
+                        placeholder = { Text("hf mf autopwn --1k -f my_keys") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        textStyle = typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                    )
+                    Button(
+                        onClick = {
+                            onAdd(label, command)
+                            label = ""
+                            command = ""
+                        },
+                        enabled = label.isNotBlank() && command.isNotBlank(),
+                        modifier = Modifier.align(Alignment.End)
+                    ) { Text("Save Macro") }
+                }
+            }
+
+            macros.forEachIndexed { idx, macro ->
+                Surface(
+                    onClick = { onRun(macro.command) },
+                    shape = groupShape(idx, macros.size),
+                    color = colorScheme.surfaceContainerLowest
+                ) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(macro.label, style = typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                macro.command,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                color = colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(onClick = { onLoad(macro.command) }) {
+                            Symbol(R.drawable.ic_commands, "Load into input", tint = colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = { onDelete(macro.id) }) {
+                            Symbol(R.drawable.ic_delete_outline, "Delete macro", tint = colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }

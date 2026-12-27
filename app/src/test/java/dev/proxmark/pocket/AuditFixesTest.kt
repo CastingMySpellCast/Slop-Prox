@@ -202,19 +202,25 @@ class AuditFixesTest {
             linkProvider = { attempt ->
                 openedAttempts.add(attempt)
                 when (attempt) {
-                    0 -> object : HardwareLink {
-                        override val label = "OS Mode"
-                        override val kind = TransportKind.USB_OTG
-                        override val input: InputStream = ByteArrayInputStream("OS_OK".toByteArray())
-                        override val output: OutputStream = osReceived
-                        override fun close() {}
+                    0 -> {
+                        val rx = ChunkQueueInputStream().apply { enqueue("OS_OK".toByteArray()) }
+                        object : HardwareLink {
+                            override val label = "OS Mode"
+                            override val kind = TransportKind.USB_OTG
+                            override val input: InputStream = rx
+                            override val output: OutputStream = osReceived
+                            override fun close() { rx.close() }
+                        }
                     }
-                    1 -> object : HardwareLink {
-                        override val label = "Bootloader Mode"
-                        override val kind = TransportKind.USB_OTG
-                        override val input: InputStream = ByteArrayInputStream(bootResponse)
-                        override val output: OutputStream = bootReceived
-                        override fun close() {}
+                    1 -> {
+                        val rx = ChunkQueueInputStream().apply { enqueue(bootResponse) }
+                        object : HardwareLink {
+                            override val label = "Bootloader Mode"
+                            override val kind = TransportKind.USB_OTG
+                            override val input: InputStream = rx
+                            override val output: OutputStream = bootReceived
+                            override fun close() { rx.close() }
+                        }
                     }
                     else -> null
                 }
@@ -238,6 +244,10 @@ class AuditFixesTest {
                 r1 += n
             }
             assertEquals("OS_OK", String(reply1, 0, r1))
+            val d1 = System.currentTimeMillis() + 1000L
+            while (osReceived.size() < "CMD_START_FLASH".length && System.currentTimeMillis() < d1) {
+                Thread.sleep(10)
+            }
             client1.close()
 
             // Session #2: pm3_flash reconnects to SAME socket:<name> after USB bootloader reboot.
@@ -253,10 +263,12 @@ class AuditFixesTest {
                 r2 += n
             }
             assertEquals("BOOT_ACK", String(reply2, 0, r2))
+            val d2 = System.currentTimeMillis() + 1000L
+            while (bootReceived.size() < "FLASH_PAGE_0".length && System.currentTimeMillis() < d2) {
+                Thread.sleep(10)
+            }
             client2.close()
 
-            // Give bridge threads a moment to drain final writes
-            Thread.sleep(50)
             assertEquals(listOf(0, 1), openedAttempts)
             assertEquals("CMD_START_FLASH", osReceived.toString())
             assertEquals("FLASH_PAGE_0", bootReceived.toString())
