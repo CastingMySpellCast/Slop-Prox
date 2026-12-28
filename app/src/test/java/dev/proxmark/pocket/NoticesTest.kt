@@ -99,6 +99,27 @@ class NoticesTest {
     }
 
     @Test
+    fun vendoredSourcesMatchTheirRecordAndNotice() {
+        val directory = File(root, "app/src/main/java/com/hoho/android/usbserial")
+        val record = File(directory, "VENDORED.txt").readText()
+        val listed = Regex("""^([0-9a-f]{64}) {2}(\S+)\r?$""", RegexOption.MULTILINE).findAll(record)
+            .associate { it.groupValues[2] to it.groupValues[1] }
+        // the record itself and the one file written for this app are not upstream's
+        val present = directory.walk().filter { it.isFile && it.name !in setOf("VENDORED.txt", "BuildConfig.java") }
+            .map { it.relativeTo(directory).invariantSeparatorsPath }.toSet()
+        assertEquals(present, listed.keys)
+        listed.forEach { (name, sha256) ->
+            // a checkout may have changed the line endings
+            val text = File(directory, name).readText().replace("\r\n", "\n")
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
+            assertEquals("$name was modified", sha256, digest.joinToString("") { "%02x".format(it) })
+        }
+        val entry = components.single { it.getString("id") == "usb-serial-for-android" }
+        assertTrue(record.contains("Tag:             ${entry.getString("version")} "))
+        assertTrue(record.contains(entry.getJSONObject("archive").getString("sha256")))
+    }
+
+    @Test
     fun aboutScreenOpensFromItsEntryAndShowsSourceAndLicense() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         shadowOf(context.packageManager)
