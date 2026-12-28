@@ -267,7 +267,9 @@ object DumpInspector {
             }
         }
         val bytes = readDumpBytes(file) ?: return null
-        return inspectAs(bytes, DumpType.identify(file).kind)
+        val kind = DumpType.identify(file).kind
+        if (kind == DumpKind.UNKNOWN && file.extension.lowercase() !in DumpDocument.CARD_ONLY_FORMATS) return null
+        return inspectAs(bytes, kind)
     }
 
     /**

@@ -277,18 +277,16 @@ object DumpInterop {
      * Exports MIFARE Classic, NTAG/Ultralight, or T5577 bytes into upstream RRG/Iceman JSON format. Bytes in
      * [unknown] are written as `??`, which the client refuses to load as data, except MIFARE keys, which
      * get the client's `FF` filler. [card] overrides the `$.Card` identity fields of a MIFARE Classic dump.
+     * [kind] is the identified type; without it the layout is guessed from the length.
      */
     fun toIcemanJson(
         bytes: ByteArray,
         mfuHeader: ByteArray? = null,
         unknown: Set<Int> = emptySet(),
-        card: Map<String, String> = emptyMap()
+        card: Map<String, String> = emptyMap(),
+        kind: DumpKind? = null
     ): String? {
-        val structured = if (mfuHeader != null) {
-            DumpInspector.inspectNtagBytes(bytes)?.let { StructuredDump.Ntag(it) } ?: return null
-        } else {
-            DumpInspector.inspectAnyBytes(bytes) ?: return null
-        }
+        val structured = structureOf(bytes, mfuHeader, kind) ?: return null
         val classic = structured is StructuredDump.Mifare
         fun row(offset: Int, length: Int) = buildString {
             for (i in offset until offset + length) {
@@ -380,6 +378,14 @@ object DumpInterop {
         }
     }
 
+    private fun structureOf(bytes: ByteArray, mfuHeader: ByteArray?, kind: DumpKind?): StructuredDump? = when {
+        // A partly read Ultralight matches no chip size, but its header or identification says what it is.
+        mfuHeader != null || kind == DumpKind.MIFARE_ULTRALIGHT ->
+            DumpInspector.inspectNtagBytes(bytes, anySize = true)?.let { StructuredDump.Ntag(it) }
+        kind != null -> DumpInspector.inspectAs(bytes, kind)
+        else -> DumpInspector.inspectAnyBytes(bytes)
+    }
+
     /** The `$.Card` metadata upstream writes for a `mfu_dump_t` header. */
     fun mfuHeaderFields(header: ByteArray): List<Pair<String, String>> {
         fun hex(offset: Int, length: Int) = DumpInspector.hexCompact(header, offset, length)
@@ -396,12 +402,13 @@ object DumpInterop {
     }
 
     /** Exports MIFARE Classic or NTAG/Ultralight bytes into Flipper Zero `.nfc` v4 text format. */
-    fun toFlipperNfc(bytes: ByteArray, unknown: Set<Int> = emptySet(), mfuHeader: ByteArray? = null): String? {
-        val structured = if (mfuHeader != null) {
-            DumpInspector.inspectNtagBytes(bytes)?.let { StructuredDump.Ntag(it) }
-        } else {
-            DumpInspector.inspectAnyBytes(bytes)
-        }
+    fun toFlipperNfc(
+        bytes: ByteArray,
+        unknown: Set<Int> = emptySet(),
+        mfuHeader: ByteArray? = null,
+        kind: DumpKind? = null
+    ): String? {
+        val structured = structureOf(bytes, mfuHeader, kind)
         fun row(offset: Int, width: Int) = (offset until offset + width).joinToString(" ") {
             if (it in unknown) "??" else "%02X".format(bytes[it].toInt() and 0xFF)
         }

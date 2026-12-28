@@ -77,7 +77,7 @@ class DumpDocument(
             DumpExportFormat.EML -> DumpInspector.toEmlString(data, rowWidth).toByteArray(Charsets.UTF_8)
             DumpExportFormat.ICEMAN_JSON -> toJson(data)?.toByteArray(Charsets.UTF_8)
             DumpExportFormat.FLIPPER_NFC ->
-                DumpInterop.toFlipperNfc(bytes, unknown, mfuHeader)?.toByteArray(Charsets.UTF_8)
+                DumpInterop.toFlipperNfc(bytes, unknown, mfuHeader, kind)?.toByteArray(Charsets.UTF_8)
             DumpExportFormat.MCT -> DumpInterop.toMctText(bytes, unknown)?.toByteArray(Charsets.UTF_8)
         }
     }
@@ -88,7 +88,7 @@ class DumpDocument(
     private fun toJson(data: ByteArray): String? {
         val original = json?.let { runCatching { JSONObject(it) }.getOrNull() }
         if (original == null) {
-            return DumpInterop.toIcemanJson(data, mfuHeader.takeIf { isUltralight }, unknown)
+            return DumpInterop.toIcemanJson(data, mfuHeader.takeIf { isUltralight }, unknown, kind = kind)
         }
         if (unknown.isEmpty()) original.remove(DumpInterop.UNREAD_FIELD)
         else original.put(DumpInterop.UNREAD_FIELD, DumpInterop.formatRanges(unknown))
@@ -153,8 +153,14 @@ class DumpDocument(
 
     companion object {
         private val EDITABLE = setOf(DumpKind.MIFARE_CLASSIC, DumpKind.MIFARE_ULTRALIGHT, DumpKind.T55XX)
+        /** Formats that describe a card, whatever their fields say about its type. */
+        internal val CARD_ONLY_FORMATS = setOf("json", "nfc", "mct")
 
-        /** Loads MIFARE Classic, Ultralight and T55x7 dumps; other types have no editable form. */
+        /**
+         * Loads MIFARE Classic, Ultralight and T55x7 dumps; other types have no editable form. An unidentified
+         * file is taken for a dump only when its format can hold nothing else: the length of a binary proves
+         * nothing, and a key file read as a card could be written to one.
+         */
         fun load(file: File, identity: DumpIdentity = DumpType.identify(file)): DumpDocument? {
             val kind = identity.kind.takeIf { it != DumpKind.UNKNOWN }
             if (kind != null && kind !in EDITABLE) return null
@@ -186,6 +192,7 @@ class DumpDocument(
                     else -> null
                 }
             }.getOrNull() ?: return null
+            if (kind == null && extension !in CARD_ONLY_FORMATS) return null
             val resolved = kind ?: when (DumpInspector.inspectAnyBytes(parsed.bytes)) {
                 is StructuredDump.Mifare -> DumpKind.MIFARE_CLASSIC
                 is StructuredDump.Ntag -> DumpKind.MIFARE_ULTRALIGHT

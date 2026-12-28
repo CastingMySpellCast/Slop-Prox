@@ -111,6 +111,49 @@ class CardVaultTest {
     }
 
     @Test
+    fun theLengthOfAnUnnamedBinaryProvesNothing() {
+        // 192 bytes is an Ultralight C and also a MIFARE 1K key file; 32 bytes a T5577 page and also a Hitag 2.
+        for (size in listOf(192, 540, 32)) {
+            val unnamed = file("card$size.bin", ByteArray(size) { -1 })
+            assertNull("$size", DumpDocument.load(unnamed))
+            assertNull("$size", vault.open(unnamed).structured)
+        }
+        // A JSON file holds a card even when it does not say which.
+        val rows = (0 until 45).joinToString(",") { "\"$it\":\"04112233\"" }
+        assertEquals(DumpKind.MIFARE_ULTRALIGHT, DumpDocument.load(file("x.json", """{"blocks":{$rows}}"""))!!.kind)
+    }
+
+    @Test
+    fun onlyIdentifiedDumpsAreOfferedToThePhone() {
+        file("hf-mf-04112233-dump.bin", classic(1)).setLastModified(2_000)
+        file("unnamed.bin", ByteArray(1024)).setLastModified(3_000)
+        file("hf-mf-04112233-key.bin", ByteArray(192) { -1 })
+        file("hf-legic-01020304-dump.bin", classic(2))
+        val rows = (0 until 64).joinToString(",") { "\"$it\":\"${if (it == 1) "??".repeat(16) else "00".repeat(16)}\"" }
+        file("hf-mf-AABBCCDD-dump.json", """{"FileType":"mfc v2","blocks":{$rows}}""").setLastModified(1_000)
+
+        val sources = vault.writeSources(DumpKind.MIFARE_CLASSIC)
+        assertEquals(listOf("hf-mf-04112233-dump.bin", "hf-mf-AABBCCDD-dump.json"), sources.map { it.file.name })
+        assertEquals((16 until 32).toSet(), sources[1].document.unknown)
+        assertEquals(emptyList<WriteSource>(), vault.writeSources(DumpKind.MIFARE_ULTRALIGHT))
+    }
+
+    @Test
+    fun aPartlyReadUltralightStillConverts() {
+        val header = ByteArray(56).also { it[11] = 22 }
+        val pages = ByteArray(92)
+        byteArrayOf(0x04, 0x11, 0x22, 0xBF.toByte(), 0x33, 0x44, 0x55, 0x66, 0x44).copyInto(pages)
+        val partial = file("hf-mfu-04112233445566-phone-partial.bin", header + pages)
+        val document = vault.open(partial).document!!
+        for (format in document.formats) {
+            assertNotNull(format.label, document.export(format))
+        }
+        val json = JSONObject(vault.save(partial, document, DumpExportFormat.ICEMAN_JSON, false).readText())
+        assertEquals("mfu", json.getString("FileType"))
+        assertEquals(23, json.getJSONObject("blocks").length())
+    }
+
+    @Test
     fun theWalletDropsNothing() {
         val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("wallet-test", Context.MODE_PRIVATE)
         val store = TagWalletStore(prefs)

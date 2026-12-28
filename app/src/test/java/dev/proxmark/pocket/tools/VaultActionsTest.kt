@@ -28,6 +28,9 @@ class VaultActionsTest {
     private fun file(name: String, text: String) = file(name, text.toByteArray())
     private fun json(name: String, type: String) = file(name, """{"Created":"proxmark3","FileType":"$type","blocks":{}}""")
 
+    private fun flipper(name: String, type: String, data: String) =
+        file("$name.rfid", "Filetype: Flipper RFID key\nVersion: 1\nKey type: $type\nData: $data\n")
+
     private fun actions(file: File): List<VaultAction> = VaultActions.forFile(vault.open(file).vaultFile)
 
     private fun command(file: File, id: String, values: Map<String, String> = emptyMap()): String? {
@@ -105,7 +108,10 @@ class VaultActionsTest {
         ),
         DumpKind.NONCES to listOf(file("hf-mf-04112233-nonces.bin", ByteArray(64))),
         DumpKind.FLIPPER_RFID to listOf(
-            file("badge.rfid", "Filetype: Flipper RFID key\nVersion: 1\nKey type: EM4100\nData: 01 02 03 04 05\n")
+            flipper("badge", "EM4100", "01 02 03 04 05"),
+            flipper("gate", "H10301", "01 00 2A"),
+            flipper("door", "Indala26", "00 11 22 33 44 55 66 77"),
+            flipper("lift", "IoProxXSF", "00 11 22 33 44 55 66 77")
         ),
         DumpKind.PM3_SAMPLES to listOf(file("capture.pm3", "1\n-1\n")),
         DumpKind.TRACE to listOf(file("session.trace", ByteArray(16))),
@@ -162,6 +168,9 @@ class VaultActionsTest {
         val silent = setOf(DumpKind.CALYPSO, DumpKind.CRYPTORF, DumpKind.SETTINGS, DumpKind.UNKNOWN)
         assertEquals("A kind without a sample", DumpKind.entries.toSet() - silent, samples.keys)
         samples.forEach { (kind, files) -> assertTrue("No action for $kind", files.any { actions(it).isNotEmpty() }) }
+        samples.getValue(DumpKind.FLIPPER_RFID).forEach {
+            assertEquals(it.name, listOf("clone", "sim"), actions(it).map { action -> action.id })
+        }
 
         val segments = everyCommand(samples.values.flatten()).flatMap { it.split(';') }.map { it.trim() }
         val used = LinkedHashMap<String, MutableSet<String>>()

@@ -32,6 +32,9 @@ class VaultDetail(
     val identity: DumpIdentity get() = vaultFile.identity
 }
 
+/** A dump a phone can write to a card, with the bytes it never read. */
+class WriteSource(val file: File, val document: DumpDocument)
+
 /** Two dumps side by side. Bytes listed as unknown were never read: a difference there means nothing. */
 class VaultComparison(
     val diff: DumpDiffResult,
@@ -107,6 +110,22 @@ class CardVault(root: File) {
         .asSequence()
         .filter { DumpType.identify(it).kind !in NOT_CARD_MEMORY }
         .take(50)
+        .toList()
+
+    /**
+     * Dumps of [kind] that can be written to a card, newest first. A file whose type only its length suggests
+     * is left out: a key file or another family's dump must not reach a card.
+     */
+    fun writeSources(kind: DumpKind, limit: Int = 50): List<WriteSource> = root.listFiles().orEmpty()
+        .filter { it.isFile && it.extension.lowercase(Locale.US) in DUMP_EXTENSIONS }
+        .sortedByDescending { it.lastModified() }
+        .asSequence()
+        .mapNotNull { file ->
+            val identity = DumpType.identify(file)
+            if (identity.kind != kind || identity.isGuess) null
+            else DumpDocument.load(file, identity)?.let { WriteSource(file, it) }
+        }
+        .take(limit)
         .toList()
 
     /** Null when either file holds no card bytes the app can read. */
