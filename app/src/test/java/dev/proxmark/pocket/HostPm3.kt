@@ -31,7 +31,7 @@ class HostPm3Launcher(root: File) : Pm3Launcher {
         guiDir.mkdirs()
     }
 
-    override fun start(columns: Int): Process = launch(emptyList(), columns, emptyMap())
+    override fun start(columns: Int, extra: Map<String, String>): Process = launch(emptyList(), columns, extra)
 
     override fun startTool(name: String, args: List<String>, columns: Int, extra: Map<String, String>): Process {
         if (name != "proxmark3") throw IOException("No bundled tool named $name.")

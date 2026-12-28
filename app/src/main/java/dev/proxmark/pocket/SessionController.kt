@@ -33,8 +33,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -558,18 +559,26 @@ class SessionController(
     }
 
     internal suspend fun awaitPendingDisconnect() {
-        disconnectJob?.join()
-        disconnectJob = null
+        while (true) {
+            val pending = disconnectJob ?: return
+            pending.join()
+            // another disconnect during the wait left a newer job, waited for as well
+            if (disconnectJob === pending) disconnectJob = null
+        }
     }
 
     // a link that opens after the user gave up must not stay open
-    private suspend fun openLink(open: () -> HardwareLink): HardwareLink {
-        val link = withContext(Dispatchers.IO + NonCancellable) { open() }
-        if (!scope.isActive || task?.isActive == false) {
-            link.close()
-            throw CancellationException("Connection cancelled.")
+    internal suspend fun openLink(open: () -> HardwareLink): HardwareLink {
+        var opened: HardwareLink? = null
+        try {
+            // a cancelled caller gets no result back from withContext, so keep hold of it
+            withContext(Dispatchers.IO + NonCancellable) { opened = open() }
+            currentCoroutineContext().ensureActive()
+        } catch (e: CancellationException) {
+            opened?.close()
+            throw e
         }
-        return link
+        return checkNotNull(opened)
     }
 
     fun connectClassic(device: Peer, onLog: (String) -> Unit = {}) {

@@ -1,8 +1,10 @@
 package dev.proxmark.pocket.passport
 
+import dev.proxmark.pocket.nativebridge.PM3_APP_SECRET
 import dev.proxmark.pocket.nativebridge.Pm3Event
 import dev.proxmark.pocket.nativebridge.Pm3Launcher
 import dev.proxmark.pocket.nativebridge.Pm3OutputParser
+import dev.proxmark.pocket.nativebridge.newMarkerSecret
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -220,7 +222,10 @@ internal fun clientReport(launcher: Pm3Launcher, dir: File, scratch: File, timeo
     try {
         val text = ByteArrayOutputStream()
         val pictures = ArrayList<Pm3Event.Picture>()
+        // the report prints what the chip holds, which must not pass for the client's events
+        val secret = newMarkerSecret()
         val parser = Pm3OutputParser(
+            secret,
             { data, start, length -> text.write(data, start, length) },
             { if (it is Pm3Event.Picture && it.action == "add") pictures.add(it) }
         )
@@ -228,7 +233,7 @@ internal fun clientReport(launcher: Pm3Launcher, dir: File, scratch: File, timeo
         val before = launcher.userDir.listFiles().orEmpty().map { it.name }.toSet()
         val process = launcher.startTool(
             "proxmark3", listOf("--incognito", "-c", "hf emrtd info --dir ${dir.absolutePath}"), 100,
-            mapOf("PM3_GUI_DIR" to scratch.absolutePath, "PM3_USER_DIR" to dir.absolutePath)
+            mapOf("PM3_GUI_DIR" to scratch.absolutePath, "PM3_USER_DIR" to dir.absolutePath, PM3_APP_SECRET to secret)
         )
         val watchdog = thread(isDaemon = true) {
             try {
