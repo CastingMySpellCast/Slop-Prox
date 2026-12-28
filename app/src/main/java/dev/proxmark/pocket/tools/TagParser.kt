@@ -133,6 +133,7 @@ internal object TagParser {
         lowerCmd.startsWith("hf mf cload") ||
             lowerCmd.startsWith("hf mf restore") ||
             lowerCmd.startsWith("hf mf csetuid") ||
+            lowerCmd.startsWith("hf mf gload") || // Gen4 GTU/GDM full-dump write, added alongside MagicCardType.GEN3/GEN4 support
             lowerCmd.startsWith("hf mfu restore") ||
             (lowerCmd.startsWith("lf ") && (lowerCmd.contains(" clone") || lowerCmd.startsWith("lf t55xx wipe") || lowerCmd.startsWith("lf t55xx write")))
 

@@ -259,8 +259,8 @@ object TagWorkflowEngine {
                     // even when we never parsed the saved key filename ourselves (map-*.txt restore-without-key bug).
                     val keyArg = pendingHf.keyFile?.let { " -k ${quoteArg(it)}" } ?: " --uid ${pendingHf.uidOrId}"
                     val srcSize = pendingHf.mifareSizeFlag ?: sizeFlag
-                    if (tag.magicType == MagicCardType.GEN1A) {
-                        steps += NextStepAction(
+                    when (tag.magicType) {
+                        MagicCardType.GEN1A -> steps += NextStepAction(
                             id = "mf_write_pending_gen1a",
                             stepBadge = "Ready · 1-Tap Clone",
                             title = "Write ${pendingHf.title} to This Gen1A Blank",
@@ -270,8 +270,25 @@ object TagWorkflowEngine {
                             isPrimary = !ctx.lastWriteSucceeded,
                             isDestructive = true
                         )
-                    } else {
-                        steps += NextStepAction(
+                        MagicCardType.GEN4 -> steps += NextStepAction(
+                            id = "mf_write_pending_gen4",
+                            stepBadge = "Ready · 1-Tap Clone",
+                            title = "Write ${pendingHf.title} to This Gen4 GTU Blank",
+                            subtitle = "Loads saved dump `${pendingHf.dumpFile}` (UID ${pendingHf.uidOrId}) onto this Gen4 GTU/GDM card.",
+                            command = "hf mf gload $srcSize -f $safeDump",
+                            placementPrompt = "Keep this Gen4 GTU magic blank steady on the HF (flat) antenna.",
+                            isPrimary = !ctx.lastWriteSucceeded,
+                            isDestructive = true
+                        )
+                        MagicCardType.GEN3 -> steps += NextStepAction(
+                            id = "mf_write_pending_gen3_manual",
+                            stepBadge = "Ready · 1-Tap Clone",
+                            title = "Gen3 Blank Needs Manual UID Unlock First",
+                            subtitle = "Gen3/APDU blanks have no single write command. Run `hf mf gen3uid` to set the UID, " +
+                                "then `hf mf gen3blk` for the rest of block 0, before restoring `${pendingHf.dumpFile}`.",
+                            command = "hf mf gen3uid -h"
+                        )
+                        else -> steps += NextStepAction(
                             id = "mf_write_pending_gen2",
                             stepBadge = "Ready · 1-Tap Clone",
                             title = "Write ${pendingHf.title} to This Blank",
@@ -347,6 +364,15 @@ object TagWorkflowEngine {
                         subtitle = "Writes dump `$dump` onto a Gen2 / CUID or standard card.",
                         command = "hf mf restore $sizeFlag -f $safeDump$keyArg",
                         placementPrompt = "Remove the original card and place a Gen2 / CUID magic blank on the HF (flat) antenna.",
+                        isDestructive = true
+                    )
+                    steps += NextStepAction(
+                        id = "mf_step2_gload",
+                        stepBadge = "Step 2 · Clone (Gen4 GTU)",
+                        title = "Load to Gen4 GTU / GDM Blank",
+                        subtitle = "Writes dump `$dump` onto a Gen4 GTU/GDM magic card.",
+                        command = "hf mf gload $sizeFlag -f $safeDump",
+                        placementPrompt = "Remove the original card and place a Gen4 GTU magic blank on the HF (flat) antenna.",
                         isDestructive = true
                     )
                     steps += NextStepAction(
