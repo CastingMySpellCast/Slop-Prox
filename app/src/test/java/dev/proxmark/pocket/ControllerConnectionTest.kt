@@ -128,16 +128,20 @@ class ControllerConnectionTest {
         }
     }
 
+    // a simulation or sniff carries on in the reader, and anything sent to it ends that
     @Test
-    fun aReaderThatGoesQuietWhileIdleIsGivenUp() {
+    fun anIdleReaderIsSentNothing() {
         FakeLink("tcp").use { link ->
             connectTo(link)
-            link.goSilent()
-            // nothing happens to the phone's network, only the app asking tells
-            shadowOf(Looper.getMainLooper()).idleFor(31, TimeUnit.SECONDS)
-            awaitOnMain("the reader to be given up") { !controller.connected }
-            assertTrue(controller.output, "stopped answering" in controller.output)
-            assertNotNull(controller.error)
+            controller.executeCommand("hf mf sim --1k -u 01020304")
+            awaitOnMain("the simulation to start") { "cmd 0x0610" in link.requests && !controller.busy }
+            val sent = link.requests
+            shadowOf(Looper.getMainLooper()).idleFor(10, TimeUnit.MINUTES)
+            // whatever was due is sent from other threads, which need real time to do it
+            val settled = System.nanoTime() + 3_000_000_000
+            awaitOnMain("anything sent meanwhile") { System.nanoTime() > settled }
+            assertEquals(sent, link.requests)
+            assertTrue(controller.connected)
         }
     }
 

@@ -1,0 +1,46 @@
+Keepalive on network links: a reader that is gone is noticed without sending it anything
+
+diff --git a/client/src/uart/uart_posix.c b/client/src/uart/uart_posix.c
+index cf7ae76..4dd9e24 100644
+--- a/client/src/uart/uart_posix.c
++++ b/client/src/uart/uart_posix.c
+@@ -81,6 +81,23 @@ struct timeval timeout = {
+ // select() on write only waits while the OS buffer is full
+ #define UART_TX_TIMEOUT_MS 1000
+ 
++// A peer that is switched off or leaves the network says nothing, so the kernel is asked
++// to check on an idle link: after 20 s, up to four probes 5 s apart. The other end's
++// network stack answers them. They never reach the reader, where any data at all would
++// end a simulation or sniff it is left running.
++static void uart_keepalive(int fd) {
++    int on = 1;
++    setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
++#if defined(TCP_KEEPIDLE)
++    int idle = 20;
++    int interval = 5;
++    int probes = 4;
++    setsockopt(fd, SOL_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
++    setsockopt(fd, SOL_TCP, TCP_KEEPINTVL, &interval, sizeof(interval));
++    setsockopt(fd, SOL_TCP, TCP_KEEPCNT, &probes, sizeof(probes));
++#endif
++}
++
+ static uint32_t newtimeout_value = 0;
+ static bool newtimeout_pending = false;
+ static uint8_t rx_empty_counter = 0;
+@@ -347,6 +364,7 @@ serial_port uart_open(const char *pcPortName, uint32_t speed, bool slient) {
+                 free(sp);
+                 return INVALID_SERIAL_PORT;
+             }
++            uart_keepalive(sp->fd);
+             return sp;
+         }
+ 
+@@ -399,6 +417,7 @@ serial_port uart_open(const char *pcPortName, uint32_t speed, bool slient) {
+                 free(sp);
+                 return INVALID_SERIAL_PORT;
+             }
++            uart_keepalive(sp->fd);
+         } else if (isUDP) {
+             sp->udpBuffer = RingBuf_create(MAX(sizeof(PacketResponseNGRaw), sizeof(PacketResponseOLD)) * 30);
+         }

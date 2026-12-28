@@ -163,8 +163,6 @@ class SessionController(
     var networkEndpoint by mutableStateOf<NetworkEndpoint?>(null)
         private set
     private val networkWatcher = NetworkLossWatcher(appContext)
-    // asks a network reader now and then whether it is still there
-    private var heartbeat: Job? = null
     private var linkDroppedWhileConnecting = false
     private var verifyingLink = false
     private var verifyAfterCommand = false
@@ -549,22 +547,10 @@ class SessionController(
         }
     }
 
+    // No ping on a timer: a reader left running a simulation or sniff ends it on whatever arrives.
+    // One that goes away while idle is found by the client's TCP keepalive.
     private fun watchNetwork() {
         networkWatcher.start { scope.launch { verifyNetworkLink() } }
-        // a reader that is switched off leaves the phone's network as it was
-        heartbeat?.cancel()
-        heartbeat = scope.launch {
-            while (true) {
-                delay(HEARTBEAT_MS)
-                if (progress == null && !session.isBusy) verifyNetworkLink()
-            }
-        }
-    }
-
-    private fun unwatchNetwork() {
-        networkWatcher.stop()
-        heartbeat?.cancel()
-        heartbeat = null
     }
 
     // a network link can die with nothing to tell the client, so ask the reader
@@ -1162,7 +1148,7 @@ class SessionController(
         listenLink = false
         listening = null
         reopenLink = null
-        unwatchNetwork()
+        networkWatcher.stop()
         networkEndpoint = null
         // a refused connect stays true until the next attempt
         if (firmwareWarning?.mismatch == FirmwareMismatch.SOURCE) firmwareWarning = null
@@ -2267,7 +2253,7 @@ class SessionController(
         Pm3ForegroundService.onStopRequested = null
         Pm3ForegroundService.onBackgroundTimeLimit = null
         Pm3ForegroundService.stop(appContext)
-        unwatchNetwork()
+        networkWatcher.stop()
         probeJob?.cancel()
         task?.cancel()
         disconnectJob?.cancel()
@@ -2291,7 +2277,6 @@ class SessionController(
         private const val LINK_LOST = "Communicating with Proxmark3 device failed"
         private const val IDLE_TAIL_CHARS = 160
         private const val PM3_ETIMEOUT = -4
-        private const val HEARTBEAT_MS = 30_000L
         // kept out of the client's history and logs, it runs on its own
         private const val PING = "@private hw ping"
         /** The saved address of a reader that connected to the phone, followed by the port. */

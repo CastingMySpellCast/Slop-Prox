@@ -35,6 +35,17 @@ def plain(text):
     return re.sub(r"\x1b\[[0-9;]*m|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", "", text)
 
 
+def socket_timer(side, port):
+    """(kind, seconds left) of the timer on the established TCP socket whose local or remote port this is."""
+    for line in Path("/proc/net/tcp").read_text().splitlines()[1:]:
+        fields = line.split()
+        address = fields[1] if side == "local" else fields[2]
+        if fields[3] == "01" and int(address.rsplit(":", 1)[1], 16) == port:
+            kind, left = fields[5].split(":")
+            return int(kind, 16), int(left, 16) / os.sysconf("SC_CLK_TCK")
+    return None
+
+
 class Terminal:
     """A client on pm3pty, as the app runs it: its input is a terminal, not a pipe."""
 
@@ -134,6 +145,29 @@ class Connect(unittest.TestCase):
         output = self.finish(client, ["hw ping"])
         for wanted in [*VERSION_BLOCK, "Ping response received"]:
             self.assertIn(wanted, output)
+
+    def assert_kept_alive(self, side):
+        # 2 is the keepalive timer, which without the client's own setting runs for two hours
+        deadline = time.monotonic() + 10
+        while not ((timer := socket_timer(side, self.port)) and timer[0] == 2 and timer[1] <= 20):
+            if time.monotonic() > deadline:
+                self.fail(f"the client's idle socket is not checked on: {timer}")
+            time.sleep(0.05)
+
+    # a reader that goes away says nothing, and the app sends it nothing to find out
+    def test_an_idle_network_link_is_kept_alive(self):
+        self.listening_device()
+        client = self.client()
+        client.stdin.write(f"hw connect -p tcp:127.0.0.1:{self.port}\n".encode())
+        client.stdin.flush()
+        self.assert_kept_alive("remote")
+
+    def test_an_idle_link_the_device_opened_is_kept_alive(self):
+        client = self.client()
+        client.stdin.write(f"hw connect -p tcp:127.0.0.1:{self.port} --wait\n".encode())
+        client.stdin.flush()
+        self.calling_device()
+        self.assert_kept_alive("local")
 
     def test_wait_ends_with_enter(self):
         client = self.client()
