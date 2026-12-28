@@ -138,6 +138,9 @@ class Runtime:
             "TMPDIR": str(self.tmp),
             "PATH": f"{self.bin}:/system/bin",
             "PM3_GUI_DIR": str(self.gui),
+            # set in every app process, without them bionic complains about the time zone data
+            "ANDROID_ROOT": "/system",
+            "ANDROID_DATA": "/data",
             "PM3_APP_MARKERS": "1",
             "PM3_CLIENT": str(self.lib / "libpm3.so"),
             # the bundled OpenSSL has no legacy provider, this stops the warning about it
