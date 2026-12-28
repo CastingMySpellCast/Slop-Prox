@@ -1,0 +1,19 @@
+bit.rshift and the other shifts: keep 64 bits on 32-bit ARM, as on a desktop
+
+diff --git a/client/src/pm3_bitlib.c b/client/src/pm3_bitlib.c
+index 84510b2..fdfcf00 100644
+--- a/client/src/pm3_bitlib.c
++++ b/client/src/pm3_bitlib.c
+@@ -30,9 +30,9 @@
+ #define LUA_INTEGER_MAX PTRDIFF_MAX
+ #define LUA_INTEGER_MIN PTRDIFF_MIN
+ 
+-/* FIXME: Assumes size_t is an unsigned lua_Integer */
+-typedef size_t lua_UInteger;
+-#define LUA_UINTEGER_MAX SIZE_MAX
++/* size_t is 32 bits on 32-bit phones while lua_Integer is 64 */
++typedef lua_Unsigned lua_UInteger;
++#define LUA_UINTEGER_MAX LUA_MAXUNSIGNED
+ 
+ 
+ /* Bit type size and limits */
