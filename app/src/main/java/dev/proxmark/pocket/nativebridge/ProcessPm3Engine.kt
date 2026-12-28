@@ -214,6 +214,21 @@ class ProcessPm3Engine(
         }
     }
 
+    override fun sendKey(key: Pm3Key): Boolean =
+        if (tool == null) client.sendKey(key) else key == Pm3Key.ENTER && sendInput("")
+
+    override val inputPrompt: InputPrompt?
+        get() = when {
+            tool == null -> client.inputPrompt
+            awaitingConfirmation -> InputPrompt(
+                "Press Enter to flash, or Stop to leave the reader as it is.",
+                listOf(InputPrompt.Answer("Flash", ""))
+            )
+            else -> null
+        }
+    override val takesText: Boolean get() = tool != null || client.takesText
+    override val enterAnswers: Boolean get() = tool == null && client.enterAnswers
+
     private val catalog: List<Pair<String, Boolean>> by lazy {
         val file = launcher.commandsFile
         runCatching {

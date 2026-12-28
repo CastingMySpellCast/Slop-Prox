@@ -219,6 +219,7 @@ class PhoneNfcAndTelemetryTest {
             listOf("hf search"),
             SessionController.splitChainedCommands("  hf search  ")
         )
+        assertEquals(listOf("hf search", "lf search"), SessionController.splitChainedCommands("hf search\r\nlf search"))
 
         // AbstractSocketBridge tags names by transport so pm3_jni.c selects tuned RX timeouts.
         assertTrue(

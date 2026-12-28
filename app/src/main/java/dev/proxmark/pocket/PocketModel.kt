@@ -14,6 +14,8 @@ import androidx.lifecycle.viewModelScope
 import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 import dev.proxmark.pocket.nativebridge.WorkspaceEntry
+import dev.proxmark.pocket.terminal.CommandHistory
+import dev.proxmark.pocket.terminal.Completion
 import dev.proxmark.pocket.terminal.TerminalLine
 import dev.proxmark.pocket.terminal.TerminalMacro
 import dev.proxmark.pocket.terminal.TerminalMacroStore
@@ -56,7 +58,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 
 /** The command catalog's categories. Guided is on Home; Phone NFC and the vault have their own pages. */
 internal val catalogCategories = listOf(ToolCategory.HF, ToolCategory.LF, ToolCategory.SCRIPTS, ToolCategory.HARDWARE)
@@ -101,7 +102,6 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     internal val session: Pm3SessionManager get() = controller.session
 
     private var stopBleScan: (() -> Unit)? = null
-    private var historyCursor = -1
 
     // UI navigation & sheet state
     var theme by mutableStateOf(
@@ -227,8 +227,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             actionFailed(refused)
             return
         }
-        commandHistory = if (options.incognito) emptyList() else loadCommandHistory()
-        historyCursor = -1
+        consoleHistory.reload()
+        commandHistory = consoleHistory.entries
         if (reconnect) {
             if (endpoint != null) controller.connectNetwork(endpoint, ::log) else reconnectLast()
         }
@@ -258,8 +258,12 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     val outputTotalChars get() = controller.outputTotalChars
     fun outputSliceFrom(totalCharsAtStart: Long): String = controller.outputSliceFrom(totalCharsAtStart)
     val terminalLines: List<TerminalLine> get() = controller.terminalLines
+    val terminalScreenStart get() = controller.terminalScreenStart
     val vocabulary get() = controller.vocabulary
     val activeCommandLabel get() = controller.activeCommandLabel
+    val runningCommand get() = controller.runningCommand
+    val inputPrompt get() = controller.inputPrompt
+    val takesText get() = controller.takesText
     val cancelRequested get() = controller.cancelRequested
     val liveTune get() = controller.liveTune
     val hapticRadarEnabled get() = controller.hapticRadarEnabled
@@ -273,6 +277,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         get() = controller.showWaveformPlot
         set(value) { controller.showWaveformPlot = value }
     val traceFrames get() = controller.traceFrames
+    val traceTable get() = controller.traceTable
     var showTraceTimeline: Boolean
         get() = controller.showTraceTimeline
         set(value) { controller.showTraceTimeline = value }
@@ -292,7 +297,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         private set
     var terminalInput by mutableStateOf("")
     // an incognito client neither reads nor keeps history
-    var commandHistory by mutableStateOf(if (controller.startOptions.incognito) emptyList() else loadCommandHistory())
+    private val consoleHistory = CommandHistory(prefs) { !controller.startOptions.incognito }
+    var commandHistory by mutableStateOf(consoleHistory.entries)
         private set
 
     // Tools, Wallet, Scripts & Workspace Vault state
@@ -1211,15 +1217,19 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (switchToTerminal) show(Page.COMMANDS)
-        if (cmd.equals("clear", ignoreCase = true) || cmd.equals("cls", ignoreCase = true)) {
+        // the client's own `clear` keeps the scrollback, `clear -b` drops it; without
+        // a client, and for `cls`, the console is wiped here
+        val wipe = cmd.equals("cls", ignoreCase = true) ||
+            cmd.equals("clear", ignoreCase = true) && (demo || !session.hasNativeEngine)
+        if (wipe) {
             controller.clearOutput()
             controller.setGuidedOutput("")
             terminalInput = ""
             return
         }
         val lowerCmd = cmd.lowercase()
-        recordCommandHistory(cmd)
-        historyCursor = -1
+        consoleHistory.record(cmd)
+        commandHistory = consoleHistory.entries
         terminalInput = ""
 
         // Legacy Radio Diagnostics fallback (JVM tests without native .so)
@@ -1233,28 +1243,27 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         controller.executeCommand(cmd)
     }
 
-    fun sendTerminalInput(text: String) {
-        controller.sendInput(text)
-        terminalInput = ""
-    }
+    /** Answers the running command; the text stays in the field when nothing took it. */
+    fun sendTerminalInput(text: String): Boolean =
+        controller.sendInput(text).also { if (it) terminalInput = "" }
+
+    fun sendTerminalKey(key: dev.proxmark.pocket.nativebridge.Pm3Key): Boolean = controller.sendKey(key)
 
     fun sendTerminalEnter() = controller.sendEnter()
 
     fun historyPrevious() {
-        if (commandHistory.isEmpty()) return
-        historyCursor = (historyCursor + 1).coerceAtMost(commandHistory.lastIndex)
-        terminalInput = commandHistory[historyCursor]
+        terminalInput = consoleHistory.older(terminalInput)
     }
 
     fun historyNext() {
-        if (historyCursor <= 0) {
-            historyCursor = -1
-            terminalInput = ""
-            return
-        }
-        historyCursor--
-        terminalInput = commandHistory[historyCursor]
+        terminalInput = consoleHistory.newer(terminalInput)
     }
+
+    /** Earlier command lines containing [query], newest first. */
+    fun searchHistory(query: String): List<String> = consoleHistory.matching(query)
+
+    /** What could follow [line]: commands, options, choices and file names. */
+    suspend fun complete(line: String): Completion = controller.complete(line)
 
     private fun vocabIndex(): List<Pair<String, String>> {
         val current = vocabulary
@@ -1442,17 +1451,6 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 history.save(reports)
             }
         }
-    }
-
-    private fun loadCommandHistory(): List<String> = runCatching {
-        val arr = JSONArray(prefs.getString("cmd_history", "[]"))
-        List(arr.length()) { arr.getString(it) }
-    }.getOrDefault(emptyList())
-
-    private fun recordCommandHistory(cmd: String) {
-        val next = (listOf(cmd) + commandHistory.filterNot { it == cmd }).take(100)
-        commandHistory = next
-        if (!controller.startOptions.incognito) prefs.edit().putString("cmd_history", JSONArray(next).toString()).apply()
     }
 
     override fun onCleared() {

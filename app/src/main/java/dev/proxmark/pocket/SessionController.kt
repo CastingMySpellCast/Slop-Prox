@@ -19,12 +19,16 @@ import dev.proxmark.pocket.firmware.PlatformAdvisor
 import dev.proxmark.pocket.firmware.ReaderTraits
 import dev.proxmark.pocket.nativebridge.ClientVariant
 import dev.proxmark.pocket.nativebridge.Pm3Capabilities
+import dev.proxmark.pocket.nativebridge.InputPrompt
+import dev.proxmark.pocket.nativebridge.InputPrompts
 import dev.proxmark.pocket.nativebridge.Pm3Event
 import dev.proxmark.pocket.nativebridge.Pm3Runtime
 import dev.proxmark.pocket.nativebridge.Pm3FlashRequest
 import dev.proxmark.pocket.nativebridge.Pm3Graph
 import dev.proxmark.pocket.nativebridge.FirmwareMismatch
 import dev.proxmark.pocket.nativebridge.Pm3ConnectException
+import dev.proxmark.pocket.nativebridge.Pm3Key
+import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nativebridge.Pm3Observer
 import dev.proxmark.pocket.nativebridge.Pm3OneShot
 import dev.proxmark.pocket.nativebridge.Pm3Result
@@ -37,6 +41,11 @@ import dev.proxmark.pocket.settings.ClientPreferences
 import dev.proxmark.pocket.settings.ClientStartOptions
 import dev.proxmark.pocket.settings.ClientStartOptionsStore
 import dev.proxmark.pocket.settings.PreferenceChange
+import dev.proxmark.pocket.terminal.CommandCompleter
+import dev.proxmark.pocket.terminal.Completion
+import dev.proxmark.pocket.terminal.CompletionCommand
+import dev.proxmark.pocket.terminal.CompletionFiles
+import dev.proxmark.pocket.terminal.CompletionIndex
 import dev.proxmark.pocket.terminal.TerminalLine
 import dev.proxmark.pocket.terminal.TerminalLineBuffer
 import dev.proxmark.pocket.tools.DeviceCapabilities
@@ -97,6 +106,7 @@ class SessionController(
     private var task: Job? = null
     private var probeJob: Job? = null
     private var disconnectJob: Job? = null
+    private var startupJob: Job? = null
     private var execGeneration: Long = 0L
     internal var legacyRadioConnected = false
 
@@ -167,8 +177,19 @@ class SessionController(
     // Live terminal, waveform, tune, trace, smartphone-brain & guided workflow state
     var output by mutableStateOf("")
     var terminalLines by mutableStateOf<List<TerminalLine>>(emptyList())
+    var terminalScreenStart by mutableStateOf(-1)
     var vocabulary by mutableStateOf<List<String>>(emptyList())
     var activeCommandLabel by mutableStateOf<String?>(null)
+    /** The command line the client is running now, one part of a chain at a time. */
+    var runningCommand by mutableStateOf<String?>(null)
+        private set
+    /** What that command is asking, once its output has settled. */
+    var inputPrompt by mutableStateOf<InputPrompt?>(null)
+        private set
+    /** Whether it would read a typed line. */
+    var takesText by mutableStateOf(false)
+        private set
+    private var promptCheck: Job? = null
     var cancelRequested by mutableStateOf(false)
     var liveTune by mutableStateOf<LiveTuneState?>(null)
     var hapticRadarEnabled by mutableStateOf(true)
@@ -179,7 +200,9 @@ class SessionController(
     var waveformSamples by mutableStateOf(IntArray(0))
     var waveformDemodBits by mutableStateOf(ByteArray(0))
     var showWaveformPlot by mutableStateOf(false)
-    var traceFrames by mutableStateOf<List<TraceFrame>>(emptyList())
+    /** The last trace table any command printed. */
+    var traceTable by mutableStateOf(TraceTable())
+    val traceFrames: List<TraceFrame> get() = traceTable.frames
     var showTraceTimeline by mutableStateOf(false)
     var workflow by mutableStateOf(WorkflowContext())
     var guidedLiveOutput by mutableStateOf("")
@@ -292,7 +315,7 @@ class SessionController(
                 if (!demo) {
                     gallery.reset()
                     if (plot.onClientExit()) {
-                        appendOutput("\u001B[33m[!] The client stopped, so pending plot changes were dropped.\u001B[0m\n")
+                        appendNotice("\u001B[33m[!] The client stopped, so pending plot changes were dropped.\u001B[0m\n")
                     }
                 }
                 handleClientExit()
@@ -308,13 +331,13 @@ class SessionController(
         }
         Pm3ForegroundService.onBackgroundTimeLimit = {
             scope.launch {
-                appendOutput(
+                appendNotice(
                     "\u001B[33m[!] Android ended background protection after its daily limit. " +
                         "Keep the app open while long commands run.\u001B[0m\n"
                 )
             }
         }
-        scope.launch {
+        startupJob = scope.launch {
             try {
                 session.ensureReady { count ->
                     scope.launch {
@@ -334,8 +357,22 @@ class SessionController(
                 extractingResources = false
                 clientVersion = "Unavailable"
                 resourcesReady = false
-                appendOutput("\u001B[31m[!] Engine initialization failed: ${t.message ?: t::class.java.simpleName}\u001B[0m\n")
+                appendNotice("\u001B[31m[!] Engine initialization failed: ${t.message ?: t::class.java.simpleName}\u001B[0m\n")
             }
+        }
+    }
+
+    private var completionIndex: Map<String, CompletionCommand>? = null
+
+    /** What could follow [line] at the console, with the commands the client offers now. */
+    suspend fun complete(line: String): Completion {
+        val available = session.vocabulary(onlyAvailable = true)
+        return withContext(Dispatchers.IO) {
+            val index = completionIndex ?: runCatching {
+                session.commandsFile()?.let { CompletionIndex.parse(it.readText()) }
+            }.getOrNull()?.also { completionIndex = it }
+            val files = CompletionFiles(Pm3Resources.pm3Dir(appContext), Pm3Resources.shareDir(appContext))
+            CommandCompleter(available, index.orEmpty(), files::list).complete(line)
         }
     }
 
@@ -396,6 +433,7 @@ class SessionController(
         }
         if (chunkAll.isNotEmpty()) {
             appendOutput(chunkAll)
+            checkInput()
         }
         if (chunkGuided.isNotEmpty() && chunkGuidedGen == execGeneration) {
             appendGuidedOutput(chunkGuided)
@@ -470,7 +508,7 @@ class SessionController(
         val port = typedPort(command)
         val endpoint = NetworkEndpoint.fromPortSpec(port)
         if (hardwareConnected && !online) {
-            appendOutput("\u001B[33m[!] The client closed the connection to the reader.\u001B[0m\n")
+            appendNotice("\u001B[33m[!] The client closed the connection to the reader.\u001B[0m\n")
             disconnect()
         } else if (online && (!hardwareConnected || endpoint != null && command.startsWith("hw connect"))) {
             // `hw connect` typed while connected moves the client; the old link is not needed
@@ -515,7 +553,7 @@ class SessionController(
                 // twice, a slow network can miss the one second the client waits
                 val answers = session.execute("hw ping") {}.ok || session.execute("hw ping") {}.ok
                 if (!answers && hardwareConnected && networkEndpoint == checked) {
-                    appendOutput("\u001B[33m[!] The reader stopped answering over the network.\u001B[0m\n")
+                    appendNotice("\u001B[33m[!] The reader stopped answering over the network.\u001B[0m\n")
                     lostConnection()
                 }
             } finally {
@@ -527,7 +565,7 @@ class SessionController(
     private fun handleClientExit() {
         if (demo || connecting || flashing) return
         if (hardwareConnected) {
-            appendOutput("\u001B[33m[!] The client stopped, so the reader was disconnected.\u001B[0m\n")
+            appendNotice("\u001B[33m[!] The client stopped, so the reader was disconnected.\u001B[0m\n")
             disconnect()
         }
     }
@@ -548,6 +586,7 @@ class SessionController(
         if (chunk.isEmpty()) return
         lineBuffer.append(chunk)
         terminalLines = lineBuffer.snapshot()
+        terminalScreenStart = lineBuffer.clearedScreenStart
         val combined = output + chunk
         outputTotalChars += chunk.length
         output = if (combined.length > TERMINAL_MAX_CHARS) {
@@ -580,6 +619,20 @@ class SessionController(
         return output.substring(start)
     }
 
+    /**
+     * A line of the app's own. It goes below everything the client has printed, so it
+     * cannot overwrite output wherever a script left the cursor.
+     */
+    fun appendNotice(text: String) {
+        flushPendingOutput()
+        lineBuffer.moveToEnd()
+        if (output.isNotEmpty() && !output.endsWith("\n")) {
+            output += "\n"
+            outputTotalChars++
+        }
+        appendOutput(text.removePrefix("\n"))
+    }
+
     fun setGuidedOutput(text: String) {
         guidedLineBuffer.clear()
         if (text.isNotEmpty()) {
@@ -606,6 +659,7 @@ class SessionController(
             clearPendingOutput()
             lineBuffer.clear()
             terminalLines = emptyList()
+            terminalScreenStart = -1
             output = ""
         }
     }
@@ -768,6 +822,8 @@ class SessionController(
     }
 
     internal suspend fun awaitPendingDisconnect() {
+        // the offline start closes the client first, which would stop a command already running
+        startupJob?.join()
         while (true) {
             val pending = disconnectJob ?: return
             pending.join()
@@ -1029,7 +1085,7 @@ class SessionController(
         if (flashing || session.isFlashing) {
             val reason = if (firmware.oneShot) "The reader is busy. Stop the running job first."
             else "Firmware is being written. Wait for it to finish."
-            appendOutput("\u001B[33m[!] $reason\u001B[0m\n")
+            appendNotice("\u001B[33m[!] $reason\u001B[0m\n")
             return
         }
         // a client waiting in accept(), or looking for a reader that left, only stops when killed
@@ -1062,6 +1118,7 @@ class SessionController(
         progress = null
         activeCommandLabel = null
         cancelRequested = false
+        endInput()
         autopwnStage = null
         lastDumpIntel = null
         lastAutoHarvestCount = 0
@@ -1081,6 +1138,7 @@ class SessionController(
             demo = false
             lineBuffer.clear()
             terminalLines = emptyList()
+            terminalScreenStart = -1
             output = ""
             liveTune = null
             waveformSamples = IntArray(0)
@@ -1088,7 +1146,7 @@ class SessionController(
             showWaveformPlot = false
             plotGraph = null
             plot.reset()
-            traceFrames = emptyList()
+            traceTable = TraceTable()
             showTraceTimeline = false
             onDemoExited?.invoke()
         }
@@ -1112,10 +1170,10 @@ class SessionController(
     fun forceReset(onLog: (String) -> Unit = {}) {
         if (flashing) {
             if (firmware.oneShot) cancel(onLog)
-            else appendOutput("\n\u001B[33m[!] Force reset is disabled while firmware is being written.\u001B[0m\n")
+            else appendNotice("\n\u001B[33m[!] Force reset is disabled while firmware is being written.\u001B[0m\n")
             return
         }
-        appendOutput("\n\u001B[31m[!] Force reset requested — tearing down transport and resetting command state.\u001B[0m\n")
+        appendNotice("\n\u001B[31m[!] Force reset requested — tearing down transport and resetting command state.\u001B[0m\n")
         onLog("Transport force-reset.")
         session.killClient()
         disconnect()
@@ -1136,8 +1194,16 @@ class SessionController(
         }
         if (activeCommandLabel != null && !connecting && !cancelRequested) {
             cancelRequested = true
+            val unanswered = session.enterAnswers()
             session.cancel()
-            appendOutput("\n\u001B[33m[^C] Stop requested… (tap Force Reset if the reader is stuck)\u001B[0m\n")
+            appendNotice(
+                if (unanswered) {
+                    "\n\u001B[33m[^C] This command asks questions, so it was ended without pressing Enter, " +
+                        "which would answer one. The client starts again with the next command.\u001B[0m\n"
+                } else {
+                    "\n\u001B[33m[^C] Stop requested… (tap Force Reset if the reader is stuck)\u001B[0m\n"
+                }
+            )
             if (demo) {
                 task?.cancel()
                 progress = null
@@ -1308,7 +1374,7 @@ class SessionController(
         if (subCommands.isEmpty()) return
         val gen = ++execGeneration
         val header = "\u001B[1;36m[$promptTag] pm3 -->\u001B[0m $cmd\n"
-        appendOutput(header)
+        appendNotice(header)
         setGuidedOutput(header)
 
         val tuneCommand = subCommands.firstOrNull(TuneStreamParser::isLiveTune)
@@ -1330,6 +1396,8 @@ class SessionController(
                 awaitPendingDisconnect()
                 val pm3Dir = dev.proxmark.pocket.nativebridge.Pm3Resources.pm3Dir(appContext)
                 val combinedOutput = StringBuilder()
+                // of the last command that printed a trace table, so no other output joins it
+                var traceOutput = ""
                 var lastSubCmd = subCommands.first()
                 var lastRes = Pm3Result(0, "")
 
@@ -1342,7 +1410,7 @@ class SessionController(
                         }
                         if (built != null && built.totalKeys > 0) {
                             val note = "\u001B[36m[brain] Smart keyring ready: ${built.totalKeys} keys (${built.personalKeys} from your Vault/history tested first)\u001B[0m\n"
-                            appendOutput(note)
+                            appendNotice(note)
                             appendGuidedOutput(note)
                             rawSub
                         } else {
@@ -1357,7 +1425,7 @@ class SessionController(
                         progress = "Step ${idx + 1}/${subCommands.size}: $sub"
                         if (idx > 0) {
                             val sep = "\u001B[36m[→] $sub\u001B[0m\n"
-                            appendOutput(sep)
+                            appendNotice(sep)
                             appendGuidedOutput(sep)
                         }
                     }
@@ -1366,12 +1434,14 @@ class SessionController(
                     // a typed command may be any case; the client itself treats "hw"/"HW" alike
                     val subLower = sub.trim().lowercase()
 
+                    runningCommand = sub
                     val res = session.execute(TuneStreamParser.withNumbers(sub)) { chunk ->
                         enqueueStreamChunk(chunk, guidedGen = gen, isTuneCmd = subIsTune, trackHud = subTrackHud)
                     }
                     flushPendingOutput()
                     lastRes = res
                     if (res.status == PM3_ETIMEOUT) verifyAfterCommand = true
+                    if ("Annotation" in res.output) traceOutput = res.output
                     if (res.output.isNotEmpty()) {
                         combinedOutput.append(res.output)
                         if (!res.output.endsWith("\n")) combinedOutput.append('\n')
@@ -1401,7 +1471,7 @@ class SessionController(
                 if (execGeneration == gen) {
                     if (!lastRes.ok && lastRes.error != null) {
                         val errLine = "\u001B[31m[!] ${lastRes.error}\u001B[0m\n"
-                        appendOutput(errLine)
+                        appendNotice(errLine)
                         appendGuidedOutput(errLine)
                     }
                     if (output.isNotEmpty() && !output.endsWith("\n")) {
@@ -1412,12 +1482,11 @@ class SessionController(
                     }
                     val fullOut = combinedOutput.toString()
                     val lowerLast = lastSubCmd.lowercase()
-                    if (lowerLast.startsWith("trace list") || lowerLast.contains(" list -t")) {
-                        val parsedTrace = TraceTimelineParser.parse(fullOut)
-                        if (parsedTrace.isNotEmpty()) {
-                            traceFrames = parsedTrace
-                            showTraceTimeline = true
-                        }
+                    // whatever printed a trace table: `trace list`, `hf 14a list`, a script
+                    val table = withContext(Dispatchers.Default) { TraceTimelineParser.parseTable(traceOutput) }
+                    if (table.frames.isNotEmpty()) {
+                        traceTable = table
+                        showTraceTimeline = true
                     }
 
                     // Smartphone Brain post-command automation on Dispatchers.IO:
@@ -1443,7 +1512,7 @@ class SessionController(
                         lastAutoHarvestCount = added
                         if (added > 0) {
                             val harvestMsg = "\u001B[32m[brain] Auto-harvested +$added new key(s) → custom_keys.dic\u001B[0m\n"
-                            appendOutput(harvestMsg)
+                            appendNotice(harvestMsg)
                             appendGuidedOutput(harvestMsg)
                         }
                     }
@@ -1481,7 +1550,7 @@ class SessionController(
                 flushPendingOutput()
                 if (execGeneration == gen) {
                     val errLine = "\u001B[31m[!] ${e.message ?: "Command failed"}\u001B[0m\n"
-                    appendOutput(errLine)
+                    appendNotice(errLine)
                     appendGuidedOutput(errLine)
                 }
             } finally {
@@ -1495,6 +1564,7 @@ class SessionController(
                     progress = null
                     activeCommandLabel = null
                     cancelRequested = false
+                    endInput()
                 }
                 syncForegroundService()
                 if (verifyAfterCommand) {
@@ -1532,7 +1602,7 @@ class SessionController(
             // two to choose from: wait until only the right one is left
             if (candidates.size > 1 && !toldToUnplug) {
                 toldToUnplug = true
-                scope.launch { appendOutput("\u001B[33m[flash] $UNPLUG_OTHERS\u001B[0m\n") }
+                scope.launch { appendFirmware("\u001B[33m[flash] $UNPLUG_OTHERS\u001B[0m\n") }
             }
             val reader = candidates.singleOrNull()?.let(devices::getValue)
             if (reader != null) {
@@ -1816,7 +1886,7 @@ class SessionController(
     private var firmwareStopped = false
 
     private fun appendFirmware(text: String) {
-        appendOutput(text)
+        appendNotice(text)
         firmware.append(text)
     }
 
@@ -1883,6 +1953,7 @@ class SessionController(
                 flashPercent = null
                 activeCommandLabel = null
                 cancelRequested = false
+                endInput()
                 if (finished && !demo) disconnect()
                 syncForegroundService()
             }
@@ -1898,7 +1969,7 @@ class SessionController(
         if (busy || flashing) return
         probeJob?.cancel()
         val label = (listOf(name) + args).joinToString(" ")
-        appendOutput("\u001B[1;36m[tool]\u001B[0m $label\n")
+        appendNotice("\u001B[1;36m[tool]\u001B[0m $label\n")
         progress = "Running $name…"
         activeCommandLabel = name
         cancelRequested = false
@@ -1908,18 +1979,19 @@ class SessionController(
                 val res = session.runTool(name, args) { chunk -> enqueueStreamChunk(chunk) }
                 flushPendingOutput()
                 if (!res.ok) {
-                    appendOutput("\u001B[31m[-] ${res.error ?: "$name failed"}\u001B[0m\n")
+                    appendNotice("\u001B[31m[-] ${res.error ?: "$name failed"}\u001B[0m\n")
                 }
                 onResourcesChanged?.invoke()
             } catch (e: IOException) {
                 flushPendingOutput()
-                appendOutput("\u001B[31m[-] ${e.message ?: "$name failed"}\u001B[0m\n")
+                appendNotice("\u001B[31m[-] ${e.message ?: "$name failed"}\u001B[0m\n")
                 onLog("Failed • ${e.message ?: "$name failed"}")
             } finally {
                 flushPendingOutput()
                 progress = null
                 activeCommandLabel = null
                 cancelRequested = false
+                endInput()
                 syncForegroundService()
             }
         }
@@ -1952,19 +2024,62 @@ class SessionController(
         }
     }
 
-    fun sendInput(text: String) {
-        if (activeCommandLabel == null) return
-        val payload = text.trimEnd('\r', '\n')
-        session.sendInput("$payload\n")
-        if (payload.isNotEmpty()) {
-            appendOutput("\u001B[33m> $payload\u001B[0m\n")
+    /**
+     * Answers the running command: [text] as one line, Enter alone when empty. False
+     * when nothing was sent, such as text for a command that is not asking.
+     */
+    fun sendInput(text: String): Boolean {
+        if (activeCommandLabel == null) return false
+        val line = text.trimEnd('\r', '\n').replace(Regex("[\r\n]+"), " ")
+        flushPendingOutput()
+        if (!session.sendInput(line)) {
+            if (line.isNotEmpty()) {
+                appendNotice("\u001B[33m[!] Nothing was sent: the running command is not asking for input.\u001B[0m\n")
+            }
+            return false
         }
+        // the terminal does not echo, so show the answer where a desktop would
+        val atLineStart = lineBuffer.cursorColumn == 0
+        if (line.isNotEmpty()) appendOutput("\u001B[33m${if (atLineStart) "> " else ""}$line\u001B[0m\n")
+        else if (!atLineStart) appendOutput("\n")
+        checkInput()
+        return true
+    }
+
+    /** A key for the running command; arrows and Esc only for one that reads them. */
+    fun sendKey(key: Pm3Key): Boolean {
+        if (key == Pm3Key.ENTER) return sendInput("")
+        if (activeCommandLabel == null || !session.sendKey(key)) return false
+        checkInput()
+        return true
     }
 
     fun sendEnter() {
-        if (activeCommandLabel != null) {
-            session.sendInput("\n")
+        sendInput("")
+    }
+
+    // a question is only taken as one when the output stops after it
+    private fun checkInput() {
+        promptCheck?.cancel()
+        inputPrompt = null
+        if (activeCommandLabel == null) {
+            takesText = false
+            return
         }
+        takesText = session.takesText()
+        promptCheck = scope.launch {
+            delay(InputPrompts.SETTLE_MS)
+            inputPrompt = session.inputPrompt()
+            takesText = session.takesText()
+        }
+    }
+
+    private fun endInput() {
+        promptCheck?.cancel()
+        promptCheck = null
+        inputPrompt = null
+        takesText = false
+        runningCommand = null
     }
 
     /** Tears down standalone test controllers (never called on the PocketApplication singleton). */
@@ -2000,8 +2115,9 @@ class SessionController(
         const val LISTEN_PREFIX = "listen:"
 
         /**
-         * Splits semicolon-chained Proxmark CLI commands (e.g. `hf mf eload -f dump.bin; hf mf sim --1k`)
-         * while preserving semicolons inside single or double quotes.
+         * The commands of a chain, at every ';' and line break outside quotes, so that each
+         * gets its own result. A quoted ';' stays in its part, which [Pm3Client] refuses
+         * rather than let the client run half a command: it splits there too.
          */
         internal fun splitChainedCommands(raw: String): List<String> {
             val out = mutableListOf<String>()
@@ -2018,7 +2134,7 @@ class SessionController(
                         inDouble = !inDouble
                         cur.append(ch)
                     }
-                    ch == ';' && !inSingle && !inDouble -> {
+                    (ch == ';' || ch == '\n' || ch == '\r') && !inSingle && !inDouble -> {
                         val part = cur.toString().trim()
                         if (part.isNotEmpty()) out.add(part)
                         cur.setLength(0)
