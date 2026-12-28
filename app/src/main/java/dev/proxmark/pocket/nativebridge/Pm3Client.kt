@@ -71,7 +71,8 @@ class Pm3Client(
         lock.withLock {
             if (state == State.IDLE || state == State.BUSY || (state == State.PROMPT && startup == null)) return
             if (state == State.STOPPED) {
-                val started = launcher.start(columns())
+                val secret = newMarkerSecret()
+                val started = launcher.start(columns(), mapOf(PM3_APP_SECRET to secret))
                 process = started
                 state = State.STARTING
                 connected = false
@@ -80,7 +81,7 @@ class Pm3Client(
                 exitCode = null
                 val run = Run(sink)
                 startup = run
-                read(started)
+                read(started, secret)
             }
             val run = startup ?: return
             if (!await(run, timeoutMs)) throw IOException("The Proxmark3 client did not start in time.")
@@ -218,9 +219,10 @@ class Pm3Client(
         return true
     }
 
-    private fun read(started: Process) {
+    private fun read(started: Process, secret: String) {
         val isCurrent = { lock.withLock { process === started } }
         val parser = Pm3OutputParser(
+            secret,
             { data, start, length -> if (isCurrent()) onBytes(data, start, length) },
             { event -> if (isCurrent()) onEvent(event) }
         )

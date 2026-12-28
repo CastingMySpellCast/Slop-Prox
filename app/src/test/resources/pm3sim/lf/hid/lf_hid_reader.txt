@@ -1,0 +1,12 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[32m+[0m] [H10301  ] HID H10301 26-bit                FC: [32m31[0m  CN: [32m337[0m  parity ( [32mok[0m )
+[[32m+[0m] [ind26   ] Indala 26-bit                    FC: [32m496[0m  CN: [32m337[0m  parity ( [32mok[0m )
+[[32m+[0m] [Tecom26 ] Tecom 26-bit                     FC: [32m31[0m  CN: [32m337[0m  parity ( [32mok[0m )
+[[33m=[0m] found [33m3[0m matching [33m26-bit[0m formats
+
+[[33m=[0m] Trying with a preamble bit...
+[[32m+[0m] [ind27   ] Indala 27-bit                    FC: [32m6392[0m  CN: [32m675[0m
+[[32m+[0m] [indasc27] Indala ASC 27-bit                FC: [32m6112[0m  CN: [32m12580[0m
+[[32m+[0m] [Tecom27 ] Tecom 27-bit                     FC: [32m528[0m  CN: [32m52473[0m
+[[33m=[0m] found [33m3[0m matching [33m27-bit[0m formats
+
+[[33m=[0m] raw: [32m0000000000000020063e02a3[0m

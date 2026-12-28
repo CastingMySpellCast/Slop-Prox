@@ -90,22 +90,29 @@ class Pm3SessionManager(
         onChunk: (String) -> Unit
     ): Pm3Result {
         val asked = aborts.get()
-        return withContext(Dispatchers.IO) {
-            ensureReady()
-            checkNotFlashing()
-            linkLock.withLock {
-                closeLocked()
-                val (portSpec, newBridge) = bridgeFactory(link, onDisconnected)
-                bridge = newBridge
-                val result = engine.open(portSpec, onChunk)
-                checkStillWanted(asked)
-                if (!result.ok) {
+        var bridged = false
+        try {
+            return withContext(Dispatchers.IO) {
+                ensureReady()
+                checkNotFlashing()
+                linkLock.withLock {
                     closeLocked()
-                    throw IOException(result.error ?: "Proxmark did not respond on ${link.label}.")
+                    val (portSpec, newBridge) = bridgeFactory(link, onDisconnected)
+                    bridge = newBridge
+                    bridged = true
+                    val result = engine.open(portSpec, onChunk)
+                    checkStillWanted(asked)
+                    if (!result.ok) {
+                        closeLocked()
+                        throw IOException(result.error ?: "Proxmark did not respond on ${link.label}.")
+                    }
+                    activeTransport = link.kind
+                    result
                 }
-                activeTransport = link.kind
-                result
             }
+        } finally {
+            // the bridge closes its link, without one it is closed here
+            if (!bridged) runCatching { link.close() }
         }
     }
 

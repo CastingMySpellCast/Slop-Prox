@@ -1,0 +1,4 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[32m+[0m] Preparing to clone EM4102 to [33mT55x7[0m tag with EM Tag ID [32m1122334455[0m (RF/64)
+[[33m=[0m] Encoded to FF 8C 65 29 8C 94 A9 40 
+[[32m+[0m] Done!
+[[33m?[0m] Hint: Try `[33mlf em 410x reader[0m` to verify

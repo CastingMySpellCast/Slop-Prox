@@ -1,0 +1,15 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[33m=[0m] --- [36mT55x7 Trace Information[0m ----------------------------------
+[[33m=[0m]  ACL Allocation class (ISO/IEC 15963-1)  : 0xE0 ( 224 )
+[[33m=[0m]  MFC Manufacturer ID (ISO/IEC 7816-6)    : 0x15 ( 21 ) - ATMEL France
+[[33m=[0m]  CID                                     : 0x01 ( 1 ) - ATA5577M1
+[[33m=[0m]  ICR IC Revision                         : 2
+[[33m=[0m]  Manufactured
+[[33m=[0m]      Year/Quarter... 2014/2
+[[33m=[0m]      Lot ID......... 162
+[[33m=[0m]      Wafer number... 22
+[[33m=[0m]      Die Number..... 7229
+[[33m=[0m] -------------------------------------------------------------
+[[33m=[0m]  Raw Data - Page 1
+[[33m=[0m]      Block 1... E0150A48 - 11100000000101010000101001001000
+[[33m=[0m]      Block 2... 0A2B1C3D - 00001010001010110001110000111101
+
