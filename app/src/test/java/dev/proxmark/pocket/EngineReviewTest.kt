@@ -841,11 +841,12 @@ class EngineReviewTest {
     fun aSecondClientsPromptDoesNotEndOurCommand() = withSecondClient { engine, second, output ->
         var result: Pm3Result? = null
         val run = thread { result = engine.execute("!$second") { output.append(it) } }
-        eventually("our command") { engine.isBusy }
+        // Type at its prompt: any sooner, the outer client's reader takes the lines along with
+        // the command. Starting a second client takes a while on a loaded CI runner.
+        eventually("the second client's prompt", 40) { "-->" in output }
         engine.sendInput("rem one")
         engine.sendInput("rem two")
         // it reads the second line only after showing its prompt again
-        // starting a second client takes a while on a loaded CI runner
         eventually("the second client to run both", 40) { output.lines().any { it.trimEnd().endsWith("two") } }
         assertTrue("its prompt ended our command", engine.isBusy)
         engine.sendInput("quit")
