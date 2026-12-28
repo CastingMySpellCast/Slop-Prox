@@ -1137,7 +1137,9 @@ internal object TagParser {
     )
 
     // the client leaves blocks out and goes on: read-only sectors without --force, a short dump, no answer
-    private val incompleteWriteRe = Regex("""skipping,\s+use|ends\s+before\s+block|time\s+out""", RegexOption.IGNORE_CASE)
+    private val incompleteWriteRe = Regex(
+        """skipping,\s+use|ends\s+before\s+block|time\s+out|all\s+zero\s+config\s+block""", RegexOption.IGNORE_CASE
+    )
     // `hf mf restore` status table. Key B is tried first, so the last line of a block is its result.
     private val restoreStatusRe = Regex("""(\d+)\s*\|[^|\n]*\|\s*\(\s*(ok|fail)\s*\)""")
 

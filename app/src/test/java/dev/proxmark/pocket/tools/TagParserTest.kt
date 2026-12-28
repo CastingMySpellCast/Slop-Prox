@@ -281,6 +281,10 @@ class TagParserTest {
         assertTrue(TagParser.hasWriteError("[=]   4 | 00 11 | ( fail ) key A"))
         assertTrue(TagParser.hasWriteError("[!] ⚠️  command execution time out"))
         assertTrue(TagParser.hasWriteError("[-] Cloning ( fail )"))
+        // `lf t55xx restore` leaves block 0 as it was, then says it is done
+        assertTrue(
+            TagParser.hasWriteError("[!] Warning: the dump file contains a all zero config block.\n[+] Done!", "lf t55xx restore")
+        )
         assertTrue(!TagParser.hasWriteError("[+] Done!\n[?] Hint: Try `lf hid reader` to verify"))
         assertTrue(TagParser.isWriteCommand("lf em 410x clone --id 0f0368568b"))
         assertTrue(TagParser.isWriteCommand("hf mf wrbl --blk 4 -d 00"))
