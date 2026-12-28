@@ -441,6 +441,101 @@ class EngineReviewTest {
         }
     }
 
+    // a host tool needs no reader: losing one must not leave the tool running where Stop cannot reach it
+    @Test
+    fun aHostToolGoesOnAsWhatIsRunningWhenTheReaderIsLost() {
+        // over a link the app opened, and over one the reader opened, which stops the client too
+        for (listens in listOf(false, true)) {
+            val started = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val kills = AtomicInteger()
+            val engine = object : StubEngine() {
+                override fun listen(port: String, onChunk: (String) -> Unit) = open(port, onChunk)
+                override fun runTool(name: String, args: List<String>, onChunk: (String) -> Unit): Pm3Result {
+                    started.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                    return Pm3Result(0, "")
+                }
+
+                // as the real engine: a link going down leaves a tool alone, Stop and kill end it
+                override fun interrupt() {}
+                override fun cancel() = release.countDown()
+                override fun kill() {
+                    kills.incrementAndGet()
+                    release.countDown()
+                }
+            }
+            val controller = SessionController(RuntimeEnvironment.getApplication(), manager(engine))
+            try {
+                eventually("startup") { controller.resourcesReady }
+                if (listens) controller.listenForReader(18888) else controller.connectTcp("reader", 18888)
+                eventually("the connection") { controller.hardwareConnected && !controller.busy }
+                controller.runHostTool("mfkey32", emptyList())
+                eventually("the tool") { started.count == 0L }
+                controller.lostConnection()
+                repeat(20) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    Thread.sleep(5)
+                }
+                assertFalse(controller.hardwareConnected)
+                assertEquals("mfkey32", controller.activeCommandLabel)
+                assertTrue(controller.busy)
+                assertEquals(0, kills.get())
+                controller.cancel()
+                eventually("the tool to end") { !controller.busy }
+                assertNull(controller.activeCommandLabel)
+            } finally {
+                release.countDown()
+                controller.shutdown()
+            }
+        }
+    }
+
+    // Force Reset gives up on a tool. Should that end later, it must leave alone what runs by then
+    @Test
+    fun aToolGivenUpOnDoesNotEndTheNextCommand() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val ended = CountDownLatch(1)
+        val holding = CountDownLatch(1)
+        val engine = object : StubEngine() {
+            override fun runTool(name: String, args: List<String>, onChunk: (String) -> Unit): Pm3Result {
+                started.countDown()
+                release.await(10, TimeUnit.SECONDS)
+                ended.countDown()
+                return Pm3Result(0, "")
+            }
+
+            override fun execute(command: String, onChunk: (String) -> Unit): Pm3Result {
+                super.execute(command, onChunk)
+                if (command == "long") holding.await()
+                return Pm3Result(0, "")
+            }
+        }
+        val controller = SessionController(RuntimeEnvironment.getApplication(), manager(engine))
+        try {
+            eventually("startup") { controller.resourcesReady }
+            controller.runHostTool("mfkey32", emptyList())
+            eventually("the tool") { started.count == 0L }
+            controller.forceReset()
+            assertFalse(controller.busy)
+            controller.executeCommand("long")
+            eventually("the command") { "long" in engine.executed }
+            release.countDown()
+            eventually("the tool to end") { ended.count == 0L }
+            repeat(20) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+            assertEquals("long", controller.activeCommandLabel)
+            assertTrue(controller.busy)
+        } finally {
+            release.countDown()
+            holding.countDown()
+            controller.shutdown()
+        }
+    }
+
     @Test
     fun cancelBeforeTheCommandReachedTheClientStopsIt() {
         val engine = StubEngine()

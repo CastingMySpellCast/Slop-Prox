@@ -121,6 +121,8 @@ class SessionController(
     private var execGeneration: Long = 0L
     /** Set while a screen has the reader through [holdReader], and tells it to stop. */
     private var holderStop: ((readerGone: Boolean) -> Unit)? = null
+    // of the host tool [runHostTool] is running, for as long as that is what the app is busy with
+    private var toolRun: Long? = null
     internal var legacyRadioConnected = false
 
     // Coalesced stream chunk staging so high-throughput commands (`hf mf autopwn`, `trace list`,
@@ -1160,7 +1162,10 @@ class SessionController(
         hwVersionText = null
         probeJob?.cancel()
         probeJob = null
-        task?.cancel()
+        // A host tool needs no reader. It stays what is running, so that Stop and typed input, which
+        // the engine hands to it, are not taken for those of something started meanwhile.
+        val tool = toolRun != null
+        if (!tool) task?.cancel()
         // what a crashed client or a lost link printed last is still waiting
         flushPendingOutput()
         execGeneration++
@@ -1173,10 +1178,12 @@ class SessionController(
         // the Enter above ends a command as if it had finished: its owner has to know it was cut short
         holderStop?.invoke(true)
         holderStop = null
-        progress = null
-        activeCommandLabel = null
-        cancelRequested = false
-        endInput()
+        if (!tool) {
+            progress = null
+            activeCommandLabel = null
+            cancelRequested = false
+            endInput()
+        }
         autopwnStage = null
         lastDumpIntel = null
         lastAutoHarvestCount = 0
@@ -1210,7 +1217,8 @@ class SessionController(
             onDemoExited?.invoke()
         }
         syncForegroundService()
-        if (stopClient) session.killClient()
+        // not under a tool, which it would stop as well; closing the client below ends its waiting too
+        if (stopClient && !tool) session.killClient()
         val prevDisconnect = disconnectJob
         disconnectJob = scope.launch {
             prevDisconnect?.join()
@@ -1236,6 +1244,8 @@ class SessionController(
         onLog("Transport force-reset.")
         // for whoever holds the reader this is a Stop
         holderStop?.invoke(false)
+        // a host tool is stopped as well, and let go of whether or not it ends
+        toolRun = null
         session.killClient()
         disconnect()
     }
@@ -1273,6 +1283,7 @@ class SessionController(
             )
             if (demo) {
                 task?.cancel()
+                toolRun = null
                 progress = null
                 activeCommandLabel = null
                 cancelRequested = false
@@ -2131,6 +2142,8 @@ class SessionController(
         probeJob?.cancel()
         val label = (listOf(name) + args).joinToString(" ")
         appendNotice("\u001B[1;36m[tool]\u001B[0m $label\n")
+        val gen = ++execGeneration
+        toolRun = gen
         progress = "Running $name…"
         activeCommandLabel = name
         cancelRequested = false
@@ -2149,10 +2162,14 @@ class SessionController(
                 onLog("Failed • ${e.message ?: "$name failed"}")
             } finally {
                 flushPendingOutput()
-                progress = null
-                activeCommandLabel = null
-                cancelRequested = false
-                endInput()
+                // after a force reset these belong to whatever was started next
+                if (toolRun == gen) {
+                    toolRun = null
+                    progress = null
+                    activeCommandLabel = null
+                    cancelRequested = false
+                    endInput()
+                }
                 syncForegroundService()
             }
         }
