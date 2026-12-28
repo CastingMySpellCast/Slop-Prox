@@ -50,6 +50,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
+enum class HistoryTab(val label: String) {
+    REPORTS("Diagnostics"),
+    WALLET("Saved Wallet")
+}
+
 enum class Page(val title: String, val icon: Int) {
     DEVICE("Device", R.drawable.ic_developer_board),
     TOOLS("Tools", R.drawable.ic_tools),
@@ -144,6 +149,13 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         private set
     private var examples by mutableStateOf(emptyList<Report>())
     val visibleHistory get() = if (demo) examples else reports
+    var historyTab by mutableStateOf(HistoryTab.REPORTS)
+
+    /** Clearing is offered only while the list it removes is on screen (audit F04). */
+    val canClearHistory
+        get() = page == Page.HISTORY && !detail && historyTab == HistoryTab.REPORTS && visibleHistory.isNotEmpty()
+
+    fun clearHistoryWarning() = clearHistoryWarning(visibleHistory.size, if (demo) 0 else history.unreadableCount())
     var command by mutableStateOf(TestKind.LINK)
         private set
     var pingCount by mutableStateOf(1)
@@ -725,6 +737,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun navigate(destination: Page) {
         if (progress != null && destination != Page.COMMANDS) return
+        if (destination != page) historyTab = HistoryTab.REPORTS
         page = destination
         test = null
         result = null

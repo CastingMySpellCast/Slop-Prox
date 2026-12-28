@@ -61,7 +61,7 @@ fun PocketApp(
         }
     }
     var settings by rememberSaveable { mutableStateOf(false) }
-    var clearing by remember(model.demo, model.page) { mutableStateOf(false) }
+    var clearing by rememberSaveable(model.demo, model.page) { mutableStateOf(false) }
     var stopping by remember(model.progress != null) { mutableStateOf(false) }
     val extras = LocalPocketExtras.current
 
@@ -150,7 +150,7 @@ fun PocketApp(
                             }
                             Spacer(Modifier.width(6.dp))
                         }
-                        if (model.page == Page.HISTORY && model.visibleHistory.isNotEmpty()) {
+                        if (model.canClearHistory) {
                             IconButton(onClick = { clearing = true }) { Symbol(R.drawable.ic_delete_outline, "Clear history") }
                         }
                         Surface(
@@ -289,11 +289,11 @@ fun PocketApp(
             }
         )
     }
-    if (clearing && model.page == Page.HISTORY) {
+    if (clearing && model.canClearHistory) {
         AlertDialog(
             onDismissRequest = { clearing = false },
             title = { Text("Clear history?") },
-            text = { Text("This permanently removes the reports shown here.") },
+            text = { Text(model.clearHistoryWarning()) },
             dismissButton = { TextButton(onClick = { clearing = false }) { Text("Cancel") } },
             confirmButton = {
                 TextButton(onClick = {
