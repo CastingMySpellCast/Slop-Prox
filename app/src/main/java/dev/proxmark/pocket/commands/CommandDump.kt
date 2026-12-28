@@ -69,7 +69,7 @@ object CommandRisk {
     )
     private val commands = setOf(
         "hf iclass encode", "hf mf encodehid", "hf mf setmod", "hf mfdes setconfig", "hf ntag424 setconfig",
-        "mem load", "mem spiffs copy", "pm5 bwm setcap", "pm5 bwm ble forget",
+        "mem load", "mem spiffs copy", "pm5 bwm setcap", "pm5 bwm ble forget", "pm5 bwm wifi on",
         // irreversible, or the client warns that they can damage a tag
         "hf 15 cfinalize", "hf 14b tearoff", "hf 14a apdufind", "hf iclass liberate", "hf iclass tear",
         "hf iclass legrec", "hf mfu incr", "hf mfu tamper", "lf em 4x70 autorecover", "lf t55xx bruteforce",
@@ -82,12 +82,21 @@ object CommandRisk {
         "hw tearoff", "hw standalone", "mem spiffs check", "usart btfactory", "usart btpin", "script run",
         "mqtt send", "ws"
     )
-    // a password-less tag can be damaged once the client is told not to check
-    private val overridden = setOf("lf t55xx detect", "lf t55xx dump", "lf t55xx read")
-    private val override = setOf("-o", "--override")
+    // only with one of these flags
+    internal val flagged = mapOf(
+        // a tag without a password can be damaged once the client is told not to check
+        "lf t55xx detect" to setOf("-o", "--override"),
+        "lf t55xx dump" to setOf("-o", "--override"),
+        "lf t55xx read" to setOf("-o", "--override"),
+        // these write to the reader's flash, allow write frames, or open the reader to anyone near
+        "lf t55xx deviceconfig" to setOf("-p", "--persist"),
+        "mem info" to setOf("-w", "--write"),
+        "hf felica seacraw" to setOf("--force"),
+        "pm5 bwm ble pairing" to setOf("--off")
+    )
 
     /** Whether [line], a command line of [command], is one to confirm. */
     fun needsConfirmation(command: String, line: String = command): Boolean =
         command in commands || command.substringAfterLast(' ') in verbs ||
-            (command in overridden && line.split(' ').any { it in override })
+            line.split(' ').any { it in flagged[command].orEmpty() }
 }

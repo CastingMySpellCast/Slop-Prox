@@ -247,6 +247,17 @@ class CommandBrowserTest {
         assertEquals(emptyList<String>(), flagged.map { it.name }.filterNot { CommandRisk.needsConfirmation(it) })
         assertTrue(CommandRisk.needsConfirmation("lf t55xx read", "lf t55xx read -b 0 -o"))
         assertFalse(CommandRisk.needsConfirmation("lf t55xx read", "lf t55xx read -b 0"))
+        // as the form writes them, so that the flags named are ones the command has
+        for ((command, flags) in CommandRisk.flagged) {
+            val options = form(command).options
+            for (flag in flags.filter { it.startsWith("-") }) {
+                assertTrue("$command $flag", options.any { flag in it.flags })
+            }
+            val chosen = options.first { option -> option.flags.any { it in flags } }
+            val line = CommandLineBuilder.build(form(command), mapOf(chosen.key to listOf("on"))).line
+            assertTrue(line, CommandRisk.needsConfirmation(command, line))
+            assertFalse(command, CommandRisk.needsConfirmation(command))
+        }
         for (command in listOf(
             "hf mf rdbl", "hf search", "lf search", "trace list", "trace load", "data load", "wiegand encode",
             "hf mf eload", "hf 14a sniff", "hw version"
