@@ -659,6 +659,38 @@ class PocketTest {
         ui.onNodeWithText("SCAN NFC").assertIsDisplayed()
     }
 
+    @Test fun whatCannotBeUsedDuringACommandIsDisabledOrSaysWhy() {
+        // Offline, an analysis command can be running: nothing can be connected until it ends.
+        keepBusy("data fsktopsk")
+        ui.onNodeWithText("Connect device").assertIsNotEnabled()
+        ui.onNodeWithText("USB OTG").assertIsNotEnabled()
+        ui.runOnIdle { model.disconnect() }
+
+        // On the reader bench while the meters are being read
+        connectUsbReader()
+        tap("Tools")
+        open("Reader bench")
+        keepBusy("hw tune")
+        ui.onNodeWithContentDescription("Explore in 3D").assertIsNotEnabled()
+
+        ui.runOnIdle {
+            model.disconnect()
+            model.navigate(Page.HOME)
+        }
+        connectUsbReader()
+        keepBusy()
+        ui.onNodeWithText("Reader bench").assertIsNotEnabled()
+        ui.onNodeWithContentDescription("Explore in 3D").assertIsNotEnabled()
+        ui.onNodeWithContentDescription("Settings").performClick()
+        ui.onNodeWithText("Pairing steps and help").assertIsNotEnabled()
+        ui.onNodeWithText("Explore the reader and its parts").assertIsNotEnabled()
+
+        // Buttons that can't tell in advance, such as those in the file inspector, say why nothing ran.
+        ui.runOnIdle { model.runTerminalCommand("hf mf view -f card.bin", switchToTerminal = true) }
+        ui.onNodeWithText("A command is still running.", substring = true).assertIsDisplayed()
+        assertEquals("hf mf autopwn", model.activeCommandLabel)
+    }
+
     @Test fun disconnectedPhoneNfcScanSurfacesExecutableStepsAndToolsSearchWorks() {
         // Simulate a phone NFC tap while disconnected
         ui.runOnIdle {

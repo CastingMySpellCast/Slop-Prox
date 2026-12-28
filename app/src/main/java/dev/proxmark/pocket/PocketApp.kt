@@ -158,10 +158,12 @@ private fun ConnectionChip(app: AppScope, cramped: Boolean) {
         model.connecting -> "Connecting"
         else -> "Connect"
     }
-    if (cramped) IconButton(onClick = connect) {
+    // Nothing can be connected while an offline command runs.
+    val usable = model.connected || !model.busy
+    if (cramped) IconButton(onClick = connect, enabled = usable) {
         Symbol(if (model.connected) R.drawable.ic_bluetooth_connected else R.drawable.ic_link,
             label, tint = if (model.connected) colorScheme.tertiary else colorScheme.onSurfaceVariant)
-    } else Surface(onClick = connect, shape = Corner.chip, color = colorScheme.surfaceContainer) {
+    } else Surface(onClick = connect, enabled = usable, shape = Corner.chip, color = colorScheme.surfaceContainer) {
         Status(model.signal, label, Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
     }
 }
@@ -182,7 +184,9 @@ private fun entrance(): Modifier {
 private fun Links(app: AppScope, parent: Page) {
     app.children(parent).groupBy { (it.place as? Place.Under)?.group ?: "More" }.forEach { (group, pages) ->
         SectionTitle(group, Modifier.padding(horizontal = Space.edge))
-        RowList(pages) { page -> ListRow(page.icon, page.title, page.summary) { app.open(page) } }
+        RowList(pages) { page ->
+            ListRow(page.icon, page.title, page.summary, enabled = app.model.canOpen(page)) { app.open(page) }
+        }
     }
 }
 

@@ -25,7 +25,7 @@ fun HomeScreen(app: AppScope) {
     val model = app.model
     var pendingWrite by remember { mutableStateOf<PendingWrite?>(null) }
     Body {
-        if (model.showModel) ViewerLauncher({ app.open(Page.VIEWER) }, hide = {
+        if (model.showModel) ViewerLauncher({ app.open(Page.VIEWER) }, enabled = model.canOpen(Page.VIEWER), hide = {
             model.showModelOnHome(false)
             app.notify("3D model moved to Settings", "Undo") { model.showModelOnHome(true) }
         })
@@ -77,7 +77,8 @@ private fun Connection(app: AppScope) {
         Signal.Demo -> Action("Exit demo", quiet = true, onClick = model::disconnect)
         Signal.Busy -> Action("Cancel", quiet = true, onClick = model::disconnect)
         Signal.On -> Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(Space.gap)) {
-            Action("Reader bench", Modifier.weight(1f).fillMaxHeight(), quiet = true) { app.open(Page.READER) }
+            Action("Reader bench", Modifier.weight(1f).fillMaxHeight(), quiet = true,
+                enabled = model.canOpen(Page.READER)) { app.open(Page.READER) }
             Action("Disconnect", Modifier.weight(1f).fillMaxHeight(), quiet = true, onClick = model::disconnect)
         }
         Signal.Off -> Disconnected(app)
@@ -91,12 +92,15 @@ private fun Disconnected(app: AppScope) {
     ConnectActions(app)
     model.lastConnection?.let { last ->
         Spacer(Modifier.height(Space.gap))
-        Action("Reconnect ${last.label}", quiet = true) { model.reconnectLast(app.requestBluetoothPermission) }
+        Action("Reconnect ${last.label}", quiet = true, enabled = !model.busy) {
+            model.reconnectLast(app.requestBluetoothPermission)
+        }
     }
     FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-        TextButton(onClick = { app.connectTab(PickerTab.USB) }) { Text("USB OTG") }
-        TextButton(onClick = { app.connectTab(PickerTab.BLE) }) { Text("BLE") }
-        TextButton(onClick = { app.connectTab(PickerTab.TCP) }) { Text("Wi-Fi") }
+        // A reader can't be connected while an offline command runs.
+        TextButton(onClick = { app.connectTab(PickerTab.USB) }, enabled = !model.busy) { Text("USB OTG") }
+        TextButton(onClick = { app.connectTab(PickerTab.BLE) }, enabled = !model.busy) { Text("BLE") }
+        TextButton(onClick = { app.connectTab(PickerTab.TCP) }, enabled = !model.busy) { Text("Wi-Fi") }
     }
     Text("Phone NFC Standalone", style = typography.titleMedium)
     FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {

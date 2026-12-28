@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -35,8 +36,10 @@ import dev.proxmark.pocket.ui.Symbol
 import java.io.IOException
 
 @Composable
-internal fun ViewerLauncher(explore: () -> Unit, hide: () -> Unit) = Box(Modifier.padding(bottom = 20.dp)) {
-    Panel(Modifier.height(200.dp).clip(Corner.panel).clickable(role = Role.Button, onClick = explore)
+internal fun ViewerLauncher(explore: () -> Unit, hide: () -> Unit, enabled: Boolean = true) =
+        Box(Modifier.padding(bottom = 20.dp)) {
+    Panel(Modifier.height(200.dp).clip(Corner.panel).alpha(if (enabled) 1f else .5f)
+        .clickable(enabled, role = Role.Button, onClick = explore)
         .clearAndSetSemantics { contentDescription = "Explore in 3D" }) {
         Box {
             ReaderArt(Modifier.fillMaxSize())

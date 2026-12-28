@@ -67,6 +67,7 @@ internal fun ProxmarkLiveDeck(
                 Spacer(Modifier.weight(1f))
                 FilledTonalButton(
                     onClick = explore3d,
+                    enabled = model.canOpen(Page.VIEWER),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     shape = CircleShape
                 ) {
@@ -229,6 +230,7 @@ internal fun ProxmarkLiveDeck(
                 model.navigate(Page.HOME)
             },
             Modifier.fillMaxWidth(),
+            enabled = model.canOpen(Page.HOME),
             shape = RoundedCornerShape(16.dp),
             color = colorScheme.secondaryContainer,
             border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.4f))

@@ -1050,7 +1050,15 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun runTerminalCommand(raw: String, switchToTerminal: Boolean = false) {
         val cmd = raw.trim()
-        if (cmd.isEmpty() || busy) return
+        if (cmd.isEmpty()) return
+        if (busy) {
+            // Most buttons that start a command are disabled meanwhile. Say why the others did nothing.
+            notice = if (connecting) Notice("Still connecting. Try again in a moment.", null) {}
+                else Notice("A command is still running. Wait for it or stop it, then try again.", "Terminal") {
+                    navigate(Page.COMMANDS)
+                }
+            return
+        }
         if (switchToTerminal) show(Page.COMMANDS)
         if (cmd.equals("clear", ignoreCase = true) || cmd.equals("cls", ignoreCase = true)) {
             controller.clearOutput()

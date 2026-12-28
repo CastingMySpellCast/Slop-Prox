@@ -82,14 +82,15 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
 
 /** A button. Show at most one filled action per screen and make the others [quiet]. */
 @Composable
-fun Action(label: String, modifier: Modifier = Modifier.fillMaxWidth(), quiet: Boolean = false, onClick: () -> Unit) {
+fun Action(label: String, modifier: Modifier = Modifier.fillMaxWidth(), quiet: Boolean = false,
+           enabled: Boolean = true, onClick: () -> Unit) {
     val text = @Composable { Text(label, style = typography.titleMedium, textAlign = TextAlign.Center) }
     val size = modifier.heightIn(min = 52.dp)
     val padding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
-    if (quiet) OutlinedButton(onClick, size, shape = Corner.control, contentPadding = padding,
-        border = BorderStroke(1.dp, colorScheme.outline),
+    if (quiet) OutlinedButton(onClick, size, enabled, Corner.control, contentPadding = padding,
+        border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = if (enabled) 1f else .38f)),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.onSurface)) { text() }
-    else Button(onClick, size, shape = Corner.control, contentPadding = padding) { text() }
+    else Button(onClick, size, enabled, Corner.control, contentPadding = padding) { text() }
 }
 
 /** Pick one of a few short options. Wraps after [columns] and becomes a [Select] past six. */
@@ -190,8 +191,9 @@ fun <T> RowList(items: List<T>, row: @Composable (T) -> Unit) {
 }
 
 @Composable
-fun ListRow(icon: Int, title: String, detail: String, meta: String? = null, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)
+fun ListRow(icon: Int, title: String, detail: String, meta: String? = null, enabled: Boolean = true,
+            onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().alpha(if (enabled) 1f else .5f).clickable(enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = Space.edge, vertical = Space.row), verticalAlignment = Alignment.CenterVertically) {
         Symbol(icon, tint = colorScheme.onSurfaceVariant)
         Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {

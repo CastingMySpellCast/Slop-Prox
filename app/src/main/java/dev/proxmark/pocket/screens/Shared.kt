@@ -25,7 +25,7 @@ fun cramped() = LocalConfiguration.current.screenWidthDp < 360 * LocalDensity.cu
 
 @Composable
 fun ConnectActions(app: AppScope) {
-    Action("Connect device", onClick = app.connect)
+    Action("Connect device", enabled = !app.model.busy, onClick = app.connect)
 }
 
 /** Required wherever sample readings are shown. */
