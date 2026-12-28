@@ -69,7 +69,7 @@ index c501ebf..da88dbb 100644
              OpenProxmark(&g_session.current_device, port, wait_for_port, 20, false, speed);
              if (g_session.pm3_present) {
 diff --git a/client/src/uart/uart_posix.c b/client/src/uart/uart_posix.c
-index 50cecc6..8ef1645 100644
+index 50cecc6..d7f8e9b 100644
 --- a/client/src/uart/uart_posix.c
 +++ b/client/src/uart/uart_posix.c
 @@ -36,6 +36,7 @@
@@ -88,16 +88,21 @@ index 50cecc6..8ef1645 100644
  #include "util_posix.h" // msleep
  
  // Taken from https://github.com/unbit/uwsgi/commit/b608eb1772641d525bfde268fe9d6d8d0d5efde7
-@@ -313,7 +315,16 @@ serial_port uart_open(const char *pcPortName, uint32_t speed, bool slient) {
+@@ -313,7 +315,21 @@ serial_port uart_open(const char *pcPortName, uint32_t speed, bool slient) {
                  return INVALID_SERIAL_PORT;
              }
  
 -            // blocking accept; interruptible with Ctrl-C
-+            // wait for the client; <Enter> or Ctrl-C gives up
++            // Wait for the client; <Enter> or Ctrl-C gives up. The background
++            // reconnect (silent) must leave stdin to the prompt, and has to get
++            // back to its loop every so often, so that it can be stopped.
 +            struct pollfd pfd = {lfd, POLLIN, 0};
++            int waits = 0;
 +            while (poll(&pfd, 1, 200) == 0) {
-+                if (kbd_enter_pressed()) {
-+                    PrintAndLogEx(WARNING, "aborted");
++                if (slient ? (++waits >= 5) : kbd_enter_pressed()) {
++                    if (slient == false) {
++                        PrintAndLogEx(WARNING, "aborted");
++                    }
 +                    close(lfd);
 +                    free(sp);
 +                    return INVALID_SERIAL_PORT;
