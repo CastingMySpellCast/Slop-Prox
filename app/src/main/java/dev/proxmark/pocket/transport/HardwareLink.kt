@@ -2,6 +2,8 @@ package dev.proxmark.pocket.transport
 
 import android.net.LocalServerSocket
 import android.net.LocalSocket
+import android.system.Os
+import android.system.OsConstants
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
@@ -66,13 +68,18 @@ internal class AndroidLocalBridgeServer(name: String) : BridgeServer {
         return object : BridgeEndpoint {
             override val input: InputStream = client.inputStream
             override val output: OutputStream = client.outputStream
+            // close() alone leaves a thread blocked in read() blocked: shut the socket down first
             override fun close() {
+                runCatching { client.shutdownInput() }
+                runCatching { client.shutdownOutput() }
                 runCatching { client.close() }
             }
         }
     }
 
     override fun close() {
+        // likewise for accept(), which would otherwise keep its thread and the listening socket
+        runCatching { Os.shutdown(server.fileDescriptor, OsConstants.SHUT_RDWR) }
         runCatching { server.close() }
     }
 }
