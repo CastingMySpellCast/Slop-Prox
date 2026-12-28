@@ -66,6 +66,22 @@ class PassportTest {
         assertEquals("Mrz(TD3)", mrz.toString())
     }
 
+    @Test fun longDocumentNumbersDoNotLeaveTheirTailInTheOptionalData() {
+        val dates = "7408122F1204159UTO<<<<<<<<<<<6"
+        val names = "ERIKSSON<<ANNA<MARIA<<<<<<<<<<"
+        val card = requireNotNull(Mrz.parse(listOf("I<UTOD23145890<7349<<<<<<<<<<<", dates, names)))
+        assertEquals("D23145890734", card.documentNumber.value)
+        assertEquals(true, card.documentNumber.ok)
+        assertEquals("", card.optionalData.value)
+        val other = requireNotNull(Mrz.parse(listOf("I<UTOD23145890<7349<XY1<<<<<<<", dates, names)))
+        assertEquals("D23145890734" to "XY1", other.documentNumber.value to other.optionalData.value)
+        assertEquals(true, other.documentNumber.ok)
+        // the two line card format continues a long number the same way
+        val td2 = requireNotNull(Mrz.parse(listOf("I<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<", "D23145890<UTO7408122F12041597349<<<8")))
+        assertEquals("D23145890734" to "", td2.documentNumber.value to td2.optionalData.value)
+        assertEquals(true, td2.documentNumber.ok)
+    }
+
     @Test fun ocrTextIsRepairedByFieldAndAcceptedOnlyWithValidCheckDigits() {
         val noisy = "PASSPORT\nP<UT0ERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<\n" + SyntheticPassport.LINE2.replace("7408122", "74O8I22")
         val read = MrzText.read(noisy)

@@ -124,13 +124,17 @@ internal class Mrz(
                 given.split(FILLER).filter { it.isNotEmpty() }.joinToString(" ")
         }
 
-        /** Numbers over nine characters continue, with their check digit, in the optional data. */
+        /**
+         * Numbers over nine characters continue, with their check digit, in the optional
+         * data. Returns the number and what is left of the optional data.
+         */
         private fun documentNumber(field: String, digit: Char, optional: String): Pair<Checked, String> {
             if (digit != FILLER) return Checked(trim(field), verify(field, digit)) to optional
-            val body = trim(optional)
-            if (body.length < 2) return Checked(trim(field), false) to optional
-            val full = trim(field) + body.dropLast(1)
-            return Checked(full, verify(full, body.last())) to ""
+            // the rest of the number ends at the first filler, the State's own data follows it
+            val overflow = optional.substringBefore(FILLER)
+            if (overflow.length < 2) return Checked(trim(field), false) to optional
+            val full = trim(field) + overflow.dropLast(1)
+            return Checked(full, verify(full, overflow.last())) to optional.substringAfter(FILLER, "")
         }
 
         private fun td3(l1: String, l2: String, lines: List<String>): Mrz {
@@ -147,11 +151,11 @@ internal class Mrz(
 
         private fun td2(l1: String, l2: String, lines: List<String>): Mrz {
             val (surname, given) = names(l1.substring(5))
+            val (number, optional) = documentNumber(l2.substring(0, 9), l2[9], l2.substring(28, 35))
             return Mrz(
                 "TD2", lines, trim(l1.substring(0, 2)), trim(l1.substring(2, 5)), surname, given,
-                checked(l2.substring(0, 9), l2[9]).let { Checked(trim(it.value), it.ok) },
-                trim(l2.substring(10, 13)), checked(l2.substring(13, 19), l2[19]), l2[20],
-                checked(l2.substring(21, 27), l2[27]), Checked(trim(l2.substring(28, 35))),
+                number, trim(l2.substring(10, 13)), checked(l2.substring(13, 19), l2[19]), l2[20],
+                checked(l2.substring(21, 27), l2[27]), Checked(trim(optional)),
                 Checked("", verify(l2.substring(0, 10) + l2.substring(13, 20) + l2.substring(21, 35), l2[35]))
             )
         }
@@ -163,7 +167,7 @@ internal class Mrz(
                 "TD1", lines, trim(l1.substring(0, 2)), trim(l1.substring(2, 5)), surname, given,
                 number, trim(l2.substring(15, 18)), checked(l2.substring(0, 6), l2[6]), l2[7],
                 checked(l2.substring(8, 14), l2[14]),
-                Checked(trim(optional).ifEmpty { trim(l1.substring(15)) }),
+                Checked(trim(optional)),
                 Checked("", verify(l1.substring(5) + l2.substring(0, 7) + l2.substring(8, 15) + l2.substring(18, 29), l2[29])),
                 trim(l2.substring(18, 29))
             )
