@@ -98,6 +98,16 @@ class UiTest {
     @Test @Config(qualifiers = "w892dp-h412dp-land-xhdpi")
     fun everyPageOpensOnAWideScreen() = openEveryPage("-wide")
 
+    @Test @Config(qualifiers = "w892dp-h412dp-land-xhdpi")
+    fun theTerminalStaysUsableOnAWideShortScreen() {
+        ui.runOnIdle { model.navigate(Page.COMMANDS) }
+        ui.onNodeWithText("Ready.", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("Type any pm3 command", substring = true).assertIsDisplayed()
+        // What doesn't fit is below, not squeezed away.
+        ui.onNodeWithText("Structured Hardware Checks").performScrollTo().assertIsDisplayed()
+        screen("terminal-wide-scrolled")
+    }
+
     @Test fun pagesAreRegisteredWithinTheRules() {
         val fixed = Page.entries.count { it.place == Place.Menu }
         val optional = Page.entries.count { it.place == Place.OptionalMenu }

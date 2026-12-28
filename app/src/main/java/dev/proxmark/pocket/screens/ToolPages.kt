@@ -1,9 +1,15 @@
 package dev.proxmark.pocket.screens
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.proxmark.pocket.AppScope
 import dev.proxmark.pocket.Commands
@@ -66,7 +72,33 @@ fun ColumnScope.VaultScreen(app: AppScope) = Framed {
 
 @Composable
 fun ColumnScope.TerminalScreen(app: AppScope) = Framed {
-    Commands(app.model, app.connect, app.shareText)
+    // On a wide, short screen, or with several cards open above it, the console keeps a usable height.
+    FillOrScroll(min = 160.dp) {
+        Commands(app.model, app.connect, app.shareText, console = Modifier.layoutId(Fill))
+    }
+}
+
+/** Marks the part of [FillOrScroll] that takes the height the others leave. */
+private object Fill
+
+/** Stacks a screen's parts. The [Fill] part gets what is left of the window, at least [min], and the rest scrolls. */
+@Composable
+private fun FillOrScroll(min: Dp, content: @Composable () -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
+    val window = constraints.maxHeight
+    Layout(content, Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) { parts, constraints ->
+        val width = constraints.maxWidth
+        val loose = Constraints(maxWidth = width, maxHeight = window)
+        val sized = parts.map { if (it.layoutId == Fill) null else it.measure(loose) }
+        val rest = maxOf(window - sized.sumOf { it?.height ?: 0 }, min.roundToPx())
+        val placed = parts.mapIndexed { index, part -> sized[index] ?: part.measure(Constraints.fixed(width, rest)) }
+        layout(width, placed.sumOf { it.height }) {
+            var y = 0
+            placed.forEach {
+                it.placeRelative(0, y)
+                y += it.height
+            }
+        }
+    }
 }
 
 /** Screens that scroll themselves get the same width and margins as the others. */

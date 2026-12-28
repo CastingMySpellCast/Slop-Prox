@@ -44,11 +44,13 @@ private val quickTerminalCommands = listOf(
     "trace list -t 14a", "lf tune", "hf tune", "lf read", "hw version", "hw tune", "script list"
 )
 
+/** The terminal's parts, one under another. [console] sizes the output, which takes the room that's left. */
 @Composable
-fun ColumnScope.Commands(
+fun Commands(
     model: PocketModel,
     connect: () -> Unit,
-    shareText: (String) -> Unit = {}
+    shareText: (String) -> Unit = {},
+    console: Modifier = Modifier
 ) {
     val status = when {
         model.connecting -> "Checking connection…"
@@ -152,9 +154,7 @@ fun ColumnScope.Commands(
     TerminalConsole(
         model = model,
         shareText = shareText,
-        modifier = Modifier
-            .fillMaxWidth()
-            .weight(1f)
+        modifier = console.fillMaxWidth()
     )
 
     Spacer(Modifier.height(8.dp))
