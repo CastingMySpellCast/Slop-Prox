@@ -4,7 +4,7 @@
 
     python3 native/build.py --out app/build/pm3 [options]
 
-    OUT/jniLibs/<abi>/lib*.so   client, terminal launcher, helper tools, Python
+    OUT/jniLibs/<abi>/lib*.so   client, terminal and python3 launchers, helper tools, Python
     OUT/assets/pm3/             scripts, dictionaries, firmware, Python modules
 
 The Iceman sources are the third_party/proxmark3 submodule with
@@ -13,8 +13,10 @@ native/patches applied to a copy.
 Needs: the Android SDK with NDK 28.2.13676358 and CMake, make, git, awk, bison, a
 host C compiler, Rust
 with the Android targets (for the Python `cryptography` module) and, for
-firmware, arm-none-eabi-gcc with newlib (ccache, if present, speeds it up).  Downloads are pinned by SHA-256 and
-kept in --cache.
+firmware, arm-none-eabi-gcc with newlib (ccache, if present, speeds it up).
+Downloads are pinned by SHA-256 and kept in --cache.  Every packaged .py is
+compiled with a CPython 3.11 of this computer, the app's version: python3.11
+from PATH, else a pinned download.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import struct
@@ -102,10 +105,10 @@ PINS = {
                   "dd31f52ea1086513bb9df30f8fcee9b8918323ae067a3d5b78bc826a000712be"),
     "cryptography": _pypi("e5/a7/3c9b78fd33e9c264b88fb9233dba784eb3516c892386b404f93e4cb5c68b/cryptography-51.0.1.tar.gz",
                           "1f763c5bcb70bd3edcf94ba085ea576de3e1f8ca77703b7c06838a67762d7483"),
-    "pyaes": _pypi("44/66/2c17bae31c906613795711fc78045c285048168919ace2220daa372c7d72/pyaes-1.6.1.tar.gz",
-                   "02c1b1405c38d3c370b085fb952dd8bea3fadcee6411ad99f312cc129c536d8f"),
     "bitarray": _pypi("59/ce/15d484298062a4e190d09099e261c56a09ad7fcbba4835c240ac29e4f523/bitarray-3.13.0.tar.gz",
                       "b022a531f1010e01f9d7336760243429684f05e2499d5c4c2ce29edb08f30e53"),
+    "pyaes": _pypi("44/66/2c17bae31c906613795711fc78045c285048168919ace2220daa372c7d72/pyaes-1.6.1.tar.gz",
+                   "02c1b1405c38d3c370b085fb952dd8bea3fadcee6411ad99f312cc129c536d8f"),
     "pycryptodomex": _pypi("f3/c2/f5855412372e47d635599a97c00cfcf9fc40accac9436a11bf9ded19f859/pycryptodomex-3.24.2.tar.gz",
                            "e4dbc29e2575365d15e272f769329106277649aea081e2119cf43d66950f8f8f"),
 }
@@ -118,17 +121,6 @@ WHEELS = {
                       "f5482eaeb653c6c7677f64e2b44f3d9a0a4b4f9d36dd0fb4b8b02839716ebf03"),
     "ansicolors": _pypi("53/18/a56e2fe47b259bb52201093a3a9d4a32014f9d85071ad07e9d60600890ca/ansicolors-1.1.8-py2.py3-none-any.whl",
                         "00d2dde5a675579325902536738dd27e4fac1fd68f773fe36c21044eb559e187"),
-    # for the helper scripts of the tools directory (tools/requirements.txt)
-    "bitstring": _pypi("59/bc/bbc41ad3546f23855a2c21dc6afcd8b148ccec2e51a5af145199abfa4b9e/bitstring-4.1.2-py3-none-any.whl",
-                       "bc0dbdb282099d5c6fbf995cd7261449ddeb7bbf042996e503471a35eb2efaa3"),
-    "sslcrypto": _pypi("1a/16/eceaf52870133a95e20948bf37fada551d7b1f555b96362d63bb826796bc/sslcrypto-5.3-py3-none-any.whl",
-                       "c26787052d361d89fb5f6362624e068f86692c41218624d601939b8a42a19f05"),
-    "base58": _pypi("09/b2/21ac9591f055acc145afead895edeb73bbd69d95cf366fc5c2233f2434cb/base58-1.0.3-py3-none-any.whl",
-                    "6aa0553e477478993588303c54659d15e3c17ae062508c854a8b752d07c716bd"),
-    "pexpect": _pypi("39/7b/88dbb785881c28a102619d46423cb853b46dbccc70d3ac362d99773a78ce/pexpect-4.8.0-py2.py3-none-any.whl",
-                     "0b48a55dcb3c05f3329815901ea4fc1537514d6ba867a152b581d69ae3710937"),
-    "ptyprocess": _pypi("22/a6/858897256d0deac81a172289110f31629fc4cee19b6f01283303e18c8db3/ptyprocess-0.7.0-py2.py3-none-any.whl",
-                        "4b41f3967fce3af57cc7e94b888626c18bf37a083e3651ca8feeb66d492fef35"),
     "requests": _pypi("a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl",
                       "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0"),
     "urllib3": _pypi("2a/6c/4df62db7d535c9b55abf7dfc92f86f15234eb82f7f45ce9ffc2be9f70743/urllib3-2.8.1-py3-none-any.whl",
@@ -139,7 +131,57 @@ WHEELS = {
                                 "96e268b0cbda016ac519513294fcd17032264085b600abaac58b93049477e132"),
     "certifi": _pypi("6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl",
                      "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f"),
+    # tools/requirements.txt of the upstream tree, with what those need
+    "bitstring": _pypi("59/bc/bbc41ad3546f23855a2c21dc6afcd8b148ccec2e51a5af145199abfa4b9e/bitstring-4.1.2-py3-none-any.whl",
+                       "bc0dbdb282099d5c6fbf995cd7261449ddeb7bbf042996e503471a35eb2efaa3"),
+    "sslcrypto": _pypi("1a/16/eceaf52870133a95e20948bf37fada551d7b1f555b96362d63bb826796bc/sslcrypto-5.3-py3-none-any.whl",
+                       "c26787052d361d89fb5f6362624e068f86692c41218624d601939b8a42a19f05"),
+    "base58": _pypi("09/b2/21ac9591f055acc145afead895edeb73bbd69d95cf366fc5c2233f2434cb/base58-1.0.3-py3-none-any.whl",
+                    "6aa0553e477478993588303c54659d15e3c17ae062508c854a8b752d07c716bd"),
+    "pexpect": _pypi("39/7b/88dbb785881c28a102619d46423cb853b46dbccc70d3ac362d99773a78ce/pexpect-4.8.0-py2.py3-none-any.whl",
+                     "0b48a55dcb3c05f3329815901ea4fc1537514d6ba867a152b581d69ae3710937"),
+    "ptyprocess": _pypi("22/a6/858897256d0deac81a172289110f31629fc4cee19b6f01283303e18c8db3/ptyprocess-0.7.0-py2.py3-none-any.whl",
+                        "4b41f3967fce3af57cc7e94b888626c18bf37a083e3651ca8feeb66d492fef35"),
 }
+
+# a CPython of the app's version for this computer, to compile the packaged scripts
+_HOST_PYTHON = {
+    ("Linux", "x86_64"): ("x86_64-unknown-linux-gnu",
+        "6a78032cebeff06793672347bb4001ce1a065485fbc9e89d20e19dceda8f6cf7"),
+    ("Linux", "aarch64"): ("aarch64-unknown-linux-gnu",
+        "cfb2a8e4b79e0fb1709e6f34af0dc7b8ade468b4599c956e198ec3c04b03b11d"),
+    ("Darwin", "x86_64"): ("x86_64-apple-darwin",
+        "b370904cf3103c2c11b41182353573f0a3dc7e07c1a72305729d785ae9b5ff22"),
+    ("Darwin", "arm64"): ("aarch64-apple-darwin",
+        "e83c85e65c3d0be71c2dd971d4e2fbc70768deebd958f8438fa3de5601fde6fc"),
+}
+
+
+def _host_python_pin():
+    entry = _HOST_PYTHON.get((platform.system(), platform.machine()))
+    if entry is None:
+        raise SystemExit(f"python{PYTHON_TAG} is needed on PATH to check the packaged scripts")
+    target, sha = entry
+    name = f"cpython-3.11.12+20250409-{target}-install_only_stripped.tar.gz"
+    return (name, sha, ["https://github.com/astral-sh/python-build-standalone/releases/download/20250409/" + name])
+
+
+# compiles every .py of the zips it is given, run by CPython 3.11
+_COMPILE_CHECK = """
+import sys, warnings, zipfile
+warnings.simplefilter('ignore')
+failed = []
+for archive in sys.argv[1:]:
+    with zipfile.ZipFile(archive) as z:
+        for name in z.namelist():
+            if name.endswith('.py'):
+                try:
+                    compile(z.read(name), name, 'exec', dont_inherit=True)
+                except (SyntaxError, ValueError) as error:
+                    failed.append(f'{archive}: {name}:{getattr(error, "lineno", "?")}: {error}')
+sys.exit('\\n'.join(failed) if failed else 0)
+"""
+
 
 # name: (sources, extra include dirs, libraries); paths are relative to the upstream tree
 _CRAPTO = ["common/crapto1/crypto1.c", "common/crapto1/crapto1.c", "common/bucketsort.c"]
@@ -371,7 +413,7 @@ class Builder:
         return key
 
     def fetch(self, pin):
-        name, sha, urls = PINS.get(pin) or WHEELS[pin]
+        name, sha, urls = pin if isinstance(pin, tuple) else (PINS.get(pin) or WHEELS[pin])
         path = self.cache / name
         if path.is_file() and sha256_file(path) == sha:
             return path
@@ -606,19 +648,6 @@ class Builder:
 
     # ---------------------------------------------------------- launcher, tools
 
-    def python_program(self, abi, deps_key):
-        """`python3` for the phone, a few lines around the bundled libpython."""
-        binary = self.work / abi / "pm3py"
-        source = NATIVE / "src/pm3py.c"
-        python = self.work / abi / "python"
-
-        def compile_program():
-            self.run([self.cc(abi), "-O2", "-Wall", "-Wextra", "-Werror", "-fPIE", "-pie",
-                      "-Wl,-z,max-page-size=16384", f"-I{python}/include/python{PYTHON_TAG}", source,
-                      f"-L{python}/jniLibs/{abi}", f"-lpython{PYTHON_TAG}", "-o", binary], f"{abi}-pm3py")
-
-        return self.step(f"{abi}-pm3py", [sha256_file(source), deps_key], [binary], compile_program)
-
     def launcher(self, abi):
         binary = self.work / abi / "pm3pty"
         source = NATIVE / "src/pm3pty.c"
@@ -707,6 +736,18 @@ class Builder:
 
         return self.step(f"{abi}-shell", [PINS["bash"][1], PINS["awk"][1], "getcwd"],
                          [out / n for n in SHELL_PROGRAMS], compile_programs)
+
+    def python_launcher(self, abi, deps_key):
+        binary = self.work / abi / "python3"
+        source = NATIVE / "src/python3.c"
+        python = self.work / abi / "python"
+
+        def compile_launcher():
+            self.run([self.cc(abi), "-O2", "-Wall", "-Wextra", "-Werror", "-fPIE", "-pie",
+                      "-Wl,-z,max-page-size=16384", f"-I{python}/include/python{PYTHON_TAG}", source,
+                      f"-L{python}/jniLibs/{abi}", f"-lpython{PYTHON_TAG}", "-o", binary], f"{abi}-python3")
+
+        return self.step(f"{abi}-python3", [sha256_file(source), deps_key], [binary], compile_launcher)
 
     # --------------------------------------------------------------------- OCR
 
@@ -808,6 +849,11 @@ class Builder:
             for pin in WHEELS:
                 with zipfile.ZipFile(self.fetch(pin)) as z:
                     z.extractall(site)
+            shutil.rmtree(site / "test", ignore_errors=True)  # sslcrypto's own tests
+            (site / "bitstring/plugin_test.py").unlink()  # a test, and not valid Python
+            # sslcrypto needs it, there is only a source distribution
+            shutil.copytree(self.unpack("pyaes", sources / f"pyaes-{abi}") / "pyaes", site / "pyaes")
+            shutil.copy2(NATIVE / "python/sslcrypto_discovery.py", site / "sslcrypto/openssl/discovery.py")
 
             cffi = self.unpack("cffi", sources / f"cffi-{abi}")
             shutil.copytree(cffi / "src/cffi", site / "cffi")
@@ -836,13 +882,11 @@ class Builder:
                 self.extension(abi, [dome / f for f in files], out.with_name(out.name + ".abi3.so"),
                                includes=[dome / i for i in includes], defines=extra, flags=cflags)
 
-            pyaes = self.unpack("pyaes", sources / f"pyaes-{abi}")
-            shutil.copytree(pyaes / "pyaes", site / "pyaes")
-
             shutil.copy2(NATIVE / "python/pyaudio.py", site / "pyaudio.py")
 
         inputs = [deps_key, [p[1] for p in PINS.values()], [p[1] for p in WHEELS.values()],
-                  sha256_file(NATIVE / "python/pyaudio.py")]
+                  sha256_file(NATIVE / "python/pyaudio.py"),
+                  sha256_file(NATIVE / "python/sslcrypto_discovery.py")]
         return self.step(f"{abi}-modules", inputs,
                          [site / "cryptography/hazmat/bindings/_rust.abi3.so",
                           site / "Cryptodome/Cipher/_raw_aes.abi3.so", site / "pyaudio.py"], build_modules)
@@ -888,7 +932,7 @@ class Builder:
             "libpm3.so": self.work / abi / "client-rdv4/proxmark3",
             "libpm3icopyx.so": self.work / abi / "client-icopyx/proxmark3",
             "libpm3pty.so": self.work / abi / "pm3pty",
-            "libpm3py.so": self.work / abi / "pm3py",
+            "libpm3python.so": self.work / abi / "python3",
             "libtesseract.so": self.work / abi / "build/tesseract/bin/tesseract",
         }
         for name in _tools():
@@ -1114,7 +1158,8 @@ class Builder:
             entries.append(("tessdata/eng.traineddata", self.fetch("tessdata-eng")))
             # the helper scripts of the tools directory, installed flat like on the desktop
             for directory in [self.src / "tools", self.src / "tools/mfc"]:
-                for pattern in ["*.py", "*.sh", "*.pl"]:
+                # no *.pl: there is no Perl, native/patches ports those scripts to Python
+                for pattern in ["*.py", "*.sh"]:
                     entries += [(f"tools/{path.name}", path) for path in directory.glob(pattern) if path.is_file()]
             self.zip_tree(assets / "share.zip", entries)
             shutil.copy2(self.src / "doc/commands.json", assets / "commands.json")
@@ -1138,6 +1183,8 @@ class Builder:
             if abi != "stdlib" and abi not in self.abis:
                 stale.unlink()
 
+        self.check_scripts([assets / "share.zip", *(assets / f"python-{abi}.zip" for abi in self.abis)])
+
         manifest_path = assets / "manifest.json"
         files = {p.relative_to(assets).as_posix(): sha256_file(p)
                  for p in sorted(assets.rglob("*")) if p.is_file() and p != manifest_path}
@@ -1146,11 +1193,30 @@ class Builder:
             "version": self.version,
             # OUT/jniLibs/<abi>/lib<name>.so, to be found on PATH as <name>
             "tools": sorted([*_tools(), "tesseract", *SHELL_PROGRAMS]),
-            # other names for PATH -> the file that runs under them
-            "programs": {"python3": "libpm3py.so", "python": "libpm3py.so"},
             "files": files,
         }
         manifest_path.write_text(json.dumps(manifest, indent=1, sort_keys=True))
+
+    def host_python(self):
+        """A CPython of the app's version that runs on this computer."""
+        probe = "import sys; print('%d.%d' % sys.version_info[:2])"
+        found = shutil.which(f"python{PYTHON_TAG}")
+        if found:
+            result = subprocess.run([found, "-I", "-c", probe], capture_output=True, text=True)
+            if result.stdout.strip() == PYTHON_TAG:
+                return found
+        directory = self.work / "hostpython"
+        binary = directory / "bin" / f"python{PYTHON_TAG}"
+        pin = _host_python_pin()
+        self.step("hostpython", pin[1], [binary], lambda: self.unpack(pin, directory))
+        return binary
+
+    def check_scripts(self, archives):
+        """A script the app's Python cannot compile fails the build, not the user."""
+        result = subprocess.run([str(self.host_python()), "-I", "-c", _COMPILE_CHECK, *map(str, archives)],
+                                capture_output=True, text=True)
+        if result.returncode != 0:
+            raise SystemExit(f"{result.stderr}[pm3] scripts do not compile with Python {PYTHON_TAG}")
 
     # -------------------------------------------------------------------- main
 
@@ -1163,8 +1229,8 @@ class Builder:
                 self.client(abi, "rdv4", deps),
                 self.client(abi, "icopyx", deps),
                 self.launcher(abi),
+                self.python_launcher(abi, deps),
                 self.tools(abi, deps),
-                self.python_program(abi, deps),
                 self.shell_programs(abi),
                 self.ocr(abi),
             ]

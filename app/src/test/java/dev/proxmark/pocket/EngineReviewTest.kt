@@ -654,11 +654,14 @@ class EngineReviewTest {
     fun hangingUpWithInputQueuedDoesNotSpin() {
         val pty = File(System.getProperty("pm3.host") ?: "build/pm3-host", "pm3pty").absolutePath
         // ignores the hang up and reads nothing, then reports the CPU time of pm3pty
-        val program = "trap '' HUP; stty -icanon; sleep 2; cat /proc/\$PPID/stat"
+        val program = "trap '' HUP; stty -icanon; echo ready; sleep 2; cat /proc/\$PPID/stat"
         val process = ProcessBuilder(pty, "-n", "--", "/bin/sh", "-c", program).start()
+        val source = process.inputStream.bufferedReader()
         val output = StringBuffer()
-        val reader = thread(isDaemon = true) { output.append(process.inputStream.bufferedReader().readText()) }
         try {
+            // hanging up before the trap is in place would end the shell instead
+            assertEquals("ready", source.readLine()?.trim())
+            val reader = thread(isDaemon = true) { output.append(source.readText()) }
             process.outputStream.use { it.write(ByteArray(40_000) { 'y'.code.toByte() }) }
             reader.join(15_000)
             assertTrue("no report: $output", ") " in output)

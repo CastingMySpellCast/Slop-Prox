@@ -129,7 +129,7 @@ class Runtime:
             for name in ["pm3", "proxmark3", "dir"]:
                 link(self.bin / name, self.lib / "libpm3pty.so")
             for name in ["python3", "python"]:
-                link(self.bin / name, self.lib / "libpm3py.so")
+                link(self.bin / name, self.lib / "libpm3python.so")
             client = self.home / "proxmark3/client"
             client.mkdir(parents=True)
             for name in ["dictionaries", "resources"]:
@@ -146,6 +146,7 @@ class Runtime:
             "PM3_SHARE_DIR": self.inside(self.share),
             "PYTHONHOME": self.inside(self.python),
             "LD_LIBRARY_PATH": self.inside(self.lib),
+            "SSL_CERT_FILE": self.inside(self.python / "lib/python3.11/site-packages/certifi/cacert.pem"),
             "TMPDIR": self.inside(self.tmp),
             "PATH": f"{self.inside(self.bin)}:/system/bin",
             "PM3_GUI_DIR": self.inside(self.gui),

@@ -37,6 +37,18 @@ class ProcessPm3Engine(
         launcher.unavailableReason?.let { Pm3Result(-1, "", "Proxmark3 client unavailable: $it") }
     override val isBusy: Boolean get() = client.isBusy || tool != null
 
+    override var iCopyX: Boolean
+        get() = launcher.iCopyX
+        set(value) {
+            if (value == launcher.iCopyX) return
+            launcher.iCopyX = value
+            // the running client is the other build, the next command starts the right one
+            client.kill()
+        }
+
+    private fun clientProgram(iCopyXBuild: Boolean) =
+        if (iCopyXBuild) Pm3Launcher.ICOPYX_CLIENT else "proxmark3"
+
     override fun ensureInitialized(homeDir: File) = ensureInitialized(homeDir, null)
 
     override fun ensureInitialized(homeDir: File, onProgress: ((Int) -> Unit)?) {
@@ -191,7 +203,7 @@ class ProcessPm3Engine(
         unavailable()?.let { return it }
         if (!takeTool()) return toolRunning()
         return try {
-            runOnce(name, args, emptyMap(), onChunk)
+            runOnce(if (name == "proxmark3") clientProgram(iCopyX) else name, args, emptyMap(), onChunk)
         } finally {
             toolTaken.set(false)
         }
@@ -243,9 +255,12 @@ class ProcessPm3Engine(
             }
         }
         val extra = if (request.wireless) mapOf("PM3_WIRELESS_LINK" to "1") else emptyMap()
+        // an iCopy-X bootloader only takes what its own client sends. That also keeps other
+        // boards' firmware off it, so bundled images go by their platform, not by the setting
+        val program = clientProgram(request.platform?.let { it == ICOPYX_PLATFORM } ?: iCopyX)
         flashing = true
         return try {
-            runOnce("proxmark3", args, extra, onChunk)
+            runOnce(program, args, extra, onChunk)
         } finally {
             flashing = false
             toolTaken.set(false)
@@ -321,6 +336,7 @@ class ProcessPm3Engine(
         const val DISCONNECT_TIMEOUT_MS = 15_000L
         const val INTERRUPT_TIMEOUT_MS = 3_000L
         const val TAIL = 256
+        const val ICOPYX_PLATFORM = "icopyx"
         val QUESTION = Regex("CTRL-C to cancel[.\\s]*$")
         val ANSI = Regex("\u001B\\[[0-9;]*[A-Za-z]|\r")
     }

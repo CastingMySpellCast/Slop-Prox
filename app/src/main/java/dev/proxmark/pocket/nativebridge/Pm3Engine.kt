@@ -28,7 +28,13 @@ data class Pm3FlashRequest(
     val skipFpga: Boolean = false,
     val skipBwm: Boolean = false,
     /** Bluetooth or BLE relayed through a local socket. */
-    val wireless: Boolean = false
+    val wireless: Boolean = false,
+    /**
+     * The platform of bundled images, their "id" in the firmware manifest; null for the user's
+     * own files. "icopyx" images are written by the iCopy-X client, other platforms by the
+     * standard one, and unnamed ones by what [Pm3Engine.iCopyX] says.
+     */
+    val platform: String? = null
 )
 
 /** Things the client reports outside the output of a command. Calls arrive on reader threads. */
@@ -46,6 +52,10 @@ interface Pm3Engine {
     /** Why the client cannot run here, or null. */
     val unavailableReason: String? get() = if (isNativeAvailable) null else "unsupported ABI"
     val isBusy: Boolean get() = false
+    /** See [Pm3Launcher.iCopyX]. Changing it stops the client, which disconnects the reader. */
+    var iCopyX: Boolean
+        get() = false
+        set(_) {}
     fun ensureInitialized(homeDir: File)
     fun ensureInitialized(homeDir: File, onProgress: ((Int) -> Unit)?) = ensureInitialized(homeDir)
     fun observe(observer: Pm3Observer?) {}
