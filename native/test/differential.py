@@ -10,6 +10,10 @@ The desktop client is built from the same patched sources (app/build/pm3/work/sr
         -DSKIPREADLINE=1 -DSKIPLINENOISE=1 -DPLATFORM=PM3RDV4
     cmake --build build-desktop -j --target proxmark3
 
+The Android client runs with the app's environment (PM3_APP_MARKERS,
+PM3_USER_DIR); the files it and the desktop client write are compared too,
+wherever they land.
+
 Both run as an unprivileged user (so --pythonpath and --python-home must be\nreadable by it), in a directory of the same name, on the same share files.  Also
 compares the whole help text (--fulltext) and lists the offline commands of
 doc/commands.json that no case runs.
@@ -63,12 +67,13 @@ class Sides:
         text = "".join(c.replace("{t}", str(BASE / "traces")).replace("{share}", str(BASE / "share")) + "\n" for c in commands) + "quit\n"
         try:
             if side == "android":
-                # without the app's user directory and terminal type the client uses HOME, like the other side
+                # as the app runs it: its markers on (stripped with the colours below)
+                # and the user's files in a directory of their own, here the current one
                 result = self.device.run(args=[], stdin=text, timeout=timeout, cwd=str(work),
-                                         env={"HOME": str(home), "PM3_APP_MARKERS": None,
-                                              "PM3_USER_DIR": None, "TERM": None})
+                                         env={"HOME": str(home), "PM3_USER_DIR": str(work)})
             else:
-                env = {"HOME": str(home), "PM3_SHARE_DIR": str(BASE / "share"), "PATH": os.environ["PATH"],
+                env = {"HOME": str(home), "PM3_USER_DIR": str(work), "PM3_SHARE_DIR": str(BASE / "share"),
+                       "PATH": os.environ["PATH"],
                        "PYTHONPATH": self.pythonpath or "", "TMPDIR": str(home), "LANG": "C.UTF-8"}
                 if self.python_home:
                     env["PYTHONHOME"] = str(self.python_home)
@@ -80,12 +85,16 @@ class Sides:
         except subprocess.TimeoutExpired:
             output, status = "TIMEOUT", -1
         files = {}
-        for path in sorted(work.rglob("*")):
+        written = [(p, p.relative_to(work).as_posix()) for p in sorted(work.rglob("*"))]
+        # whatever went past the user's directory, save for what every run keeps there
+        written += [(p, "$HOME/" + p.relative_to(home).as_posix()) for p in sorted(home.rglob("*"))
+                    if not p.name.startswith("preferences.json") and not {"logs", "history.txt"} & set(p.parts)]
+        for path, name in written:
             if path.is_file():
                 data = path.read_bytes()
                 if path.suffix == ".json":
                     data = re.sub(rb'"(Created|FileCreated)": *"[^"]*"', b"", data)
-                files[path.relative_to(work).as_posix()] = hashlib.sha256(data).hexdigest()[:12]
+                files[name] = hashlib.sha256(data).hexdigest()[:12]
         return self.normalise(side, number, output), files, status
 
     def normalise(self, side, number, output):
