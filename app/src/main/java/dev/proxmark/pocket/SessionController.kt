@@ -114,7 +114,7 @@ class SessionController(
     private var startupJob: Job? = null
     private var execGeneration: Long = 0L
     /** Set while a screen has the reader through [holdReader], and tells it to stop. */
-    private var holderStop: (() -> Unit)? = null
+    private var holderStop: ((readerGone: Boolean) -> Unit)? = null
     internal var legacyRadioConnected = false
 
     // Coalesced stream chunk staging so high-throughput commands (`hf mf autopwn`, `trace list`,
@@ -1131,6 +1131,8 @@ class SessionController(
         legacyRadioConnected = false
         connecting = false
         flashing = false
+        // the Enter above ends a command as if it had finished: its owner has to know it was cut short
+        holderStop?.invoke(true)
         holderStop = null
         progress = null
         activeCommandLabel = null
@@ -1194,7 +1196,7 @@ class SessionController(
         appendNotice("\n\u001B[31m[!] Force reset requested — tearing down transport and resetting command state.\u001B[0m\n")
         onLog("Transport force-reset.")
         // for whoever holds the reader this is a Stop
-        holderStop?.invoke()
+        holderStop?.invoke(false)
         session.killClient()
         disconnect()
     }
@@ -1256,9 +1258,10 @@ class SessionController(
     /**
      * Runs a screen's own client work as the running command: the reader counts as busy, the
      * screen stays on, the notification offers Stop and nothing else can be started. [onStop]
-     * is told when a Stop arrives, then the client is asked to stop.
+     * is told when a Stop arrives, then the client is asked to stop. It is also told, with
+     * true, when the reader is disconnected under the work.
      */
-    suspend fun <T> holdReader(label: String, onStop: () -> Unit, work: suspend () -> T): T {
+    suspend fun <T> holdReader(label: String, onStop: (readerGone: Boolean) -> Unit, work: suspend () -> T): T {
         if (busy) throw IOException("Another command is running on the reader.")
         probeJob?.cancel()
         probeJob = null
@@ -1291,7 +1294,7 @@ class SessionController(
         val stop = holderStop ?: return
         if (cancelRequested) return
         cancelRequested = true
-        stop()
+        stop(false)
         session.cancel()
         appendNotice("\n\u001B[33m[^C] Stop requested… (tap Force Reset if the reader is stuck)\u001B[0m\n")
     }

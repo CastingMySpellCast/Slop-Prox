@@ -31,8 +31,11 @@ internal interface PassportReaderLink {
     suspend fun execute(command: String, onChunk: (String) -> Unit): Pm3Result
     fun cancel()
 
-    /** Runs a whole read as one use of the reader. A Stop from outside the screen calls [stopped]. */
-    suspend fun <T> hold(stopped: () -> Unit, read: suspend () -> T): T = read()
+    /**
+     * Runs a whole read as one use of the reader. A Stop from outside the screen calls
+     * [stopped], and so does a disconnect, with true.
+     */
+    suspend fun <T> hold(stopped: (readerGone: Boolean) -> Unit, read: suspend () -> T): T = read()
 }
 
 /**
@@ -87,7 +90,7 @@ internal class PassportController(
         viewModelScope.launch { dumps = withContext(io) { store.dumps() } }
     }
 
-    /** The read that is running was told to stop: what it wrote is not kept. */
+    /** The read that is running was stopped or cut short: what it wrote is not kept. */
     var stopped by mutableStateOf(false)
         private set
 
@@ -153,13 +156,15 @@ internal class PassportController(
     /** One Stop per read: a second would end the client and disconnect the reader. */
     fun cancel() {
         if (!reading || stopped) return
-        markStopped()
+        markStopped(readerGone = false)
         reader.cancel()
     }
 
-    private fun markStopped() {
+    private fun markStopped(readerGone: Boolean) {
+        // the first reason stands: a forced reset is a Stop before it disconnects
+        if (stopped) return
         stopped = true
-        error = PassportErrors.CANCELLED
+        error = if (readerGone) PassportErrors.DISCONNECTED else PassportErrors.CANCELLED
     }
 
     fun open(dir: File) {

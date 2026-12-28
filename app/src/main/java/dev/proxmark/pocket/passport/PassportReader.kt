@@ -139,6 +139,7 @@ internal object PassportErrors {
     private val PACE_ONLY = ReadError("Document requires PACE", "Enter the Card Access Number printed on the document, or leave the mode on Automatic.")
     val NOTHING = ReadError("The read produced no files", "See the log for what the client said. A mismatched MRZ or CAN lands here.")
     val CANCELLED = ReadError("Cancelled", "The read was cancelled.")
+    val DISCONNECTED = ReadError("The reader disconnected", "The read was cut short and nothing of it was kept. Reconnect and read again.")
 
     /** The BAC fallback asks for the MRZ, which a read with a CAN does not have. */
     private val NO_MRZ = Rule("enforces authentication, but you didn't supply MRZ data", INCOMPLETE, true)

@@ -378,7 +378,7 @@ class PassportTest {
             lateinit var passport: PassportController
             passport = PassportController(launcher, File(root, "scratch"), object : PassportReaderLink {
                 override fun unavailable(): String? = null
-                override suspend fun <T> hold(stopped: () -> Unit, read: suspend () -> T): T {
+                override suspend fun <T> hold(stopped: (Boolean) -> Unit, read: suspend () -> T): T {
                     if (during == "the preparation") passport.cancel()
                     return read()
                 }
@@ -446,6 +446,39 @@ class PassportTest {
             assertNull(way, model.activeCommandLabel)
             assertNull(way, passport.record)
             assertTrue(way, passport.store.root.listFiles().orEmpty().isEmpty())
+        }
+    }
+
+    @Test fun aReadCutShortByADisconnectKeepsNothing() {
+        client()
+        val model = PocketModel(RuntimeEnvironment.getApplication())
+        fun idle() = shadowOf(Looper.getMainLooper()).idle()
+        for ((way, drop) in listOf<Pair<String, () -> Unit>>(
+            "a lost link" to { model.lostConnection() },
+            "Disconnect" to { model.disconnect() }
+        )) {
+            model.controller.activeDeviceLabel = "PM3_RDV4.0"
+            model.controller.transport = TransportKind.USB_OTG
+            val release = CompletableDeferred<Unit>()
+            val link = passportReader(model)
+            val passport = PassportController(launcher, File(root, "scratch"), object : PassportReaderLink by link {
+                override suspend fun execute(command: String, onChunk: (String) -> Unit): Pm3Result {
+                    SyntheticPassport.write(target(command))
+                    release.await()
+                    // a client told to stop ends the dump early and still reports success
+                    return Pm3Result(0, "[=] Read EF_COM, len 24\n")
+                }
+            }, Dispatchers.Unconfined)
+            passport.key = PassportKey(can = "123456")
+            passport.read()
+            idle()
+            drop()
+            idle()
+            release.complete(Unit)
+            awaitOnMain("the read to end") { passport.working == null }
+            assertNull(way, passport.record)
+            assertTrue(way, passport.store.root.listFiles().orEmpty().isEmpty())
+            assertEquals(way, "The reader disconnected", passport.error?.title)
         }
     }
 

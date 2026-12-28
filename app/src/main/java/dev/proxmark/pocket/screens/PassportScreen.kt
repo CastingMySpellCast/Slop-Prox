@@ -67,7 +67,7 @@ internal fun passportReader(model: PocketModel): PassportReaderLink = object : P
         else -> null
     }
 
-    override suspend fun <T> hold(stopped: () -> Unit, read: suspend () -> T): T =
+    override suspend fun <T> hold(stopped: (readerGone: Boolean) -> Unit, read: suspend () -> T): T =
         model.holdReader("hf emrtd dump", stopped, read)
 
     override suspend fun execute(command: String, onChunk: (String) -> Unit): Pm3Result =
