@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+# Licensed at MIT license
+
+# Tool to analyze and patch Niimbot label printers RFID tags or clone them into other tags.
+# Tag contents (NTAG) are encrypted are contain a security record computed from card UUID,
+# therefore cloning a card contents to another one will not work and such tag will be rejected by a printer.
+
+# You need a Proxmark3 card dump in PM3 bin or json file. Patching will modify this dump so you need to
+# upload it again to a card.
+
+# Note that Niimbot mobile app keeps copy of those values on their servers so resetting the tag print counter
+# may not work in the long term.
+
+
+# Usage:
+
+# python3 niimbot_tag_patcher.py --help
+# python3 niimbot_tag_patcher.py analyze -i tag-dump.json -f pm3-json
+
+# Patch the print counter, set it back to 0 and write the file to patched.json
+# (format of the pached file is always the same as input file)
+
+# python3 niimtag.py patch -i tag-dump.json -f pm3-json --print-counter 0 -w patched.json
+
+
+# (C) 2026 PhaseLoop
+
+import argparse
+import binascii
+import json
+from ctypes import c_uint32 as uint32
+from dataclasses import dataclass, field
+from struct import pack, unpack
+from typing import Self
+
+CRYPTO_KEY = bytes(
+    [
+        0xA1,
+        0xCC,
+        0x00,
+        0x00,
+        0xB7,
+        0x72,
+        0x00,
+        0x00,
+        0x58,
+        0x67,
+        0x00,
+        0x00,
+        0xC9,
+        0x65,
+        0x00,
+        0x00,
+    ]
+)
+
+# from Proxmark3 bin dump file format
+PM3_MFU_DUMP_PREFIX_LENGTH = 56
+
+# Tag research and structures based on open research here:
+# https://printers.niim.blue/other/rfig-tags/
+# security check value at 0x08 presented there is computed wrong
+
+
+# tea_decrypt and tea_encrypt shamelessly stolen from
+# https://github.com/devsli/tea_cipher/tree/master
+# licensed as MIT license.
