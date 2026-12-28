@@ -16,7 +16,9 @@ import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nativebridge.WorkspaceEntry
 import dev.proxmark.pocket.tools.DumpInspector
 import java.io.File
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -33,6 +35,7 @@ class DumpEditorSheetTest {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(ComposeHost()).around(ui)
 
     private var dismissed = 0
+    private var written: ByteArray? = null
 
     private fun dump(): ByteArray = ByteArray(1024).also { bytes ->
         byteArrayOf(0x04, 0x11, 0x22, 0x33, 0x04, 0x08, 0x04, 0x00).copyInto(bytes)
@@ -57,6 +60,7 @@ class DumpEditorSheetTest {
                     onDelete = {},
                     onSaveModifiedDump = { _, _, _ -> null },
                     onSyncKeysToDictionary = { 0 },
+                    onWriteViaPhoneNfc = { _, bytes, _, _, _ -> written = bytes },
                     onRunCommand = {}
                 )
             }
@@ -84,5 +88,19 @@ class DumpEditorSheetTest {
         press("Close")
         ui.onNodeWithText("Discard").performClick()
         assertEquals(1, ui.runOnIdle { dismissed })
+    }
+
+    @Test fun writingUnsavedEditsByPhoneAsksFirst() {
+        open()
+        ui.onNode(hasText("Edit") and isSelectable()).performClick()
+        ui.onNode(hasSetTextAction() and hasText("4-byte UID")).performScrollTo().performTextReplacement("0A0B0C0D")
+        press("Apply UID")
+
+        press("Write via Phone NFC")
+        ui.onNodeWithText("Write without saving?").assertExists()
+        assertNull(ui.runOnIdle { written })
+
+        ui.onNodeWithText("Write").performClick()
+        assertArrayEquals(byteArrayOf(0x0A, 0x0B, 0x0C, 0x0D), ui.runOnIdle { written }!!.copyOf(4))
     }
 }

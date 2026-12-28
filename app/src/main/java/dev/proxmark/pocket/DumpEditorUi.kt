@@ -32,6 +32,7 @@ import dev.proxmark.pocket.tools.MifareAccess
 import dev.proxmark.pocket.tools.MifareDumpSummary
 import dev.proxmark.pocket.tools.StructuredDump
 import dev.proxmark.pocket.tools.VaultFile
+import dev.proxmark.pocket.ui.Confirm
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -80,6 +81,7 @@ internal fun WorkspaceInspectorSheet(
     // The file on disk stays as it was, saved copy or not: whatever names it does not get the edits.
     val edited = editedDocument != null
     var confirmDiscard by remember(entry.file.absolutePath) { mutableStateOf(false) }
+    var confirmUnsavedWrite by remember(entry.file.absolutePath) { mutableStateOf(false) }
     val document = editedDocument ?: loaded?.second
     val workingBytes = document?.bytes ?: initialBytes
 
@@ -295,7 +297,9 @@ internal fun WorkspaceInspectorSheet(
                     if (structured is StructuredDump.Mifare || structured is StructuredDump.Ntag) {
                         AssistChip(
                             onClick = {
-                                onWriteViaPhoneNfc(entry.name, document.bytes, structured, document.unknown, document.mfuHeader)
+                                // writing closes this sheet, and the edits with it
+                                if (dirty) confirmUnsavedWrite = true
+                                else onWriteViaPhoneNfc(entry.name, document.bytes, structured, document.unknown, document.mfuHeader)
                             },
                             label = { Text("Write via Phone NFC", fontSize = 11.sp) }
                         )
@@ -515,6 +519,17 @@ internal fun WorkspaceInspectorSheet(
             },
             dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } }
         )
+    }
+
+    if (confirmUnsavedWrite && document != null && structured != null) {
+        Confirm(
+            "Write without saving?",
+            "The phone writes your edited bytes, but no copy of them is kept. Save a copy first to keep them.",
+            confirm = "Write", dismiss = "Keep editing", onDismiss = { confirmUnsavedWrite = false }
+        ) {
+            confirmUnsavedWrite = false
+            onWriteViaPhoneNfc(entry.name, document.bytes, structured, document.unknown, document.mfuHeader)
+        }
     }
 
     if (confirmDelete) {

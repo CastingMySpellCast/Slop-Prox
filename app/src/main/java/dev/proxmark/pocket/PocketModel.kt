@@ -719,8 +719,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         return file
     }
 
-    fun addKeysToDictionary(file: File, rawKeys: String): Pair<Int, List<String>> {
-        val res = runCatching { KeyDictionaryStore.addKeys(file, rawKeys) }.getOrDefault(0 to emptyList())
+    /** How many keys were added and which words were not keys, or null when the file could not be written. */
+    fun addKeysToDictionary(file: File, rawKeys: String): Pair<Int, List<String>>? {
+        val res = runCatching { KeyDictionaryStore.addKeys(file, rawKeys) }.getOrNull()
         resourcesDirty = true
         refreshResourcesState(force = true)
         return res

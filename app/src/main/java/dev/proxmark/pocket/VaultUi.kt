@@ -317,7 +317,7 @@ internal fun CreateDictionarySheet(
 internal fun KeyDictionaryEditorSheet(
     summary: KeyDictionarySummary,
     onDismiss: () -> Unit,
-    onAddKeys: (String) -> Pair<Int, List<String>>,
+    onAddKeys: (String) -> Pair<Int, List<String>>?,
     onRemoveKey: (String) -> Unit,
     onUseWithAutopwn: () -> Unit
 ) {
@@ -392,12 +392,14 @@ internal fun KeyDictionaryEditorSheet(
                 )
                 Button(
                     onClick = {
-                        val (added, rejected) = onAddKeys(addInput)
+                        val result = onAddKeys(addInput)
                         reloadNonce++
-                        addInput = ""
-                        feedback = buildString {
-                            append("Added $added key(s).")
-                            if (rejected.isNotEmpty()) append(" Skipped invalid: ${rejected.take(3).joinToString()}")
+                        // what could not be saved stays in the field
+                        feedback = if (result == null) "Could not save to ${summary.file.name}." else {
+                            val (added, rejected) = result
+                            addInput = ""
+                            "Added $added key(s)." +
+                                if (rejected.isEmpty()) "" else " Skipped invalid: ${rejected.take(3).joinToString()}"
                         }
                     },
                     enabled = addInput.isNotBlank()
