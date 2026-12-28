@@ -19,13 +19,9 @@ class AntennaHaptics(private val context: Context) {
     private var lastPulseMs = 0L
 
     fun onReading(latestMv: Int, peakMv: Int, enabled: Boolean) {
-        if (!enabled || peakMv < 4_000 || latestMv <= 0 || latestMv >= peakMv) return
-        val dropMv = peakMv - latestMv
-        val dropFraction = dropMv.toFloat() / peakMv.toFloat()
-        // Ignore minor ambient noise (< 8% drop or < 1.5 V)
-        if (dropMv < 1_500 || dropFraction < 0.08f) return
-
-        val strength = ((dropFraction - 0.08f) / 0.45f).coerceIn(0.1f, 1f)
+        if (!enabled) return
+        val coupling = TuneCoupling.of(latestMv, peakMv) ?: return
+        val strength = ((coupling.fraction - 0.08f) / 0.45f).coerceIn(0.1f, 1f)
         val minIntervalMs = (380L - (strength * 270f).roundToInt()).coerceIn(110L, 380L)
         val now = System.currentTimeMillis()
         if (now - lastPulseMs < minIntervalMs) return

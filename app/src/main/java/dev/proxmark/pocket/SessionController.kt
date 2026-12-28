@@ -881,7 +881,7 @@ class SessionController(
         val history = current.historyMv.toMutableList()
         for (r in readings) {
             latest = r.mv
-            peak = max(peak, max(r.mv, r.maxMv))
+            peak = max(peak, r.mv)
             history.add(r.mv)
         }
         val trimmed = if (history.size > 120) history.takeLast(120) else history
@@ -896,22 +896,15 @@ class SessionController(
         probeJob = null
         val subCommands = splitChainedCommands(cmd)
         if (subCommands.isEmpty()) return
-        val lowerFull = cmd.lowercase()
         val gen = ++execGeneration
         val header = "\u001B[1;36m[$promptTag] pm3 -->\u001B[0m $cmd\n"
         appendOutput(header)
         setGuidedOutput(header)
 
-        val isTuneCmd = subCommands.any { sub ->
-            val l = sub.lowercase()
-            l.startsWith("lf tune") || l.startsWith("hf tune") || l.startsWith("hw tune")
-        }
-        if (isTuneCmd) {
-            val band = when {
-                lowerFull.contains("hf tune") -> "HF"
-                lowerFull.contains("hw tune") -> "LF / HF"
-                else -> "LF"
-            }
+        val tuneCommand = subCommands.firstOrNull(TuneStreamParser::isLiveTune)
+        val isTuneCmd = tuneCommand != null
+        if (tuneCommand != null) {
+            val band = if (tuneCommand.trim().startsWith("hf", ignoreCase = true)) "HF" else "LF"
             liveTune = LiveTuneState(active = true, band = band)
         }
 
@@ -956,13 +949,10 @@ class SessionController(
                             appendGuidedOutput(sep)
                         }
                     }
-                    val subLower = sub.lowercase()
-                    val subIsTune = subLower.startsWith("lf tune") ||
-                        subLower.startsWith("hf tune") ||
-                        subLower.startsWith("hw tune")
+                    val subIsTune = TuneStreamParser.isLiveTune(sub)
                     val subTrackHud = dev.proxmark.pocket.tools.AutopwnHudParser.shouldTrack(sub)
 
-                    val res = session.execute(sub) { chunk ->
+                    val res = session.execute(TuneStreamParser.withNumbers(sub)) { chunk ->
                         enqueueStreamChunk(chunk, guidedGen = gen, isTuneCmd = subIsTune, trackHud = subTrackHud)
                     }
                     flushPendingOutput()

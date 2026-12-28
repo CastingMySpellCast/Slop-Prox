@@ -1049,8 +1049,10 @@ internal object TagParser {
         val lines = logLines(clean)
         val flashState = extFlashRe.find(clean)?.groupValues?.get(1)?.lowercase()
             ?: statusSection(lines, "Flash memory", Regex("""Init\.+\s*(ok|failed)""", RegexOption.IGNORE_CASE))?.lowercase()
+        // "v3.11 ( ok )", "v3.11 ( Outdated )", "v3.11" (PM5) or "( fail )" when there is no module
         val smartState = smartcardRe.find(clean)?.groupValues?.get(1)?.lowercase()
-            ?: statusSection(lines, "Smart card module", Regex("""version\.+.*\( (ok|fail) \)""", RegexOption.IGNORE_CASE))?.lowercase()
+            ?: statusSection(lines, "Smart card module", Regex("""version\.+\s*(.+)"""))
+                ?.let { if ("fail" in it.lowercase()) "fail" else "ok" }
 
         val hasFlash = when (flashState) {
             "present", "detected", "ok" -> true

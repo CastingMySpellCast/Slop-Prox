@@ -9,22 +9,24 @@ import kotlin.math.roundToLong
  * into structured diagnostic Reports so native sessions populate History cleanly.
  */
 object ReportParser {
-    // Real upstream `hw tune` formats (cmdhw.c:1183, 1186, 1192, 1272)
+    // `hw tune` formats of cmdhw.c
     private val upstream125 = Regex("""125(?:\.00)?\s*kHz\s*\.+\s*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
-    private val upstream134 = Regex("""134(?:\.00)?\s*kHz\s*\.+\s*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
+    private val upstream134 = Regex("""134(?:\.\d+)?\s*kHz\s*\.+\s*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
     private val upstreamOpt = Regex("""([0-9]+(?:\.[0-9]+)?)\s*kHz\s+optimal\s*\.+\s*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
     private val upstreamHf = Regex("""13\.56\s*MHz\s*\.+\s*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
-
-    // Legacy / alternate summary formats
-    private val legacy125 = Regex("""LF antenna:\s*([0-9]+(?:\.[0-9]+)?)\s*V\s*@\s*125""", RegexOption.IGNORE_CASE)
-    private val legacy134 = Regex("""LF antenna:\s*([0-9]+(?:\.[0-9]+)?)\s*V\s*@\s*134""", RegexOption.IGNORE_CASE)
-    private val legacyOpt = Regex("""LF optimal:\s*([0-9]+(?:\.[0-9]+)?)\s*V\s*@\s*([0-9]+(?:\.[0-9]+)?)\s*kHz""", RegexOption.IGNORE_CASE)
-    private val legacyHf = Regex("""HF antenna:\s*([0-9]+(?:\.[0-9]+)?)\s*V\s*@\s*13\.56""", RegexOption.IGNORE_CASE)
 
     // Real upstream `hw version` chip/unique ID and flash formats (cmdhw.c:184, 442, 2210)
     private val uniqueIdRe = Regex("""(?:Processor\s+Unique\s+ID|Chip\s+ID)[^0-9a-fA-F]*0x([0-9a-fA-F]+)""", RegexOption.IGNORE_CASE)
     private val at91FlashRe = Regex("""Embedded\s+flash\s+memory\s+(\d+)K\s+bytes\s*\(\s*([0-9]+(?:\.[0-9]+)?)%\s*used\s*\)""", RegexOption.IGNORE_CASE)
     private val pm5FlashRe = Regex("""Nonvolatile\s+Program\s+Memory\s+Size:\s*(\d+)\s*KB,\s*Used:\s*(\d+)\s*bytes""", RegexOption.IGNORE_CASE)
+    // the device's versions; the "[ Client ]" block above them is the app's own build
+    private val osRe = Regex("""^\s*OS\s*[.:]*\s+(\S.*)$""", RegexOption.MULTILINE)
+    private val bootromRe = Regex("""^\s*Bootrom\s*[.:]+\s*(\S+)""", RegexOption.MULTILINE)
+    private val releaseRe = Regex("""\bv?\d+\.\d+(?:-\d+)?""")
+    private val modelRe = Regex("""^\s*(?:Firmware|Target)\.{2,}\s*(\S.*?)\s*$""", RegexOption.MULTILINE)
+    private val lfVerdictRe = Regex("""LF antenna\.{3,}\s*(ok|marginal|unusable)""")
+    private val hfVerdictRe = Regex("""HF antenna \(\s*(ok|marginal|unusable)\s*\)""")
+
     private val compactFlashRe = Regex("""([0-9]+(?:\.[0-9]+)?)\s*(?:bytes|KiB|KB)\s*/\s*([0-9]+)\s*(?:bytes|KiB|KB)""", RegexOption.IGNORE_CASE)
 
     fun parseFirmware(device: String, rawOutput: String, demo: Boolean): Report {
@@ -60,11 +62,9 @@ object ReportParser {
             }
         }
 
-        val osLine = clean.lineSequence().firstOrNull { line ->
-            line.contains("OS", ignoreCase = true) || line.contains("Iceman", ignoreCase = true) ||
-                line.contains("v4.", ignoreCase = true)
-        }
-        val release = osLine?.let { Regex("""\bv?\d+\.\d+(?:\.\d+)?""").find(it)?.value }
+        val osLine = osRe.find(clean)?.groupValues?.get(1)
+        val os = osLine?.substringBefore(' ')
+        val release = osLine?.let { releaseRe.find(it)?.value ?: os }
         val lines = buildList {
             if (!idHex.isNullOrBlank()) {
                 val label = if (clean.contains("Processor Unique ID", ignoreCase = true)) "Unique ID" else "Chip ID"
@@ -73,6 +73,12 @@ object ReportParser {
             if (used > 0L) {
                 val usedKiB = "%.1f".format(java.util.Locale.US, used / 1024.0)
                 add("Flash" to if (total > 0) "$usedKiB of ${total / 1024} KiB" else "$usedKiB KiB used")
+            }
+            modelRe.find(clean)?.let { add("Model" to it.groupValues[1]) }
+            if (os != null) add("Firmware" to os)
+            bootromRe.find(clean)?.let { add("Bootrom" to it.groupValues[1]) }
+            if (clean.contains("ARM firmware does not match")) {
+                add("Warning" to "The firmware does not match this app's client. Flash the bundled firmware.")
             }
             add("Build" to clean.ifBlank { "No firmware details returned." })
         }
@@ -85,33 +91,33 @@ object ReportParser {
         )
     }
 
+    private fun verdictText(verdict: String) = if (verdict == "ok") verdict
+    else "$verdict: take tags off the antenna, move away from metal and test again"
+
     fun parseAntenna(device: String, rawOutput: String, demo: Boolean): Report {
         val clean = AnsiParser.stripAnsi(rawOutput)
-        fun mv(primary: Regex, fallback: Regex): Int {
-            val v = primary.find(clean)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
-                ?: fallback.find(clean)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
-                ?: 0.0
-            return (v * 1000.0).roundToInt()
-        }
+        fun mv(re: Regex): Int =
+            ((re.find(clean)?.groupValues?.getOrNull(1)?.toDoubleOrNull() ?: 0.0) * 1000.0).roundToInt()
 
-        val lf125 = mv(upstream125, legacy125)
-        val lf134 = mv(upstream134, legacy134)
-        val hf = mv(upstreamHf, legacyHf)
+        val lf125 = mv(upstream125)
+        val lf134 = mv(upstream134)
+        val hf = mv(upstreamHf)
 
-        val upOpt = upstreamOpt.find(clean)
-        val legOpt = if (upOpt == null) legacyOpt.find(clean) else null
-        val optKhz: Double? = upOpt?.groupValues?.getOrNull(1)?.toDoubleOrNull()
-            ?: legOpt?.groupValues?.getOrNull(2)?.toDoubleOrNull()
-        val optVolts: Double = upOpt?.groupValues?.getOrNull(2)?.toDoubleOrNull()
-            ?: legOpt?.groupValues?.getOrNull(1)?.toDoubleOrNull()
-            ?: (maxOf(lf125, lf134) / 1000.0)
-        val peak = (optVolts * 1000.0).roundToInt()
+        val optimal = upstreamOpt.find(clean)
+        val optKhz: Double? = optimal?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+        val peak = optimal?.groupValues?.getOrNull(2)?.toDoubleOrNull()?.let { (it * 1000.0).roundToInt() }
+            ?: maxOf(lf125, lf134)
         val divider = if (optKhz != null && optKhz > 40.0) {
             ((12000.0 / optKhz) - 1.0).roundToInt().coerceIn(19, 255)
         } else 0
 
         // Do NOT fabricate a synthetic Gaussian sweep curve: text-mode `hw tune` does not
         // print raw 256-point sweep samples, so pass emptyList() unless real samples exist.
-        return Report.antenna(device, lf125, lf134, hf, peak, divider, emptyList(), demo)
+        val report = Report.antenna(device, lf125, lf134, hf, peak, divider, emptyList(), demo)
+        val verdicts = listOfNotNull(
+            lfVerdictRe.find(clean)?.let { "LF antenna" to verdictText(it.groupValues[1]) },
+            hfVerdictRe.find(clean)?.let { "HF antenna" to verdictText(it.groupValues[1]) }
+        )
+        return report.copy(lines = report.lines + verdicts)
     }
 }

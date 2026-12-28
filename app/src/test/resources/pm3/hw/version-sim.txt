@@ -1,0 +1,34 @@
+ [ Proxmark3 ]
+
+ [ Client ]
+  Iceman/pocket/4f1fe428 2026-12-28 00:56:07 88f268b1d
+  Compiler.................. GCC 13.3.0
+  Platform.................. Linux / x86_64
+  Readline/Linenoise support.absent
+  QT GUI support............ absent
+  Native BT support......... absent
+  Python script support..... absent
+  Python SWIG support....... absent
+  Lua script support........ present ( 5.4.7 )
+  Lua SWIG support.......... present
+
+ [ Model ]
+  External flash............ present
+  Smartcard reader.......... present
+  FPC USART for BT add-on... absent
+
+ [ ARM ]
+  Bootrom: Iceman/fake
+       OS: Iceman/fake v4.0
+
+ [ FPGA ]
+  fpga_pm3_hf.ncd image 2s30vq100
+
+
+ [ Hardware ]
+  --= uC: AT91SAM7S512 Rev A
+  --= Embedded Processor: ARM7TDMI
+  --= Internal SRAM size: 64K bytes
+  --= Architecture identifier: AT91SAM7Sxx Series
+  --= Embedded flash memory 512K bytes ( 62% used )
+  --= Processor Unique ID: 0x1122334455667788

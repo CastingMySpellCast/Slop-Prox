@@ -144,71 +144,68 @@ class PhoneNfcAndTelemetryTest {
         assertEquals("6A82", PhoneNfcProtocol.bytesToCompactHex(stopped))
     }
 
-    @Test
-    fun hardwareTelemetryParserExtractsBoardCapabilitiesAndDualBandVoltages() {
-        val sampleHwOutput = """
-            [=] --- Hardware Information ---
-            [=] Proxmark3 RDV4.01
-            [=] uC: AT91SAM7S512
-            [=] OS......... Iceman/master/v4.23346
-            [=] FPGA mode.... HF 14a
-            [+] External flash memory present (SPIFFS)
-            [+] Smartcard module detected
-            [+] BT add-on (BlueShark) detected
-            [+] LF antenna: 29.84 V - 125.00 kHz
-            [+] LF antenna: 24.10 V - 134.20 kHz
-            [+] LF optimal: 31.20 V - 125.00 kHz
-            [+] HF antenna: 27.45 V - 13.56 MHz
-        """.trimIndent()
+    // output the client printed for a simulated reader, see TagParserTest
+    private fun fixture(path: String): String =
+        requireNotNull(javaClass.classLoader?.getResourceAsStream("pm3/$path.txt")) { path }
+            .bufferedReader().readText()
 
-        val tel = HardwareTelemetryParser.ingest(ProxmarkHardwareTelemetry(), sampleHwOutput)
-        assertEquals("Proxmark3 RDV4", tel.boardLabel)
+    @Test
+    fun hardwareTelemetryReadsVersionStatusAndTuneOfAnRdv4() {
+        var tel = HardwareTelemetryParser.ingest(ProxmarkHardwareTelemetry(), fixture("hw/version-rdv4"), "hw version")
         assertEquals("AT91SAM7S512", tel.mcuLabel)
-        assertEquals("Iceman/master/v4.23346", tel.osVersion)
-        assertEquals("HF 14a", tel.fpgaMode)
+        // the firmware's version, not the client's "Iceman/pocket/..." block above it
+        assertEquals("Iceman/master/v4.20728-118-g3f9c1a2b4", tel.osVersion)
         assertTrue(tel.hasFlash)
         assertTrue(tel.hasSmartcard)
-        assertTrue(tel.hasBtAddon)
-        assertEquals(29840, tel.lf125Mv)
-        assertEquals(24100, tel.lf134Mv)
-        assertEquals(27450, tel.hfMv)
+        assertFalse(tel.hasBtAddon)
+
+        // `hw status` section headers and lines of armsrc (fpga, flash and smartcard status)
+        tel = HardwareTelemetryParser.ingest(
+            tel.copy(hasFlash = false, hasSmartcard = false),
+            "[#] Current FPGA image\n[#]   mode.................... fpga_pm3_hf.ncd image 2s30vq100\n" +
+                "[#] Flash memory\n[#]   Baudrate................ 24 MHz\n[#]   Init.................... ok\n" +
+                "[#] Smart card module (ISO 7816)\n[#]   version................. v3.11 ( ok )",
+            "hw status"
+        )
+        assertEquals("fpga_pm3_hf.ncd image 2s30vq100", tel.fpgaMode)
+        assertTrue(tel.hasFlash)
+        assertTrue(tel.hasSmartcard)
+
+        tel = HardwareTelemetryParser.ingest(tel, "[#] Smart card module (ISO 7816)\n[#]   version................. ( fail )", "hw status")
+        assertFalse(tel.hasSmartcard)
+        assertTrue(HardwareTelemetryParser.ingest(tel, fixture("hw/status-sim"), "hw status").hasSmartcard)
+
+        tel = HardwareTelemetryParser.ingest(tel, fixture("hw/tune-generic"), "hw tune")
+        assertEquals(24100, tel.lf125Mv)
+        assertEquals(21970, tel.lf134Mv)
+        assertEquals(24580, tel.hfMv)
+        assertEquals("24.80 V @ 125.00 kHz", tel.lfOptimalKhz)
+        assertEquals("ok", tel.lfVerdict)
+        assertEquals("ok", tel.hfVerdict)
         assertEquals(AntennaGrade.STRONG, tel.lfGrade)
         assertEquals(AntennaGrade.STRONG, tel.hfGrade)
-        assertNotNull(tel.lfOptimalKhz)
     }
 
     @Test
-    fun hardwareTelemetryParsesRealUpstreamHwTuneAbsentAddonsAndLiveTuneStreams() {
-        // Real upstream `hw tune` + PM3 Easy `hw status` (`External flash............ absent`)
-        val upstreamTuneAndStatus = """
-            [=] --- Hardware Information ---
-            [=] Target............ PM3GENERIC
-            [=] uC: AT91SAM7S512
-            [=] OS................ Iceman/master/v4.23346
-            [=] External flash............ absent
-            [=] Smartcard reader.......... absent
-            [+] 125.00 kHz ........... 29.85 V
-            [+] 134.00 kHz ........... 24.12 V
-            [+] 125.00 kHz optimal.... 30.10 V
-            [+] 13.56 MHz............. 26.40 V
-        """.trimIndent()
-
-        // Start from RDV4-like true flags to confirm `absent` explicitly clears them.
-        val seeded = ProxmarkHardwareTelemetry(hasFlash = true, hasSmartcard = true)
-        val easy = HardwareTelemetryParser.ingest(seeded, upstreamTuneAndStatus, "hw tune")
+    fun hardwareTelemetryTellsAGenericBoardAndFollowsLiveTuneReadings() {
+        val seeded = ProxmarkHardwareTelemetry(boardLabel = "Proxmark3 RDV4")
+        val easy = HardwareTelemetryParser.ingest(seeded, fixture("hw/version-generic"), "hw version")
         assertEquals("Proxmark3 Easy / Generic", easy.boardLabel)
-        assertFalse(easy.hasFlash)
-        assertFalse(easy.hasSmartcard)
-        assertEquals(29850, easy.lf125Mv)
-        assertEquals(24120, easy.lf134Mv)
-        assertEquals(26400, easy.hfMv)
-        assertEquals("30.10 V @ 125.00 kHz", easy.lfOptimalKhz)
 
-        // Live `lf tune` & `hf tune` mV streams also update the meters.
-        val afterLfLive = HardwareTelemetryParser.ingest(ProxmarkHardwareTelemetry(), "# 28120 mV / 28 V\n# 29340 mV / 29 V", "lf tune")
-        assertEquals(29340, afterLfLive.lf125Mv)
-        val afterHfLive = HardwareTelemetryParser.ingest(afterLfLive, "# 19450 mV / 19 V", "hf tune")
-        assertEquals(19450, afterHfLive.hfMv)
+        // the client's verdicts decide the grade: 6 V on HF is "ok" to it
+        val weak = HardwareTelemetryParser.ingest(easy, "[+] LF antenna............ marginal\n[+] HF antenna ( ok )", "hw tune")
+        assertEquals(AntennaGrade.WEAK, weak.lfGrade)
+        assertEquals(AntennaGrade.OK, weak.copy(hfMv = 6_000).hfGrade)
+
+        // the placeholder of the first line is not a reading
+        val lf = HardwareTelemetryParser.ingest(
+            ProxmarkHardwareTelemetry(),
+            "[=] 0 mV / 0 V / 71 Vmax\r[=] 28120 mV / 28 V / 28 Vmax\r[=] 29340 mV / 29 V / 29 Vmax\r",
+            "lf tune"
+        )
+        assertEquals(29340, lf.lf125Mv)
+        val hf = HardwareTelemetryParser.ingest(lf, "[=] 19450 mV / 19 V / 19 Vmax\r", "hf tune")
+        assertEquals(19450, hf.hfMv)
     }
 
     @Test

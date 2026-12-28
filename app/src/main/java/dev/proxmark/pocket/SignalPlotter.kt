@@ -33,11 +33,21 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** Live voltage reading extracted from streaming `lf tune`, `hf tune`, or `hw tune` output. */
-data class TuneReading(
-    val mv: Int,
-    val maxMv: Int
-)
+/** Live voltage reading from a streaming `lf tune` or `hf tune`. */
+data class TuneReading(val mv: Int)
+
+/** How far something on the antenna pulls the voltage below its unloaded peak. */
+data class TuneCoupling(val dropMv: Int, val fraction: Float) {
+    companion object {
+        /** Null while there is no trustworthy peak, or the drop is within the noise. */
+        fun of(latestMv: Int, peakMv: Int): TuneCoupling? {
+            if (peakMv < 4_000 || latestMv <= 0) return null
+            val drop = peakMv - latestMv
+            val fraction = drop.toFloat() / peakMv.toFloat()
+            return if (drop < 1_500 || fraction < 0.08f) null else TuneCoupling(drop, fraction)
+        }
+    }
+}
 
 data class LiveTuneState(
     val active: Boolean = false,
@@ -48,39 +58,36 @@ data class LiveTuneState(
 )
 
 /**
- * Extracts live antenna voltage samples from verbatim upstream RRG/Iceman output:
- * - `ui.c:print_progress` (`lf tune` / `hf tune` STYLE_VALUE and STYLE_MIXED):
- *     `[=] 24580 mV / 24 V / 24 Vmax`
- * - `cmdhw.c` (`hw tune`):
- *     `125.00 kHz ........... 24.10 V` / `13.56 MHz............. 18.42 V`
+ * Reads the progress lines of `lf tune` and `hf tune` (ui.c `print_progress`, value and mixed
+ * styles): `[=] 24580 mV / 24 V / 24 Vmax`. The bar style prints no numbers, and `hw tune` is a
+ * single measurement, not a live one.
  */
 object TuneStreamParser {
-    private val progressMvRe = Regex("""(\d+)\s*mV\s*/\s*\d+\s*V\s*/\s*(\d+)\s*Vmax""", RegexOption.IGNORE_CASE)
-    private val hwTuneVoltRe = Regex("""(?:125\.00\s*kHz|134\.00\s*kHz|optimal|13\.56\s*MHz)[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
+    private val progressMvRe = Regex("""(\d+)\s*mV\s*/\s*\d+\s*V\s*/\s*\d+\s*Vmax""")
 
-    fun extractReadings(chunk: String): List<TuneReading> {
-        val out = mutableListOf<TuneReading>()
-        // Split on CR/LF before stripping ANSI so batched `\r`-delimited readings all feed the sparkline.
-        for (segment in chunk.split('\r', '\n')) {
-            if (segment.isBlank()) continue
-            val clean = AnsiParser.stripAnsi(segment)
-            var matchedProgress = false
-            for (m in progressMvRe.findAll(clean)) {
-                val mv = m.groupValues[1].toIntOrNull() ?: continue
-                val vmaxV = m.groupValues[2].toIntOrNull() ?: 0
-                out += TuneReading(mv = mv, maxMv = max(mv, vmaxV * 1000))
-                matchedProgress = true
-            }
-            if (!matchedProgress) {
-                for (m in hwTuneVoltRe.findAll(clean)) {
-                    val v = m.groupValues[1].toDoubleOrNull() ?: continue
-                    val mv = (v * 1000.0).roundToInt()
-                    if (mv > 0) out += TuneReading(mv = mv, maxMv = mv)
-                }
-            }
-        }
-        return out
+    // Split on CR/LF before stripping ANSI so batched `\r`-delimited readings all count.
+    // 0 mV is the placeholder printed before the first measurement, next to a made up Vmax.
+    fun extractReadings(chunk: String): List<TuneReading> = chunk.split('\r', '\n').flatMap { segment ->
+        progressMvRe.findAll(AnsiParser.stripAnsi(segment))
+            .mapNotNull { it.groupValues[1].toIntOrNull() }
+            .filter { it > 0 }
+            .map { TuneReading(it) }
+            .toList()
     }
+
+    private fun words(command: String) = command.trim().lowercase(Locale.US).split(Regex("""\s+"""))
+
+    /** True for a tune command whose output carries readings for a live meter. */
+    fun isLiveTune(command: String): Boolean {
+        val words = words(command)
+        return words.size >= 2 && (words[0] == "lf" || words[0] == "hf") && words[1] == "tune" &&
+            words.none { it == "--bar" || it == "-h" || it == "--help" }
+    }
+
+    /** Asks for numbers when no style is given, as the client's `barmode` preference may be `bar`. */
+    fun withNumbers(command: String): String =
+        if (isLiveTune(command) && words(command).none { it == "--value" || it == "--mix" }) "${command.trim()} --value"
+        else command
 }
 
 /** Pure helper calculating oscilloscope A/B cursor deltas and inferred LF RFID bit-clock rates. */
@@ -124,8 +131,7 @@ fun LiveTuneCard(
     val peakVolts = state.peakMv / 1000.0
     val scaleMaxMv = max(state.peakMv, if (state.band == "HF") 30_000 else 45_000).coerceAtLeast(1000)
     val fraction = (state.latestMv.toFloat() / scaleMaxMv.toFloat()).coerceIn(0f, 1f)
-    val dropMv = (state.peakMv - state.latestMv).coerceAtLeast(0)
-    val couplingActive = state.active && state.peakMv >= 4_000 && dropMv >= 1_500
+    val coupling = if (state.active) TuneCoupling.of(state.latestMv, state.peakMv) else null
     val gaugeColor = when {
         fraction >= 0.55f -> Color(0xFF2E9E5B)
         fraction >= 0.25f -> Color(0xFFE09F1F)
@@ -168,9 +174,9 @@ fun LiveTuneCard(
                     ) { Text("Hide", fontSize = 12.sp) }
                 }
             }
-            if (couplingActive) {
+            if (coupling != null) {
                 Text(
-                    String.format(Locale.US, "Tag coupling detected: -%.2f V drop", dropMv / 1000.0),
+                    String.format(Locale.US, "Tag coupling detected: -%.2f V drop", coupling.dropMv / 1000.0),
                     style = typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = colorScheme.primary

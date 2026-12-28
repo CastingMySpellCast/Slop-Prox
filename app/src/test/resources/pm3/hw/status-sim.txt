@@ -1,0 +1,6 @@
+[#] Memory
+[#]   BigBuf_size............. 40000
+[#] Flash memory
+[#]   Baudrate................ 24 MHz
+[#] Smart card module (ISO 7816)
+[#]   version................. v3.11
