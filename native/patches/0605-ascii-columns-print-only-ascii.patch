@@ -1,4 +1,4 @@
-ASCII columns: print only ASCII, as desktop C libraries do (bionic's isprint() takes bytes over 0x7f)
+ASCII columns: print only ASCII, whatever the C library and however char is signed
 
 diff --git a/client/src/util.c b/client/src/util.c
 index c91bf38..766ddda 100644
@@ -27,7 +27,7 @@ index c91bf38..766ddda 100644
      while (i < max_len) {
          unsigned char c = (unsigned char)data[i];
 -        tmp[i]  = (isprint(c) && c != 0xff) ? c : '.';
-+        // only ASCII: bionic calls bytes over 0x7f printable, they are not UTF-8
++        // only ASCII: a byte over 0x7f on its own is not UTF-8
 +        tmp[i]  = (c < 0x80 && isprint(c)) ? c : '.';
          ++i;
      }

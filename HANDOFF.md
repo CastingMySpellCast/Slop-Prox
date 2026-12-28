@@ -59,7 +59,7 @@ High
 - [x] `PocketModel.kt:571,649` save, export and import silently overwrite files, including the original dump.
 - [x] `passport/PassportController.kt:104` Cancel does not stop a passport read.
 - [x] Hardening: missing length checks in upstream card parsing. Done: passport parsing, hex output and pictures
-      (0951), DESFire replies (0952) and NDEF records (0953). Number any further ones 0954-0969.
+      (0951), DESFire replies (0952) and NDEF records (0953). Number any further ones 0959-0969.
 - [x] `pm3` and `pm3-clone` run from inside the app cannot reach the reader (`PM3_PORT` is never set).
 - [x] `pm3-clone` can report success when a Classic clone does not match (Android's `cmp` has no `-n`).
 
@@ -70,7 +70,8 @@ Medium
 - [x] `transport/BleLink.kt:507` failed Bluetooth LE writes count as delivered.
 - [x] `tools/TagWorkflowEngine.kt:297` 2K and 4K clone and simulate lack the size option and always fail.
 
-`native/test/audit-findings.md` on `claude/iceman-parity-tests` lists smaller client issues.
+`native/test/audit-findings.md` on `claude/iceman-parity-tests` lists smaller client issues. The bugs in it are
+fixed (patches 0610, 0954-0958, 0977 and `native/build.py`); its test gaps and two ARM risks are still open.
 
 ## Unmerged work
 

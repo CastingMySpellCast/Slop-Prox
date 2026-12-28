@@ -8,6 +8,7 @@
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -126,6 +127,21 @@ class Clone(unittest.TestCase):
         earlier.write_bytes(CONTENT)
         self.assertRefused(self.clone(self.differs_at(100)))
         self.assertEqual(earlier.read_bytes(), CONTENT)
+
+    def test_unreadable_ultralight_pages_are_named(self):
+        script = (BUILD / "src/tools/pm3-clone.sh").read_text()
+        check = script[script.index("ensure_mfu_read_ok() {"):]
+        check = check[:check.index("\n}\n") + 3]
+        # Android's awk, like mawk, has no three argument match()
+        awk = shutil.which("mawk")
+        if awk:
+            (self.tools / "awk").symlink_to(awk)
+        log = self.home / "dump.log"
+        log.write_text("[!] read failed at page 9\n[!] read failed at page 5\n")
+        env = {**os.environ, "PATH": f"{self.tools}{os.pathsep}{os.environ['PATH']}"}
+        run = subprocess.run(["bash", "-c", check + 'ensure_mfu_read_ok "$1"', "bash", str(log)], env=env,
+                             capture_output=True, text=True, timeout=60)
+        self.assertIn("Read failed for pages: 5 9", run.stdout + run.stderr)
 
     def test_the_console_must_be_connected(self):
         code, output = self.clone(port="")

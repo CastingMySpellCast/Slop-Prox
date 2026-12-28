@@ -101,8 +101,7 @@ PINS = {
     "py-stdlib": _chaquopy("stdlib-pyc", "5b853d5631b8f482f4f181af3d7b8162c17f440da5eafc5e1f64b23faf53f773"),
     # for the shell helpers of the tools directory, Android has neither
     "bash": ("bash-5.2.21.tar.xz", "ec21ab4efd6bd7a6e2802fbda622b81bfc43a8095d721234d4bf075797683014",
-             ["https://archive.ubuntu.com/ubuntu/pool/main/b/bash/bash_5.2.21.orig.tar.xz",
-              "https://ftp.gnu.org/gnu/bash/bash-5.2.21.tar.gz"]),
+             ["https://archive.ubuntu.com/ubuntu/pool/main/b/bash/bash_5.2.21.orig.tar.xz"]),
     "awk": ("onetrueawk-20240728.tar.gz", "2d479817f95d5997fc4348ecebb1d8a1b25c81cebedb46ca4f59434247e08543",
             ["https://codeload.github.com/onetrueawk/awk/tar.gz/refs/tags/20240728"]),
     "cffi": _pypi("9e/ef/008a1939e372c06329a3fce4279c02f328488f3526744906eeec3da7ad5f/cffi-2.1.1.tar.gz",

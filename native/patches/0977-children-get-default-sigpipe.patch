@@ -1,0 +1,31 @@
+Catch SIGPIPE instead of ignoring it, so programs started by the client get the default
+
+diff --git a/client/src/proxmark3.c b/client/src/proxmark3.c
+--- a/client/src/proxmark3.c
++++ b/client/src/proxmark3.c
+@@ -1397,12 +1397,24 @@
+ }
+ 
+ #ifndef LIBPM3
++#if !defined(_WIN32)
++// caught, not ignored: write() still fails with EPIPE, and a program started
++// by `!` or io.popen gets the default back
++static void on_sigpipe(int signum) {
++    (void)signum;
++}
++#endif
++
+ int main(int argc, char *argv[]) {
+     // before anything can start a process or a thread
+     app_markers_init();
+ #if !defined(_WIN32)
+     // the app closes its end of the link on unplug, write() then has to fail instead
+-    signal(SIGPIPE, SIG_IGN);
++    struct sigaction sa = {0};
++    sa.sa_handler = on_sigpipe;
++    sigemptyset(&sa.sa_mask);
++    sa.sa_flags = SA_RESTART;
++    sigaction(SIGPIPE, &sa, NULL);
+ #endif
+ #ifdef HAVE_COREBLUETOOTH
+     // The wrapper scans before opening a port or loading preferences.

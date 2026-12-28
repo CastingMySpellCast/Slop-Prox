@@ -3,7 +3,8 @@
 """Lengths that come from a card or a file, fed to the patched client.
 
 A simulated passport chip, crafted passport dumps, crafted JPEG2000 images, a
-DESFire card that answers more than a real one and crafted NDEF records.
+DESFire card that answers more than a real one and crafted NDEF records; and
+checks of other fixes the client carries (Thinfilm, MQTT, T55xx, scripts, `!`).
 
     python3 native/host.py
     python3 native/test/test_card_data.py [--build app/build/pm3-host]
@@ -12,6 +13,7 @@ DESFire card that answers more than a real one and crafted NDEF records.
 import argparse
 import itertools
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -164,6 +166,35 @@ def serve_chip(chip):
 
     threading.Thread(target=run, daemon=True).start()
     return server
+
+
+def serve(test, handlers):
+    """The simulator on a free port, answering these commands its own way."""
+    numbers = {core.C[name]: handler for name, handler in handlers.items()}
+    previous = {number: core.HANDLERS.get(number) for number in numbers}
+    core.HANDLERS.update(numbers)
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+
+    def run():
+        try:
+            conn, _ = server.accept()
+        except OSError:
+            return
+        core.serve(core.Device(log=False), conn)
+
+    def restore():
+        server.close()
+        for number, handler in previous.items():
+            if handler is None:
+                core.HANDLERS.pop(number, None)
+            else:
+                core.HANDLERS[number] = handler
+
+    test.addCleanup(restore)
+    threading.Thread(target=run, daemon=True).start()
+    return f"tcp:127.0.0.1:{server.getsockname()[1]}"
 
 
 class Base(unittest.TestCase):
@@ -569,6 +600,69 @@ class Ndef(Base):
         card = b"BEGIN:VCARD\nPHOTO;TYPE=JPEG;ENCODING=b:QUJD"
         output = self.decode(record(b"text/vcard", card, tnf=2))
         self.assertIn("BEGIN:VCARD", output)
+
+
+class Fixes(Base):
+    """Card bytes and option values the client used to mishandle."""
+
+    def run_commands(self, *commands, port=None):
+        arguments = ["-p", port] if port else []
+        code, output, _ = self.client(*arguments, "-c", "; ".join(commands))
+        self.assertSurvived(code, output)
+        return output
+
+    def test_a_thinfilm_url_is_not_a_format_string(self):
+        tag = bytes([0xB7, 0x04]) + b"a.io/%s%s%x\xfe\x00\x00"
+        port = serve(self, {"CMD_HF_THINFILM_READ": lambda dev, packet: dev.reply(packet.cmd, tag)})
+        self.assertIn("https://a.io/%s%s%x", self.run_commands("hf thinfilm info", port=port))
+
+    def test_t55xx_timings_left_out_are_sent_as_zero(self):
+        sent = []
+
+        def config(dev, packet):
+            sent.append(packet.data)
+            dev.reply(packet.cmd)
+
+        port = serve(self, {"CMD_LF_T55XX_SET_CONFIG": config})
+        self.run_commands("lf t55xx deviceconfig -a 10", port=port)
+        # four downlink modes of seven timings, in units of 1/8 field clock
+        self.assertEqual(struct.unpack_from("<28H", sent[0]), (80,) + (0,) * 27)
+
+    def test_mqtt_send_of_a_file_too_large_for_its_buffer(self):
+        broker = socket.socket()
+        self.addCleanup(broker.close)
+        broker.bind(("127.0.0.1", 0))
+        broker.listen(1)
+
+        def swallow():
+            try:
+                conn, _ = broker.accept()
+                while conn.recv(65536):
+                    pass
+            except OSError:
+                pass
+
+        threading.Thread(target=swallow, daemon=True).start()
+        (self.home / "big.txt").write_text("x" * 70000)
+        output = self.run_commands(f"mqtt send --addr 127.0.0.1 -p {broker.getsockname()[1]} -f big.txt",
+                                   "rem still-there")
+        self.assertIn("BUFFER_IS_FULL", output)
+        self.assertIn("remark: still-there", output)
+
+    def test_bin_pack_wraps_negative_numbers(self):
+        script = self.home / "pack.lua"
+        script.write_text("""local bin = require('bin')
+local packed = bin.pack('>CcSsIiLl', -1, -2, -3, -4, -5, -6, -7, -8)
+print('packed ' .. packed:gsub('.', function(c) return string.format('%02x', c:byte()) end))
+""")
+        self.assertIn("packed fffefffdfffcfffffffbfffffffafffffffffffffff9fffffffffffffff8",
+                      self.run_commands(f"script run {script}"))
+
+    @unittest.skipUnless(os.path.exists("/proc/self/status"), "needs /proc")
+    def test_programs_started_with_a_shell_escape_get_sigpipe(self):
+        output = self.run_commands("!grep SigIgn /proc/self/status")
+        ignored = int(re.search(r"SigIgn:\s*([0-9a-f]+)", output).group(1), 16)
+        self.assertFalse(ignored & (1 << (13 - 1)), "SIGPIPE is ignored in the child")
 
 
 if __name__ == "__main__":
