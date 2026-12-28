@@ -1,0 +1,48 @@
+Wait for the reader of a full reply buffer instead of losing replies
+
+diff --git a/client/src/comms.c b/client/src/comms.c
+index 22f3af1..9410ef6 100644
+--- a/client/src/comms.c
++++ b/client/src/comms.c
+@@ -290,13 +290,27 @@ void clearCommandBuffer(void) {
+  * @brief storeCommand stores a USB command in a circular buffer
+  * @param UC
+  */
++// longest the receiving thread waits for a reader of a full buffer
++#define RX_BUFFER_WAIT_MS 2000
++// set once nobody reads, so unclaimed replies don't cost the wait each time
++static bool rx_buffer_abandoned = false;
++
+ static void storeReply(const PacketResponseNG *packet) {
+     pthread_mutex_lock(&rxBufferMutex);
+-    if ((cmd_head + 1) % CMD_BUFFER_SIZE == cmd_tail) {
+-        //If these two are equal, we're about to overwrite in the
+-        // circular buffer.
+-        PrintAndLogEx(FAILED, "WARNING: Command buffer about to overwrite command! This needs to be fixed!");
+-        fflush(stdout);
++    // A download sends far more frames than the buffer holds. Overwriting here
++    // loses all of them, and the download still reports success with holes in
++    // it. Wait for the reader instead, the link holds the rest back meanwhile.
++    const uint64_t t_full = msclock();
++    while ((cmd_head + 1) % CMD_BUFFER_SIZE == cmd_tail) {
++        if (rx_buffer_abandoned || ((msclock() - t_full) > RX_BUFFER_WAIT_MS)) {
++            rx_buffer_abandoned = true;
++            PrintAndLogEx(FAILED, "WARNING: Command buffer about to overwrite command! This needs to be fixed!");
++            fflush(stdout);
++            break;
++        }
++        pthread_mutex_unlock(&rxBufferMutex);
++        msleep(1);
++        pthread_mutex_lock(&rxBufferMutex);
+     }
+     //Store the command at the 'head' location
+     PacketResponseNG *destination = &rxBuffer[cmd_head];
+@@ -319,6 +333,8 @@ static int getReply(PacketResponseNG *packet) {
+         return 0;
+     }
+ 
++    rx_buffer_abandoned = false;
++
+     //Pick out the next unread command
+     memcpy(packet, &rxBuffer[cmd_tail], sizeof(PacketResponseNG));
+ 
