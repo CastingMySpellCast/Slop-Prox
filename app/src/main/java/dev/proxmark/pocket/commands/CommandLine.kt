@@ -37,8 +37,8 @@ object CommandLineBuilder {
                 if (option.required) errors += "$name is required"
                 continue
             }
-            if (entered.any { value -> value.any { it == ';' || it == '\n' || it == '\r' } }) {
-                errors += "$name cannot contain \";\" or line breaks, which separate commands"
+            if (entered.any(::unsafe)) {
+                errors += "$name cannot contain \";\", line breaks or control characters: they end the command"
                 continue
             }
             when (option.kind) {
@@ -81,9 +81,15 @@ object CommandLineBuilder {
         // a value such as -1 would otherwise be read as an option
         if (dashArgument) words += "--"
         val line = (words + arguments + raw).joinToString(" ")
-        if (line.length > MAX_LINE) errors += "The line is longer than the client accepts"
+        if (line.toByteArray(Charsets.UTF_8).size > MAX_LINE) errors += "The line is longer than the client accepts"
         return CommandLine(line, errors, warnings)
     }
+
+    /**
+     * Whether [value] would mean something else on a command line: the client splits at
+     * every ";", quoted or not, and control characters act on the terminal it reads from.
+     */
+    fun unsafe(value: String): Boolean = value.any { it == ';' || (it.isISOControl() && it != '\t') }
 
     /** [value] as the client's argument splitter reads it back, or null when it cannot be written. */
     fun quote(value: String): String? {

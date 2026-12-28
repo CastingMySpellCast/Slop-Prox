@@ -4,6 +4,9 @@ import dev.proxmark.pocket.FakeReader
 import dev.proxmark.pocket.HostPm3Launcher
 import dev.proxmark.pocket.nativebridge.ProcessPm3Engine
 import dev.proxmark.pocket.terminal.AnsiParser
+import dev.proxmark.pocket.tools.ParamFileKind
+import dev.proxmark.pocket.tools.ToolCatalog
+import dev.proxmark.pocket.tools.ToolParam
 import java.io.File
 import java.nio.file.Files
 import org.junit.After
@@ -80,21 +83,48 @@ class CommandLineParsesTest {
                     problems += "$name: ${built.errors} for $values"
                     continue
                 }
-                // data rawdemod reads its first four characters itself and passes the rest on
-                val line = if (name == "data rawdemod") "${built.line} $UNKNOWN"
-                else built.line.replaceFirst(name, "$name $UNKNOWN")
-                val output = run(line)
                 lines++
-                val refused = output.split('\n').filter { problem.containsMatchIn(it) && UNKNOWN !in it }
-                if ("invalid option \"$UNKNOWN\"" !in output || refused.isNotEmpty()) {
-                    problems += "$line\n    ${output.trim().lines().takeLast(4).joinToString("\n    ")}"
-                }
+                refusal(built.line, name)?.let { problems += it }
             }
         }
         println("Checked $lines lines; ${absent.size} commands the reader lacks")
         assertEquals(problems.take(40).joinToString("\n"), 0, problems.size)
         assertTrue("Only $lines lines", lines > 3000)
         assertTrue("Unchecked: $absent", absent.size < 70 && absent.all { it.startsWith("pm5 ") || it.startsWith("usart ") || it in rdv4Lacks })
+    }
+
+    /** What the client's parser says against [line], a line of the command [name]; null when nothing. */
+    private fun refusal(line: String, name: String): String? {
+        // data rawdemod reads its first four characters itself and passes the rest on
+        val probe = if (name == "data rawdemod") "$line $UNKNOWN" else line.replaceFirst(name, "$name $UNKNOWN")
+        val output = run(probe)
+        val refused = output.split('\n').filter { problem.containsMatchIn(it) && UNKNOWN !in it }
+        return if ("invalid option \"$UNKNOWN\"" in output && refused.isEmpty()) null
+        else "$probe\n    ${output.trim().lines().takeLast(4).joinToString("\n    ")}"
+    }
+
+    @Test
+    fun everyQuickToolBuildsLinesTheClientAccepts() {
+        val dump = CommandDump.parse(run(CommandDump.COMMAND))
+        var lines = 0
+        val problems = ToolCatalog.tools.flatMap { tool ->
+            if (dump.available[tool.name] == false) return@flatMap emptyList()
+            fun sample(param: ToolParam) = when {
+                param.isFlagOnly -> "true"
+                param.fileKind != ParamFileKind.NONE -> "my file.bin"
+                else -> param.placeholder.ifBlank { param.defaultValue }.ifBlank { "1" }
+            }
+            val needed = tool.params.filter { it.required || it.defaultValue.isNotBlank() }
+                .associate { it.id to it.defaultValue.ifBlank { sample(it) } }
+            val everything = tool.params.associate { it.id to (it.choices.firstOrNull(String::isNotBlank) ?: sample(it)) }
+            val choices = tool.params.flatMap { param -> param.choices.map { everything + (param.id to it) } }
+            (listOf(needed, everything) + choices).distinct().mapNotNull { values ->
+                lines++
+                refusal(tool.buildCommand(values), tool.name)
+            }
+        }
+        assertEquals(problems.joinToString("\n"), 0, problems.size)
+        assertTrue("Only $lines lines", lines > 100)
     }
 
     /** Every option at once, only the required ones, and each option alone after those. */
@@ -109,8 +139,11 @@ class CommandLineParsesTest {
         val everything = form to values(settable.filter { it.key !in excluded })
         val needed = form to values(required)
         val each = settable.filter { it !in required }.map { option ->
+            // another option of a required group takes the place of the one picked for it
+            val others = form.groups.firstOrNull { option.key in it.keys }?.keys.orEmpty()
+            val options = required.filter { it.key !in others } + option
             // listed last, so that a value it lacks is noticed
-            form.copy(options = required + option) to values(required + option)
+            form.copy(options = options) to values(options)
         }
         return listOf(everything, needed) + each
     }

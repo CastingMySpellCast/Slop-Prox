@@ -1,5 +1,7 @@
 package dev.proxmark.pocket.tools
 
+import dev.proxmark.pocket.commands.CommandLineBuilder
+
 enum class ToolCategory(val title: String) {
     GUIDED("Guided"),
     PHONE_NFC("Phone NFC"),
@@ -10,7 +12,8 @@ enum class ToolCategory(val title: String) {
     VAULT("Vault")
 }
 
-enum class ParamFileKind { NONE, DUMP, KEY, DICTIONARY, TRACE }
+/** [NR_MAC] is the binary file `hf iclass sim -t 2` saves for `hf iclass loclass`. */
+enum class ParamFileKind { NONE, DUMP, KEY, DICTIONARY, TRACE, NR_MAC }
 
 enum class HardwareScope { ANY, RDV4, PM5 }
 
@@ -39,24 +42,44 @@ data class ProxTool(
     val hardwareScope: HardwareScope = HardwareScope.ANY,
     val placementHint: String? = null
 ) {
+    /** The command without the options the tool always adds, such as `-i`. */
+    val name: String get() = command.substringBefore(" -")
+
+    /**
+     * The line to run, or "" when a value cannot be written on it without the client
+     * reading something else, such as a second command after `;`; [problems] says which.
+     */
     fun buildCommand(values: Map<String, String>): String {
-        if (params.isEmpty()) return command
         val parts = mutableListOf(command)
         for (p in params) {
-            val raw = values[p.id]?.trim().orEmpty()
+            val value = entered(values, p)
             if (p.isFlagOnly) {
-                if (raw == "true") parts.add(p.flag)
-            } else if (raw.isNotEmpty()) {
-                val safe = if (raw.any { it.isWhitespace() } && !raw.startsWith("\"")) "\"$raw\"" else raw
-                if (p.flag.isBlank()) parts.add(safe)
-                else {
-                    parts.add(p.flag)
-                    parts.add(safe)
-                }
+                if (value == "true") parts.add(p.flag)
+            } else if (value.isNotEmpty()) {
+                if (CommandLineBuilder.unsafe(value)) return ""
+                val word = CommandLineBuilder.quote(value) ?: return ""
+                if (p.flag.isNotBlank()) parts.add(p.flag)
+                parts.add(word)
             }
         }
         return parts.joinToString(" ")
     }
+
+    /** What keeps [values] from being run. */
+    fun problems(values: Map<String, String>): List<String> = params.filterNot { it.isFlagOnly }.mapNotNull { p ->
+        val value = entered(values, p)
+        when {
+            value.isEmpty() -> "${p.label} is required".takeIf { p.required }
+            CommandLineBuilder.unsafe(value) ->
+                "${p.label} cannot contain \";\", line breaks or control characters: they end the command"
+            CommandLineBuilder.quote(value) == null -> "${p.label} cannot contain both spaces and quotes"
+            else -> null
+        }
+    }
+
+    // quotes around a whole value are the builder's job
+    private fun entered(values: Map<String, String>, p: ToolParam) =
+        values[p.id]?.trim()?.removeSurrounding("\"").orEmpty()
 }
 
 /**
@@ -116,6 +139,12 @@ object ToolCatalog {
             "Demodulate and identify EM410x, HID, AWID, Indala, IOProx, FDX-B, more",
             ToolCategory.LF, "LF Quick Scan"
         ),
+        ProxTool(
+            "lf_search_samples", "LF Search Captured Samples", "lf search -1",
+            "Identify the signal already captured (LF Read, LF Sniff or a loaded file) without reading again",
+            ToolCategory.LF, "LF Quick Scan",
+            requiresDevice = false
+        ),
 
         // ==================== HF / MIFARE / NFC ====================
         ProxTool(
@@ -149,18 +178,21 @@ object ToolCatalog {
             "Dump all sectors using a recovered key file",
             ToolCategory.HF, "MIFARE Classic",
             params = listOf(
+                ToolParam("size", "Card size", "", defaultValue = "--1k", choices = listOf("--1k", "--2k", "--4k", "--mini")),
                 ToolParam("keys", "Key file", "-k", placeholder = "hf-mf-UID-key.bin", fileKind = ParamFileKind.KEY),
                 ToolParam("out", "Output filename", "-f", placeholder = "dump_name")
             )
         ),
         ProxTool(
             "hf_mf_restore", "MIFARE Classic Restore", "hf mf restore",
-            "Write a saved dump file back onto a card (Gen2 / CUID or standard card)",
+            "Write a saved dump onto a card (Gen2 / CUID or standard card), with the sector keys from its key file",
             ToolCategory.HF, "MIFARE Classic",
             params = listOf(
-                ToolParam("size", "Card size", "", defaultValue = "--1k", choices = listOf("--1k", "--2k", "--4k")),
+                ToolParam("size", "Card size", "", defaultValue = "--1k", choices = listOf("--1k", "--2k", "--4k", "--mini")),
                 ToolParam("file", "Dump file", "-f", placeholder = "hf-mf-UID-dump.bin", required = true, fileKind = ParamFileKind.DUMP),
-                ToolParam("keys", "Target key file", "-k", placeholder = "hf-mf-UID-key.bin", fileKind = ParamFileKind.KEY)
+                // without -k the client looks for a file named after the card on the reader
+                ToolParam("keys", "Key file of the dump", "-k", placeholder = "hf-mf-UID-key.bin", required = true, fileKind = ParamFileKind.KEY),
+                ToolParam("ka", "The card already has these keys: log in with them", "--ka", isFlagOnly = true)
             ),
             destructive = true,
             placementHint = "Place a Gen2 / CUID magic blank (or writable card) on the HF (flat) antenna."
@@ -170,6 +202,7 @@ object ToolCatalog {
             "Write a full dump directly to a Gen1A magic MIFARE Classic card",
             ToolCategory.HF, "MIFARE Classic",
             params = listOf(
+                ToolParam("size", "Card size (that of the dump)", "", defaultValue = "--1k", choices = listOf("--1k", "--2k", "--4k", "--mini")),
                 ToolParam("file", "Dump file (.bin/.eml)", "-f", placeholder = "hf-mf-UID-dump.bin", required = true, fileKind = ParamFileKind.DUMP)
             ),
             destructive = true,
@@ -188,8 +221,17 @@ object ToolCatalog {
             placementHint = "Place a Gen1A magic card on the HF (flat) antenna."
         ),
         ProxTool(
-            "hf_mf_sim", "MIFARE Classic Simulate", "hf mf sim",
-            "Emulate a MIFARE Classic tag from emulator memory (tap Stop to end)",
+            "hf_mf_eload", "MIFARE Classic Load to Emulator", "hf mf eload",
+            "Copy a saved dump into the reader's emulator memory, ready to simulate",
+            ToolCategory.HF, "MIFARE Classic",
+            params = listOf(
+                ToolParam("size", "Card size (that of the dump)", "", defaultValue = "--1k", choices = listOf("--1k", "--2k", "--4k", "--mini")),
+                ToolParam("file", "Dump file", "-f", placeholder = "hf-mf-UID-dump.bin", required = true, fileKind = ParamFileKind.DUMP)
+            )
+        ),
+        ProxTool(
+            "hf_mf_sim", "MIFARE Classic Simulate", "hf mf sim -i",
+            "Emulate the card in the reader's emulator memory (load a dump into it first). Stop ends it",
             ToolCategory.HF, "MIFARE Classic",
             params = listOf(
                 ToolParam("size", "Card size", "", defaultValue = "--1k", choices = listOf("--1k", "--2k", "--4k", "--mini")),
@@ -268,8 +310,8 @@ object ToolCatalog {
             ToolCategory.HF, "DESFire & MIFARE Plus"
         ),
         ProxTool(
-            "hf_14a_sniff", "ISO 14443-A Sniff", "hf 14a sniff",
-            "Capture live reader ↔ tag traffic into trace buffer (tap Stop to end)",
+            "hf_14a_sniff", "ISO 14443-A Sniff", "hf 14a sniff -i",
+            "Capture live reader ↔ tag traffic into the trace buffer. Stop ends it",
             ToolCategory.HF, "ISO / iCLASS / Smart"
         ),
         ProxTool(
@@ -305,10 +347,10 @@ object ToolCatalog {
         ),
         ProxTool(
             "hf_iclass_loclass", "iCLASS Loclass Attack", "hf iclass loclass",
-            "Run Loclass key recovery on a captured iCLASS MAC trace",
+            "Recover the elite key from the nr/mac file that `hf iclass sim -t 2` saves (not from a sniffed trace)",
             ToolCategory.HF, "ISO / iCLASS / Smart",
             params = listOf(
-                ToolParam("file", "Trace file", "-f", placeholder = "iclass_mac_attack.bin", fileKind = ParamFileKind.TRACE)
+                ToolParam("file", "nr/mac file", "-f", placeholder = "iclass_mac_attack.bin", required = true, fileKind = ParamFileKind.NR_MAC)
             ),
             requiresDevice = false
         ),
@@ -318,7 +360,7 @@ object ToolCatalog {
             ToolCategory.HF, "ISO / iCLASS / Smart"
         ),
         ProxTool(
-            "piv_scan", "PIV / CAC Smartcard Scan", "piv scan",
+            "piv_scan", "PIV / CAC Smartcard Scan", "piv scan -s",
             "Inspect contactless PIV containers and certificates",
             ToolCategory.HF, "ISO / iCLASS / Smart"
         ),
@@ -453,11 +495,13 @@ object ToolCatalog {
         ),
         ProxTool(
             "lf_t55xx_chk", "T55xx Password Check", "lf t55xx chk",
-            "Test default T55xx passwords dictionary against a locked tag",
+            "Test default T55xx passwords dictionary against a locked tag. It can brick a tag that has no password",
             ToolCategory.LF, "T55xx Workbench",
             params = listOf(
                 ToolParam("dict", "Password dictionary", "-f", defaultValue = "t55xx_default_pwds", fileKind = ParamFileKind.DICTIONARY)
-            )
+            ),
+            destructive = true,
+            placementHint = "Place only a password-protected T55xx tag on the LF (coil) antenna."
         ),
         ProxTool(
             "lf_t55xx_read", "T55xx Read Block", "lf t55xx read",
@@ -484,6 +528,9 @@ object ToolCatalog {
             "lf_t55xx_wipe", "T55xx Wipe / Reset", "lf t55xx wipe",
             "Reset a T5577 tag back to clean factory defaults",
             ToolCategory.LF, "T55xx Workbench",
+            params = listOf(
+                ToolParam("pwd", "Password (needed if the tag has one)", "-p", placeholder = "00000000")
+            ),
             destructive = true,
             placementHint = "Place the T5577 tag to erase on the LF (coil) antenna."
         ),
@@ -494,7 +541,7 @@ object ToolCatalog {
         ),
         ProxTool(
             "lf_sniff", "LF Sniff", "lf sniff",
-            "Sniff live LF reader/tag traffic (tap Stop to end)",
+            "Record the signal between an LF reader and tag as samples, not a trace: view the plot or search them. The reader's button ends it early",
             ToolCategory.LF, "Raw LF & Sniff"
         ),
         ProxTool(
@@ -527,7 +574,7 @@ object ToolCatalog {
         ),
         ProxTool(
             "hw_standalone", "Run Standalone Mode", "hw standalone",
-            "Start the compiled standalone mode on the Proxmark hardware",
+            "Start the compiled standalone mode on the Proxmark hardware. Its button ends it",
             ToolCategory.HARDWARE, "Device Diagnostics"
         ),
         ProxTool(
@@ -582,8 +629,12 @@ object ToolCatalog {
             params = listOf(
                 ToolParam(
                     "proto", "Protocol", "-t", defaultValue = "14a",
-                    choices = listOf("14a", "14b", "15", "mf", "iclass", "felica", "7816", "hitag", "legic", "thinfilm", "topaz", "raw")
-                )
+                    choices = listOf(
+                        "14a", "mf", "14b", "15", "iclass", "felica", "legic", "7816", "des", "mfp", "seos", "topaz",
+                        "thinfilm", "lto", "cryptorf", "calypso", "fmcos20", "ht1", "ht2", "hts", "htu", "raw"
+                    )
+                ),
+                ToolParam("buffer", "Use the loaded trace, do not download the reader's", "-1", isFlagOnly = true)
             ),
             requiresDevice = false
         ),
