@@ -3,7 +3,9 @@ package dev.proxmark.pocket.nfc
 import dev.proxmark.pocket.HostPm3Launcher
 import dev.proxmark.pocket.nfc.FakeClassicCard.Companion.TRANSPORT
 import dev.proxmark.pocket.nfc.FakeClassicCard.Companion.hex
+import dev.proxmark.pocket.tools.DumpDocument
 import dev.proxmark.pocket.tools.DumpInterop
+import dev.proxmark.pocket.tools.DumpKind
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
@@ -109,6 +111,71 @@ class PhoneCardOpsTest {
     }
 
     @Test
+    fun aBlockZeroTheCardDidNotTakeIsAFailure() {
+        val card = FakeClassicCard(magic = true).also { it.keepsBlock0 = true }
+        val report = ClassicWriter.write(card, plan(dump(), block0 = true))
+        assertFalse(report.ok)
+        assertEquals(listOf(0), report.failed.map { it.block })
+        assertFalse(0 in report.written)
+        assertTrue(report.block0, report.block0.startsWith("failed"))
+    }
+
+    @Test
+    fun whatADumpWithoutMarkersNeverReadIsNotWrittenAsZeros() {
+        assertNotNull(ClassicWriter.block0Problem(ByteArray(1024), emptySet(), 4))
+        // A file with nothing to say which bytes are missing: sectors 0 and 5 are all zero.
+        val gaps = dump().also {
+            it.fill(0, 0, 4 * 16)
+            it.fill(0, 20 * 16, 24 * 16)
+        }
+        val card = FakeClassicCard(magic = true)
+        card.setBlock(1, ByteArray(16) { 0x11 })
+        card.setBlock(20, ByteArray(16) { 0x7E })
+        val report = ClassicWriter.write(card, plan(gaps, block0 = true, trailers = true))
+        assertArrayEquals(FakeClassicCard.blank(16).copyOf(16), card.block(0))
+        assertArrayEquals(ByteArray(16) { 0x11 }, card.block(1))
+        assertArrayEquals(ByteArray(16) { 0x7E }, card.block(20))
+        assertTrue(report.skipped.map { it.block }.containsAll(listOf(0, 1, 2, 3, 20, 21, 22, 23)))
+        assertTrue(report.block0, report.block0.startsWith("skipped"))
+
+        // Only the trailer is missing: the data that was read is still written.
+        val other = FakeClassicCard()
+        ClassicWriter.write(other, plan(dump().also { it.fill(0, 23 * 16, 24 * 16) }))
+        assertTrue(other.writes.containsAll(listOf(20, 21, 22)))
+    }
+
+    @Test
+    fun applyingATrailerDoesNotMakeAnUnreadKeyReal() {
+        val trailer = 7 * 16
+        val keyB = (trailer + 10 until trailer + 16).toSet()
+        val source = dump().also { it.fill(0, trailer + 10, trailer + 16) }
+        val document = DumpDocument("card.bin", DumpKind.MIFARE_CLASSIC, source, unknown = keyB)
+        // Only Key A was changed, and the editor applies the trailer as a whole.
+        val keyA = source.copyOf().also { hex("333333333333").copyInto(it, trailer) }
+        val edited = document.edited(keyA, trailer until trailer + 16)
+        assertEquals(keyB, edited.unknown)
+        val card = FakeClassicCard()
+        ClassicWriter.write(card, plan(edited.bytes, edited.unknown, trailers = true))
+        assertFalse(7 in card.writes)
+
+        val both = keyA.copyOf().also { hex("444444444444").copyInto(it, trailer + 10) }
+        assertTrue(edited.edited(both, trailer until trailer + 16).unknown.isEmpty())
+    }
+
+    @Test
+    fun aMissingKeyIsNotSearchedAgainForEveryRefusedBlock() {
+        val card = FakeClassicCard()
+        // Sector 1 can be read but not written, and its Key B is not in the list.
+        card.setTrailer(1, "FFFFFFFFFFFF", "0F078F69", "0123456789AB")
+        val many = factory + List(200) { i -> ByteArray(6) { if (it == 5) i.toByte() else 0x5A } }
+        val report = ClassicWriter.write(
+            card, ClassicWritePlan(dump(), writeBlock0 = false, writeTrailers = false, targetUidLength = 4, keys = many)
+        )
+        assertEquals(listOf(4, 5, 6), report.failed.map { it.block })
+        assertTrue("${card.authentications}", card.authentications < 300)
+    }
+
+    @Test
     fun unreadBytesAreNeverWrittenAsZeros() {
         val card = FakeClassicCard()
         card.setBlock(5, ByteArray(16) { 0x7E })
@@ -201,6 +268,22 @@ class PhoneCardOpsTest {
         )
         assertTrue(result.unknown.toString(), result.unknown.none { it in 8 * 16 until 12 * 16 })
         assertArrayEquals(ByteArray(16) { 9 }, result.bytes.copyOfRange(9 * 16, 10 * 16))
+    }
+
+    @Test
+    fun fastModeStillFindsAKeyThatTheBlocksNeed() {
+        val dictionary = factory + hex("112233445566")
+        // A custom Key A, and the factory Key B that the card lets nobody use.
+        val customA = FakeClassicCard()
+        for (sector in 0 until 16) customA.setTrailer(sector, "112233445566", TRANSPORT, "FFFFFFFFFFFF")
+        // Data that only Key B may read, with a custom Key B.
+        val onlyB = FakeClassicCard()
+        for (sector in 0 until 16) onlyB.setTrailer(sector, "FFFFFFFFFFFF", "7870F869", "112233445566")
+        for (card in listOf(customA, onlyB)) {
+            val result = ClassicDumper.dump(card, dictionary, exhaustiveKeyB = false)
+            assertEquals(16, result.sectorsRead)
+            assertTrue(result.unknown.toString(), result.unknown.isEmpty())
+        }
     }
 
     @Test

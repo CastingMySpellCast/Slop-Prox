@@ -14,6 +14,8 @@ class FakeClassicCard(
 
     /** Card commands left before the card "leaves"; negative means it stays. */
     var leaveAfter = -1
+    /** Acknowledges a block 0 write and keeps what it had. */
+    var keepsBlock0 = false
     val writes = ArrayList<Int>()
     var authentications = 0
         private set
@@ -113,6 +115,7 @@ class FakeClassicCard(
             else -> false
         }
         if (!allowed || (block == 0 && !magic)) return refuse() != null
+        if (block == 0 && keepsBlock0) return writes.add(block)
         if (block == 0 && !data.copyOf(4).contentEquals(memory.copyOf(4))) uidChanged = true
         data.copyInto(memory, block * 16)
         writes += block

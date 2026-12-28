@@ -53,8 +53,24 @@ class DumpDocument(
             format != DumpExportFormat.FLIPPER_NFC && format != DumpExportFormat.MCT
 
     /** Returns a copy holding [updated]; bytes in [edited] were set by the user and are no longer unknown. */
-    fun edited(updated: ByteArray, edited: IntRange): DumpDocument =
-        DumpDocument(sourceName, kind, updated, mfuHeader, json, unknown.filterNot { it in edited }.toSet())
+    fun edited(updated: ByteArray, edited: IntRange): DumpDocument = DumpDocument(
+        sourceName, kind, updated, mfuHeader, json, unknown.filterNot { it in edited && setBy(updated, it) }.toSet()
+    )
+
+    /**
+     * A sector trailer is applied as a whole although it holds two keys and the access bits. A field left as it
+     * was stays unknown, so that a key shown as zeros because it was never read is not taken for a real one.
+     */
+    private fun setBy(updated: ByteArray, offset: Int): Boolean {
+        val start = offset - offset % 16
+        if (!isMifare || !DumpInterop.isMifareKeyOffset(start)) return true
+        val field = when (offset - start) {
+            in 0..5 -> 0..5
+            in 6..9 -> 6..9
+            else -> 10..15
+        }
+        return field.any { updated[start + it] != bytes[start + it] }
+    }
 
     /**
      * Bytes as written to formats that cannot express unknown values: unread keys become `FF`, the

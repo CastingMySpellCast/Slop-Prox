@@ -54,6 +54,8 @@ object ClassicWriter {
     /** Why the dump's block 0 must not be written to a card with a UID of [targetUidLength] bytes. */
     fun block0Problem(dump: ByteArray, unknown: Set<Int>, targetUidLength: Int): String? {
         if (dump.size < BLOCK || (0 until BLOCK).any { it in unknown }) return "the dump does not hold all of block 0"
+        // Zeros pass the check byte, but they are what an unread block holds.
+        if ((0 until BLOCK).all { dump[it] == 0.toByte() }) return "block 0 of the dump is empty"
         val identity = DumpInspector.mifareIdentity(dump.copyOf(BLOCK))
             ?: return "block 0 of the dump is not a valid manufacturer block (check byte or UID size bits are wrong)"
         return when {
@@ -95,11 +97,20 @@ object ClassicWriter {
 
                 fun bytesOf(block: Int) = plan.dump.copyOfRange(block * BLOCK, (block + 1) * BLOCK)
                 fun unread(block: Int) = (block * BLOCK until (block + 1) * BLOCK).any { it in plan.unknown }
+                // No working card has access bytes of 00 00 00: the file was saved without this trailer, and its
+                // empty blocks are most likely ones that were never read.
+                val noTrailer = (trailer * BLOCK + 6 until trailer * BLOCK + 9)
+                    .all { plan.dump[it] == 0.toByte() && it !in plan.unknown }
 
                 val targets = ArrayList<Int>()
                 for (block in first until trailer) {
                     if (block == 0) continue
-                    if (unread(block)) skipped += BlockIssue(block, "never read from the source") else targets += block
+                    when {
+                        unread(block) -> skipped += BlockIssue(block, "never read from the source")
+                        noTrailer && bytesOf(block).all { it == 0.toByte() } ->
+                            skipped += BlockIssue(block, "empty, and the dump has no trailer for its sector")
+                        else -> targets += block
+                    }
                 }
                 if (sector == 0 && plan.writeBlock0) {
                     val problem = block0Problem(plan.dump, plan.unknown, plan.targetUidLength)
@@ -148,10 +159,11 @@ object ClassicWriter {
                         if (back == null) card.reselect()
                         val compared = if (block == 0) 0 until BLOCK else 6 until 10
                         val kept = back != null && compared.any { back[it] != data[it] }
-                        if (block == 0) block0 = if (kept) "written, but the card reads back different bytes" else "written"
-                        if (kept && block != 0) {
+                        if (block == 0) block0 = if (kept) "failed: the card reads back different bytes" else "written"
+                        if (kept) {
                             written.remove(block)
-                            failed += BlockIssue(block, "the card acknowledged but kept its old access bits")
+                            val old = if (block == 0) "block 0" else "access bits"
+                            failed += BlockIssue(block, "the card acknowledged but kept its old $old")
                         }
                         if (back == null && block != targets.last()) session.open()
                     }
@@ -174,6 +186,8 @@ object ClassicWriter {
         private val candidates: List<ByteArray>
     ) {
         private val keys = arrayOfNulls<ByteArray>(2)
+        /** Key types for which no candidate worked, so that the next refused block does not try them all again. */
+        private val noKey = BooleanArray(2)
         private var side = 0
 
         fun found(): List<ByteArray> = keys.filterNotNull()
@@ -195,9 +209,11 @@ object ClassicWriter {
 
         private fun authenticate(which: Int): Boolean {
             keys[which]?.let { return card.authenticate(sector, it, which == 1) }
-            val key = candidates.firstOrNull { card.authenticate(sector, it, which == 1) } ?: return false
+            if (noKey[which]) return false
+            val key = candidates.firstOrNull { card.authenticate(sector, it, which == 1) }
             keys[which] = key
-            return true
+            noKey[which] = key == null
+            return key != null
         }
 
         fun write(block: Int, data: ByteArray): Boolean {
@@ -407,7 +423,10 @@ object ClassicDumper {
                     val fast = PhoneNfcProtocol.fastKeyBCandidates(
                         present, if (missingB) data?.copyOfRange(10, BLOCK) else null, discovered
                     )
-                    val search = if (exhaustiveKeyB) (fast + candidates).distinctBy(::hexOf) else fast
+                    // The short list only serves to complete the key file. A missing Key A, or a key that data
+                    // blocks are still waiting for, is looked for in the whole dictionary.
+                    val needed = !missingB || (first until trailer).any { !blockDone(it) }
+                    val search = if (exhaustiveKeyB || needed) (fast + candidates).distinctBy(::hexOf) else fast
                     search.firstOrNull { card.authenticate(sector, it, missingB) }?.let { remember(it, missingB) }
                 }
             }
