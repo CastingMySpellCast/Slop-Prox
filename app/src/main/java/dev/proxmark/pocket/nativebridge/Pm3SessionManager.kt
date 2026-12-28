@@ -378,9 +378,16 @@ class Pm3SessionManager(
         operation: Pm3OneShot,
         wireless: Boolean,
         onChunk: (String) -> Unit
-    ): Pm3Result = withContext(Dispatchers.IO) {
-        ensureReady()
-        overBridge(linkProvider) { port -> nativeEngine.oneShot(operation, port, wireless, onChunk) }
+    ): Pm3Result {
+        val asked = cancels.get()
+        return withContext(Dispatchers.IO) {
+            ensureReady()
+            overBridge(linkProvider) { port ->
+                // a Stop while the link was got ready has nothing else to hit
+                if (cancels.get() != asked) Pm3Result(Pm3Client.ABORTED, "")
+                else nativeEngine.oneShot(operation, port, wireless, onChunk)
+            }
+        }
     }
 
     suspend fun oneShotOverTcp(
@@ -388,19 +395,23 @@ class Pm3SessionManager(
         port: Int,
         operation: Pm3OneShot,
         onChunk: (String) -> Unit
-    ): Pm3Result = withContext(Dispatchers.IO) {
-        ensureReady()
-        if (usingDemo) {
-            return@withContext demoEngine.oneShot(operation, "demo", false, onChunk)
-        }
-        checkNotFlashing()
-        linkLock.withLock {
-            closeLocked()
-            isFlashing = true
-            try {
-                nativeEngine.oneShot(operation, "tcp:${host.trim()}:$port", false, onChunk)
-            } finally {
-                isFlashing = false
+    ): Pm3Result {
+        val asked = cancels.get()
+        return withContext(Dispatchers.IO) {
+            ensureReady()
+            if (usingDemo) {
+                return@withContext demoEngine.oneShot(operation, "demo", false, onChunk)
+            }
+            checkNotFlashing()
+            linkLock.withLock {
+                closeLocked()
+                if (cancels.get() != asked) return@withContext Pm3Result(Pm3Client.ABORTED, "")
+                isFlashing = true
+                try {
+                    nativeEngine.oneShot(operation, "tcp:${host.trim()}:$port", false, onChunk)
+                } finally {
+                    isFlashing = false
+                }
             }
         }
     }

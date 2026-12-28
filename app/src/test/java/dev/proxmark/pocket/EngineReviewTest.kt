@@ -18,6 +18,7 @@ import dev.proxmark.pocket.nativebridge.Pm3Migration
 import dev.proxmark.pocket.nativebridge.Pm3Observer
 import dev.proxmark.pocket.nativebridge.Pm3OutputParser
 import dev.proxmark.pocket.nativebridge.Pm3Resources
+import dev.proxmark.pocket.nativebridge.Pm3OneShot
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 import dev.proxmark.pocket.nativebridge.ProcessPm3Engine
@@ -409,6 +410,20 @@ class EngineReviewTest {
         flasher.finish()
         run.join(10_000)
         assertTrue("cancel was ignored while the flasher asked", ended)
+    }
+
+    @Test
+    fun aStopWhileAOneShotStartsIsNotMissed() {
+        val reboot = FakeProcess()
+        lateinit var engine: ProcessPm3Engine
+        // the Stop comes after the run was asked for and before its process is there
+        engine = ProcessPm3Engine(FakeLauncher { reboot.also { engine.cancel() } })
+        val run = thread { engine.oneShot(Pm3OneShot.RebootToBootloader, "socket:reader") }
+        run.join(10_000)
+        val ended = !run.isAlive
+        reboot.finish()
+        run.join(10_000)
+        assertTrue("the Stop was missed", ended)
     }
 
     @Test

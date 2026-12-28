@@ -366,9 +366,15 @@ class ProcessPm3Engine(
     // reboot and memory dump runs can be stopped at any time, unlike a flash
     override fun oneShot(operation: Pm3OneShot, port: String, wireless: Boolean, onChunk: (String) -> Unit): Pm3Result {
         unavailable()?.let { return it }
-        close()
-        val extra = if (wireless) mapOf("PM3_WIRELESS_LINK" to "1") else emptyMap()
-        return runOnce(clientProgram(iCopyX), operation.arguments(port), extra, onChunk)
+        // taken first, so that a Stop holds also while the process is not there yet
+        if (!takeTool()) return toolRunning()
+        return try {
+            close()
+            val extra = if (wireless) mapOf("PM3_WIRELESS_LINK" to "1") else emptyMap()
+            runOnce(clientProgram(iCopyX), operation.arguments(port), extra, onChunk)
+        } finally {
+            toolTaken.set(false)
+        }
     }
 
     // runs the client or a host tool with arguments of its own to completion
