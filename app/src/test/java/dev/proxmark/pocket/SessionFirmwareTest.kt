@@ -121,6 +121,8 @@ class SessionFirmwareTest {
         assertEquals(saved, outcome.file)
         assertEquals(listOf(NextStep.SHARE_BACKUP), outcome.next)
         assertTrue(saved.parentFile!!.isDirectory)
+        // kept for "try again"
+        assertEquals(Pm3OneShot.DumpMemory(saved.path, 0, 4096), controller.firmware.operation)
 
         controller.runOneShot(Pm3OneShot.RebootToBootloader, network, "", 0)
         assertEquals(listOf(NextStep.FLASH), finished().next)

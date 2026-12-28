@@ -1260,7 +1260,7 @@ class SessionController(
             is Pm3OneShot.DumpMemory ->
                 Triple("Backing up Proxmark flash", "pm3_dumpmem", "Reading ${operation.length} bytes of memory…")
         }
-        readerJob(title, label, intro, true, target, tcpHost, tcpPort) { route, output ->
+        readerJob(title, label, intro, true, target, tcpHost, tcpPort, operation = operation) { route, output ->
             if (operation is Pm3OneShot.DumpMemory) {
                 withContext(Dispatchers.IO) { File(operation.file).parentFile?.mkdirs() }
             }
@@ -1411,11 +1411,12 @@ class SessionController(
         tcpHost: String,
         tcpPort: Int,
         job: FlashJob? = null,
+        operation: Pm3OneShot? = null,
         run: suspend (ReaderRoute, (String) -> Unit) -> FirmwareStatus.Outcome
     ) {
         if (busy) return
         probeJob?.cancel()
-        firmware.start(title, oneShot, job)
+        firmware.start(title, oneShot, job, operation)
         firmwareStopped = false
         appendFirmware("\u001B[1;33m[flash]\u001B[0m $intro\n")
         progress = if (oneShot) "$title…" else "Flashing firmware…"

@@ -59,14 +59,18 @@ class FirmwareStatus {
     /** The running or last flash, so that [FlashJob.after] can change and repeat it. */
     var job by mutableStateOf<FlashJob?>(null)
         private set
+    /** The running or last reboot or memory dump, to run it again. */
+    var operation by mutableStateOf<Pm3OneShot?>(null)
+        private set
 
-    fun start(title: String, oneShot: Boolean, job: FlashJob? = null) {
+    fun start(title: String, oneShot: Boolean, job: FlashJob? = null, operation: Pm3OneShot? = null) {
         buffer.clear()
         lines = emptyList()
         answeredPrompt = null
         waitingForEnter = false
         outcome = null
         this.job = job
+        this.operation = operation
         this.title = title
         this.oneShot = oneShot
     }
