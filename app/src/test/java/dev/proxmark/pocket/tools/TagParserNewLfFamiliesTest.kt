@@ -15,7 +15,7 @@ import org.junit.Test
  */
 class TagParserNewLfFamiliesTest {
     @Test fun avid() {
-        val tag = TagWorkflowEngine.parseTag("[+] AVID ID: 046*794*110, Raw: A07E12345678")
+        val tag = TagParser.parseTag("[+] AVID ID: 046*794*110, Raw: A07E12345678")
         assertNotNull(tag)
         assertEquals(TagFamily.AVID, tag!!.family)
         assertEquals("046*794*110", tag.uidOrId)
@@ -24,7 +24,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun destron() {
-        val tag = TagWorkflowEngine.parseTag("[+] FDX-A FECAVA Destron: a02b03c04d")
+        val tag = TagParser.parseTag("[+] FDX-A FECAVA Destron: a02b03c04d")
         assertNotNull(tag)
         assertEquals(TagFamily.DESTRON, tag!!.family)
         assertEquals("A02B03C04D", tag.uidOrId)
@@ -33,7 +33,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun electra() {
-        val tag = TagWorkflowEngine.parseTag(
+        val tag = TagParser.parseTag(
             // cmdlfelectra.c prints 4 groups of 8 hex digits (32 total), not 24.
             "[+] Electra - EM ID: 0011223344 Electra: 1991 ( 0x7C7 ), Raw: 00112233440007C700000000FFFFFFFF"
         )
@@ -45,7 +45,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun gallagher() {
-        val tag = TagWorkflowEngine.parseTag(
+        val tag = TagParser.parseTag(
             "[+] GALLAGHER - Region: 0 Facility: 9876 Card No.: 1234 Issue Level: 1"
         )
         assertNotNull(tag)
@@ -55,7 +55,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun gProxII() {
-        val tag = TagWorkflowEngine.parseTag(
+        val tag = TagParser.parseTag(
             "[+] G-Prox-II - Len: 26 FC: 123 Card: 1337 xor: 141, Raw: 11223344556677889900aabb"
         )
         assertNotNull(tag)
@@ -63,13 +63,13 @@ class TagParserNewLfFamiliesTest {
         assertEquals("lf gproxii clone --xor 141 --fmt 26 --fc 123 --cn 1337", tag.cloneCommand)
         assertEquals("lf gproxii sim --xor 141 --fmt 26 --fc 123 --cn 1337", tag.simCommand)
         // The "Unknown len" variant (no FC/Card) must not be mistaken for the recognized one.
-        val unknown = TagWorkflowEngine.parseTag("[+] G-Prox-II - Unknown len: 26 xor: 5, Raw: 1122334455")
+        val unknown = TagParser.parseTag("[+] G-Prox-II - Unknown len: 26 xor: 5, Raw: 1122334455")
         assertNull(unknown)
     }
 
     @Test fun ict() {
         val expectedRaw = "11111111222222223333333344444444555555556666666677777777"
-        val tag = TagWorkflowEngine.parseTag(
+        val tag = TagParser.parseTag(
             "[+] ICT - Type: ICT 24X, Decoded (24 bits): abcdef, Raw: $expectedRaw"
         )
         assertNotNull(tag)
@@ -80,7 +80,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun idteck() {
-        val tag = TagWorkflowEngine.parseTag(
+        val tag = TagParser.parseTag(
             "[+] IDTECK Tag Found: Card ID 523707 ( 0x07F9BB ) Raw: 4944544B351FBE4B  chksum 0x90 ( ok )"
         )
         assertNotNull(tag)
@@ -91,7 +91,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun jablotron() {
-        val tag = TagWorkflowEngine.parseTag("[+] Jablotron - Card: 1b669, Raw: 00011b6699887766")
+        val tag = TagParser.parseTag("[+] Jablotron - Card: 1b669, Raw: 00011b6699887766")
         assertNotNull(tag)
         assertEquals(TagFamily.JABLOTRON, tag!!.family)
         assertEquals("01B669", tag.uidOrId)
@@ -100,7 +100,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun keriScrambledMs() {
-        val tag = TagWorkflowEngine.parseTag("[+] Scrambled MS - FC: 123 Card: 4567, Raw: E0000000089A5F3C")
+        val tag = TagParser.parseTag("[+] Scrambled MS - FC: 123 Card: 4567, Raw: E0000000089A5F3C")
         assertNotNull(tag)
         assertEquals(TagFamily.KERI, tag!!.family)
         assertEquals("lf keri clone -t m --fc 123 --cn 4567", tag.cloneCommand)
@@ -108,7 +108,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun keriInternalId() {
-        val tag = TagWorkflowEngine.parseTag("[+] KERI - Internal ID: 112233, Raw: 0000000000112233")
+        val tag = TagParser.parseTag("[+] KERI - Internal ID: 112233, Raw: 0000000000112233")
         assertNotNull(tag)
         assertEquals(TagFamily.KERI, tag!!.family)
         assertEquals("lf keri clone -t i --cn 112233", tag.cloneCommand)
@@ -116,7 +116,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun keriNxt() {
-        val tag = TagWorkflowEngine.parseTag("[+] KERI NXT - Raw: 11111111222222223333333344444444")
+        val tag = TagParser.parseTag("[+] KERI NXT - Raw: 11111111222222223333333344444444")
         assertNotNull(tag)
         assertEquals(TagFamily.KERI, tag!!.family)
         assertEquals("lf keri clone -t n --raw 11111111222222223333333344444444", tag.cloneCommand)
@@ -124,7 +124,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun motorola() {
-        val tag = TagWorkflowEngine.parseTag("[+] Motorola - fmt: 26 FC: 123 Card: 4567, Raw: 1234ABCD5678EF90")
+        val tag = TagParser.parseTag("[+] Motorola - fmt: 26 FC: 123 Card: 4567, Raw: 1234ABCD5678EF90")
         assertNotNull(tag)
         assertEquals(TagFamily.MOTOROLA, tag!!.family)
         assertEquals("1234ABCD5678EF90", tag.uidOrId)
@@ -134,7 +134,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun nedap() {
-        val tag = TagWorkflowEngine.parseTag(
+        val tag = TagParser.parseTag(
             "[+] NEDAP (128b) - ID: 001337 subtype: 1 customer code: 101 / 0x065 Raw: 00112233"
         )
         assertNotNull(tag)
@@ -142,7 +142,7 @@ class TagParserNewLfFamiliesTest {
         assertEquals("lf nedap clone --st 1 --cc 101 --id 1337 --long", tag.cloneCommand)
         assertEquals("lf nedap sim --st 1 --cc 101 --id 1337 --long", tag.simCommand)
 
-        val shortTag = TagWorkflowEngine.parseTag(
+        val shortTag = TagParser.parseTag(
             "[+] NEDAP (64b) - ID: 01337 subtype: 5 customer code: 9 / 0x009 Raw: 0011"
         )
         assertNotNull(shortTag)
@@ -150,7 +150,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun nexwatchDetectedWithoutCloneCommand() {
-        val tag = TagWorkflowEngine.parseTag("[+] NexWatch raw id : 0x1a2b3c4d")
+        val tag = TagParser.parseTag("[+] NexWatch raw id : 0x1a2b3c4d")
         assertNotNull(tag)
         assertEquals(TagFamily.NEXWATCH, tag!!.family)
         assertEquals("1A2B3C4D", tag.uidOrId)
@@ -159,7 +159,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun noralsy() {
-        val tag = TagWorkflowEngine.parseTag("[+] Noralsy - Card: 112233, Year: 2010, Raw: 0011223344556677")
+        val tag = TagParser.parseTag("[+] Noralsy - Card: 112233, Year: 2010, Raw: 0011223344556677")
         assertNotNull(tag)
         assertEquals(TagFamily.NORALSY, tag!!.family)
         assertEquals("lf noralsy clone --cn 112233 --year 2010", tag.cloneCommand)
@@ -167,7 +167,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun pacStanley() {
-        val tag = TagWorkflowEngine.parseTag("[+] PAC/Stanley - Card: AB12, Raw: 1122334455667788990011223344AABB")
+        val tag = TagParser.parseTag("[+] PAC/Stanley - Card: AB12, Raw: 1122334455667788990011223344AABB")
         assertNotNull(tag)
         assertEquals(TagFamily.PAC, tag!!.family)
         assertEquals("1122334455667788990011223344AABB", tag.uidOrId)
@@ -176,7 +176,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun paxtonTargetsHitag2NotT5577() {
-        val tag = TagWorkflowEngine.parseTag("[+] Paxton Net2.... 12345678 ( ff )")
+        val tag = TagParser.parseTag("[+] Paxton Net2.... 12345678 ( ff )")
         assertNotNull(tag)
         assertEquals(TagFamily.PAXTON, tag!!.family)
         assertEquals("lf paxton clone --id 12345678", tag.cloneCommand)
@@ -190,7 +190,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun presco() {
-        val tag = TagWorkflowEngine.parseTag(
+        val tag = TagParser.parseTag(
             "[+] Presco Site code: 1 User code: 2 Full code: 01234567 Raw: 0123456789abcdef00000000"
         )
         assertNotNull(tag)
@@ -201,12 +201,12 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun securakeyShortAndStandard() {
-        val short = TagWorkflowEngine.parseTag("[+] Securakey Short - CN: 1234, Raw: 1122334455667788")
+        val short = TagParser.parseTag("[+] Securakey Short - CN: 1234, Raw: 1122334455667788")
         assertNotNull(short)
         assertEquals(TagFamily.SECURAKEY, short!!.family)
         assertEquals("lf securakey clone --raw 1122334455667788", short.cloneCommand)
 
-        val std = TagWorkflowEngine.parseTag(
+        val std = TagParser.parseTag(
             "[+] Securakey - len: 26 FC: 0x12 Card: 4567, Raw: 112233445566778899001122"
         )
         assertNotNull(std)
@@ -215,7 +215,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun visa2000() {
-        val tag = TagWorkflowEngine.parseTag("[+] Visa2000 - Card 112233, Raw: 0011223300445566")
+        val tag = TagParser.parseTag("[+] Visa2000 - Card 112233, Raw: 0011223300445566")
         assertNotNull(tag)
         assertEquals(TagFamily.VISA2000, tag!!.family)
         assertEquals("lf visa2000 clone --cn 112233", tag.cloneCommand)
@@ -224,7 +224,7 @@ class TagParserNewLfFamiliesTest {
 
     @Test fun watchnetKnownFormat() {
         // watchnet_print_result (cmdlfwatchnet.c) always appends the Wiegand/parity/Raw tail too.
-        val tag = TagWorkflowEngine.parseTag(
+        val tag = TagParser.parseTag(
             "[+] WatchNET - len: 55 FC: 10 CN: 1234 - Wiegand: 1a2b3c4d parity ( ok ), Raw: 112233445566778899001122"
         )
         assertNotNull(tag)
@@ -234,7 +234,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun watchnetUnsupportedFormatFallsBackToRaw() {
-        val tag = TagWorkflowEngine.parseTag("[+] WatchNET - len: 26 (unsupported format), Raw: 112233445566778899001122")
+        val tag = TagParser.parseTag("[+] WatchNET - len: 26 (unsupported format), Raw: 112233445566778899001122")
         assertNotNull(tag)
         assertEquals(TagFamily.WATCHNET, tag!!.family)
         assertEquals("lf watchnet clone --raw 112233445566778899001122", tag.cloneCommand)
@@ -242,7 +242,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun trovanAnimalId() {
-        val tag = TagWorkflowEngine.parseTag("[+] Trovan animal ID 1A-2B3C-4D5E")
+        val tag = TagParser.parseTag("[+] Trovan animal ID 1A-2B3C-4D5E")
         assertNotNull(tag)
         assertEquals(TagFamily.TROVAN, tag!!.family)
         assertEquals("1A2B3C4D5E", tag.uidOrId)
@@ -252,7 +252,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun gen3MagicMifareIsDetected() {
-        val tag = TagWorkflowEngine.parseTag(
+        val tag = TagParser.parseTag(
             """
             [+] UID: 04 A1 B2 C3
             [+] ATQA: 00 04
@@ -266,7 +266,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun em4305ChipWithSerialIsDetected() {
-        val tag = TagWorkflowEngine.parseTag(
+        val tag = TagParser.parseTag(
             """
             [+] Chip type..... EM4305
             [+] Serialno...... 1A2B3C4D
@@ -280,7 +280,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun em4469ChipWithNoSerialIsStillDetectedAsBlank() {
-        val tag = TagWorkflowEngine.parseTag("[+] Chip type..... EM4469\n[+] Block0........ 00148078")
+        val tag = TagParser.parseTag("[+] Chip type..... EM4469\n[+] Block0........ 00148078")
         assertNotNull(tag)
         assertEquals(TagFamily.EM4X05, tag!!.family)
         assertEquals("EM4469", tag.uidOrId) // no serial reported -> falls back to chip name
@@ -288,7 +288,7 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun em4x05SuggestsDumpThenWipeNotConfusedWithT55xx() {
-        val tag = TagWorkflowEngine.parseTag("[+] Chip type..... EM4305\n[+] Serialno...... 1A2B3C4D")!!
+        val tag = TagParser.parseTag("[+] Chip type..... EM4305\n[+] Serialno...... 1A2B3C4D")!!
         val ctx = WorkflowContext(detectedTag = tag)
         val steps = ctx.nextSteps()
         assertEquals("lf em 4x05 dump", steps.first { it.id == "em4x05_dump" }.command)
@@ -296,7 +296,7 @@ class TagParserNewLfFamiliesTest {
         assertEquals("lf em 4x05 wipe", wipe.command)
         assertTrue(wipe.isDestructive)
         // Make sure the disjoint-value-set regexes really don't cross-match the other family.
-        val t55 = TagWorkflowEngine.parseTag("[+] Chip type..... T55x7")
+        val t55 = TagParser.parseTag("[+] Chip type..... T55x7")
         assertEquals(TagFamily.T55XX, t55!!.family)
     }
 

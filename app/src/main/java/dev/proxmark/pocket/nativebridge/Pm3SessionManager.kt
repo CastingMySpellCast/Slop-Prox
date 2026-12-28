@@ -304,16 +304,6 @@ class Pm3SessionManager(
         engine.lastGraph()
     }
 
-    suspend fun graphBuffer(maxSamples: Int = 65_536): IntArray = withContext(Dispatchers.IO) {
-        ensureReady()
-        engine.graphBuffer(maxSamples)
-    }
-
-    suspend fun demodBuffer(maxBits: Int = 8192): ByteArray = withContext(Dispatchers.IO) {
-        ensureReady()
-        engine.demodBuffer(maxBits)
-    }
-
     suspend fun runTool(name: String, args: List<String>, onChunk: (String) -> Unit): Pm3Result =
         unlessCancelled { engine.runTool(name, args, onChunk) }
 

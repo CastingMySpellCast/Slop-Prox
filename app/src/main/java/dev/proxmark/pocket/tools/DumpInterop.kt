@@ -512,17 +512,6 @@ object DumpInterop {
         }.trimEnd()
     }
 
-    fun exportBytes(bytes: ByteArray, format: DumpExportFormat): ByteArray? = when (format) {
-        DumpExportFormat.BIN -> bytes
-        DumpExportFormat.EML -> {
-            val rowWidth = if (DumpInspector.inspectBytes(bytes) != null) 16 else 4
-            DumpInspector.toEmlString(bytes, rowWidth).toByteArray(Charsets.UTF_8)
-        }
-        DumpExportFormat.ICEMAN_JSON -> toIcemanJson(bytes)?.toByteArray(Charsets.UTF_8)
-        DumpExportFormat.FLIPPER_NFC -> toFlipperNfc(bytes)?.toByteArray(Charsets.UTF_8)
-        DumpExportFormat.MCT -> toMctText(bytes)?.toByteArray(Charsets.UTF_8)
-    }
-
     /** Extracts unique non-zero 6-byte MIFARE Classic keys from a dump's sector trailers. */
     fun extractKeysFromMifareBytes(bytes: ByteArray): List<String> {
         val summary = DumpInspector.inspectBytes(bytes) ?: return emptyList()

@@ -18,8 +18,6 @@ object TagWorkflowEngine {
     private fun quoteArg(arg: String): String =
         if (arg.any { it.isWhitespace() } && !arg.startsWith("\"")) "\"$arg\"" else arg
 
-    fun parseTag(cleanText: String): DetectedTag? = TagParser.parseTag(cleanText)
-
     private val whitespaceRe = Regex("\\s+")
 
     /** [status] is the client's status for the command, when it came from the client. */

@@ -95,14 +95,6 @@ interface Pm3Engine {
     fun graph(): Pm3Graph? = null
     /** The plot as last reported, without asking the client (safe while a command runs). */
     fun lastGraph(): Pm3Graph? = graph()
-    fun graphBuffer(maxSamples: Int = 65_536): IntArray {
-        val samples = graph()?.samples ?: return IntArray(0)
-        return if (samples.size <= maxSamples) samples else samples.copyOf(maxSamples)
-    }
-    fun demodBuffer(maxBits: Int = 8192): ByteArray {
-        val demod = graph()?.demod ?: return ByteArray(0)
-        return if (demod.size <= maxBits) demod else demod.copyOf(maxBits)
-    }
     /** Names of the bundled host tools (mfkey32, hitag2crack helpers, …) available on this device's ABI. */
     fun toolNames(): List<String> = emptyList()
     /** Runs a bundled host tool to completion. */

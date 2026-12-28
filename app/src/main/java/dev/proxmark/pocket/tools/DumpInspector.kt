@@ -245,21 +245,6 @@ object DumpInspector {
         return raw
     }
 
-    fun inspectFile(file: File): MifareDumpSummary? {
-        val bytes = readDumpBytes(file) ?: return null
-        return inspectBytes(bytes)
-    }
-
-    fun inspectNtagFile(file: File): NtagDumpSummary? {
-        val bytes = readDumpBytes(file) ?: return null
-        return inspectNtagBytes(bytes)
-    }
-
-    fun inspectT55xxFile(file: File): T55xxDumpSummary? {
-        val bytes = readDumpBytes(file) ?: return null
-        return inspectT55xxBytes(bytes)
-    }
-
     fun inspectAnyFile(file: File): StructuredDump? {
         if (file.isFile && file.extension.equals("rfid", ignoreCase = true)) {
             runCatching { DumpInterop.parseFlipperRfid(file.readText()) }.getOrNull()?.let {

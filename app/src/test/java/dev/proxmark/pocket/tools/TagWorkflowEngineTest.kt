@@ -296,7 +296,7 @@ class TagWorkflowEngineTest {
         assertFalse(iso14a.nextSteps().any { it.command == "hf emv scan" })
 
         // Dump and key file paths containing spaces must be quoted in generated commands
-        val mfcTag = TagWorkflowEngine.parseTag(fixture("hf/search-mfc1k"))!!
+        val mfcTag = TagParser.parseTag(fixture("hf/search-mfc1k"))!!
         val spacedCtx = WorkflowContext(
             detectedTag = mfcTag,
             lastDumpFile = "my card dump.bin",
@@ -310,42 +310,42 @@ class TagWorkflowEngineTest {
 
     @Test fun parsesVerbatimUpstreamHfDotPaddedOutputsAndPrefersBinDump() {
         // 1. ISO 15693 (`hf 15 reader`)
-        val iso15 = TagWorkflowEngine.parseTag(fixture("hf/15-reader"))
+        val iso15 = TagParser.parseTag(fixture("hf/15-reader"))
         assertEquals(TagFamily.ISO15693, iso15?.family)
         assertEquals("E004015012345678", iso15?.uidOrId)
 
         // 2. ISO 14443-B (`hf search`)
-        val iso14b = TagWorkflowEngine.parseTag(fixture("hf/search-14b"))
+        val iso14b = TagParser.parseTag(fixture("hf/search-14b"))
         assertEquals(TagFamily.ISO14443B, iso14b?.family)
         assertEquals("1234567890", iso14b?.uidOrId)
 
         // 3. iCLASS (`hf iclass info`)
-        val iclass = TagWorkflowEngine.parseTag(fixture("hf/iclass-info-legacy"))
+        val iclass = TagParser.parseTag(fixture("hf/iclass-info-legacy"))
         assertEquals(TagFamily.ICLASS, iclass?.family)
         assertEquals("8E2F5A01F7FF12E0", iclass?.uidOrId)
 
         // 4. FeliCa (`hf felica reader`)
-        val felica = TagWorkflowEngine.parseTag(fixture("hf/felica-reader"))
+        val felica = TagParser.parseTag(fixture("hf/felica-reader"))
         assertEquals(TagFamily.FELICA, felica?.family)
         assertEquals("012E4CD8A1B2C3D4", felica?.uidOrId)
 
         // 5. formats that need hardware, as the client prints them: hard PRNG, Q5, EM410x XL, 35-bit Pyramid
-        val hardMfc = TagWorkflowEngine.parseTag(fixture("hf/mf-info-mfc1k").replace("Prng............... weak", "Prng............... hard"))
+        val hardMfc = TagParser.parseTag(fixture("hf/mf-info-mfc1k").replace("Prng............... weak", "Prng............... hard"))
         assertEquals("Hard", hardMfc?.prngStrength)
 
-        val q5 = TagWorkflowEngine.parseTag(fixture("lf/t55xx-detect").replace("Chip type......... T55x7", "Chip type......... Q5/T5555"))
+        val q5 = TagParser.parseTag(fixture("lf/t55xx-detect").replace("Chip type......... T55x7", "Chip type......... Q5/T5555"))
         assertEquals(TagFamily.T55XX, q5?.family)
 
-        val emXl = TagWorkflowEngine.parseTag("[+] EM 410x XL ID 0102030405060708090A0B ( RF/64 )")
+        val emXl = TagParser.parseTag("[+] EM 410x XL ID 0102030405060708090A0B ( RF/64 )")
         assertEquals(TagFamily.EM410X, emXl?.family)
         assertEquals("0102030405060708090A0B", emXl?.uidOrId)
 
-        val pyr35 = TagWorkflowEngine.parseTag(
+        val pyr35 = TagParser.parseTag(
             "[+] Pyramid - len: 35, FC: 1000 Card: 123 - Wiegand: 12345, Raw: 00010101010101010101016eb35e5da4"
         )
         assertEquals("lf pyramid clone --fmt 35 --fc 1000 --cn 123", pyr35?.cloneCommand)
 
-        val awid50 = TagWorkflowEngine.parseTag(fixture("lf/awid50"))
+        val awid50 = TagParser.parseTag(fixture("lf/awid50"))
         assertEquals("lf awid clone --fmt 50 --fc 2001 --cn 13371337", awid50?.cloneCommand)
 
         // 6. When a command emits BOTH `.bin` and `.json`, Guided Workflow must pick `.bin`
