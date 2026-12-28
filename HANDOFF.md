@@ -39,8 +39,8 @@ Paths are under `app/src/main/java/dev/proxmark/pocket/`. Line numbers are from 
 They come from an automated code review and have not all been reproduced. Tick them off as they are fixed.
 
 Critical
-- [ ] `ToolsScreen.kt:491` asking a `.cmd` script for help (`-h`) runs the script.
-- [ ] `tools/KeyDictionaryStore.kt:136` "New .dic" with the suggested name erases the collected keys.
+- [x] `ToolsScreen.kt:491` asking a `.cmd` script for help (`-h`) runs the script.
+- [x] `tools/KeyDictionaryStore.kt:136` "New .dic" with the suggested name erases the collected keys.
 - [ ] `nfc/PhoneNfcOperations.kt:773` write limit is taken from the dump size, so it can overwrite lock and key pages.
 - [ ] `tools/TagParser.kt:72` a key dictionary can be taken as the card's key file and written to the card.
 

@@ -16,6 +16,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.tools.ParamFileKind
 import dev.proxmark.pocket.tools.ProxTool
 
@@ -281,11 +282,15 @@ internal fun ToolParamDialog(
 @Composable
 internal fun ScriptRunSheet(
     scriptName: String,
+    source: String,
     onDismiss: () -> Unit,
     onRun: (String) -> Unit,
     onHelp: () -> Unit
 ) {
     var args by remember { mutableStateOf("") }
+    var showSource by remember { mutableStateOf(false) }
+    val takesArgs = !scriptName.endsWith(".cmd", ignoreCase = true)
+    val hasHelp = Pm3Resources.scriptHasHelp(scriptName, source)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -300,24 +305,35 @@ internal fun ScriptRunSheet(
         ) {
             Text(scriptName, fontFamily = FontFamily.Monospace, style = typography.titleLarge)
             Text(
-                "Pass optional script arguments below, or tap Script -h to view usage first.",
+                when {
+                    !takesArgs -> "Run sends every command in this file to the reader. It takes no arguments."
+                    hasHelp -> "Pass optional script arguments below, or tap Script -h to view usage first."
+                    else -> "This script has no help option, so passing -h would run it. View it first."
+                },
                 style = typography.bodySmall,
                 color = colorScheme.onSurfaceVariant
             )
-            OutlinedTextField(
+            if (takesArgs) OutlinedTextField(
                 value = args,
                 onValueChange = { args = it },
                 label = { Text("Arguments (optional)") },
-                placeholder = { Text("-h", fontFamily = FontFamily.Monospace) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 textStyle = typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
+            )
+            if (showSource) Text(
+                source.take(20_000).ifEmpty { "The script file could not be read." },
+                fontFamily = FontFamily.Monospace,
+                style = typography.bodySmall
             )
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(onClick = onHelp, modifier = Modifier.weight(1f)) { Text("Script -h") }
+                OutlinedButton(
+                    onClick = { if (hasHelp) onHelp() else showSource = !showSource },
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (hasHelp) "Script -h" else if (showSource) "Hide script" else "View script") }
                 Button(onClick = { onRun(args.trim()) }, modifier = Modifier.weight(1f)) { Text("Run") }
             }
         }

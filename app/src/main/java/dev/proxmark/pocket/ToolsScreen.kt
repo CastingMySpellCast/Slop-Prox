@@ -14,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -23,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.tools.KeyDictionarySummary
 import dev.proxmark.pocket.tools.NextStepAction
 import dev.proxmark.pocket.tools.ParamFileKind
@@ -478,8 +480,13 @@ fun ColumnScope.ToolsScreen(
 
     // Lua / Cmd script argument bottom sheet
     activeScript?.let { scriptName ->
+        val context = LocalContext.current
+        val source = remember(scriptName) {
+            Pm3Resources.scriptFile(context, scriptName)?.let { runCatching { it.readText() }.getOrNull() }.orEmpty()
+        }
         ScriptRunSheet(
             scriptName = scriptName,
+            source = source,
             onDismiss = { activeScript = null },
             onRun = { args ->
                 activeScript = null
