@@ -159,6 +159,11 @@ class Pm3SessionManager(
         if (!isFlashing) engine.kill()
     }
 
+    /** Stops the Iceman client even while the demo is shown. */
+    fun restartNativeClient() {
+        if (!isFlashing) nativeEngine.kill()
+    }
+
     fun sendInput(text: String): Boolean = engine.sendInput(text)
 
     suspend fun vocabulary(onlyAvailable: Boolean = true): List<String> = withContext(Dispatchers.IO) {

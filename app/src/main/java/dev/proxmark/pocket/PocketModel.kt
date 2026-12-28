@@ -28,6 +28,7 @@ import dev.proxmark.pocket.tools.StructuredDump
 import dev.proxmark.pocket.tools.TagWalletStore
 import dev.proxmark.pocket.tools.TagWorkflowEngine
 import dev.proxmark.pocket.tools.ToolCatalog
+import dev.proxmark.pocket.settings.ClientStartOptions
 import dev.proxmark.pocket.settings.PreferenceChange
 import dev.proxmark.pocket.tools.ToolCategory
 import dev.proxmark.pocket.tools.WorkflowContext
@@ -172,6 +173,24 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     val preferencesBusy get() = controller.preferencesBusy
     fun loadClientPreferences() { controller.loadClientPreferences() }
     fun applyPreference(change: PreferenceChange) { controller.applyPreference(change) }
+    val startOptions get() = controller.startOptions
+
+    /** Restarts the client with [options] and reconnects the reader that was in use. */
+    fun applyStartOptions(options: ClientStartOptions) {
+        if (options == startOptions) return
+        val reconnect = hardwareConnected
+        val endpoint = controller.networkEndpoint
+        val refused = controller.applyStartOptions(options)
+        if (refused != null) {
+            error = refused
+            return
+        }
+        commandHistory = if (options.incognito) emptyList() else loadCommandHistory()
+        historyCursor = -1
+        if (reconnect) {
+            if (endpoint != null) controller.connectNetwork(endpoint, ::log) else reconnectLast()
+        }
+    }
     val isPm5 get() = controller.isPm5
     val clientVersion get() = controller.clientVersion
     val resourcesReady get() = controller.resourcesReady
@@ -228,7 +247,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var terminalMacros by mutableStateOf(macroStore.load())
         private set
     var terminalInput by mutableStateOf("")
-    var commandHistory by mutableStateOf(loadCommandHistory())
+    // an incognito client neither reads nor keeps history
+    var commandHistory by mutableStateOf(if (controller.startOptions.incognito) emptyList() else loadCommandHistory())
         private set
 
     // Tools, Wallet, Scripts & Workspace Vault state
@@ -1285,7 +1305,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     private fun recordCommandHistory(cmd: String) {
         val next = (listOf(cmd) + commandHistory.filterNot { it == cmd }).take(100)
         commandHistory = next
-        prefs.edit().putString("cmd_history", JSONArray(next).toString()).apply()
+        if (!controller.startOptions.incognito) prefs.edit().putString("cmd_history", JSONArray(next).toString()).apply()
     }
 
     override fun onCleared() {

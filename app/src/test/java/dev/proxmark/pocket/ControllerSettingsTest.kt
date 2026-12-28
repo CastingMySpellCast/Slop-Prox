@@ -2,6 +2,9 @@ package dev.proxmark.pocket
 
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 import dev.proxmark.pocket.nativebridge.ProcessPm3Engine
+import dev.proxmark.pocket.settings.ClientDebugLevel
+import dev.proxmark.pocket.settings.ClientStartOptions
+import dev.proxmark.pocket.settings.ClientStartOptionsStore
 import dev.proxmark.pocket.settings.PreferenceChange
 import java.io.File
 import java.nio.file.Files
@@ -89,6 +92,28 @@ class ControllerSettingsTest {
         assertNull(controller.applyPreference(PreferenceChange.SavePaths(dump = "/tmp/a\"b")))
         assertNull(controller.applyPreference(PreferenceChange.CommandDelay(70_000)))
         assertFalse(controller.preferencesBusy)
+    }
+
+    @Test
+    fun newStartOptionsRestartTheClientAndApply() {
+        controller.loadClientPreferences()
+        settled()
+        val options = ClientStartOptions(incognito = true, debugLevel = ClientDebugLevel.FULL)
+        launcher.startOptions = options
+        assertNull(controller.applyStartOptions(options))
+        assertEquals(options, controller.startOptions)
+        // what the last client reported no longer holds
+        assertNull(controller.clientPreferences)
+        controller.loadClientPreferences()
+        settled()
+        assertNull(controller.preferencesError)
+        val logs = { File(launcher.userDir, "logs").list().orEmpty().size }
+        val before = logs()
+        controller.applyPreference(PreferenceChange.Hints(false))
+        settled()
+        assertEquals(false, controller.clientPreferences?.hints)
+        assertEquals(before, logs())
+        assertEquals(options, ClientStartOptionsStore(RuntimeEnvironment.getApplication()).load())
     }
 
     @Test

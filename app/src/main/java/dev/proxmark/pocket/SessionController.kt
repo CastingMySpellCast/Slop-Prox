@@ -13,6 +13,8 @@ import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 import dev.proxmark.pocket.settings.ClientMessages
 import dev.proxmark.pocket.settings.ClientPreferences
+import dev.proxmark.pocket.settings.ClientStartOptions
+import dev.proxmark.pocket.settings.ClientStartOptionsStore
 import dev.proxmark.pocket.settings.PreferenceChange
 import dev.proxmark.pocket.terminal.TerminalLine
 import dev.proxmark.pocket.terminal.TerminalLineBuffer
@@ -175,6 +177,11 @@ class SessionController(
     var preferencesBusy by mutableStateOf(false)
         private set
     private var preferencesJob: Job? = null
+
+    private val startOptionsStore = ClientStartOptionsStore(appContext)
+    /** How the client is started, see [applyStartOptions]. */
+    var startOptions by mutableStateOf(startOptionsStore.load())
+        private set
 
     // how to open the current Bluetooth or BLE link again, for flashing over it
     private var reopenLink: (() -> HardwareLink)? = null
@@ -1003,9 +1010,23 @@ class SessionController(
         return job
     }
 
-    /** Ends the client process so new start options apply; the next one starts offline. */
-    fun restartClient() {
-        if (flashing) return
+    /**
+     * Saves [options] and restarts the client so they apply, which disconnects the
+     * reader. Returns why they cannot be applied now, or null.
+     */
+    fun applyStartOptions(options: ClientStartOptions): String? {
+        if (options == startOptions) return null
+        if (flashing) return "Wait for the firmware flash to finish."
+        if (activeCommandLabel != null || connecting) return "Wait for the running command to finish, or stop it first."
+        startOptionsStore.save(options)
+        startOptions = options
+        // incognito changes what the client loads
+        clientPreferences = null
+        if (demo) session.restartNativeClient() else restartOffline()
+        return null
+    }
+
+    private fun restartOffline() {
         disconnect()
         val closing = disconnectJob
         disconnectJob = scope.launch {
