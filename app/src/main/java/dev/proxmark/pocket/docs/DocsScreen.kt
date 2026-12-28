@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -308,7 +309,8 @@ private fun Block(block: MdBlock, library: DocLibrary, path: String, open: (Stri
             Column(Modifier.padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (inner in block.blocks) {
                     when (inner) {
-                        is MdBlock.Table, is MdBlock.Image -> Text(inner.plain, style = typography.bodyMedium)
+                        is MdBlock.Table -> Text(annotated(inner.asText, open), style = typography.bodyMedium)
+                        is MdBlock.Image -> Text(annotated(inner.asText, open), style = typography.bodyMedium)
                         is MdBlock.Code -> Text(inner.text, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
                         else -> Block(inner, library, path, open)
                     }
@@ -369,13 +371,14 @@ private fun Picture(image: MdBlock.Image, library: DocLibrary, path: String, ope
     if (shown != null) {
         Image(
             shown.asImageBitmap(), image.alt.ifEmpty { "Picture" },
-            Modifier.fillMaxWidth().aspectRatio(shown.width.toFloat() / shown.height),
+            Modifier.fillMaxWidth().aspectRatio(shown.width.toFloat() / shown.height)
+                .then(image.link?.let { link -> Modifier.clickable { open(link) } } ?: Modifier),
             contentScale = ContentScale.Fit
         )
     } else if (file == null) {
         // badges and other pictures on the web are not fetched
         Text(
-            annotated("[${image.alt.ifEmpty { "picture" }}](${image.source})", open),
+            annotated(image.asText, open),
             style = typography.bodySmall
         )
     }
