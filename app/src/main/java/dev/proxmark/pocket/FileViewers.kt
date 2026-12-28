@@ -202,14 +202,17 @@ private fun ImageFileView(file: File) {
 }
 
 private fun openWith(context: android.content.Context, file: File) {
-    runCatching {
+    val opened = runCatching {
         val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val mime = FileViewerKind.mimeType(file)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, mime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "Open ${file.name} with"))
+        context.startChooser(intent, "Open ${file.name} with")
+    }
+    if (opened.isFailure) {
+        android.widget.Toast.makeText(context, "Couldn’t open ${file.name}.", android.widget.Toast.LENGTH_LONG).show()
     }
 }
 

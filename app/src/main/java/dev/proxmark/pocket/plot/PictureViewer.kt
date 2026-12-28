@@ -1,6 +1,5 @@
 package dev.proxmark.pocket.plot
 
-import android.content.Intent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +44,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.proxmark.pocket.startChooser
 import dev.proxmark.pocket.Pm3Picture
 import dev.proxmark.pocket.R
 import dev.proxmark.pocket.SessionController
@@ -191,7 +191,7 @@ private fun PicturePage(controller: SessionController, picture: Pm3Picture, titl
                 onClick = {
                     run {
                         val send = withContext(Dispatchers.IO) { sharePictureIntent(context, file, title) }
-                        context.startActivity(Intent.createChooser(send, "Share picture"))
+                        context.startChooser(send, "Share picture")
                         null
                     }
                 },
