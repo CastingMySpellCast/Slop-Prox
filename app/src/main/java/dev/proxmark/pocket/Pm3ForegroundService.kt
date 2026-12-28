@@ -107,7 +107,11 @@ class Pm3ForegroundService : Service() {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
             )
         } else {
-            intArrayOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            // the other type once dataSync's hours are used up: stopping without startForeground crashes
+            intArrayOf(
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            )
         }
         for (fgsType in candidates) {
             val ok = try {

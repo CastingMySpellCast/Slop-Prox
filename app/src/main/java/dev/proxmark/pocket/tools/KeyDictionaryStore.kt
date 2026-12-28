@@ -135,12 +135,15 @@ object KeyDictionaryStore {
         return ParsedDictionary(comments, keys.toList())
     }
 
-    /** Fails with [FileAlreadyExistsException] rather than replace an existing dictionary. */
+    /** Creates the dictionary. One that already exists keeps its keys and only gains the new ones. */
     fun createDictionary(dictDir: File, rawName: String, initialKeys: List<String> = emptyList()): File {
         dictDir.mkdirs()
         val safeName = sanitizeDictionaryName(rawName)
         val target = File(dictDir, "$safeName.dic")
-        if (target.exists()) throw FileAlreadyExistsException(target, reason = "$safeName.dic already exists")
+        if (target.exists()) {
+            addKeys(target, initialKeys.joinToString("\n"))
+            return target
+        }
         val normalized = LinkedHashSet<String>()
         initialKeys.forEach { normalizeKey(it)?.let(normalized::add) }
         write(

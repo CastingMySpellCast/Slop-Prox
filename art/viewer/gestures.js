@@ -38,6 +38,8 @@ export function bindGestures(canvas, {rotate, magnify, reset, pick, stop}) {
     magnify(Math.exp(-event.deltaY * .0016));
   }, {passive:false});
   canvas.addEventListener('keydown', event => {
+    // Ctrl+plus, Alt+Left and the like belong to the browser.
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
     switch (event.key) {
       case 'ArrowLeft': rotate(-.18,0); break;
       case 'ArrowRight': rotate(.18,0); break;

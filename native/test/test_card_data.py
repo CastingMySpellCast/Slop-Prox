@@ -1,0 +1,673 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Lengths that come from a card or a file, fed to the patched client.
+
+A simulated passport chip, crafted passport dumps, crafted JPEG2000 images, a
+DESFire card that answers more than a real one and crafted NDEF records; and
+checks of other fixes the client carries (Thinfilm, MQTT, T55xx, scripts, `!`).
+
+    python3 native/host.py
+    python3 native/test/test_card_data.py [--build app/build/pm3-host]
+"""
+
+import argparse
+import itertools
+import os
+import re
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.dont_write_bytecode = True
+
+from pm3sim import core  # noqa: E402
+import pm3sim.mifare  # noqa: E402,F401  the ISO 14443-A select
+
+ROOT = Path(__file__).resolve().parents[2]
+BUILD = ROOT / "app/build/pm3-host"
+MAX_FILE = 70000     # EMRTD_MAX_FILE_SIZE
+
+CARD_ACCESS, COM, SOD = 0x011C, 0x011E, 0x011D
+DG1, DG2, DG5, DG13 = 0x0101, 0x0102, 0x0105, 0x010D
+NAMES = {CARD_ACCESS: "EF_CardAccess", COM: "EF_COM", SOD: "EF_SOD", DG1: "EF_DG1", DG2: "EF_DG2",
+         DG5: "EF_DG5", 0x0107: "EF_DG7", 0x010B: "EF_DG11", 0x010C: "EF_DG12", DG13: "EF_DG13"}
+
+
+def tlv(tag, value, length=None):
+    """length overrides the real one, to make the header lie."""
+    head = tag.to_bytes(2 if tag > 0xFF else 1, "big")
+    length = len(value) if length is None else length
+    if length < 0x80:
+        head += bytes([length])
+    else:
+        size = (length.bit_length() + 7) // 8
+        head += bytes([0x80 | size]) + length.to_bytes(size, "big")
+    return head + value
+
+
+def ef_com(tags=(0x61,)):
+    return tlv(0x60, tlv(0x5F01, b"0107") + tlv(0x5F36, b"040000") + tlv(0x5C, bytes(tags)))
+
+
+MRZ = (b"P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<"
+       b"L898902C36UTO7408122F1204159ZE184226B<<<<<10")
+EF_DG1 = tlv(0x61, tlv(0x5F1F, MRZ))
+
+SHA256 = bytes.fromhex("0609608648016503040201") + b"\x05\x00"
+
+
+def ef_sod(entries=((1, bytes(32)),), algo=SHA256, listed=None):
+    """listed replaces the encoded hash list."""
+    hashes = listed if listed is not None else b"".join(tlv(0x30, tlv(0x02, number.to_bytes(1, "big") if isinstance(number, int) else number)
+                          + tlv(0x04, digest)) for number, digest in entries)
+    security_object = tlv(0x30, tlv(0x02, b"\x00") + tlv(0x30, algo) + tlv(0x30, hashes))
+    content = tlv(0x30, tlv(0x06, b"\x67\x81\x08\x01\x01\x01") + tlv(0xA0, tlv(0x04, security_object)))
+    signed = tlv(0x30, tlv(0x02, b"\x03") + tlv(0x31, b"") + content)
+    return tlv(0x77, tlv(0x30, tlv(0x06, b"\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02") + tlv(0xA0, signed)))
+
+
+class Chip(core.Card):
+    """An ISO 14443-4 passport without access control. It answers what it is
+    asked, so a file whose header claims more than it holds just ends early."""
+    uid = bytes.fromhex("08123456")
+    atqa = (0x04, 0x00)
+    sak = 0x20
+
+    def __init__(self, files):
+        self.files = files
+        self.selected = b""
+
+    def apdu(self, command):
+        ins, p1, p2 = command[1], command[2], command[3]
+        if ins == 0xA4:
+            if p1 == 0x04:  # the applet, by name
+                return b"\x90\x00"
+            file_id = int.from_bytes(command[5:7], "big")
+            if file_id not in self.files:
+                return b"\x6a\x82"
+            self.selected = self.files[file_id]
+            return b"\x90\x00"
+        if ins == 0xB0:
+            offset = p1 << 8 | p2
+            return self.selected[offset:offset + (command[-1] or 256)] + b"\x90\x00"
+        return b"\x6d\x00"
+
+
+class DesfireChip(core.Card):
+    """A DESFire that answers each command with the frames it was given, asking to
+    be asked for more (0xAF) while there are any."""
+    uid = bytes.fromhex("04112233445566")
+    atqa = (0x44, 0x03)
+    sak = 0x20
+
+    def __init__(self, replies):
+        self.replies = {0x5A: [b""], **replies}  # SelectApplication
+        self.queue, self.held = iter(()), None
+
+    def frame(self, command):
+        """(status, payload) for a native command byte."""
+        if command != 0xAF:
+            self.queue = iter(self.replies.get(command, ()))
+            self.held = next(self.queue, None)
+        if self.held is None:
+            return 0x1C, b""  # illegal command
+        payload, self.held = self.held, next(self.queue, None)
+        return (0x00 if self.held is None else 0xAF), payload
+
+    def apdu(self, command):
+        """Native command wrapped in an ISO 7816 APDU."""
+        status, payload = self.frame(command[1])
+        return payload + bytes([0x91, status])
+
+    def block(self, data):
+        """Native command in an ISO 14443-4 block: PCB, CID, command."""
+        status, payload = self.frame(data[2])
+        return data[:2] + bytes([status]) + payload
+
+
+def serve_chip(chip):
+    """The simulator with the chip on its antenna, on a free port."""
+    number = core.C["CMD_HF_ISO14443A_READER"]
+    reader = core.HANDLERS[number]
+
+    def apdu_or_reader(dev, packet):
+        flags, _, _, length, _ = packet.unpack("<IIIHH")
+        data = packet.data[16:16 + length]
+        answer = None
+        if isinstance(dev.hf, (Chip, DesfireChip)) and flags & 4:  # ISO14A_APDU
+            answer = dev.hf.apdu(data)
+        elif isinstance(dev.hf, DesfireChip) and flags & 8 and not flags & 1:  # a block, ISO14A_RAW
+            answer = dev.hf.block(data)
+        if answer is None:
+            reader(dev, packet)
+        else:
+            answer += b"\x00\x00"  # CRC
+            dev.reply(number, struct.pack("<HBB", len(answer), 0, 0) + answer)
+
+    core.HANDLERS[number] = apdu_or_reader
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+
+    def run():
+        try:
+            conn, _ = server.accept()
+        except OSError:
+            return
+        core.serve(core.Device(hf=chip, log=False), conn)
+        core.HANDLERS[number] = reader
+
+    threading.Thread(target=run, daemon=True).start()
+    return server
+
+
+def serve(test, handlers):
+    """The simulator on a free port, answering these commands its own way."""
+    numbers = {core.C[name]: handler for name, handler in handlers.items()}
+    previous = {number: core.HANDLERS.get(number) for number in numbers}
+    core.HANDLERS.update(numbers)
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+
+    def run():
+        try:
+            conn, _ = server.accept()
+        except OSError:
+            return
+        core.serve(core.Device(log=False), conn)
+
+    def restore():
+        server.close()
+        for number, handler in previous.items():
+            if handler is None:
+                core.HANDLERS.pop(number, None)
+            else:
+                core.HANDLERS[number] = handler
+
+    test.addCleanup(restore)
+    threading.Thread(target=run, daemon=True).start()
+    return f"tcp:127.0.0.1:{server.getsockname()[1]}"
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.home = Path(home.name)
+
+    def client(self, *arguments, environment=None):
+        """Returns (exit code, output, peak resident memory in MiB)."""
+        env = {**os.environ, "HOME": str(self.home), "PM3_SHARE_DIR": str(BUILD / "share"), **(environment or {})}
+        env.pop("PM3_APP_MARKERS", None)
+        log = self.home / "output.txt"
+        with open(log, "wb") as out:
+            process = subprocess.Popen([str(BUILD / "proxmark3"), *arguments], stdin=subprocess.DEVNULL,
+                                       stdout=out, stderr=subprocess.STDOUT, env=env, cwd=self.home)
+            timer = threading.Timer(120, process.kill)
+            timer.start()
+            _, status, usage = os.wait4(process.pid, 0)
+            timer.cancel()
+        process.returncode = os.waitstatus_to_exitcode(status)
+        peak = usage.ru_maxrss / (1024 if sys.platform.startswith("linux") else 1024 * 1024)
+        return process.returncode, log.read_text(errors="replace"), peak
+
+    def assertSurvived(self, code, output):
+        self.assertGreaterEqual(code, 0, f"client killed by signal {-code}\n{output[-2000:]}")
+
+
+class LiveChip(Base):
+    """`hf emrtd dump` and `info` against the chip."""
+
+    def emrtd(self, verb, files):
+        server = serve_chip(Chip(files))
+        self.addCleanup(server.close)
+        (self.home / "dump").mkdir(exist_ok=True)
+        directory = ["--dir", "dump"] if verb == "dump" else []  # info --dir reads files
+        code, output, _ = self.client("-p", f"tcp:127.0.0.1:{server.getsockname()[1]}",
+                                      "-c", " ".join(["hf emrtd", verb, *directory]))
+        self.assertSurvived(code, output)
+        return output
+
+    def saved(self, name):
+        path = self.home / "dump" / name
+        return path.read_bytes() if path.is_file() else None
+
+    def test_card_access_larger_than_the_buffer(self):
+        # read before any authentication
+        output = self.emrtd("dump", {CARD_ACCESS: tlv(0x31, bytes(75000)), COM: ef_com(), DG1: EF_DG1,
+                                     SOD: ef_sod()})
+        self.assertIn("too large", output)
+        self.assertIsNone(self.saved("EF_CardAccess.bin"))
+        self.assertEqual(self.saved("EF_DG1.bin"), EF_DG1)
+
+    def test_data_group_larger_than_the_buffer(self):
+        output = self.emrtd("dump", {COM: ef_com([0x61, 0x6D]), DG1: EF_DG1, DG13: tlv(0x6D, bytes(75000)),
+                                     SOD: ef_sod()})
+        self.assertIn("too large", output)
+        self.assertIsNone(self.saved("EF_DG13.bin"))
+        self.assertIsNotNone(self.saved("EF_SOD.bin"), "the files after it are still read")
+
+    def test_dg1_larger_than_the_buffer_in_info(self):
+        self.emrtd("info", {COM: ef_com(), DG1: tlv(0x61, bytes(75000)), SOD: ef_sod()})
+
+    def test_file_filling_the_buffer_is_read_whole(self):
+        content = tlv(0x6D, bytes(range(256)) * 273 + bytes(MAX_FILE - 5 - 256 * 273))
+        self.assertEqual(len(content), MAX_FILE)
+        self.emrtd("dump", {COM: ef_com([0x6D]), DG13: content, SOD: ef_sod()})
+        # the chip is read with 16 bit offsets, past them it repeats the start
+        self.assertEqual(len(self.saved("EF_DG13.bin")), MAX_FILE)
+
+    def test_sod_declaring_more_than_it_holds(self):
+        sod = tlv(0x77, b"\x30\x03abc", length=0x20000)
+        self.emrtd("dump", {COM: ef_com(), DG1: EF_DG1, SOD: sod})
+        read = self.saved("EF_SOD.bin")
+        self.assertEqual(self.saved("EF_SOD.p7b"), read[5:])
+
+    def test_sod_signature_is_still_saved(self):
+        sod = ef_sod()
+        self.emrtd("dump", {COM: ef_com(), DG1: EF_DG1, SOD: sod})
+        self.assertEqual(self.saved("EF_SOD.p7b"), sod[2 + (sod[1] & 0x7F if sod[1] & 0x80 else 0):])
+
+    def test_sod_of_a_header_only(self):
+        self.emrtd("dump", {COM: ef_com(), DG1: EF_DG1, SOD: b"\x77\x82\x40\x00"})
+        self.assertIsNone(self.saved("EF_SOD.p7b"))
+
+    def test_dg2_shorter_than_an_image_header(self):
+        for content in (b"\x75\x00", b"\x75\x01\x00", b"\x75\x03abc"):
+            with self.subTest(content=content):
+                self.emrtd("dump", {COM: ef_com([0x75]), DG2: content, SOD: ef_sod()})
+                self.assertIsNotNone(self.saved("EF_SOD.bin"))
+
+    def test_com_with_a_long_file_list(self):
+        for verb in ("dump", "info"):
+            with self.subTest(verb=verb):
+                output = self.emrtd(verb, {COM: ef_com([0x61] * 4000), DG1: EF_DG1, SOD: ef_sod()})
+                self.assertIn("too long", output)
+
+
+class Stop(Base):
+    """Stop and Cancel in the app press Enter on the client's console."""
+
+    def test_enter_stops_a_passport_read(self):
+        class SlowChip(Chip):
+            def apdu(self, command):
+                if command[1] == 0xB0:
+                    time.sleep(0.02)
+                return super().apdu(command)
+
+        files = {COM: ef_com([0x6D]), DG13: tlv(0x6D, bytes(65000)), SOD: ef_sod()}
+        server = serve_chip(SlowChip(files))
+        self.addCleanup(server.close)
+        (self.home / "dump").mkdir()
+        env = {**os.environ, "HOME": str(self.home), "PM3_SHARE_DIR": str(BUILD / "share")}
+        env.pop("PM3_APP_MARKERS", None)
+        process = subprocess.Popen([str(BUILD / "proxmark3"), "-p", f"tcp:127.0.0.1:{server.getsockname()[1]}",
+                                    "-c", "hf emrtd dump --dir dump"], stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=self.home)
+        self.addCleanup(process.kill)
+        time.sleep(1.5)  # inside DG13, whose 550 reads take 11 seconds or more
+        started = time.monotonic()
+        output = process.communicate(b"\n", timeout=60)[0].decode(errors="replace")
+        self.assertLess(time.monotonic() - started, 5, output[-2000:])
+        self.assertIn("aborted via keyboard", output)
+        self.assertFalse((self.home / "dump" / "EF_DG13.bin").exists(), "half a file is not saved")
+        self.assertNotIn("EF_SOD", output.split("aborted via keyboard")[1], "no further file is started")
+
+
+class Dump(Base):
+    """`hf emrtd info --dir`, the same parsers on files."""
+
+    def info(self, files):
+        directory = self.home / "passport"
+        directory.mkdir(exist_ok=True)
+        for file_id, content in files.items():
+            (directory / f"{NAMES[file_id]}.bin").write_bytes(content)
+        code, output, _ = self.client("-c", "hf emrtd info --dir passport")
+        self.assertSurvived(code, output)
+        return output
+
+    def passport(self, tags, **files):
+        ids = {"com": COM, "sod": SOD, "dg1": DG1, "dg5": DG5, "dg11": 0x010B, "dg12": 0x010C}
+        base = {COM: ef_com(tags), SOD: ef_sod()}
+        return self.info({**base, **{ids[name]: content for name, content in files.items()}})
+
+    def test_a_good_passport_still_reads(self):
+        output = self.passport([0x61], dg1=EF_DG1)
+        for wanted in ("ERIKSSON", "L898902C3", "SHA-256"):
+            self.assertIn(wanted, output)
+
+    def test_long_mrz(self):
+        output = self.passport([0x61], dg1=tlv(0x61, tlv(0x5F1F, b"P" * 30000)))
+        self.assertIn("Failed to read MRZ", output)
+
+    def test_element_longer_than_the_file(self):
+        self.passport([0x61], dg1=tlv(0x61, tlv(0x5F1F, b"P<", length=60000)))
+        self.passport([0x61, 0x65], dg1=EF_DG1, dg5=tlv(0x65, tlv(0x5F40, b"\xff\xd8", length=0xFFFFFF)))
+
+    def test_truncated_headers(self):
+        for content in (b"\x61", b"\x61\x83", b"\x61\x10\x5f", b"\x61\x10\x5f\x1f\x83"):
+            with self.subTest(content=content):
+                self.passport([0x61], dg1=content)
+
+    def test_picture_with_thousands_of_components(self):
+        # too big for `nfc decode`, a passport's face can hold it
+        (self.home / "gui").mkdir()
+        directory = self.home / "passport"
+        directory.mkdir()
+        for name, content in (("EF_COM", ef_com([0x75])), ("EF_SOD", ef_sod()),
+                              ("EF_DG2", tlv(0x75, siz(64, 64, components=16384)))):
+            (directory / f"{name}.bin").write_bytes(content)
+        code, output, peak = self.client("-c", "hf emrtd info --dir passport",
+                                         environment={"PM3_GUI_DIR": str(self.home / "gui")})
+        self.assertSurvived(code, output)
+        self.assertIn("Could not show the picture", output)
+        self.assertEqual(sorted((self.home / "gui").glob("picture-*.bmp")), [])
+        self.assertLess(peak, 300)
+
+    def test_long_tag_lists(self):
+        for tag, name in ((0x6B, "dg11"), (0x6C, "dg12")):
+            with self.subTest(file=name):
+                self.passport([tag], **{name: tlv(tag, tlv(0x5C, b"\x5f\x10" * 3000))})
+
+    def test_long_name_and_field(self):
+        dg11 = tlv(0x6B, tlv(0x5C, b"\x5f\x0e\x5f\x0f\x5f\x10") + tlv(0x5F0E, b"A" * 5000 + b"<<" + b"B" * 5000)
+                   + tlv(0x5F0F, b"C" * 300) + tlv(0x5F10, b"N" * 5000))
+        output = self.passport([0x6B], dg11=dg11)
+        self.assertIn("Personal Number", output)
+
+    def test_large_scans_are_saved_whole(self):
+        front = b"\xff\xd8" + bytes(20000)
+        self.passport([0x6C], dg12=tlv(0x6C, tlv(0x5C, b"\x5f\x1d") + tlv(0x5F1D, front)))
+        self.assertEqual((self.home / "FrontOfDocument.jpg").read_bytes(), front)
+
+    def test_hostile_hash_lists(self):
+        for name, sod in {
+            "data group number": ef_sod([(255, b"\x11" * 64)]),
+            "long hash": ef_sod([(1, b"\x22" * 5000)]),
+            "long number": ef_sod([(b"\x01" * 5000, b"\x22" * 32)]),
+            "long algorithm": ef_sod(algo=b"\x06" * 5000),
+            "empty algorithm": ef_sod(algo=b""),
+            "element past the list": ef_sod(listed=b"\x30\x82\xff\xff"),
+            "larger than the buffer": tlv(0x77, tlv(0x30, bytes(200000))),
+        }.items():
+            with self.subTest(name):
+                self.info({COM: ef_com(), SOD: sod, DG1: EF_DG1})
+
+
+def siz(width, height, components=1, tile=None, depth=8, step=1, offset=0, tile_offset=0):
+    """SOC, SIZ, COD and QCD of a JPEG2000 codestream, then an empty tile."""
+    tile_width, tile_height = tile or (width, height)
+    body = struct.pack(">HIIIIIIIIH", 0, width, height, offset, offset, tile_width, tile_height,
+                       tile_offset, tile_offset, components)
+    body += bytes([depth - 1, step, step]) * components
+    return (b"\xff\x4f\xff\x51" + struct.pack(">H", len(body) + 2) + body
+            + b"\xff\x52\x00\x0c\x00\x00\x00\x01\x00\x05\x04\x04\x00\x01"
+            + b"\xff\x5c\x00\x13\x40" + b"\x40" * 16
+            + b"\xff\x90\x00\x0a\x00\x00\x00\x00\x00\x00\x00\x01\xff\x93\xff\xd9")
+
+
+def box(kind, content):
+    return struct.pack(">I4s", len(content) + 8, kind) + content
+
+
+def jp2(codestream, width, height, extra=b"", after=b""):
+    header = box(b"ihdr", struct.pack(">IIHBBBB", height, width, 1, 7, 7, 0, 0))
+    header += box(b"colr", b"\x01\x00\x00" + struct.pack(">I", 17))
+    return (box(b"jP  ", b"\r\n\x87\n") + box(b"ftyp", b"jp2 \0\0\0\0jp2 ")
+            + box(b"jp2h", header + extra) + after + box(b"jp2c", codestream))
+
+
+def palette(columns):
+    pclr = box(b"pclr", struct.pack(">HB", 2, columns) + b"\x07" * columns + bytes(2 * columns))
+    cmap = box(b"cmap", b"".join(struct.pack(">HBB", 0, 1, i) for i in range(columns)))
+    return pclr + cmap
+
+
+class Jpeg2000(Base):
+    """Images as `nfc decode` shows them, which the app build decodes to BMP."""
+
+    def decode(self, image):
+        record = b"\xc2\x09" + struct.pack(">I", len(image)) + b"image/jp2" + image
+        gui = self.home / "gui"
+        gui.mkdir(exist_ok=True)
+        # from a file, as the command line takes 2048 hex digits at most
+        (self.home / "record.bin").write_bytes(record)
+        code, output, peak = self.client("-c", "nfc decode -f record.bin",
+                                         environment={"PM3_GUI_DIR": str(gui)})
+        self.assertSurvived(code, output)
+        self.assertIn("IMAGE details", output)
+        return output, peak, sorted(gui.glob("picture-*.bmp"))
+
+    def encoded(self, size, mode="RGB", **options):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow is needed to make a real image")
+        path = self.home / ("image.j2k" if options.pop("raw", False) else "image.jp2")
+        Image.new(mode, size, "white").save(path, **options)
+        return path.read_bytes()
+
+    def test_real_images_are_still_shown(self):
+        for name, options in {"jp2": {}, "codestream": {"raw": True}, "tiled": {"tile_size": (64, 64)},
+                              "grey": {"mode": "L"}, "alpha": {"mode": "RGBA"}}.items():
+            with self.subTest(name):
+                for old in (self.home / "gui").glob("picture-*"):
+                    old.unlink()
+                output, _, pictures = self.decode(self.encoded((240, 320), **options))
+                self.assertEqual(len(pictures), 1, output)
+                self.assertEqual(struct.unpack_from("<ii", pictures[0].read_bytes(), 18), (240, -320)
+                                 if struct.unpack_from("<i", pictures[0].read_bytes(), 22)[0] < 0 else (240, 320))
+
+    def test_bombs_are_refused_before_decoding(self):
+        small = siz(16, 16)
+        for name, image in {
+            "30000x30000": siz(30000, 30000),
+            "30000x30000 in jp2": jp2(siz(30000, 30000), 30000, 30000),
+            "64 components": siz(255, 255, components=64, tile=(1, 1)),
+            "65025 tiles": siz(255, 255, components=4, tile=(1, 1)),
+            "wide": siz(0x7FFFFFFF, 1),
+            "offset image": siz(30016, 30016, offset=30000),
+            "palette of 255 columns": jp2(siz(4000, 4000), 4000, 4000, extra=palette(255)),
+            "palette outside jp2h": jp2(siz(4000, 4000), 4000, 4000, after=palette(255)),
+            "no size marker first": b"\xff\x4f\xff\x51\x00\x02" + small,
+            "cut off": small[:20],
+            "no codestream": jp2(b"", 16, 16),
+            "empty component": siz(2, 2, step=255, offset=1),
+            "deep samples": siz(16, 16, depth=38),
+        }.items():
+            with self.subTest(name):
+                output, peak, pictures = self.decode(image)
+                self.assertEqual(pictures, [], output)
+                self.assertIn("Could not show the picture", output)
+                self.assertLess(peak, 300, f"{len(image)} bytes made the client use {peak:.0f} MiB")
+
+
+class Desfire(Base):
+    """`hf mfdes` against a card whose replies are too long for the buffers."""
+
+    def mfdes(self, command, replies):
+        server = serve_chip(DesfireChip(replies))
+        self.addCleanup(server.close)
+        code, output, _ = self.client("-p", f"tcp:127.0.0.1:{server.getsockname()[1]}",
+                                      "-c", f"hf mfdes {command} --no-auth")
+        self.assertSurvived(code, output)
+        return output
+
+    @staticmethod
+    def aids(count):
+        ids = b"".join((0x100000 + i).to_bytes(3, "little") for i in range(count))
+        return [ids[i:i + 57] for i in range(0, len(ids), 57)]
+
+    @staticmethod
+    def names(count):
+        return [(0x100000 + i).to_bytes(3, "little") + bytes([i, 0x3F]) + f"app.{i:02}".encode()
+                for i in range(count)]
+
+    def test_a_small_card_is_listed(self):
+        for command_set in ("niso", "native"):
+            with self.subTest(command_set=command_set):
+                output = self.mfdes(f"getaids --ccset {command_set}", {0x6A: self.aids(3)})
+                self.assertIn("3 found", output)
+                self.assertIn("100002", output)
+
+    def test_a_reply_that_never_ends(self):
+        for command_set in ("niso", "native"):
+            with self.subTest(command_set=command_set):
+                endless = itertools.repeat(self.aids(19)[0])
+                output = self.mfdes(f"getaids --ccset {command_set}", {0x6A: endless})
+                self.assertIn("longer than a real one", output)
+
+    def test_more_applications_than_the_list_holds(self):
+        output = self.mfdes("getaids", {0x6A: self.aids(300)})
+        self.assertIn("more than the 768 expected", output)
+
+    def test_applications_beyond_what_the_overview_keeps(self):
+        output = self.mfdes("lsapp", {0x6A: self.aids(80), 0x6D: self.names(1)})
+        self.assertIn("showing the first 64", output)
+
+    def test_more_df_names_than_the_old_buffer_held(self):
+        output = self.mfdes("getappnames", {0x6D: self.names(20)})
+        self.assertIn("app.19", output)
+
+    def test_a_df_name_frame_longer_than_its_slot(self):
+        output = self.mfdes("getappnames", {0x6D: [self.names(1)[0], bytes(48)]})
+        self.assertIn("longer than a real one", output)
+
+
+def record(kind, payload, tnf=1, flags=0xD0):
+    """An NDEF record, by default a whole message with a short payload length."""
+    return bytes([flags | tnf, len(kind), len(payload)]) + kind + payload
+
+
+class Ndef(Base):
+    """`nfc decode` of records whose lengths claim more than they hold."""
+
+    def decode(self, message):
+        code, output, _ = self.client("-c", f"nfc decode -d {message.hex()}")
+        self.assertSurvived(code, output)
+        return output
+
+    def test_a_version_2_signature_is_shown(self):
+        signature = bytes([0x20, 0x0B, 0x02, 0x00, 0x40]) + bytes(range(64)) + b"\x00"
+        output = self.decode(record(b"Sig", signature))
+        self.assertIn("ECDSA-256", output)
+        self.assertNotIn("cut short", output)
+
+    def test_signature_records_that_are_cut_short(self):
+        for payload in (b"\x01", b"\x01\x0b", b"\x01\x0b\xff\xff", b"\x01\x0b\x00\x00",
+                        b"\x01\x8b\x00\x00\xff\xff", b"\x01\x0b\x00\x00\x01\xff\xff",
+                        b"\x01\x0b\x00\x00\x80\xff\xff", b"\x20", b"\x20\x0b\x02",
+                        b"\x20\x0b\x02\xff\xff", b"\x20\x8b\x02\xff\xff",
+                        b"\x20\x0b\x02\x00\x00", b"\x20\x0b\x02\x00\x00\x01\x00\xff\xff",
+                        b"\x20\x0b\x02\x00\x00\x80\xff\xff"):
+            with self.subTest(payload=payload.hex()):
+                self.assertIn("cut short", self.decode(record(b"Sig", payload)))
+
+    def test_payload_lengths_that_wrap(self):
+        for length in (0xFFFFFFFF, 0x80000000, 0xFFFFFFF9):
+            with self.subTest(length=length):
+                # not the last record, so nothing checks that the lengths add up
+                message = b"\x81\x01" + length.to_bytes(4, "big") + b"Xabc"
+                self.assertNotIn("Record", self.decode(message))
+
+    def test_text_shorter_than_its_language_code(self):
+        self.decode(record(b"T", b"\x3fe"))
+
+    def test_device_information_cut_short(self):
+        for payload in (b"\x00", b"\x00\xc8acme", b"\x00\x01a\x01\x01b\x02\x01c\x03\x10tiny"):
+            with self.subTest(payload=payload.hex()):
+                self.assertIn("cut short", self.decode(record(b"Di", payload)))
+
+    def test_device_information_whole(self):
+        payload = b"\x00\x04acme\x01\x02m1\x02\x01u\x03\x10" + bytes(range(16)) + b"\x04\x011"
+        output = self.decode(record(b"Di", payload))
+        for part in ("acme", "m1", "00010203-0405-0607-0809-0A0B0C0D0E0F"):
+            self.assertIn(part, output)
+
+    def test_smart_poster_without_a_last_record(self):
+        output = self.decode(record(b"Sp", record(b"U", b"\x00a", flags=0x90)))
+        self.assertIn("uri", output)
+
+    def test_vcard_with_a_photo_at_the_end(self):
+        card = b"BEGIN:VCARD\nPHOTO;TYPE=JPEG;ENCODING=b:QUJD"
+        output = self.decode(record(b"text/vcard", card, tnf=2))
+        self.assertIn("BEGIN:VCARD", output)
+
+
+class Fixes(Base):
+    """Card bytes and option values the client used to mishandle."""
+
+    def run_commands(self, *commands, port=None):
+        arguments = ["-p", port] if port else []
+        code, output, _ = self.client(*arguments, "-c", "; ".join(commands))
+        self.assertSurvived(code, output)
+        return output
+
+    def test_a_thinfilm_url_is_not_a_format_string(self):
+        tag = bytes([0xB7, 0x04]) + b"a.io/%s%s%x\xfe\x00\x00"
+        port = serve(self, {"CMD_HF_THINFILM_READ": lambda dev, packet: dev.reply(packet.cmd, tag)})
+        self.assertIn("https://a.io/%s%s%x", self.run_commands("hf thinfilm info", port=port))
+
+    def test_t55xx_timings_left_out_are_sent_as_zero(self):
+        sent = []
+
+        def config(dev, packet):
+            sent.append(packet.data)
+            dev.reply(packet.cmd)
+
+        port = serve(self, {"CMD_LF_T55XX_SET_CONFIG": config})
+        self.run_commands("lf t55xx deviceconfig -a 10", port=port)
+        # four downlink modes of seven timings, in units of 1/8 field clock
+        self.assertEqual(struct.unpack_from("<28H", sent[0]), (80,) + (0,) * 27)
+
+    def test_mqtt_send_of_a_file_too_large_for_its_buffer(self):
+        broker = socket.socket()
+        self.addCleanup(broker.close)
+        broker.bind(("127.0.0.1", 0))
+        broker.listen(1)
+
+        def swallow():
+            try:
+                conn, _ = broker.accept()
+                while conn.recv(65536):
+                    pass
+            except OSError:
+                pass
+
+        threading.Thread(target=swallow, daemon=True).start()
+        (self.home / "big.txt").write_text("x" * 70000)
+        output = self.run_commands(f"mqtt send --addr 127.0.0.1 -p {broker.getsockname()[1]} -f big.txt",
+                                   "rem still-there")
+        self.assertIn("BUFFER_IS_FULL", output)
+        self.assertIn("remark: still-there", output)
+
+    def test_bin_pack_wraps_negative_numbers(self):
+        script = self.home / "pack.lua"
+        script.write_text("""local bin = require('bin')
+local packed = bin.pack('>CcSsIiLl', -1, -2, -3, -4, -5, -6, -7, -8)
+print('packed ' .. packed:gsub('.', function(c) return string.format('%02x', c:byte()) end))
+""")
+        self.assertIn("packed fffefffdfffcfffffffbfffffffafffffffffffffff9fffffffffffffff8",
+                      self.run_commands(f"script run {script}"))
+
+    @unittest.skipUnless(os.path.exists("/proc/self/status"), "needs /proc")
+    def test_programs_started_with_a_shell_escape_get_sigpipe(self):
+        output = self.run_commands("!grep SigIgn /proc/self/status")
+        ignored = int(re.search(r"SigIgn:\s*([0-9a-f]+)", output).group(1), 16)
+        self.assertFalse(ignored & (1 << (13 - 1)), "SIGPIPE is ignored in the child")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--build", type=Path, default=BUILD)
+    args, rest = parser.parse_known_args()
+    BUILD = args.build.resolve()
+    unittest.main(argv=[sys.argv[0], *rest])

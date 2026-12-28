@@ -20,6 +20,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
@@ -59,6 +60,18 @@ internal object FileStaging {
             .trimStart('.')
             .take(128)
         return if (cleaned.isBlank() || cleaned == "." || cleaned == "..") fallback else cleaned
+    }
+
+    /** `dir/name`, or `name-001` and so on when a file with other contents already has that name. */
+    fun unusedFile(dir: File, name: String, contents: ByteArray): File {
+        val stem = name.substringBeforeLast('.')
+        val extension = name.removePrefix(stem)
+        var n = 0
+        while (true) {
+            val file = File(dir, if (n == 0) name else "$stem-${n.toString().padStart(3, '0')}$extension")
+            if (!file.exists() || (file.isFile && file.readBytes().contentEquals(contents))) return file
+            n++
+        }
     }
 
     fun stageStream(
@@ -158,25 +171,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val pickFirmwareDocuments = registerForActivityResult(OpenMultipleDocuments()) { uris ->
-        if (uris.isNullOrEmpty()) return@registerForActivityResult
-        val unlock = pendingFlashUnlock
-        val force = pendingFlashForce
-        lifecycleScope.launch {
-            val images = withContext(Dispatchers.IO) {
-                val stagedDir = File(cacheDir, "pm3-flash/tools")
-                stagedDir.deleteRecursively()
-                stageImages(contentResolver, uris, stagedDir)
-            }
-            // never flash part of a selection
-            val problem = images.error
-            if (problem == null) {
-                model.flashFirmware(images.files.map { it.absolutePath }, unlock, force)
-            } else {
-                model.error = problem
+    private val pickFirmwareDocuments: ActivityResultLauncher<Array<String>> =
+        registerForActivityResult(OpenMultipleDocuments()) { uris ->
+            if (uris.isNullOrEmpty()) return@registerForActivityResult
+            val unlock = pendingFlashUnlock
+            val force = pendingFlashForce
+            lifecycleScope.launch {
+                val images = withContext(Dispatchers.IO) {
+                    val stagedDir = File(cacheDir, "pm3-flash/tools")
+                    stagedDir.deleteRecursively()
+                    stageImages(contentResolver, uris, stagedDir)
+                }
+                // never flash part of a selection
+                val problem = images.error
+                if (problem == null) {
+                    model.flashFirmware(images.files.map { it.absolutePath }, unlock, force)
+                } else {
+                    model.actionFailed(problem) { pickFirmwareDocuments.launch(arrayOf("*/*")) }
+                }
             }
         }
-    }
 
     /** System Bluetooth & USB attach/detach broadcasts (require RECEIVER_EXPORTED on Android 13+). */
     private val hardwareReceiver = object : BroadcastReceiver() {
@@ -231,6 +245,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Keep private content out of Overview while allowing intentional screenshots.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(false)
+        }
         ContextCompat.registerReceiver(this, hardwareReceiver, IntentFilter().apply {
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
@@ -369,7 +387,7 @@ class MainActivity : ComponentActivity() {
 
     private fun shareWorkspaceFile(file: File) {
         if (!file.isFile) {
-            model.error = "File is no longer available to share."
+            model.actionFailed("${file.name} is no longer there to share.")
             return
         }
         try {
@@ -385,9 +403,11 @@ class MainActivity : ComponentActivity() {
                 putExtra(Intent.EXTRA_SUBJECT, file.name)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            startActivity(Intent.createChooser(intent, "Export ${file.name}"))
+            startChooser(intent, "Export ${file.name}")
         } catch (t: Throwable) {
-            model.error = "Could not export ${file.name}: ${t.message ?: t::class.java.simpleName}"
+            model.actionFailed("Could not export ${file.name}: ${t.message ?: t::class.java.simpleName}") {
+                shareWorkspaceFile(file)
+            }
         }
     }
 
@@ -396,7 +416,7 @@ class MainActivity : ComponentActivity() {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
         }
-        startActivity(Intent.createChooser(intent, chooserTitle))
+        startChooser(intent, chooserTitle)
     }
 
     private fun settings(intent: Intent) {

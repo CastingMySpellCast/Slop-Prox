@@ -497,7 +497,7 @@ class FlowEngine(
             FlowChoice(
                 id = "write_manual_cload", title = "Write to Gen1A Blank",
                 subtitle = "Assumes a Gen1A magic backdoor blank regardless of what the last scan reported.",
-                command = "hf mf cload -f $safe", destructive = true,
+                command = "hf mf cload ${TagWorkflowEngine.loadSize(size)}-f $safe", destructive = true,
                 placementPrompt = "Keep the Gen1A blank on the HF (flat) antenna."
             ),
             FlowChoice(

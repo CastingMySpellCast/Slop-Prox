@@ -89,6 +89,44 @@ diff --git a/client/src/proxmark3.c b/client/src/proxmark3.c
 index b995c0f..2c3d706 100644
 --- a/client/src/proxmark3.c
 +++ b/client/src/proxmark3.c
+@@ -1062,6 +1062,10 @@
+ }
+ 
+ static bool flash_port_wireless(const char *serial_port_name) {
++    // the Android app relays BT and BLE through a local socket
++    if (strncmp(serial_port_name, "socket:", 7) == 0 && getenv("PM3_WIRELESS_LINK") != NULL) {
++        return true;
++    }
+     return (strncmp(serial_port_name, "tcp:", 4) == 0) || (strncmp(serial_port_name, "udp:", 4) == 0) ||
+            (strncmp(serial_port_name, "bt:", 3) == 0) || (strncmp(serial_port_name, "ble:", 4) == 0) ||
+            (strncmp(serial_port_name, "ws://", 5) == 0);
+@@ -1073,6 +1077,8 @@
+     bool wireless = flash_port_wireless(serial_port_name);
+     bool tcp = (strncmp(serial_port_name, "tcp:", 4) == 0) || (strncmp(serial_port_name, "ws://", 5) == 0);
+     int attempts = wireless ? 30 : 5;
++    // the app listens on its socket only once the link is back, so it is waited for too
++    bool wait = (wireless == false) || (strncmp(serial_port_name, "socket:", 7) == 0);
+ 
+     msleep(settle_ms);
+     for (int attempt = 0; attempt < attempts; attempt++) {
+@@ -1087,14 +1093,14 @@
+             uart_close(sp);
+         }
+ 
+-        if (OpenProxmark(&g_session.current_device, serial_port_name, wireless == false, 20, false, USART_BAUD_RATE) == false) {
+-            if (wireless == false) {
++        if (OpenProxmark(&g_session.current_device, serial_port_name, wait, 20, false, USART_BAUD_RATE) == false) {
++            if (wait) {
+                 return false;
+             }
+             msleep(1000);
+             continue;
+         }
+-        if (wireless == false) {
++        if (wait) {
+             PrintAndLogEx(NORMAL, _GREEN_(" found"));
+         }
+         if (TestProxmark(g_session.current_device) == PM3_SUCCESS) {
 @@ -1434,7 +1434,7 @@ int main(int argc, char *argv[]) {
      if (g_session.stdinOnTTY && g_session.stdoutOnTTY) {
  #if defined(__linux__) || defined(__APPLE__)

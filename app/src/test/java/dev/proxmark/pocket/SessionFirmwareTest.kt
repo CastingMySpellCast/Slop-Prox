@@ -92,11 +92,12 @@ class SessionFirmwareTest {
     }
 
     @Test
-    fun aBuildWithoutFirmwareSaysSoAndKeepsThePlatform() {
-        controller.flashFirmware(FlashJob(FlashSource.Bundled("rdv4"), target = network))
+    fun aBuildWithoutTheFirmwareSaysSoAndKeepsThePlatform() {
+        // CI bundles firmware and a local build may not, so ask for a board no build has
+        controller.flashFirmware(FlashJob(FlashSource.Bundled("no-such-board"), target = network))
         val outcome = finished()
-        assertEquals("This build has no bundled firmware.", outcome.message)
-        assertEquals("rdv4", FirmwarePreferences.lastPlatform(context))
+        assertTrue(outcome.message, outcome.message.startsWith("This build has no "))
+        assertEquals("no-such-board", FirmwarePreferences.lastPlatform(context))
         assertTrue(client.flashes.isEmpty())
     }
 

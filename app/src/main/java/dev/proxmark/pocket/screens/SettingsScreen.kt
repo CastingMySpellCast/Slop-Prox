@@ -20,13 +20,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.proxmark.pocket.AboutEntry
 import dev.proxmark.pocket.AppScope
-import dev.proxmark.pocket.BuildConfig
 import dev.proxmark.pocket.Page
 import dev.proxmark.pocket.Place
 import dev.proxmark.pocket.PocketModel
 import dev.proxmark.pocket.Theme
 import dev.proxmark.pocket.ThemeStyle
 import dev.proxmark.pocket.ui.*
+import dev.proxmark.pocket.versionLabel
 
 /** The shell lists optional pages and those placed under Settings after this. */
 @Composable
@@ -54,7 +54,7 @@ fun SettingsScreen(app: AppScope) {
         Note("The last 40 diagnostic reports and 100 terminal history entries stay on this device. Dumps, traces " +
             "and imported files stay in private storage under Cards → Dumps and keys. Clear reports in Cards → History.")
         Spacer(Modifier.height(12.dp))
-        Text("Proxmark Pocket ${BuildConfig.VERSION_NAME} · GPLv3", style = typography.bodySmall,
+        Text("Proxmark Pocket $versionLabel · GPLv3", style = typography.bodySmall,
             color = colorScheme.onSurfaceVariant)
         AboutEntry()
     }

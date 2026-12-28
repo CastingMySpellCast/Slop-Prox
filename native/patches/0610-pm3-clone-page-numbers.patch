@@ -1,0 +1,18 @@
+pm3-clone: read page numbers without gawk's three argument match()
+
+diff --git a/tools/pm3-clone.sh b/tools/pm3-clone.sh
+--- a/tools/pm3-clone.sh
++++ b/tools/pm3-clone.sh
+@@ -116,7 +116,11 @@
+     local bad_pages=""
+     bad_pages="$(awk '
+       /read failed|authentication failed|can.t authenticate/ {
+-        if (match($0, /page[^0-9]*([0-9]+)/, m)) {print m[1]}
++        if (match($0, /page[^0-9]*[0-9]+/)) {
++          found = substr($0, RSTART, RLENGTH)
++          sub(/^page[^0-9]*/, "", found)
++          print found
++        }
+       }
+     ' "$log_file" | sort -n | uniq | tr '\n' ' ')"
+     if [ -z "$bad_pages" ]; then

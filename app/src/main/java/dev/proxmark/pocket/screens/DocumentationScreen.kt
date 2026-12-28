@@ -5,10 +5,12 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,7 +23,6 @@ import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,6 +30,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -58,14 +61,6 @@ private fun bundledDocs(context: Context): DocLibrary {
     return DocLibrary(runtime.shareDir)
 }
 
-/** An opened document and where it was last scrolled to. */
-private data class Visit(val path: String, val block: Int, val offset: Int)
-
-private val VisitSaver = listSaver<List<Visit>, Any>(
-    save = { visits -> visits.flatMap { listOf(it.path, it.block, it.offset) } },
-    restore = { values -> values.chunked(3).map { Visit(it[0] as String, it[1] as Int, it[2] as Int) } }
-)
-
 /**
  * The documentation of the bundled client, offline: index, search and reader. A page
  * body that scrolls itself; the shell supplies the title and the way out.
@@ -92,7 +87,7 @@ fun DocumentationPage() {
 
 @Composable
 internal fun DocsBrowser(library: DocLibrary) {
-    var visits by rememberSaveable(stateSaver = VisitSaver) { mutableStateOf(emptyList()) }
+    val history = rememberSaveable(saver = DocsHistory.Saver) { DocsHistory() }
     var query by rememberSaveable { mutableStateOf("") }
     var missing by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -102,24 +97,23 @@ internal fun DocsBrowser(library: DocLibrary) {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
     }
 
-    val current = visits.lastOrNull()
-    val back = { visits = visits.dropLast(1) }
+    val current = history.current
     // on the index, Back belongs to the shell
-    BackHandler(current != null) { back() }
+    BackHandler(current != null) { history.back() }
 
     if (current == null) {
         Column(Modifier.fillMaxSize()) {
             Body { Field(query, "Search all documents", Modifier.testTag("docs_search"), R.drawable.ic_search) { query = it } }
             val hits by produceState<List<DocHit>?>(null, query, library) {
                 value = null
-                value = withContext(Dispatchers.Default) { library.search(query) }
+                value = library.find(query)
             }
             LazyColumn(Modifier.fillMaxSize().testTag("docs_index"), index, PaddingValues(bottom = Space.section)) {
                 if (query.isBlank()) {
                     for ((section, entries) in library.sections) {
                         item(key = "section $section") { SectionTitle(section, Modifier.padding(horizontal = Space.edge)) }
                         items(entries, key = { it.path }) { entry ->
-                            ListRow(R.drawable.ic_description, entry.title, entry.path) { visits = listOf(Visit(entry.path, 0, 0)) }
+                            ListRow(R.drawable.ic_description, entry.title, entry.path) { history.start(entry.path) }
                         }
                     }
                 } else {
@@ -129,7 +123,7 @@ internal fun DocsBrowser(library: DocLibrary) {
                     }
                     items(found.orEmpty()) { hit ->
                         ListRow(R.drawable.ic_description, hit.entry.title, hit.snippet) {
-                            visits = listOf(Visit(hit.entry.path, hit.block, 0))
+                            history.start(hit.entry.path, hit.block)
                         }
                     }
                 }
@@ -137,41 +131,26 @@ internal fun DocsBrowser(library: DocLibrary) {
         }
     } else {
         val document = remember(current.path, library) { library.document(current.path) }
-        key(visits.size, current.path) {
-            val state = remember { LazyListState(current.block, current.offset) }
-            var jump by remember { mutableStateOf<Int?>(null) }
-            LaunchedEffect(jump) {
-                jump?.let {
-                    state.scrollToItem(it)
-                    jump = null
-                }
-            }
+        key(history.depth, current.path) {
             val open: (String) -> Unit = { link ->
-                when (val target = library.resolve(current.path, link)) {
+                when (val target = history.follow(library, link)) {
                     is DocTarget.Web -> browse(target.url)
                     is DocTarget.Upstream -> missing = target.path
                     DocTarget.Nothing -> {}
-                    is DocTarget.Document -> {
-                        val there = target.anchor?.let { library.document(target.path)?.anchorIndex(it) } ?: 0
-                        if (target.path == current.path) {
-                            jump = there
-                        } else {
-                            val here = Visit(current.path, state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset)
-                            visits = visits.dropLast(1) + here + Visit(target.path, there, 0)
-                        }
-                    }
+                    is DocTarget.Document ->
+                        if (library.block(target) == null) Toast.makeText(context, sectionMissing(target), Toast.LENGTH_SHORT).show()
                 }
             }
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = Space.gap), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = back) { Text("Back") }
-                    TextButton(onClick = { visits = emptyList() }) { Text("Index") }
+                    TextButton(onClick = { history.back() }) { Text("Back") }
+                    TextButton(onClick = history::index) { Text("Index") }
                     Note(current.path.substringAfterLast('/'), Modifier.weight(1f).padding(start = Space.gap))
                 }
                 HorizontalDivider(color = colorScheme.outlineVariant)
                 SelectionContainer {
                     LazyColumn(
-                        Modifier.fillMaxSize().testTag("docs_page"), state,
+                        Modifier.fillMaxSize().testTag("docs_page"), history.list,
                         PaddingValues(Space.edge, Space.gap, Space.edge, Space.section),
                         verticalArrangement = Arrangement.spacedBy(Space.gap)
                     ) {
@@ -224,7 +203,7 @@ private fun Block(block: MdBlock, library: DocLibrary, path: String, open: (Stri
     when (block) {
         is MdBlock.Heading -> Text(
             annotated(block.text, open),
-            Modifier.padding(top = if (block.level <= 2) 12.dp else 6.dp),
+            Modifier.padding(top = if (block.level <= 2) 12.dp else 6.dp).semantics { heading() },
             style = when (block.level) {
                 1 -> typography.headlineSmall
                 2 -> typography.titleLarge
@@ -244,7 +223,8 @@ private fun Block(block: MdBlock, library: DocLibrary, path: String, open: (Stri
             Column(Modifier.padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (inner in block.blocks) {
                     when (inner) {
-                        is MdBlock.Table, is MdBlock.Image -> Text(inner.plain, style = typography.bodyMedium)
+                        is MdBlock.Table -> Text(annotated(inner.asText, open), style = typography.bodyMedium)
+                        is MdBlock.Image -> Text(annotated(inner.asText, open), style = typography.bodyMedium)
                         is MdBlock.Code -> Text(inner.text, fontFamily = FontFamily.Monospace, style = typography.bodySmall)
                         else -> Block(inner, library, path, open)
                     }
@@ -305,13 +285,14 @@ private fun Picture(image: MdBlock.Image, library: DocLibrary, path: String, ope
     if (shown != null) {
         Image(
             shown.asImageBitmap(), image.alt.ifEmpty { "Picture" },
-            Modifier.fillMaxWidth().aspectRatio(shown.width.toFloat() / shown.height),
+            Modifier.fillMaxWidth().aspectRatio(shown.width.toFloat() / shown.height)
+                .then(image.link?.let { link -> Modifier.clickable { open(link) } } ?: Modifier),
             contentScale = ContentScale.Fit
         )
     } else if (file == null) {
         // badges and other pictures on the web are not fetched
         Text(
-            annotated("[${image.alt.ifEmpty { "picture" }}](${image.source})", open),
+            annotated(image.asText, open),
             style = typography.bodySmall
         )
     }

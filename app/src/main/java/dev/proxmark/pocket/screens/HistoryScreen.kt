@@ -3,6 +3,7 @@ package dev.proxmark.pocket.screens
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.proxmark.pocket.AppScope
@@ -25,10 +26,11 @@ fun HistoryScreen(app: AppScope) {
 
 @Composable
 fun HistoryActions(app: AppScope) {
-    if (app.model.visibleHistory.isEmpty()) return
-    var clearing by remember { mutableStateOf(false) }
+    if (!app.model.canClearHistory) return
+    var clearing by rememberSaveable { mutableStateOf(false) }
     IconButton(onClick = { clearing = true }) { Symbol(R.drawable.ic_delete_outline, "Clear history") }
-    if (clearing) Confirm("Clear history?", "This permanently removes the reports shown here.",
+    // the warning names what is kept: entries this version can't read
+    if (clearing) Confirm("Clear history?", app.model.clearHistoryWarning(),
         confirm = "Clear", dismiss = "Cancel", danger = true, onDismiss = { clearing = false }) {
         clearing = false
         app.model.clearHistory()

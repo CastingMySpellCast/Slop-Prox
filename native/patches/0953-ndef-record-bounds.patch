@@ -1,0 +1,306 @@
+Keep NDEF record decoding inside the record
+
+diff --git a/client/src/nfc/ndef.c b/client/src/nfc/ndef.c
+--- a/client/src/nfc/ndef.c
++++ b/client/src/nfc/ndef.c
+@@ -175,7 +175,9 @@
+     header->TypeLen = data[1];
+     header->Type = data + header->len;
+ 
+-    header->PayloadLen = (header->ShortRecordBit ? (data[2]) : ((data[2] << 24) + (data[3] << 16) + (data[4] << 8) + data[5]));
++    header->PayloadLen = (header->ShortRecordBit ? (data[2]) : MemBeToUint4byte(data + 2));
++    if (header->PayloadLen > datalen)
++        return PM3_ESOFT;
+ 
+     if (header->IDLenPresent) {
+         header->IDLen = (header->ShortRecordBit ? (data[3]) : (data[6]));
+@@ -261,6 +263,8 @@
+     const char *value;
+ } ndef_publickey_t;
+ 
++// for when the signed data is known; records alone do not carry it
++__attribute__((unused))
+ static int ndef_print_signature(uint8_t *data, uint8_t data_len, uint8_t *signature, uint8_t sign_len) {
+ 
+     const ndef_publickey_t ndef_public_keys[] = {
+@@ -316,9 +320,22 @@
+     return PM3_SUCCESS;
+ }
+ 
++// whether n bytes of a signature record are there at indx
++static bool ndef_sig_has(size_t siglen, size_t indx, size_t n) {
++    if (indx <= siglen && n <= siglen - indx) {
++        return true;
++    }
++    PrintAndLogEx(ERR, "Signature record is cut short");
++    return false;
++}
++
+ static int ndefDecodeSig1(uint8_t *sig, size_t siglen) {
+ 
+     size_t indx = 1;
++    // type and signature length
++    if (ndef_sig_has(siglen, indx, 3) == false) {
++        return PM3_ESOFT;
++    }
+     uint8_t sigType = sig[indx] & 0x7f;
+     bool sigURI = sig[indx] & 0x80;
+     indx++;
+@@ -335,6 +352,9 @@
+ 
+     uint16_t intsiglen = MemBeToUint2byte(sig + indx);
+     indx += 2;
++    if (ndef_sig_has(siglen, indx, intsiglen) == false) {
++        return PM3_ESOFT;
++    }
+ 
+     // ecdsa 0x04
+     if (sigType == stECDSA_P192 || sigType == stECDSA_P256) {
+@@ -363,8 +383,14 @@
+ 
+     if (sigURI) {
+ 
++        if (ndef_sig_has(siglen, indx, 2) == false) {
++            return PM3_ESOFT;
++        }
+         uint16_t intsigurilen = MemBeToUint2byte(sig + indx);
+         indx += 2;
++        if (ndef_sig_has(siglen, indx, intsigurilen) == false) {
++            return PM3_ESOFT;
++        }
+ 
+         PrintAndLogEx(SUCCESS, "\tSignature URI... " _YELLOW_("%.*s"), (int)intsigurilen, &sig[indx]);
+         indx += intsigurilen;
+@@ -374,6 +400,9 @@
+     PrintAndLogEx(INFO, "");
+     PrintAndLogEx(INFO, _CYAN_("Certificate"));
+ 
++    if (ndef_sig_has(siglen, indx, 1) == false) {
++        return PM3_ESOFT;
++    }
+     uint8_t certFormat = (sig[indx] >> 4) & 0x07;
+     uint8_t certCount = sig[indx] & 0x0f;
+     bool certURI = sig[indx] & 0x80;
+@@ -386,8 +415,14 @@
+ 
+     // print certificates
+     for (uint8_t i = 0; i < certCount; i++) {
++        if (ndef_sig_has(siglen, indx, 2) == false) {
++            return PM3_ESOFT;
++        }
+         uint16_t intcertlen = MemBeToUint2byte(sig + indx);
+         indx += 2;
++        if (ndef_sig_has(siglen, indx, intcertlen) == false) {
++            return PM3_ESOFT;
++        }
+ 
+         PrintAndLogEx(INFO, "");
+         PrintAndLogEx(SUCCESS, "\tCertificate %u [%u]...", i + 1, intcertlen);
+@@ -397,9 +432,15 @@
+     }
+ 
+     // print certificate uri
+-    if ((indx <= siglen) && certURI) {
++    if (certURI) {
++        if (ndef_sig_has(siglen, indx, 2) == false) {
++            return PM3_ESOFT;
++        }
+         uint16_t inturilen = MemBeToUint2byte(sig + indx);
+         indx += 2;
++        if (ndef_sig_has(siglen, indx, inturilen) == false) {
++            return PM3_ESOFT;
++        }
+         PrintAndLogEx(SUCCESS, "\tCertificate URI... " _YELLOW_("%.*s"), (int)inturilen, &sig[indx]);
+     }
+ 
+@@ -409,6 +450,10 @@
+ // https://github.com/nfcpy/ndeflib/blob/master/src/ndef/signature.py#L292
+ static int ndefDecodeSig2(uint8_t *sig, size_t siglen) {
+     size_t indx = 1;
++    // type, hash and signature length
++    if (ndef_sig_has(siglen, indx, 4) == false) {
++        return PM3_ESOFT;
++    }
+ 
+     uint8_t sigType = sig[indx] & 0x7f;
+     bool sigURI = sig[indx] & 0x80;
+@@ -424,6 +469,10 @@
+     size_t intsiglen = (sig[indx] << 8) + sig[indx + 1];
+     indx += 2;
+ 
++    if (ndef_sig_has(siglen, indx, intsiglen + (sigURI ? 2 : 0)) == false) {
++        return PM3_ESOFT;
++    }
++
+     if (sigURI) {
+         indx += 2;
+         PrintAndLogEx(SUCCESS, "\tsignature uri [%zu]: %.*s", intsiglen, (int)intsiglen, &sig[indx]);
+@@ -436,8 +485,6 @@
+                 PrintAndLogEx(SUCCESS, "\tsignature : " _GREEN_("ECDSA-%d"), slen * 8);
+                 PrintAndLogEx(SUCCESS, "\t\tr: %s", sprint_hex(&sig[indx], slen));
+                 PrintAndLogEx(SUCCESS, "\t\ts: %s", sprint_hex(&sig[indx + slen], slen));
+-
+-                ndef_print_signature(NULL, 0, NULL, 0);
+             }
+         } else {
+             PrintAndLogEx(INFO, "\tsignature: unknown type");
+@@ -445,6 +492,9 @@
+         indx += intsiglen;
+     }
+ 
++    if (ndef_sig_has(siglen, indx, 1) == false) {
++        return PM3_ESOFT;
++    }
+     uint8_t certFormat = (sig[indx] >> 4) & 0x07;
+     uint8_t certCount = sig[indx] & 0x0f;
+     bool certURI = sig[indx] & 0x80;
+@@ -455,17 +505,29 @@
+     // print certificates
+     indx++;
+     for (int i = 0; i < certCount; i++) {
++        if (ndef_sig_has(siglen, indx, 3) == false) {
++            return PM3_ESOFT;
++        }
+         size_t intcertlen = (sig[indx + 1] << 8) + sig[indx + 2];
+         indx += 2;
++        if (ndef_sig_has(siglen, indx, intcertlen) == false) {
++            return PM3_ESOFT;
++        }
+ 
+         PrintAndLogEx(SUCCESS, "\tcertificate %d [%zu]: %s", i + 1, intcertlen, sprint_hex_inrow(&sig[indx], intcertlen));
+         indx += intcertlen;
+     }
+ 
+     // have certificate uri
+-    if ((indx <= siglen) && certURI) {
++    if (certURI) {
++        if (ndef_sig_has(siglen, indx, 2) == false) {
++            return PM3_ESOFT;
++        }
+         size_t inturilen = (sig[indx] << 8) + sig[indx + 1];
+         indx += 2;
++        if (ndef_sig_has(siglen, indx, inturilen) == false) {
++            return PM3_ESOFT;
++        }
+         PrintAndLogEx(SUCCESS, "\tcertificate uri [%zu]: %.*s", inturilen, (int)inturilen, &sig[indx]);
+     }
+ 
+@@ -488,6 +550,17 @@
+     return PM3_ESOFT;
+ }
+ 
++// the value of the next [type][length][value] field, NULL past the end
++static const uint8_t *ndef_di_field(const uint8_t *payload, size_t len, size_t *pos, uint8_t *n) {
++    if (*pos + 2 > len || payload[*pos + 1] > len - *pos - 2) {
++        return NULL;
++    }
++    *n = payload[*pos + 1];
++    const uint8_t *value = payload + *pos + 2;
++    *pos += 2 + *n;
++    return value;
++}
++
+ static int ndefDecodePayloadDeviceInfo(uint8_t *payload, size_t len) {
+     if (payload == NULL)
+         return PM3_EINVARG;
+@@ -495,18 +568,22 @@
+         return PM3_EINVARG;
+ 
+     PrintAndLogEx(INFO, _CYAN_("Device information"));
+-    uint8_t *p = payload;
+-    p++;
+-    uint8_t n = *(p++);
+-    PrintAndLogEx(INFO, "Vendor........ " _YELLOW_("%.*s"), n, p);
+-    p += n + 1;
+-    n = *(p++);
+-    PrintAndLogEx(INFO, "Model......... " _YELLOW_("%.*s"), n, p);
+-    p += n + 1;
+-    n = *(p++);
+-    PrintAndLogEx(INFO, "Unique name... " _YELLOW_("%.*s"), n, p);
+-    p += n + 1;
+-    p++;
++    static const char *labels[] = {"Vendor........ ", "Model......... ", "Unique name... "};
++    const uint8_t *p = NULL;
++    size_t pos = 0;
++    uint8_t n = 0;
++    for (int i = 0; i < ARRAYLEN(labels); i++) {
++        p = ndef_di_field(payload, len, &pos, &n);
++        if (p == NULL) {
++            goto cut;
++        }
++        PrintAndLogEx(INFO, "%s" _YELLOW_("%.*s"), labels[i], n, p);
++    }
++
++    p = ndef_di_field(payload, len, &pos, &n);
++    if (p == NULL || n < 16) {
++        goto cut;
++    }
+     //uuid string
+     // record.uuid_string = '123e4567-e89b-12d3-a456-426655440000'
+     //  8-4-4-4-12
+@@ -520,13 +597,19 @@
+     snprintf(uuid + strlen(uuid), sizeof(uuid) - strlen(uuid), "%s-", sprint_hex_inrow(p, 2));
+     p += 2;
+     snprintf(uuid + strlen(uuid), sizeof(uuid) - strlen(uuid), "%s", sprint_hex_inrow(p, 6));
+-    p += 6;
+     PrintAndLogEx(INFO, "UUID.......... " _YELLOW_("%s"), uuid);
+-    p++;
+-    n = *(p++);
++
++    p = ndef_di_field(payload, len, &pos, &n);
++    if (p == NULL) {
++        goto cut;
++    }
+     PrintAndLogEx(INFO, "Version....... " _YELLOW_("%.*s"), n, p);
+     PrintAndLogEx(NORMAL, "");
+     return PM3_SUCCESS;
++
++cut:
++    PrintAndLogEx(WARNING, "Device information record is cut short");
++    return PM3_ESOFT;
+ }
+ 
+ static bool ndef_type_is(const NDEFHeader_t *ndef, const char *type) {
+@@ -733,7 +816,7 @@
+     }
+ 
+     // recursive
+-    if (NDEFHeader.MessageEnd == false) {
++    if (NDEFHeader.MessageEnd == false && ndeflen > NDEFHeader.RecLen) {
+         ndefDecodePayloadSmartPoster(ndef + NDEFHeader.RecLen, ndeflen - NDEFHeader.RecLen, false, false);
+     }
+ 
+@@ -1299,7 +1382,14 @@
+     PrintAndLogEx(INFO, "");
+     PrintAndLogEx(INFO, "%.*s", (int)ndef->PayloadLen, ndef->Payload);
+ 
+-    char *s = strstr((char *)ndef->Payload, "PHOTO");
++    char *text = calloc(ndef->PayloadLen + 1, sizeof(char));
++    if (text == NULL) {
++        PrintAndLogEx(WARNING, "Failed to allocate memory");
++        return PM3_EMALLOC;
++    }
++    memcpy(text, ndef->Payload, ndef->PayloadLen);
++
++    char *s = strstr(text, "PHOTO");
+     if (s) {
+         char *saveptr = NULL;
+         s = strtok_r(s, ";", &saveptr);
+@@ -1324,6 +1414,7 @@
+             s = strtok_r(NULL, ";", &saveptr);
+         }
+     }
++    free(text);
+     return PM3_SUCCESS;
+ }
+ 
+@@ -1761,7 +1852,8 @@
+             if (ndef_type_is(ndef, "T")) {
+                 PrintAndLogEx(INFO, _CYAN_("Text"));
+                 uint8_t utf8 = (ndef->Payload[0] >> 7);
+-                uint8_t lc_len = ndef->Payload[0] & 0x3F;
++                size_t lc_max = ndef->PayloadLen - 1;
++                int lc_len = MIN((size_t)(ndef->Payload[0] & 0x3F), lc_max);
+                 PrintAndLogEx(INFO,
+                               "    UTF %d... " _GREEN_("%.*s") ", " _GREEN_("%.*s"),
+                               (utf8 == 0) ? 8 : 16,

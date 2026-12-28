@@ -1,6 +1,10 @@
 package dev.proxmark.pocket.docs
 
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 /** Where a link of a document leads. */
 internal sealed interface DocTarget {
@@ -11,6 +15,9 @@ internal sealed interface DocTarget {
     data class Upstream(val path: String) : DocTarget
     data object Nothing : DocTarget
 }
+
+/** What to say when a link names a section that is not there. */
+internal fun sectionMissing(target: DocTarget.Document) = "No section “${target.anchor}” in this document"
 
 internal data class DocEntry(val path: String, val title: String, val section: String)
 
@@ -47,7 +54,10 @@ internal class DocLibrary(val root: File) {
         files.map { file ->
             val path = file.relativeTo(root).path.replace('\\', '/')
             val section = SECTIONS.firstOrNull { path.startsWith(it.first) }?.second ?: "Project"
-            DocEntry(path, document(path)?.title ?: file.nameWithoutExtension, section)
+            val document = document(path)
+            // ready before the first search
+            document?.searchable
+            DocEntry(path, document?.title ?: file.nameWithoutExtension, section)
         }.sortedWith(
             compareBy<DocEntry>(
                 { if (it.path in FEATURED) FEATURED.indexOf(it.path) else FEATURED.size },
@@ -73,11 +83,18 @@ internal class DocLibrary(val root: File) {
 
     @Synchronized
     fun document(path: String): MdDocument? = parsed[path] ?: file(path)?.let { file ->
-        val text = file.readText()
-        val markdown = file.extension.equals("md", true)
-        val document = if (markdown) parseMarkdown(text) else MdDocument(listOf(MdBlock.Code(text)), emptyMap())
+        val document = when (file.extension.lowercase()) {
+            // a picture is a page holding itself, never its bytes as text
+            in PICTURES -> MdDocument(listOf(MdBlock.Image("/" + escape(path), file.name)), emptyMap())
+            "md" -> parseMarkdown(file.readText())
+            else -> MdDocument(listOf(MdBlock.Code(file.readText())), emptyMap())
+        }
         document.also { parsed[path] = it }
     }
+
+    /** The block [target] leads to, or null when it names a section its document does not have. */
+    fun block(target: DocTarget.Document): Int? =
+        if (target.anchor == null) 0 else document(target.path)?.anchorIndex(target.anchor)
 
     /** Resolves [link] as written in the document at [from]. */
     fun resolve(from: String, link: String): DocTarget {
@@ -86,11 +103,12 @@ internal class DocLibrary(val root: File) {
         if (target.startsWith("http://") || target.startsWith("https://")) {
             // links to the repository itself open the bundled copy
             val local = UPSTREAM.matchEntire(target) ?: return DocTarget.Web(target)
-            val (path, anchor) = local.groupValues[1] to local.groupValues[2]
-            return if (file(path) != null) DocTarget.Document(path, anchor.ifEmpty { null }) else DocTarget.Web(target)
+            val path = decode(local.groupValues[1])
+            val anchor = decode(local.groupValues[2]).ifEmpty { null }
+            return if (file(path) != null) DocTarget.Document(path, anchor) else DocTarget.Web(target)
         }
         if (target.startsWith("mailto:")) return DocTarget.Web(target)
-        val anchor = target.substringAfter('#', "").ifEmpty { null }
+        val anchor = decode(target.substringAfter('#', "")).ifEmpty { null }
         var path = decode(target.substringBefore('#').substringBefore('?'))
         if (path.isEmpty()) return DocTarget.Document(from, anchor)
         val base = if (path.startsWith("/")) emptyList() else from.split('/').dropLast(1)
@@ -110,31 +128,43 @@ internal class DocLibrary(val root: File) {
         return if (found != null) DocTarget.Document(found, anchor) else DocTarget.Upstream(path)
     }
 
-    /** Blocks holding every word of [query], best documents first. */
-    fun search(query: String, perDocument: Int = 3, limit: Int = 100): List<DocHit> {
-        val words = query.lowercase().split(' ').filter { it.isNotBlank() }
+    /**
+     * [search] for a query still being typed: cancel it when the query changes.
+     * Nothing is scanned until typing pauses, and a scan under way then stops.
+     */
+    suspend fun find(query: String): List<DocHit> {
+        delay(TYPING_PAUSE_MS)
+        return withContext(Dispatchers.Default) { search(query) { ensureActive() } }
+    }
+
+    /**
+     * Blocks holding every word of [query], best documents first. [check] is
+     * called as the scan goes and may throw to end it.
+     */
+    fun search(query: String, perDocument: Int = 3, limit: Int = 100, check: () -> Unit = {}): List<DocHit> {
+        val words = query.lowercase().split(SPACES).filter { it.isNotEmpty() }
         if (words.isEmpty() || words.sumOf { it.length } < 2) return emptyList()
         val found = entries.mapNotNull { entry ->
-            val blocks = document(entry.path)?.blocks ?: return@mapNotNull null
-            val hits = blocks.mapIndexedNotNull { index, block ->
-                val plain = block.plain
-                val lower = plain.lowercase()
-                if (words.all { it in lower }) Triple(index, block, snippet(plain, words)) else null
+            val blocks = document(entry.path)?.searchable ?: return@mapNotNull null
+            val hits = ArrayList<IndexedValue<Searchable>>()
+            blocks.forEachIndexed { index, block ->
+                check()
+                if (words.all { it in block.lower }) hits.add(IndexedValue(index, block))
             }
             val named = words.count { it in entry.title.lowercase() || it in entry.path.lowercase() }
             if (hits.isEmpty() && named < words.size) return@mapNotNull null
-            val headings = hits.count { it.second is MdBlock.Heading }
+            val headings = hits.count { it.value.heading }
             // a document about one of the words beats a long one that mentions them often
             val score = if (entry.path == "CHANGELOG.md") 0 else named * 1000 + headings * 50 + hits.size
-            val shown = hits.sortedBy { if (it.second is MdBlock.Heading) 0 else 1 }.take(perDocument)
-                .map { DocHit(entry, it.first, it.third) }
+            val shown = hits.sortedBy { if (it.value.heading) 0 else 1 }.take(perDocument)
+                .map { DocHit(entry, it.index, snippet(it.value.plain, words)) }
             score to shown.ifEmpty { listOf(DocHit(entry, 0, entry.path)) }
         }
         return found.sortedByDescending { it.first }.flatMap { it.second }.take(limit)
     }
 
     private fun snippet(plain: String, words: List<String>): String {
-        val at = plain.lowercase().indexOf(words.first()).coerceAtLeast(0)
+        val at = plain.indexOf(words.first(), ignoreCase = true).coerceAtLeast(0)
         // the line of the match, a window of it when long
         val start = maxOf(plain.lastIndexOf('\n', at) + 1, at - 40)
         val end = plain.indexOf('\n', at).let { if (it < 0) plain.length else it }
@@ -142,11 +172,20 @@ internal class DocLibrary(val root: File) {
         return (if (start > 0 && plain[start - 1] != '\n') "…" else "") + line + (if (start + 140 < end) "…" else "")
     }
 
-    private fun decode(path: String) = runCatching {
-        java.net.URLDecoder.decode(path.replace("+", "%2B"), "UTF-8")
-    }.getOrDefault(path)
+    private fun decode(text: String) = runCatching {
+        java.net.URLDecoder.decode(text.replace("+", "%2B"), "UTF-8")
+    }.getOrDefault(text)
+
+    /** What [decode] and the split at a fragment or query would otherwise take from a file name. */
+    private fun escape(path: String) = path.replace("%", "%25").replace("#", "%23").replace("?", "%3F")
 
     private companion object {
+        const val TYPING_PAUSE_MS = 150L
+        /** Spaces of every kind, the unbreakable ones too. */
+        val SPACES = Regex("[\\s\\p{Z}]+")
+
+        val PICTURES = setOf("png", "jpg", "jpeg", "gif", "webp", "bmp")
+
         val UPSTREAM = Regex("https://github\\.com/(?:RfidResearchGroup|Proxmark)/proxmark3/(?:blob|tree)/(?:master|main)/([^#?]+)(?:#(.*))?")
     }
 }

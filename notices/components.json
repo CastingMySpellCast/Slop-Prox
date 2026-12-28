@@ -254,8 +254,8 @@
    "part": "client",
    "texts": [
     {
-     "title": "client/deps/reveng/reveng.h",
-     "file": "texts/f729c8b719cd2dbc.txt"
+     "title": "reveng.h",
+     "file": "texts/b1f35a396980a956.txt"
     }
    ],
    "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/deps/reveng",
@@ -396,11 +396,36 @@
     {
      "title": "client/pyscripts/niimbot_tag_patcher.py",
      "file": "texts/a644315c84be1554.txt"
+    },
+    {
+     "title": "MIT License (tea_cipher by devsli)",
+     "file": "texts/46cc9b31e86957fb.txt"
     }
    ],
    "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/pyscripts/niimbot_tag_patcher.py",
    "paths": [
     "client/pyscripts/niimbot_tag_patcher.py"
+   ]
+  },
+  {
+   "id": "recover-pk",
+   "name": "recover_pk.py (doegox)",
+   "version": "vendored",
+   "license": "MIT",
+   "part": "Python scripts",
+   "texts": [
+    {
+     "title": "tools/recover_pk.py",
+     "file": "texts/6a0881d283f36141.txt"
+    },
+    {
+     "title": "MIT License",
+     "file": "texts/23c9177900a38067.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/tools/recover_pk.py",
+   "paths": [
+    "tools/recover_pk.py"
    ]
   },
   {
@@ -485,6 +510,10 @@
     {
      "title": "common_arm/fpga/fpga_gw_jtag.c",
      "file": "texts/0df5c35d459bf97a.txt"
+    },
+    {
+     "title": "MIT License",
+     "file": "texts/4d0920dcf41b8b30.txt"
     }
    ],
    "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/common_arm/fpga/fpga_gw_jtag.c",
@@ -529,6 +558,64 @@
    "note": "Upstream links this into the Proxmark5 firmware. Its terms limit use to Artery microcontrollers; compatibility with the GPL has not been established.",
    "paths": [
     "armlib"
+   ]
+  },
+  {
+   "id": "noncommercial-scripts",
+   "name": "9 scripts with a non-commercial statement",
+   "version": "vendored",
+   "license": "GPL terms stated for non-commercial use only",
+   "part": "Python scripts",
+   "texts": [
+    {
+     "title": "client/pyscripts/findbits.py",
+     "file": "texts/d4259e6806c89c4e.txt"
+    },
+    {
+     "title": "client/pyscripts/paxton_convert.py",
+     "file": "texts/c0dc8c706ee87fa0.txt"
+    },
+    {
+     "title": "client/pyscripts/paxton_net.py",
+     "file": "texts/79a2528c2a35246b.txt"
+    },
+    {
+     "title": "client/pyscripts/paxton_switch.py",
+     "file": "texts/c8e6191dd4ffb158.txt"
+    },
+    {
+     "title": "client/pyscripts/xorcheck.py",
+     "file": "texts/4ffcb8808922b640.txt"
+    },
+    {
+     "title": "tools/findbits.py",
+     "file": "texts/d4259e6806c89c4e.txt"
+    },
+    {
+     "title": "tools/mfc/pm3_gen_dictionary.py",
+     "file": "texts/5f61e45ad5d9efa7.txt"
+    },
+    {
+     "title": "tools/pm3_online_check.py",
+     "file": "texts/90bb8e6fee5bf0e4.txt"
+    },
+    {
+     "title": "tools/xorcheck.py",
+     "file": "texts/c7191a24ff9a1984.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc",
+   "note": "The headers of these scripts offer the GPL for non-commercial use only and ask for other uses to be arranged with their authors: client/pyscripts/findbits.py, client/pyscripts/paxton_convert.py, client/pyscripts/paxton_net.py, client/pyscripts/paxton_switch.py, client/pyscripts/xorcheck.py, tools/findbits.py, tools/mfc/pm3_gen_dictionary.py, tools/pm3_online_check.py, tools/xorcheck.py.",
+   "paths": [
+    "client/pyscripts/findbits.py",
+    "client/pyscripts/paxton_convert.py",
+    "client/pyscripts/paxton_net.py",
+    "client/pyscripts/paxton_switch.py",
+    "client/pyscripts/xorcheck.py",
+    "tools/findbits.py",
+    "tools/mfc/pm3_gen_dictionary.py",
+    "tools/pm3_online_check.py",
+    "tools/xorcheck.py"
    ]
   },
   {
@@ -735,6 +822,48 @@
    }
   },
   {
+   "id": "bash",
+   "name": "GNU Bash",
+   "version": "5.2.21",
+   "license": "GPL-3.0-or-later",
+   "part": "tools",
+   "texts": [
+    {
+     "title": "COPYING",
+     "file": "texts/8ceb4b9ee5adedde.txt"
+    }
+   ],
+   "source": "https://archive.ubuntu.com/ubuntu/pool/main/b/bash/bash_5.2.21.orig.tar.xz",
+   "pins": {
+    "bash": {
+     "file": "bash-5.2.21.tar.xz",
+     "sha256": "ec21ab4efd6bd7a6e2802fbda622b81bfc43a8095d721234d4bf075797683014",
+     "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/bash/bash_5.2.21.orig.tar.xz"
+    }
+   }
+  },
+  {
+   "id": "awk",
+   "name": "One True Awk",
+   "version": "20240728",
+   "license": "SMLNJ",
+   "part": "tools",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/200230e6fbeee50b.txt"
+    }
+   ],
+   "source": "https://codeload.github.com/onetrueawk/awk/tar.gz/refs/tags/20240728",
+   "pins": {
+    "awk": {
+     "file": "onetrueawk-20240728.tar.gz",
+     "sha256": "2d479817f95d5997fc4348ecebb1d8a1b25c81cebedb46ca4f59434247e08543",
+     "url": "https://codeload.github.com/onetrueawk/awk/tar.gz/refs/tags/20240728"
+    }
+   }
+  },
+  {
    "id": "tesseract",
    "name": "Tesseract OCR",
    "version": "5.5.0",
@@ -936,7 +1065,7 @@
    "id": "cffi",
    "name": "cffi",
    "version": "2.1.1",
-   "license": "MIT",
+   "license": "MIT-0",
    "part": "Python",
    "texts": [
     {
@@ -1287,10 +1416,14 @@
     {
      "title": "base58.py",
      "file": "texts/e1ea21dfebd90e46.txt"
+    },
+    {
+     "title": "MIT License",
+     "file": "texts/7960bb7afe1d9551.txt"
     }
    ],
    "source": "https://files.pythonhosted.org/packages/09/b2/21ac9591f055acc145afead895edeb73bbd69d95cf366fc5c2233f2434cb/base58-1.0.3-py3-none-any.whl",
-   "note": "The wheel has no license file; these are its metadata and source.",
+   "note": "The wheel has no license file; these are its metadata, source and the license of https://github.com/keis/base58.",
    "pins": {
     "base58": {
      "file": "base58-1.0.3-py3-none-any.whl",
@@ -1384,7 +1517,7 @@
    "texts": [
     {
      "title": "GCC Runtime Library Exception",
-     "file": "texts/a3f4704ee2857024.txt"
+     "file": "texts/28e85c5aa4af9b4f.txt"
     },
     {
      "title": "LICENSE.txt",
@@ -1861,6 +1994,10 @@
    "license": "Public domain",
    "part": "app",
    "texts": [
+    {
+     "title": "Libraries",
+     "file": "texts/508d0044e660a7e9.txt"
+    },
     {
      "title": "xz-java-LICENSE.txt",
      "file": "texts/3f8d2c1bdc63fa06.txt"

@@ -1,0 +1,27 @@
+Wait up to a minute for the app's socket while the reader comes back
+
+diff --git a/client/src/comms.c b/client/src/comms.c
+index 9410ef6..aa98693 100644
+--- a/client/src/comms.c
++++ b/client/src/comms.c
+@@ -1073,12 +1073,20 @@ bool OpenProxmarkSilent(pm3_device_t **dev, const char *port, uint32_t speed) {
+     }
+ }
+ 
++// how long to wait for the Android app's socket, in steps of 500 ms
++#define APP_SOCKET_WAIT 120
++
+ bool OpenProxmark(pm3_device_t **dev, const char *port, bool wait_for_port, int timeout, bool flash_mode, uint32_t speed) {
+ 
+     if (wait_for_port == false) {
+         PrintAndLogEx(SUCCESS, "Using UART port " _GREEN_("%s"), port);
+         sp = uart_open(port, speed, false);
+     } else {
++        // It listens only once the reader is there. After a reset that can take a USB
++        // permission prompt or a new Bluetooth connection, which the flasher must outwait
++        if ((strncmp(port, "socket:", 7) == 0) && (timeout < APP_SOCKET_WAIT)) {
++            timeout = APP_SOCKET_WAIT;
++        }
+         PrintAndLogEx(SUCCESS, "Waiting for Proxmark3 to appear on " _YELLOW_("%s"), port);
+         fflush(stdout);
+         // Flasher mode polls serial ports every 100 ms, the countdown still counts 500 ms steps.

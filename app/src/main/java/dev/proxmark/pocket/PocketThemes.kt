@@ -76,7 +76,10 @@ data class PocketExtras(
     val terminalText: Color,
     val terminalAccent: Color,
     val statusConnected: Color,
-    val cardBorderAlpha: Float
+    val cardBorderAlpha: Float,
+    /** Small status text: at least 4.5 to 1 on every surface of the same palette. */
+    val success: Color,
+    val warning: Color
 )
 
 val LocalPocketExtras = staticCompositionLocalOf {
@@ -87,7 +90,9 @@ val LocalPocketExtras = staticCompositionLocalOf {
         terminalText = Color(0xFFF4EEE8),
         terminalAccent = Color(0xFFFFB693),
         statusConnected = Color(0xFF2E9A69),
-        cardBorderAlpha = 0.55f
+        cardBorderAlpha = 0.55f,
+        success = Color(0xFF1F6326),
+        warning = Color(0xFF7E4A00)
     )
 }
 
@@ -229,7 +234,9 @@ internal fun extrasFor(style: ThemeStyle, dark: Boolean): PocketExtras = when (s
         terminalText = darkColors.onSurface,
         terminalAccent = darkColors.primary,
         statusConnected = if (dark) darkColors.tertiary else lightColors.tertiary,
-        cardBorderAlpha = 1f
+        cardBorderAlpha = 1f,
+        success = if (dark) Color(0xFF8FD694) else Color(0xFF1F6326),
+        warning = if (dark) Color(0xFFFFC46B) else Color(0xFF7E4A00)
     )
     ThemeStyle.TERRACOTTA -> PocketExtras(
         isDark = dark,
@@ -238,7 +245,9 @@ internal fun extrasFor(style: ThemeStyle, dark: Boolean): PocketExtras = when (s
         terminalText = Color(0xFFF4EEE8),
         terminalAccent = Color(0xFFFFB693),
         statusConnected = Color(0xFF369568),
-        cardBorderAlpha = if (dark) 0.50f else 0.65f
+        cardBorderAlpha = if (dark) 0.50f else 0.65f,
+        success = if (dark) Color(0xFF8FD694) else Color(0xFF1F6326),
+        warning = if (dark) Color(0xFFFFC46B) else Color(0xFF7E4A00)
     )
     ThemeStyle.SLATE -> PocketExtras(
         isDark = dark,
@@ -247,7 +256,9 @@ internal fun extrasFor(style: ThemeStyle, dark: Boolean): PocketExtras = when (s
         terminalText = Color(0xFFE6EDF3),
         terminalAccent = Color(0xFF93C5FD),
         statusConnected = Color(0xFF22C55E),
-        cardBorderAlpha = if (dark) 0.60f else 0.70f
+        cardBorderAlpha = if (dark) 0.60f else 0.70f,
+        success = if (dark) Color(0xFF86E0A6) else Color(0xFF17603A),
+        warning = if (dark) Color(0xFFFCC561) else Color(0xFF7C4A03)
     )
     ThemeStyle.OLED -> PocketExtras(
         isDark = true,
@@ -256,7 +267,9 @@ internal fun extrasFor(style: ThemeStyle, dark: Boolean): PocketExtras = when (s
         terminalText = Color(0xFFF1F5F9),
         terminalAccent = Color(0xFF38BDF8),
         statusConnected = Color(0xFF34D399),
-        cardBorderAlpha = 0.85f
+        cardBorderAlpha = 0.85f,
+        success = Color(0xFF4ADE80),
+        warning = Color(0xFFFBBF24)
     )
     ThemeStyle.PHOSPHOR -> PocketExtras(
         isDark = dark,
@@ -265,7 +278,9 @@ internal fun extrasFor(style: ThemeStyle, dark: Boolean): PocketExtras = when (s
         terminalText = Color(0xFFDDF6E4),
         terminalAccent = Color(0xFF4ADE80),
         statusConnected = Color(0xFF22C55E),
-        cardBorderAlpha = if (dark) 0.70f else 0.75f
+        cardBorderAlpha = if (dark) 0.70f else 0.75f,
+        success = if (dark) Color(0xFF6EE7A0) else Color(0xFF166534),
+        warning = if (dark) Color(0xFFFACC6B) else Color(0xFF7A4B00)
     )
     ThemeStyle.AMBER -> PocketExtras(
         isDark = dark,
@@ -274,7 +289,9 @@ internal fun extrasFor(style: ThemeStyle, dark: Boolean): PocketExtras = when (s
         terminalText = Color(0xFFFAF0D7),
         terminalAccent = Color(0xFFFBBF24),
         statusConnected = Color(0xFF4ADE80),
-        cardBorderAlpha = if (dark) 0.65f else 0.75f
+        cardBorderAlpha = if (dark) 0.65f else 0.75f,
+        success = if (dark) Color(0xFF8EDB8A) else Color(0xFF2E6417),
+        warning = if (dark) Color(0xFFFFB547) else Color(0xFF844200)
     )
     ThemeStyle.DAYLIGHT -> PocketExtras(
         isDark = false,
@@ -283,7 +300,9 @@ internal fun extrasFor(style: ThemeStyle, dark: Boolean): PocketExtras = when (s
         terminalText = Color(0xFFFFFFFF),
         terminalAccent = Color(0xFF7DD3FC),
         statusConnected = Color(0xFF15803D),
-        cardBorderAlpha = 0.95f
+        cardBorderAlpha = 0.95f,
+        success = Color(0xFF14532D),
+        warning = Color(0xFF713F00)
     )
 }
 

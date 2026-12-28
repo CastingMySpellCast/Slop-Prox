@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.tools.ScriptEntry
 import dev.proxmark.pocket.tools.ScriptKind
 import dev.proxmark.pocket.tools.ScriptLibrary
@@ -31,11 +32,9 @@ private const val MAX_SCRIPT_IMPORT_BYTES = 2L * 1024L * 1024L // 2 MiB
 
 /**
  * Replaces the old `ScriptRunSheet` (see ToolsDialogs.kt) for the one call site in ToolsScreen.kt.
- * Never sends `-h` through `script run` for a `.cmd` script: cmdscript.c's CMD branch runs the
- * file's commands unconditionally and ignores its arguments entirely, so there is no such thing
- * as "help" for a `.cmd` without really running it — only [ScriptEntry.kind]s that
- * [ScriptKind.supportsHelpArgument] get a "Run -h" shortcut here. Every kind gets a safe,
- * non-executing source viewer instead, which doubles as that missing help for `.cmd` files.
+ * "Run -h" is offered only where the script says it handles `-h`. The client runs a `.cmd` file
+ * whatever its arguments are, and some Lua and Python scripts have no help option, so for those
+ * `-h` would simply run them. Every kind gets a source viewer that runs nothing.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,6 +48,9 @@ internal fun ScriptActionSheet(
     val kind = remember(scriptName) { ScriptLibrary.kindForFileName(scriptName) }
     val entry = remember(scriptName, model.luaScripts, model.cmdScripts, model.pyScripts) {
         kind?.let { ScriptLibrary.resolve(context, it, scriptName) }
+    }
+    val hasHelp = remember(entry) {
+        entry != null && Pm3Resources.scriptHasHelp(scriptName, ScriptLibrary.readSource(entry))
     }
     var showSource by remember(scriptName) { mutableStateOf(false) }
     var args by remember(scriptName) { mutableStateOf("") }
@@ -92,21 +94,20 @@ internal fun ScriptActionSheet(
                 }
             } else {
                 Text(
-                    if (kind?.supportsHelpArgument == true) {
-                        "Pass optional script arguments below, or view its source first."
-                    } else {
-                        "Cmd scripts run unconditionally — there's no \"-h\". View the source below to see exactly what it will do before running it."
+                    when {
+                        kind?.supportsHelpArgument != true ->
+                            "Cmd scripts run every command in the file and take no arguments. View the source first."
+                        hasHelp -> "Pass optional script arguments below, or view its source first."
+                        else -> "This script has no help option, so passing -h would run it. View its source first."
                     },
                     style = typography.bodySmall,
                     color = colorScheme.onSurfaceVariant
                 )
-                OutlinedTextField(
+                if (kind?.supportsHelpArgument == true) OutlinedTextField(
                     value = args,
                     onValueChange = { args = it },
                     label = { Text("Arguments (optional)") },
-                    placeholder = {
-                        if (kind?.supportsHelpArgument == true) Text("-h", fontFamily = FontFamily.Monospace)
-                    },
+                    placeholder = { if (hasHelp) Text("-h", fontFamily = FontFamily.Monospace) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     textStyle = typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
@@ -117,7 +118,7 @@ internal fun ScriptActionSheet(
                     Text(if (showSource) "Hide Source" else "View Source")
                 }
                 if (!showSource) {
-                    if (kind?.supportsHelpArgument == true) {
+                    if (hasHelp) {
                         OutlinedButton(onClick = { onRun("-h") }, modifier = Modifier.weight(1f)) { Text("Run -h") }
                     }
                     Button(onClick = { onRun(args.trim()) }, modifier = Modifier.weight(1f)) { Text("Run") }

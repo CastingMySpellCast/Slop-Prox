@@ -19,6 +19,8 @@ class BlankIdentifierTest {
         assertNotNull(info)
         assertEquals(BlankKind.MIFARE_GEN1A, info!!.kind)
         assertEquals("hf mf cload -f dump.bin", BlankIdentifier.writeCommandFor(info.kind, "dump.bin", "--1k"))
+        // without the flag the client writes only the first 1K
+        assertEquals("hf mf cload --4k -f dump.bin", BlankIdentifier.writeCommandFor(info.kind, "dump.bin", "--4k"))
     }
 
     @Test fun gen2CuidBlankIsIdentified() {

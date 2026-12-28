@@ -9,9 +9,11 @@ License and copyright texts come out of the archives native/build.py pins, the
 submodule, the NDK, and the extra sources pinned below.  Rerun after changing a
 pin, the submodule or a Gradle dependency; NoticesTest fails until then.
 
+    python3 notices/collect.py --release-notes X.md  also name what a release was built from
+
 Needs what native/build.py needs to fetch, plus: the NDK, cargo (for the crates
-in cryptography), Gradle (for the Java/Kotlin dependencies) and, for the few
-texts that are not in any pinned source, a Debian or Ubuntu system with GCC.
+in cryptography), Gradle (for the Java/Kotlin dependencies) and, for the one
+text that is not in any pinned source, a Debian or Ubuntu system (MPL-2.0).
 """
 
 from __future__ import annotations
@@ -51,6 +53,10 @@ EXTRA = {
 }
 
 
+def version_of(extra):
+    return re.search(r"-(\d+(?:\.\d+)+)", EXTRA[extra][0]).group(1)
+
+
 class Cache:
     """build.py's pinned download, for its pins and the extra ones."""
 
@@ -81,6 +87,27 @@ class Cache:
                     return t.extractfile(names[0]).read().decode("utf-8", "replace")
                 names = [m.name for m in names]
         raise SystemExit(f"{pin}: {pattern!r} matches {names}")
+
+
+def mit(copyright):
+    """The MIT license for a work that only names it, with its author's copyright line."""
+    return f"MIT License\n\nCopyright (c) {copyright}\n\n" + (NOTICES / "mit-permission.txt").read_text()
+
+
+def noncommercial_scripts():
+    """Shipped scripts whose header allows its terms for non-commercial use only: (path, header)."""
+    found = []
+    # the folders build.py packs into share.zip
+    scripts = [p for d in ("client/pyscripts", "client/luascripts", "client/lualibs", "client/cmdscripts")
+               for p in (UPSTREAM / d).rglob("*")]
+    scripts += [p for d in ("tools", "tools/mfc") for pattern in ("*.py", "*.sh") for p in (UPSTREAM / d).glob(pattern)]
+    for path in sorted(scripts):
+        if not path.is_file():
+            continue
+        text = path.read_text(errors="replace")
+        if re.search(r"(?i)for non-commercial use only", text):
+            found.append((path.relative_to(UPSTREAM).as_posix(), head(text, r"GNU General Public License for more details")))
+    return found
 
 
 def head(text, end):
@@ -192,7 +219,8 @@ class Notices:
         add("hardnested", "Hardnested attack (piwi, aczid)", "vendored", "GPL-2.0-or-later", "client",
             self.up_head(deps + "hardnested/hardnested_bruteforce.c", r"^#include"), deps + "hardnested")
         add("reveng", "CRC RevEng", "vendored", "GPL-3.0-or-later", "client",
-            self.up_head(deps + "reveng/reveng.h", r"^ \*/"), deps + "reveng")
+            [("reveng.h", re.search(r"/\* CRC RevEng:.*?\*/", (UPSTREAM / deps / "reveng/reveng.h").read_text(),
+                                    re.S).group(0))], deps + "reveng")
         add("mbedtls", "Mbed TLS", define("common/mbedtls/version.h", "MBEDTLS_VERSION_MAJOR",
                                           "MBEDTLS_VERSION_MINOR", "MBEDTLS_VERSION_PATCH"),
             "Apache-2.0", "client, tools, firmware",
@@ -211,8 +239,12 @@ class Notices:
         add("md5-lua", "md5.lua", "vendored", "MIT", "Lua scripts",
             self.up_head("client/lualibs/md5.lua", r"SOFTWARE\."), "client/lualibs/md5.lua")
         add("niimbot", "niimbot_tag_patcher.py MIT portions", "vendored", "MIT", "Python scripts",
-            self.up_head("client/pyscripts/niimbot_tag_patcher.py", r"licensed as MIT license"),
+            self.up_head("client/pyscripts/niimbot_tag_patcher.py", r"licensed as MIT license")
+            + [("MIT License (tea_cipher by devsli)", mit("2017 Amezoure"))],
             "client/pyscripts/niimbot_tag_patcher.py")
+        add("recover-pk", "recover_pk.py (doegox)", "vendored", "MIT", "Python scripts",
+            self.up_head("tools/recover_pk.py", r"^# Copyright")
+            + [("MIT License", mit("2020 @doegox"))], "tools/recover_pk.py")
         add("fm11rf08s", "fm11rf08s_full.py (BlueChip), MIT original", "vendored", "MIT",
             "Python scripts", self.up_head("client/pyscripts/fm11rf08s_full.py", r"MIT Licence"),
             "client/pyscripts/fm11rf08s_full.py")
@@ -224,7 +256,8 @@ class Notices:
         add("subr-prf", "BSD printf (University of California)", "vendored", "BSD (relicensed GPL-3.0-or-later)",
             "firmware", self.up_head("armsrc/printf.c", r"^#include"), "armsrc/printf.c")
         add("gowin-jtag", "Gowin JTAG (DXL)", "vendored", "MIT", "firmware",
-            self.up_head("common_arm/fpga/fpga_gw_jtag.c", r"\*/"), "common_arm/fpga/fpga_gw_jtag.c")
+            self.up_head("common_arm/fpga/fpga_gw_jtag.c", r"\*/") + [("MIT License", mit("DXL"))],
+            "common_arm/fpga/fpga_gw_jtag.c")
         add("cmsis", "Arm CMSIS headers", "vendored", "Apache-2.0", "firmware (Proxmark5)",
             self.up_head("armlib/at32_sys/cmsis/cm4/core_support/core_cm4.h", r"^ \*/")
             + self.pin("cryptography", "LICENSE.APACHE"), "armlib/at32_sys/cmsis")
@@ -233,6 +266,15 @@ class Notices:
             self.up_head("armlib/at32_usb/usb_drivers/src/usb_core.c", r"^  \*/"), "armlib",
             note="Upstream links this into the Proxmark5 firmware. Its terms limit use to Artery "
                  "microcontrollers; compatibility with the GPL has not been established.")
+
+        scripts = noncommercial_scripts()
+        self.add("noncommercial-scripts", f"{len(scripts)} scripts with a non-commercial statement", "vendored",
+                 "GPL terms stated for non-commercial use only", "Python scripts", scripts,
+                 source=f"{UPSTREAM_URL}/tree/{commit}",
+                 note="The headers of these scripts offer the GPL for non-commercial use only and ask for "
+                      "other uses to be arranged with their authors: "
+                      + ", ".join(path for path, _ in scripts) + ".",
+                 paths=[path for path, _ in scripts])
 
         # prebuilt images in client/resources that the app ships as they are
         resources = f"{UPSTREAM_URL}/tree/{commit}/client/resources"
@@ -262,7 +304,7 @@ class Notices:
 
         def version(pin):
             table = build.PINS if pin in build.PINS else build.WHEELS
-            return re.search(r"-(\d+(?:\.\d+)+)", table[pin][0]).group(1)
+            return re.search(r"-(\d+(?:\.\d+)*)", table[pin][0]).group(1)
 
         add("lz4", "LZ4 library", version("lz4"), "BSD-2-Clause", "client",
             self.pin("lz4", ("lib/LICENSE", r"[^/]+/lib/LICENSE")), ["lz4"])
@@ -276,6 +318,9 @@ class Notices:
         add("libffi", "libffi", version("ffi"), "MIT", "Python", self.pin("ffi", "LICENSE"), ["ffi"],
             note="Also linked into Chaquopy's _ctypes module, at a version the binary does not state.")
 
+        # separate programs the client's shell scripts run, not linked into anything
+        add("bash", "GNU Bash", version("bash"), "GPL-3.0-or-later", "tools", self.pin("bash", "COPYING"), ["bash"])
+        add("awk", "One True Awk", version("awk"), "SMLNJ", "tools", self.pin("awk", "LICENSE"), ["awk"])
         add("tesseract", "Tesseract OCR", version("tesseract"), "Apache-2.0", "tools",
             self.pin("tesseract", "LICENSE"), ["tesseract"])
         add("leptonica", "Leptonica", version("leptonica"), "BSD-2-Clause", "tools",
@@ -285,7 +330,18 @@ class Notices:
             note="The model file comes without a license file; its repository is under the Apache License 2.0.")
 
         chaquopy = ["py-arm64-v8a", "py-armeabi-v7a", "py-x86_64", "py-stdlib"]
-        add("cpython", "CPython (Android build by Chaquopy)", "3.11.17", "PSF-2.0", "Python",
+        # these come compiled inside Chaquopy's archives: the sources in EXTRA have to be the same versions
+        python = version("py-stdlib")
+        compiled = [self.cache.member("py-arm64-v8a", r"jniLibs/arm64-v8a/libcrypto_python\.so"),
+                    self.cache.member("py-arm64-v8a", r"lib-dynload/arm64-v8a/_lzma\.cpython-311\.so")]
+        openssl_version = re.search(r"OpenSSL (\d+\.\d+\.\d+)", compiled[0]).group(1)
+        xz_version = version_of("xz")
+        for name, built in [("cpython", python), ("openssl", openssl_version)]:
+            if version_of(name) != built:
+                raise SystemExit(f"EXTRA['{name}'] is {version_of(name)}, Chaquopy's build has {built}")
+        if xz_version not in compiled[1]:
+            raise SystemExit(f"EXTRA['xz'] is {xz_version}, which Chaquopy's _lzma module does not name")
+        add("cpython", "CPython (Android build by Chaquopy)", python, "PSF-2.0", "Python",
             self.pin("cpython", "LICENSE", ("Doc/license.rst", r"[^/]+/Doc/license\.rst")), chaquopy + ["cpython"],
             note="Chaquopy's build recipes and patches are MIT licensed: https://github.com/chaquo/chaquopy")
 
@@ -294,19 +350,19 @@ class Notices:
                      source="https://github.com/chaquo/chaquopy")
 
         openssl = self.pin("openssl", "LICENSE.txt", "AUTHORS.md")
-        self.add("openssl", "OpenSSL", "3.5.9", "Apache-2.0", "Python, tools", openssl,
+        self.add("openssl", "OpenSSL", openssl_version, "Apache-2.0", "Python, tools", openssl,
                  source=EXTRA["openssl"][2][0], pins=self.pins("openssl"))
         sqlite = self.cache.member("py-arm64-v8a", r"include/sqlite3\.h")
         chaquo("sqlite", "SQLite", re.search(r'#define SQLITE_VERSION\s+"([\d.]+)"', sqlite).group(1),
                "Public domain (blessing)", [("sqlite3.h", head(sqlite, r"^\*{20,}$"))])
-        self.add("xz", "liblzma (XZ Utils)", "5.4.6", "Public domain", "Python",
+        self.add("xz", "liblzma (XZ Utils)", xz_version, "Public domain", "Python",
                  self.pin("xz", "COPYING"), source=EXTRA["xz"][2][0], pins=self.pins("xz"))
         chaquo("expat", "Expat", "2.8.5", "MIT",
                self.pin("cpython", ("COPYING", r"[^/]+/Modules/expat/COPYING")))
         mpd = self.cache.member("cpython", r"[^/]+/Modules/_decimal/libmpdec/mpdecimal\.h")
         chaquo("libmpdec", "libmpdec", "2.5.1", "BSD-2-Clause", [("mpdecimal.h", head(mpd, r"^ \*/"))])
 
-        for name, license in [("cffi", "MIT"), ("bitarray", "PSF-2.0")]:
+        for name, license in [("cffi", "MIT-0"), ("bitarray", "PSF-2.0")]:
             add(name, name, version(name), license, "Python", self.pin(name, "LICENSE"), [name])
         add("cryptography", "cryptography", version("cryptography"), "Apache-2.0 OR BSD-3-Clause", "Python",
             self.pin("cryptography", "LICENSE", "LICENSE.APACHE", "LICENSE.BSD"), ["cryptography"])
@@ -335,8 +391,10 @@ class Notices:
             self.pin("ansicolors", ("METADATA", dist + "METADATA"), ("colors/colors.py", r"colors/colors\.py")),
             ["ansicolors"], note="The wheel has no license file; these are its metadata and source.")
         add("base58", "base58", version("base58"), "MIT", "Python",
-            self.pin("base58", ("METADATA", dist + "METADATA"), ("base58.py", r"base58\.py")),
-            ["base58"], note="The wheel has no license file; these are its metadata and source.")
+            self.pin("base58", ("METADATA", dist + "METADATA"), ("base58.py", r"base58\.py"))
+            + [("MIT License", mit("2015 David Keijser"))],
+            ["base58"], note="The wheel has no license file; these are its metadata, source and the license "
+                             "of https://github.com/keis/base58.")
         ripemd = self.cache.member("sslcrypto", r"sslcrypto/_ripemd\.py")
         add("sslcrypto", "sslcrypto", version("sslcrypto"), "MIT AND BSD-2-Clause", "Python",
             self.pin("sslcrypto", ("LICENSE", dist + "LICENSE"))
@@ -358,10 +416,7 @@ class Notices:
                  source="https://android.googlesource.com/platform/ndk", note="Linked into Tesseract.")
 
     def toolchains(self):
-        copyright = Path("/usr/share/doc/gcc-13-base/copyright").read_text()
-        start = copyright.index("GCC RUNTIME LIBRARY EXCEPTION")
-        end = re.search(r"\n\S.*(Autoconf|GNU Free Documentation|License:)", copyright[start:])
-        exception = copyright[start:start + end.start()] if end else copyright[start:]
+        exception = (NOTICES / "gcc-exception-3.1.txt").read_text()
         self.add("libgcc", "libgcc (Arm GCC toolchain)", "the build machine's arm-none-eabi-gcc",
                  "GPL-3.0-or-later WITH GCC-exception-3.1", "firmware",
                  [("GCC Runtime Library Exception", exception)] + self.up("LICENSE.txt"),
@@ -405,6 +460,10 @@ class Notices:
         out = subprocess.check_output(
             [str(ROOT / "gradlew"), "-q", ":app:dependencies", "--configuration", "releaseRuntimeClasspath",
              "-Ppm3.skipNative"], cwd=ROOT, text=True)
+        # Gradle reports a dependency it could not download in the tree and still exits with 0
+        failed = [line for line in out.splitlines() if re.search(r"\bFAILED\b", line)]
+        if failed:
+            raise SystemExit("Gradle could not resolve every dependency:\n" + "\n".join(failed))
         found = {}
         for line in out.splitlines():
             match = re.search(r"--- ([\w.\-]+):([\w.\-]+)(?::([\w.\-]+))?(?: -> ([\w.\-]+))?(.*)", line)
@@ -431,7 +490,8 @@ class Notices:
         if xz_java in left:
             version = left.pop(xz_java)
             self.add("xz-java", "XZ for Java", version, "Public domain", "app",
-                      [("xz-java-LICENSE.txt", (NOTICES / "xz-java-LICENSE.txt").read_text())],
+                      [("Libraries", f"{xz_java}:{version}\n"),
+                       ("xz-java-LICENSE.txt", (NOTICES / "xz-java-LICENSE.txt").read_text())],
                       source="https://tukaani.org/xz/java.html", maven=[xz_java])
         if left:
             raise SystemExit(f"add a family for these Gradle dependencies: {sorted(left)}")
@@ -487,11 +547,31 @@ def source_bundle(path, cache, notices):
                 out.addfile(info, io.BytesIO(data))
 
 
+def release_notes(path):
+    """What a release was built from, for its description."""
+    def commit(repository):
+        return subprocess.check_output(["git", "-C", repository, "rev-parse", "HEAD"], text=True).strip()
+
+    lines = ["## Source", "",
+             "The attached `source` tar file is the corresponding source of the APKs: the app, the Iceman "
+             "submodule, every pinned download and the Rust crates. GitHub's own source archives leave the "
+             "submodule out.", "",
+             f"- App: {APP_URL}/tree/{commit(ROOT)}",
+             f"- Proxmark3 (Iceman): {UPSTREAM_URL}/tree/{commit(UPSTREAM)}", "",
+             "Patches applied to it (native/patches):", ""]
+    lines += [f"- {p.name}" for p in sorted((ROOT / "native/patches").glob("*.patch"))]
+    lines += ["", "Pinned downloads (file, SHA-256, URL):", ""]
+    for name, (file, sha, urls) in sorted({**build.PINS, **build.WHEELS, **EXTRA}.items()):
+        lines.append(f"- `{file}` `{sha}` {urls[0]}")
+    path.write_text("\n".join(lines) + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cache", type=Path, default=Path.home() / ".cache/pm3-android")
     parser.add_argument("--sdk", type=Path)
     parser.add_argument("--source-bundle", type=Path)
+    parser.add_argument("--release-notes", type=Path)
     args = parser.parse_args()
     commit = subprocess.check_output(["git", "-C", str(UPSTREAM), "rev-parse", "HEAD"], text=True).strip()
     cache = Cache(args.cache)
@@ -509,6 +589,8 @@ def main():
     if args.source_bundle:
         source_bundle(args.source_bundle, cache, notices)
         print(f"source bundle: {args.source_bundle}")
+    if args.release_notes:
+        release_notes(args.release_notes)
 
 
 if __name__ == "__main__":

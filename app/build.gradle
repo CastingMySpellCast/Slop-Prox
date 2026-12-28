@@ -37,10 +37,10 @@ def gitOutput = { File directory, String... args ->
     }
     call.result.get().exitValue == 0 ? call.standardOutput.asText.get().trim() : ''
 }
+def appCommit = gitOutput(rootProject.projectDir, 'rev-parse', 'HEAD') ?: 'unknown'
+def appModified = gitOutput(rootProject.projectDir, 'status', '--porcelain') != ''
 
 tasks.register('collectNotices', Sync) {
-    def appCommit = gitOutput(rootProject.projectDir, 'rev-parse', 'HEAD') ?: 'unknown'
-    def appModified = gitOutput(rootProject.projectDir, 'status', '--porcelain') != ''
     def upstreamCommit = gitOutput(rootProject.file('third_party/proxmark3'), 'rev-parse', 'HEAD') ?: 'unknown'
     def info = groovy.json.JsonOutput.toJson(
         [appCommit: appCommit, appModified: appModified, upstreamCommit: upstreamCommit])
@@ -69,8 +69,11 @@ android {
         applicationId 'dev.proxmark.pocket'
         minSdk 26
         targetSdk 35
-        versionCode 9
-        versionName '1.4.0'
+        // a release tag must read v<versionName>; android.yml fails the tag build otherwise
+        versionCode 10
+        versionName '1.5.0'
+        // shown beside the version, so two builds of one version can be told apart
+        buildConfigField 'String', 'SOURCE_COMMIT', "\"${appCommit.take(7)}${appModified ? '+' : ''}\""
 
         if (!project.hasProperty('splitAbis')) {
             ndk {
@@ -94,14 +97,21 @@ android {
     def releaseKeystorePassword = (project.findProperty('PM3_KEYSTORE_PASSWORD') ?: System.getenv('PM3_KEYSTORE_PASSWORD'))?.toString()
     def releaseKeyAlias = (project.findProperty('PM3_KEY_ALIAS') ?: System.getenv('PM3_KEY_ALIAS'))?.toString()
     def releaseKeyPassword = (project.findProperty('PM3_KEY_PASSWORD') ?: System.getenv('PM3_KEY_PASSWORD'))?.toString()
-    def hasCustomReleaseSigning = releaseKeystorePath && new File(releaseKeystorePath).isFile() &&
+    // checked and opened as the same file: a relative path is relative to app/
+    def releaseKeystore = releaseKeystorePath ? file(releaseKeystorePath) : null
+    def hasCustomReleaseSigning = releaseKeystore?.isFile() &&
         releaseKeystorePassword && releaseKeyAlias && releaseKeyPassword
+    if (releaseKeystorePath && !hasCustomReleaseSigning) {
+        logger.warn(releaseKeystore.isFile()
+            ? 'PM3_KEYSTORE_PATH is set without its passwords and alias: signing with the public test key'
+            : "No keystore at ${releaseKeystore}: signing with the public test key")
+    }
     def testReleaseKeystore = file('test-release.keystore')
 
     signingConfigs {
         if (hasCustomReleaseSigning) {
             release {
-                storeFile file(releaseKeystorePath)
+                storeFile releaseKeystore
                 storePassword releaseKeystorePassword
                 keyAlias releaseKeyAlias
                 keyPassword releaseKeyPassword
@@ -175,6 +185,19 @@ android {
                     outputs.dir(folder)
                     doFirst { folder.mkdirs() }
                 }
+                if (project.hasProperty('pm3.requireFirmware')) {
+                    systemProperty 'pm3.requireFirmware', 'true'
+                }
+                // what the tests run or read besides the classpath, so that a change reruns them
+                inputs.files(rootProject.fileTree('native') { exclude '**/__pycache__/**' })
+                    .withPropertyName('pm3Native').withPathSensitivity(PathSensitivity.RELATIVE)
+                inputs.files(rootProject.fileTree('notices') { exclude '**/__pycache__/**' })
+                    .withPropertyName('pm3Notices').withPathSensitivity(PathSensitivity.RELATIVE)
+                inputs.files(['pm3pty', 'proxmark3', 'proxmark3-icopyx', 'commands.json']
+                        .collect { name -> pm3HostOut.file(name) })
+                    .withPropertyName('pm3Host').withPathSensitivity(PathSensitivity.RELATIVE)
+                inputs.files(pm3Out.dir('assets/pm3/firmware').asFileTree)
+                    .withPropertyName('pm3Firmware').withPathSensitivity(PathSensitivity.RELATIVE)
             }
         }
     }

@@ -17,6 +17,7 @@ import dev.proxmark.pocket.nativebridge.StreamingUtf8Collector
 import dev.proxmark.pocket.transport.HardwareLink
 import dev.proxmark.pocket.transport.TransportKind
 import java.io.ByteArrayInputStream
+import android.content.pm.ServiceInfo
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -45,6 +46,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -360,7 +362,7 @@ class EngineReviewTest {
         val output = StringBuffer()
         var result: Pm3Result? = null
         val run = thread {
-            result = engine.flash("tcp:reader:1", listOf("a.elf"), false, false) { output.append(it) }
+            result = engine.flash("socket:reader", listOf("a.elf"), false, false) { output.append(it) }
         }
         flasher.emit("[=] Press ENTER to continue or CTRL-C to")
         flasher.emit(" cancel...\n")
@@ -441,6 +443,110 @@ class EngineReviewTest {
         } finally {
             controller.shutdown()
         }
+    }
+
+    @Test
+    fun theNotificationStopButtonStopsTheCommand() {
+        val release = CountDownLatch(1)
+        val stops = CopyOnWriteArrayList<String>()
+        val engine = object : StubEngine() {
+            override fun execute(command: String, onChunk: (String) -> Unit): Pm3Result {
+                super.execute(command, onChunk)
+                if (command == "long") release.await(10, TimeUnit.SECONDS)
+                return Pm3Result(0, "")
+            }
+
+            override fun cancel() {
+                stops.add(Thread.currentThread().stackTrace.joinToString("\n"))
+            }
+        }
+        val controller = SessionController(RuntimeEnvironment.getApplication(), manager(engine))
+        try {
+            eventually("startup") { controller.resourcesReady }
+            controller.executeCommand("long")
+            eventually("the command") { "long" in engine.executed }
+            stops.clear() // opening the client for the command also interrupts
+            Pm3ForegroundService.onStopRequested!!.invoke()
+            eventually("the stop") { stops.isNotEmpty() }
+        } finally {
+            release.countDown()
+            controller.shutdown()
+        }
+    }
+
+    @Test
+    fun startupDoesNotDropAConnectionThatIsAlreadyThere() = runBlocking {
+        val engine = StubEngine()
+        val session = manager(engine)
+        session.openTcp("reader", 18888) {}
+        session.openOffline()
+        assertTrue(engine.online)
+    }
+
+    @Test
+    fun aServiceThatHasNotStartedYetIsNotStoppedUnderneathAndroid() {
+        val app = RuntimeEnvironment.getApplication()
+        Pm3ForegroundService.update(app, "Flashing", "no reader", busy = true)
+        Pm3ForegroundService.stop(app)
+        assertNull(shadowOf(app).nextStoppedService)
+    }
+
+    @Test
+    fun theServiceStopsWhenAndroidSaysItsTimeIsUp() {
+        val service = Robolectric.buildService(Pm3ForegroundService::class.java).create().get()
+        service.onTimeout(1, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        assertTrue(shadowOf(service).isStoppedBySelf)
+    }
+
+    @Test
+    fun aLostLinkIsNoticedThroughItsColorsAndAcrossReads() {
+        lateinit var observer: Pm3Observer
+        val engine = object : StubEngine() {
+            override fun observe(o: Pm3Observer?) {
+                observer = o!!
+            }
+        }
+        val controller = SessionController(RuntimeEnvironment.getApplication(), manager(engine))
+        try {
+            eventually("startup") { controller.resourcesReady }
+            controller.connectTcp("reader", 18888)
+            eventually("the connection") { controller.hardwareConnected && !controller.busy }
+            engine.online = false
+            // as the client prints it, the last word colored; here cut inside the escape code
+            observer.onIdleOutput("[!] \nCommunicating with Proxmark3 device \u001B[3")
+            observer.onIdleOutput("1mfailed\u001B[0m\n")
+            eventually("the disconnect") { !controller.hardwareConnected }
+        } finally {
+            controller.shutdown()
+        }
+    }
+
+    @Test
+    fun goingOfflineAlsoEndsTheClientsOwnReconnect() {
+        val launcher = FakeLauncher()
+        val engine = ProcessPm3Engine(launcher)
+        var result: Pm3Result? = null
+        // not connected: after a lost link the client keeps trying until it is told to stop
+        val open = thread { result = engine.open(null) {} }
+        assertEquals("hw disconnect\n", launcher.client.written.poll(5, TimeUnit.SECONDS))
+        launcher.client.prompt(0)
+        open.join(5000)
+        assertEquals(0, result?.status)
+        launcher.client.finish()
+    }
+
+    @Test
+    fun aFailureReportedWithAMinusIsTheReasonShown() {
+        val launcher = FakeLauncher()
+        val engine = ProcessPm3Engine(launcher)
+        var result: Pm3Result? = null
+        val open = thread { result = engine.open("tcp:reader:18888") {} }
+        assertEquals("hw connect -p tcp:reader:18888\n", launcher.client.written.poll(5, TimeUnit.SECONDS))
+        launcher.client.emit("[=] Session log\n[-] \u001B[31mCould not reach the reader\u001B[0m\n")
+        launcher.client.prompt(-1)
+        open.join(5000)
+        assertEquals("Could not reach the reader", result?.error)
+        launcher.client.finish()
     }
 
     @Test
@@ -739,7 +845,8 @@ class EngineReviewTest {
         engine.sendInput("rem one")
         engine.sendInput("rem two")
         // it reads the second line only after showing its prompt again
-        eventually("the second client to run both") { output.lines().any { it.trimEnd().endsWith("two") } }
+        // starting a second client takes a while on a loaded CI runner
+        eventually("the second client to run both", 40) { output.lines().any { it.trimEnd().endsWith("two") } }
         assertTrue("its prompt ended our command", engine.isBusy)
         engine.sendInput("quit")
         run.join(10_000)

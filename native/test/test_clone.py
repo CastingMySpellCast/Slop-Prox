@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The patched tools/pm3-clone.sh, with a stand-in for `pm3` and Android's `cmp`.
+
+    python3 native/host.py
+    python3 native/test/test_clone.py [--build app/build/pm3-host]
+"""
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+BUILD = ROOT / "app/build/pm3-host"
+SOURCE_UID, TARGET_UID = "AABBCCDD", "11223344"
+CONTENT = bytes(range(256)) * 4
+
+# answers the script's commands as the client would, and like it never replaces a file
+FAKE_PM3 = textwrap.dedent('''\
+    #!/usr/bin/env python3
+    import os, pathlib, sys
+    state = pathlib.Path(os.environ["FAKE_STATE"])
+    command = sys.argv[sys.argv.index("-c") + 1].split(";")[0]
+    words = command.split()
+
+    def save(name, data):
+        path = pathlib.Path(name)
+        number = 0
+        while path.exists():
+            number += 1
+            path = pathlib.Path(name).with_name(f"{pathlib.Path(name).stem}-{number:03d}.bin")
+        path.write_bytes(data)
+        print(f"[+] Saved {len(data)} bytes to binary file `{path}`")
+
+    content = (state / "source.bin").read_bytes()
+    restored = state / "restored"
+    if command.startswith("hf 14a info"):
+        done = (state / "autopwns").exists()
+        print(f"[+]  UID: {'11 22 33 44' if done else 'AA BB CC DD'}")
+        print("[+] MIFARE Classic 1K")
+    elif command.startswith("hf mf autopwn"):
+        with open(state / "autopwns", "a") as log:
+            log.write("x")
+        key = state / f"hf-mf-key{len((state / 'autopwns').read_text())}.bin"
+        key.write_bytes(bytes(192))
+        print(f"[+] Found keys have been dumped to `{key}`")
+        save(state / "hf-mf-auto-dump.bin", content)
+    elif command.startswith("hf mf restore"):
+        restored.touch()
+        print("[=]  1 | 00 | ( ok )")
+    elif command.startswith("hf mf dump"):
+        name = words[words.index("-f") + 1]
+        if restored.exists() and "dst-" in name:
+            data = bytearray((state / "target.bin").read_bytes())
+        else:
+            data = content
+        save(name, bytes(data))
+''')
+
+# toybox's cmp, which Android has, knows no -n
+ANDROID_CMP = textwrap.dedent('''\
+    #!/bin/sh
+    for argument in "$@"; do
+      case "$argument" in -n*) echo "cmp: Unknown option n" >&2; exit 2 ;; esac
+    done
+    exec /usr/bin/cmp "$@"
+''')
+
+
+class Clone(unittest.TestCase):
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.home = Path(home.name)
+        self.tools = self.home / "bin"
+        self.tools.mkdir()
+        for name, text in (("pm3", FAKE_PM3), ("cmp", ANDROID_CMP)):
+            (self.tools / name).write_text(text)
+            (self.tools / name).chmod(0o755)
+        self.state = self.home / "state"
+        self.state.mkdir()
+        (self.state / "source.bin").write_bytes(CONTENT)
+        self.work = self.home / "tmp" / "pm3"
+
+    def clone(self, target=CONTENT, port="socket:test"):
+        (self.state / "target.bin").write_bytes(target)
+        env = {**os.environ, "PATH": f"{self.tools}{os.pathsep}{os.environ['PATH']}", "TMPDIR": str(self.home / "tmp"),
+               "FAKE_STATE": str(self.state), "PM3_CLIENT": "/app/libpm3.so", "PM3_PORT": port}
+        run = subprocess.run(["bash", str(BUILD / "src/tools/pm3-clone.sh")], input="n\n", env=env,
+                             capture_output=True, text=True, timeout=60, cwd=self.home)
+        return run.returncode, run.stdout + run.stderr
+
+    def differs_at(self, offset):
+        target = bytearray(CONTENT)
+        target[offset] ^= 0xFF
+        return bytes(target)
+
+    def assertCloned(self, result):
+        self.assertEqual(result[0], 0, result[1])
+        self.assertIn("Clone completed", result[1])
+
+    def assertRefused(self, result):
+        self.assertNotEqual(result[0], 0, result[1])
+        self.assertNotIn("Clone completed", result[1])
+
+    def test_a_matching_copy(self):
+        self.assertCloned(self.clone())
+
+    def test_a_copy_that_differs(self):
+        self.assertRefused(self.clone(self.differs_at(100)))
+
+    def test_only_block_0_may_differ(self):
+        self.assertCloned(self.clone(self.differs_at(5)))
+
+    def test_a_copy_that_is_shorter(self):
+        self.assertRefused(self.clone(CONTENT[:512]))
+
+    def test_an_earlier_dump_is_neither_compared_nor_replaced(self):
+        self.work.mkdir(parents=True)
+        earlier = self.work / f"dst-{TARGET_UID}-dump.bin"
+        earlier.write_bytes(CONTENT)
+        self.assertRefused(self.clone(self.differs_at(100)))
+        self.assertEqual(earlier.read_bytes(), CONTENT)
+
+    def test_unreadable_ultralight_pages_are_named(self):
+        script = (BUILD / "src/tools/pm3-clone.sh").read_text()
+        check = script[script.index("ensure_mfu_read_ok() {"):]
+        check = check[:check.index("\n}\n") + 3]
+        # Android's awk, like mawk, has no three argument match()
+        awk = shutil.which("mawk")
+        if awk:
+            (self.tools / "awk").symlink_to(awk)
+        log = self.home / "dump.log"
+        log.write_text("[!] read failed at page 9\n[!] read failed at page 5\n")
+        env = {**os.environ, "PATH": f"{self.tools}{os.pathsep}{os.environ['PATH']}"}
+        run = subprocess.run(["bash", "-c", check + 'ensure_mfu_read_ok "$1"', "bash", str(log)], env=env,
+                             capture_output=True, text=True, timeout=60)
+        self.assertIn("Read failed for pages: 5 9", run.stdout + run.stderr)
+
+    def test_the_console_must_be_connected(self):
+        code, output = self.clone(port="")
+        self.assertEqual(code, 1, output)
+        self.assertIn("Connect to the Proxmark3 first", output)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--build", type=Path, default=BUILD)
+    args, rest = parser.parse_known_args()
+    BUILD = args.build.resolve()
+    unittest.main(argv=[sys.argv[0], *rest])

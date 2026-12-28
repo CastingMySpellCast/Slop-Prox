@@ -3,6 +3,7 @@ package dev.proxmark.pocket.flow
 import dev.proxmark.pocket.tools.MagicCardType
 import dev.proxmark.pocket.tools.TagFamily
 import dev.proxmark.pocket.tools.TagParser
+import dev.proxmark.pocket.tools.TagWorkflowEngine
 
 /** The kinds of rewritable blank the Copy/Write tasks know how to target. */
 enum class BlankKind(val label: String) {
@@ -71,7 +72,7 @@ object BlankIdentifier {
      * unlock/freeze dance has no single write command — see not_done notes).
      */
     fun writeCommandFor(kind: BlankKind, dumpFile: String, sizeFlag: String): String? = when (kind) {
-        BlankKind.MIFARE_GEN1A -> "hf mf cload -f $dumpFile"
+        BlankKind.MIFARE_GEN1A -> "hf mf cload ${TagWorkflowEngine.loadSize(sizeFlag)}-f $dumpFile"
         BlankKind.MIFARE_GEN2_CUID -> "hf mf restore $sizeFlag -f $dumpFile"
         BlankKind.MIFARE_GEN4 -> "hf mf gload $sizeFlag -f $dumpFile"
         BlankKind.MAGIC_NTAG -> "hf mfu restore -f $dumpFile"

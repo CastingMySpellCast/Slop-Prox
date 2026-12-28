@@ -32,7 +32,9 @@ data class FirmwarePlatform(
     val bluetooth: Boolean? = null,
     /** File names of the images, where they differ from the usual ones. */
     val files: Map<FirmwareImage, String> = emptyMap(),
-    val standaloneArchive: String = "standalone.tar.xz"
+    val standaloneArchive: String = "standalone.tar.xz",
+    /** What the build says to check before flashing this platform, such as an untested port. */
+    val warning: String? = null
 ) {
     val isPm5: Boolean get() = if (chip != null) chip == ElfImage.Chip.AT32 else id.startsWith("pm5")
     val isRdv4: Boolean get() = rdv4 ?: id.startsWith("rdv4")
@@ -96,7 +98,8 @@ data class FirmwareManifest(val version: String, val platforms: List<FirmwarePla
                 smartcard = entry.flag("smartcard"),
                 bluetooth = entry.flag("bluetooth"),
                 files = files,
-                standaloneArchive = entry.segment("standalone_archive") ?: "standalone.tar.xz"
+                standaloneArchive = entry.segment("standalone_archive") ?: "standalone.tar.xz",
+                warning = entry.string("warning").ifBlank { null }
             )
         }
 

@@ -48,7 +48,7 @@ object TagWorkflowEngine {
         if (foundKey != null) next = next.copy(lastKeyFile = foundKey)
 
         if (TagParser.isWriteCommand(cmd) && (status == null || status == 0) &&
-            clean.isNotBlank() && !TagParser.hasWriteError(clean)
+            clean.isNotBlank() && !TagParser.hasWriteError(clean, cmd)
         ) {
             next = next.copy(lastWriteSucceeded = true)
         }
@@ -119,6 +119,10 @@ object TagWorkflowEngine {
             magicType = found.magicType ?: previous.magicType
         )
     }
+
+    // cload and eload take a dump for 1K unless another size is named
+    // `cload` and `eload` take 1K unless told otherwise, and write only that much of a larger dump
+    internal fun loadSize(flag: String): String = if (flag == "--1k") "" else "$flag "
 
     private fun mfuSimType(title: String): Int = when {
         title.contains("AES", ignoreCase = true) -> 14
@@ -254,7 +258,7 @@ object TagWorkflowEngine {
                             stepBadge = "Ready · 1-Tap Clone",
                             title = "Write ${pendingHf.title} to This Gen1A Blank",
                             subtitle = "Clones saved dump `${pendingHf.dumpFile}` (UID ${pendingHf.uidOrId}) onto this Gen1A card.",
-                            command = "hf mf cload -f $safeDump",
+                            command = "hf mf cload ${loadSize(srcSize)}-f $safeDump",
                             placementPrompt = "Keep this Gen1A magic blank steady on the HF (flat) antenna.",
                             isPrimary = !ctx.lastWriteSucceeded,
                             isDestructive = true
@@ -342,7 +346,7 @@ object TagWorkflowEngine {
                         stepBadge = "Step 2 · Clone (Gen1A)",
                         title = "Clone to Gen1A Magic Card",
                         subtitle = "Uses saved dump `$dump`. Best for Chinese Gen1A magic blanks.",
-                        command = "hf mf cload -f $safeDump",
+                        command = "hf mf cload ${loadSize(sizeFlag)}-f $safeDump",
                         placementPrompt = "Remove the original card and place a Gen1A magic blank on the HF (flat) antenna.",
                         isPrimary = !ctx.lastWriteSucceeded,
                         isDestructive = true
@@ -370,8 +374,7 @@ object TagWorkflowEngine {
                         stepBadge = "Emulate",
                         title = "Load & Simulate Dump on Proxmark",
                         subtitle = "Uploads `$dump` into emulator memory and emulates UID ${tag.uidOrId}.",
-                        // eload defaults to --1k if no size flag is given, silently truncating a 2k/4k dump.
-                        command = "hf mf eload $sizeFlag -f $safeDump; hf mf sim $sizeFlag -u ${tag.uidOrId}"
+                        command = "hf mf eload ${loadSize(sizeFlag)}-f $safeDump; hf mf sim $sizeFlag -u ${tag.uidOrId}"
                     )
                     steps += NextStepAction(
                         id = "mf_step2_view",

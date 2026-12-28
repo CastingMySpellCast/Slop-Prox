@@ -152,11 +152,13 @@ object PhoneNfcOperations {
     ): () -> Unit {
         val adapter = runCatching { NfcAdapter.getDefaultAdapter(activity) }.getOrNull() ?: return {}
         if (!adapter.isEnabled) return {}
+        // The NDEF check is what gives a tag its Ndef or NdefFormatable technology, so writing NDEF needs it.
+        val skipNdef = if (task is PhoneNfcTask.WriteNdef) 0 else NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK
         val flags = NfcAdapter.FLAG_READER_NFC_A or
             NfcAdapter.FLAG_READER_NFC_B or
             NfcAdapter.FLAG_READER_NFC_F or
             NfcAdapter.FLAG_READER_NFC_V or
-            NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK
+            skipNdef
 
         val handled = java.util.concurrent.atomic.AtomicBoolean(false)
         runCatching {

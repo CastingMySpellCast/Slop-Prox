@@ -105,12 +105,15 @@ internal fun ColumnScope.ViewerScreen() {
 }
 
 /** Only these four packaged resources are reachable. Never fall back to a network request. */
-private class ViewerAssets(
+internal class ViewerAssets(
     private val assets: AssetManager,
     private val rememberCamera: (String) -> Unit,
     private val onFailure: () -> Unit
 ) : WebViewClient() {
-    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+    // The page reloads itself once a lost graphics context comes back, and that arrives here too.
+    // Every other navigation stays blocked.
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
+        request.url.toString().substringBefore('#') != view.url?.substringBefore('#')
 
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
         onFailure() // Removes the dead WebView and releases it through AndroidView.onRelease.

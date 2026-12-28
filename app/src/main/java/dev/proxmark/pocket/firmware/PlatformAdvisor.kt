@@ -114,6 +114,7 @@ object PlatformAdvisor {
 
     /** Why flashing [platform] on this reader may be wrong. */
     fun warnings(platform: FirmwarePlatform, traits: ReaderTraits): List<String> = buildList {
+        platform.warning?.let(::add)
         if (traits.connected) {
             if (traits.isPm5 && !platform.isPm5) add("This reader is a Proxmark5; the flasher refuses Proxmark3 images.")
             if (!traits.isPm5 && platform.isPm5) add("This reader is not a Proxmark5.")

@@ -99,6 +99,42 @@ class NoticesTest {
     }
 
     @Test
+    fun versionsMatchWhatIsBuilt() {
+        components.filter { it.has("pins") }.forEach { component ->
+            val pins = component.getJSONObject("pins")
+            pins.keys().forEach {
+                val pin = pins.getJSONObject(it)
+                assertTrue(
+                    "${component.getString("id")} ${component.getString("version")} against ${pin.getString("file")}",
+                    component.getString("version") in pin.getString("file") + " " + pin.getString("url")
+                )
+            }
+        }
+        val listed = components.filter { it.has("maven") }.flatMap { component ->
+            val texts = component.getJSONArray("texts")
+            File(root, "notices/" + texts.getJSONObject(0).getString("file")).readLines()
+        }.toSet()
+        val declared = Regex("""(?:implementation\s+|platform\()'([^':]+:[^':]+:[^':]+)'""")
+            .findAll(File(root, "app/build.gradle").readText()).map { it.groupValues[1] }.toList()
+        assertTrue(declared.any { "compose-bom" in it })
+        declared.forEach { assertTrue("notice for this version: $it (run notices/collect.py)", it in listed) }
+    }
+
+    @Test
+    fun scriptsStatedNonCommercialAreNamed() {
+        val upstream = File(root, "third_party/proxmark3")
+        val folders = listOf("client/pyscripts", "client/luascripts", "client/lualibs", "client/cmdscripts")
+        val scripts = folders.flatMap { File(upstream, it).walk().toList() } +
+            listOf("tools", "tools/mfc").flatMap { folder ->
+                File(upstream, folder).listFiles { f -> f.extension == "py" || f.extension == "sh" }.orEmpty().toList()
+            }
+        val stated = scripts.filter { it.isFile && it.readText().contains("for non-commercial use only", true) }
+            .map { it.relativeTo(upstream).invariantSeparatorsPath }.sorted()
+        val named = components.single { it.getString("id") == "noncommercial-scripts" }.getJSONArray("paths")
+        assertEquals(stated, named.strings().sorted())
+    }
+
+    @Test
     fun aboutScreenOpensFromItsEntryAndShowsSourceAndLicense() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         shadowOf(context.packageManager)

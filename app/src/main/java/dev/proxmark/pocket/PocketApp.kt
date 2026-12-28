@@ -11,6 +11,8 @@ import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.SaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -30,6 +32,8 @@ import dev.proxmark.pocket.ui.*
 fun PocketApp(app: AppScope) {
     val model = app.model
     val page = model.page
+    // above every early return, so that a page keeps its place while something covers it
+    val pageStates = rememberSaveableStateHolder()
     // firmware/standalone options: a full-screen overlay until it gets its own Page route
     if (model.firmwareScreen) {
         FirmwareScreen(model, app.shareFile) { model.firmwareScreen = false }
@@ -48,14 +52,17 @@ fun PocketApp(app: AppScope) {
         BackHandler {
             if (model.progress != null) stopping = true else model.setFieldMode(false)
         }
-        FieldModeScreen(
-            model = model,
-            connect = app.connect,
-            requestBluetoothPermission = app.requestBluetoothPermission,
-            onOpenSettings = { app.open(Page.SETTINGS) },
-            onExitFieldMode = { model.setFieldMode(false) }
-        )
-    } else Shell(app, back)
+        Box {
+            FieldModeScreen(
+                model = model,
+                connect = app.connect,
+                requestBluetoothPermission = app.requestBluetoothPermission,
+                onOpenSettings = { app.open(Page.SETTINGS) },
+                onExitFieldMode = { model.setFieldMode(false) }
+            )
+            Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { Notices(model) }
+        }
+    } else Shell(app, pageStates, back)
     PlotWindows(model)
     model.activePhoneNfcTask?.let { task ->
         dev.proxmark.pocket.nfc.PhoneNfcTaskSheet(
@@ -98,7 +105,7 @@ fun PocketApp(app: AppScope) {
 }
 
 @Composable
-private fun Shell(app: AppScope, back: () -> Unit) {
+private fun Shell(app: AppScope, pageStates: SaveableStateHolder, back: () -> Unit) {
     val model = app.model
     val page = model.page
     // A diagnostic or saved report covers the page it was opened from.
@@ -148,15 +155,20 @@ private fun Shell(app: AppScope, back: () -> Unit) {
                     contentAlignment = Alignment.TopCenter) {
                     key(page, check) {
                         val entrance = entrance()
-                        if (check != null || page.scrolls) {
-                            Column(entrance.widthIn(max = 560.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                                .padding(top = 4.dp, bottom = Space.section)) {
-                                if (check != null) CheckScreen(app, check) else {
+                        val scrolling = entrance.widthIn(max = 560.dp).fillMaxWidth()
+                        if (check != null) {
+                            Column(scrolling.verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = Space.section)) {
+                                CheckScreen(app, check)
+                            }
+                        } else pageStates.SaveableStateProvider(page.name) {
+                            if (page.scrolls) {
+                                Column(scrolling.verticalScroll(rememberScrollState())
+                                    .padding(top = 4.dp, bottom = Space.section)) {
                                     page.content(this, app)
                                     Links(app, page)
                                 }
-                            }
-                        } else Column(entrance.fillMaxSize()) { page.content(this, app) }
+                            } else Column(entrance.fillMaxSize()) { page.content(this, app) }
+                        }
                     }
                 }
             }

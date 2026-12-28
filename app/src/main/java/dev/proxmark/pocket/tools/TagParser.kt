@@ -1118,8 +1118,18 @@ internal object TagParser {
         RegexOption.IGNORE_CASE
     )
 
-    fun hasWriteError(clean: String): Boolean =
-        clean.lineSequence().any { !it.contains("Hint:") && writeErrorRe.containsMatchIn(it) }
+    // the client leaves blocks out and goes on: read-only sectors without --force, a short dump, no answer
+    private val incompleteWriteRe = Regex("""skipping,\s+use|ends\s+before\s+block|time\s+out""", RegexOption.IGNORE_CASE)
+    // `hf mf restore` status table. Key B is tried first, so the last line of a block is its result.
+    private val restoreStatusRe = Regex("""(\d+)\s*\|[^|\n]*\|\s*\(\s*(ok|fail)\s*\)""")
+
+    fun hasWriteError(clean: String, lowerCmd: String = ""): Boolean {
+        val said = clean.lines().filterNot { it.contains("Hint:") }
+        if (said.any { incompleteWriteRe.containsMatchIn(it) }) return true
+        if (!lowerCmd.startsWith("hf mf restore")) return said.any { writeErrorRe.containsMatchIn(it) }
+        val blocks = restoreStatusRe.findAll(clean).associate { it.groupValues[1] to it.groupValues[2] }
+        return blocks.isEmpty() || "fail" in blocks.values
+    }
 
     // `hw version` of RDV4 builds
     private val extFlashRe = Regex(

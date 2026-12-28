@@ -27,6 +27,13 @@
 <header hidden id="file-header"><svg class="brand"><use href="#cube"/></svg>Proxmark3 RDV4</header>
 <main>
   <section class="view">
+    <div id="guide" hidden>
+      <div role="status">
+        <h2>Offline parts guide</h2>
+        <p>3D is unavailable. You can still change the hardware shown in the guide and read about each part.</p>
+      </div>
+      <button id="retry">Retry 3D</button>
+    </div>
     <div id="stage">
       <div id="shadow"></div>
       <canvas id="model" tabindex="0" aria-label="Interactive Proxmark3. Drag or use arrow keys to rotate. Pinch or use plus and minus to zoom. Tap a component to inspect it."></canvas>
@@ -48,7 +55,7 @@
       <button data-mode="open" aria-pressed="true"><svg><use href="#open"/></svg>Open</button>
       <button data-mode="exploded"><svg><use href="#layers"/></svg>Exploded</button>
     </div>
-    <p id="summary" hidden></p>
+    <p id="summary" aria-hidden="true" hidden></p>
   </section>
   <section class="options">
     <div class="row">

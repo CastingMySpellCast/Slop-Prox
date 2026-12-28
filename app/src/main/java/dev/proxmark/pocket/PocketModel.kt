@@ -127,6 +127,14 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var showModel by mutableStateOf(prefs.getBoolean("model", true))
         private set
     var notice by mutableStateOf<Notice?>(null)
+
+    /**
+     * An action that did not work, said where the user is. [error] is for the reader link:
+     * its dialog says the connection ended and offers the pairing guide.
+     */
+    fun actionFailed(message: String, retry: (() -> Unit)? = null) {
+        notice = Notice(message, retry?.let { "Retry" }, retry ?: {})
+    }
     var test by mutableStateOf<TestKind?>(null)
         private set
     var result by mutableStateOf<Report?>(null)
@@ -180,6 +188,13 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         private set
     private var examples by mutableStateOf(emptyList<Report>())
     val visibleHistory get() = if (demo) examples else reports
+
+    /** Clearing is offered only while the list it removes is on screen. */
+    val canClearHistory
+        get() = page == Page.HISTORY && !detail && visibleHistory.isNotEmpty()
+
+    fun clearHistoryWarning() = clearHistoryWarning(visibleHistory.size, if (demo) 0 else history.unreadableCount())
+
     var command by mutableStateOf(TestKind.LINK)
         private set
     var pingCount by mutableStateOf(1)
@@ -209,7 +224,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val endpoint = controller.networkEndpoint
         val refused = controller.applyStartOptions(options)
         if (refused != null) {
-            error = refused
+            actionFailed(refused)
             return
         }
         commandHistory = if (options.incognito) emptyList() else loadCommandHistory()
@@ -492,7 +507,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                     val file = if (File(targetName).isAbsolute) File(targetName) else File(base, targetName)
                     val document = withContext(Dispatchers.IO) { runCatching { DumpDocument.load(file) }.getOrNull() }
                     if (document == null) {
-                        error = "Could not load saved dump ${file.name} for Phone NFC write."
+                        actionFailed("Could not load saved dump ${file.name} for Phone NFC write.")
                         return@launch
                     }
                     val bytes = document.bytes
@@ -657,7 +672,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
         if (saved != null && !cloneCommand.isNullOrBlank()) {
             closePreview()
-            runTerminalCommand(cloneCommand, switchToTerminal = true)
+            runTerminalCommand(cloneCommand.replace(suggestedName, saved.name), switchToTerminal = true)
         }
         return saved
     }

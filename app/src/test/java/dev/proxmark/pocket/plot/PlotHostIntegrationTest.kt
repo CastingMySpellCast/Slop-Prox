@@ -208,7 +208,8 @@ class PlotHostIntegrationTest {
             await("the sweep") { plot.isOpen && plot.graph?.samples?.size == 256 }
             // the orange and blue lines its output names, at 125 and 134 kHz
             assertEquals(95 to 88, plot.graph!!.markerC to plot.graph!!.markerD)
-            assertEquals(220 - 128, plot.graph!!.samples[94])
+            // the simulator peaks at 66 (33.8 V) next to divisor 95; the client centres the sweep on 128
+            assertEquals(66 - 128, plot.graph!!.samples[94])
         }
     }
 

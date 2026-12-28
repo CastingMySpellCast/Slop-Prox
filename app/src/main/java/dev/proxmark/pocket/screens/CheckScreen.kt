@@ -65,7 +65,7 @@ private fun Chart(report: Report) {
     when (report.kind) {
         TestKind.LINK -> {
             SectionTitle("Reply time in ms")
-            BarChart(samples, Modifier.padding(top = 6.dp))
+            if (samples.isEmpty()) Note("No samples") else BarChart(samples, Modifier.padding(top = 6.dp))
         }
         TestKind.ANTENNA -> if (samples.size == 256) {
             SectionTitle("LF sweep")

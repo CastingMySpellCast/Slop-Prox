@@ -196,8 +196,10 @@ class CardVault(root: File) {
 
     fun dictionaries(): List<KeyDictionarySummary> = KeyDictionaryStore.listDictionaries(dictionaryDir)
 
-    /** Fails rather than replace a dictionary of the same name. */
+    /** Fails with [FileAlreadyExistsException] when there is a dictionary of the same name already. */
     fun createDictionary(name: String, keys: String = ""): File {
+        val existing = File(dictionaryDir, "${KeyDictionaryStore.sanitizeDictionaryName(name)}.dic")
+        if (existing.exists()) throw FileAlreadyExistsException(existing, reason = "${existing.name} already exists")
         val file = KeyDictionaryStore.createDictionary(dictionaryDir, name)
         if (keys.isNotBlank()) KeyDictionaryStore.addKeys(file, keys)
         return file

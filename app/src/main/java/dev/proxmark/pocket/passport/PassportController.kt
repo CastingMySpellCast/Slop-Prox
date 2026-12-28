@@ -8,11 +8,20 @@ import androidx.lifecycle.viewModelScope
 import dev.proxmark.pocket.nativebridge.Pm3Launcher
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val CAMERA_PHOTO_AGE_MS = 60 * 60 * 1000L
 
 /** The connected reader, as far as the passport screen needs it. */
 internal interface PassportReaderLink {
@@ -31,9 +40,9 @@ internal class PassportController(
     private val launcher: Pm3Launcher,
     private val scratch: File,
     private val reader: PassportReaderLink,
-    private val io: CoroutineDispatcher = Dispatchers.IO
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    val store: PassportStore = PassportStore(launcher.userDir)
 ) : ViewModel() {
-    val store = PassportStore(launcher.userDir)
 
     var key by mutableStateOf(PassportKey())
 
@@ -55,17 +64,34 @@ internal class PassportController(
         private set
     var scanNote by mutableStateOf("")
 
+    /** A picked photo is being copied or read, which [cancelImport] can stop. */
+    var importing by mutableStateOf(false)
+        private set
+    private var scanJob: Job? = null
+    private var importFile: File? = null
+    private val imports = File(scratch, "imports")
+
+    init {
+        // whatever a process that died mid-scan left behind
+        for (name in listOf("imports", "mrz-ocr", "passport-pictures")) File(scratch, name).deleteRecursively()
+        // a fresh camera photo may still be on its way to a recreated screen
+        File(scratch, "camera/photo.jpg").takeIf { System.currentTimeMillis() - it.lastModified() > CAMERA_PHOTO_AGE_MS }?.delete()
+    }
+
     fun unavailableReason(): String? = launcher.unavailableReason ?: reader.unavailable()
 
     fun refresh() {
         viewModelScope.launch { dumps = withContext(io) { store.dumps() } }
     }
 
+    private var cancelled = false
+
     fun read() {
         val typed = key
         if (working != null || typed.problem() != null || reader.unavailable() != null) return
         working = "Reading the chip… keep the passport still."
         reading = true
+        cancelled = false
         error = null
         log = ""
         viewModelScope.launch {
@@ -82,12 +108,13 @@ internal class PassportController(
                 log = text.trim()
                 val failure = PassportErrors.classify(text.lines())
                 if (withContext(io) { holdsDump(dir) }) {
-                    withContext(io) { File(dir, "pm3.log").writeText(text) }
+                    withContext(io) { File(dir, READ_LOG).writeText(text) }
                     load(dir)
-                    error = failure
+                    error = if (cancelled) PassportErrors.CANCELLED else failure
                 } else {
                     withContext(io) { store.discardIfEmpty(dir) }
-                    error = failure ?: result.error?.let { ReadError("The read failed", it) } ?: PassportErrors.NOTHING
+                    error = if (cancelled) PassportErrors.CANCELLED
+                    else failure ?: result.error?.let { ReadError("The read failed", it) } ?: PassportErrors.NOTHING
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -103,6 +130,7 @@ internal class PassportController(
 
     fun cancel() {
         if (!reading) return
+        cancelled = true
         error = PassportErrors.CANCELLED
         reader.cancel()
     }
@@ -114,7 +142,7 @@ internal class PassportController(
         log = ""
         viewModelScope.launch {
             try {
-                log = withContext(io) { File(dir, "pm3.log").takeIf { it.isFile }?.readText().orEmpty() }
+                log = withContext(io) { File(dir, READ_LOG).takeIf { it.isFile }?.readText().orEmpty() }
                 load(dir)
             } catch (e: CancellationException) {
                 throw e
@@ -141,26 +169,104 @@ internal class PassportController(
         log = ""
     }
 
+    /** Deletes a record. An open one closes only once its files are confirmed gone. */
     fun delete(dir: File) {
         if (working != null) return
-        if (record?.directory == dir) close()
+        working = "Deleting the dump…"
+        error = null
         viewModelScope.launch {
-            withContext(io) { runCatching { store.delete(dir) } }
-            refresh()
+            try {
+                val left = withContext(io) { store.delete(dir) }
+                if (left.isNotEmpty()) {
+                    error = ReadError("Not everything was deleted", "Still on the phone: ${left.joinToString { it.name }}. Try Delete again.")
+                } else if (record?.directory == dir) {
+                    close()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = ReadError("The dump could not be deleted", e.message ?: "Its files are still on the phone.")
+            } finally {
+                working = null
+                refresh()
+            }
         }
     }
 
     /** Fills the form from a photo of the data page. It never starts a read by itself. */
     fun scan(recognise: (Pm3Launcher) -> MrzText.Result) {
+        startScan { withClient(recognise) }
+    }
+
+    /** [scan] of the photo the camera wrote, which is deleted however that ends. */
+    fun scanPhoto(photo: File, recognise: (Pm3Launcher, File) -> MrzText.Result) {
+        val started = startScan(done = { photo.delete() }) { withClient { recognise(it, photo) } }
+        if (!started) photo.delete()
+    }
+
+    /**
+     * [scan] of a picked picture: [open] and all reading happen off the main
+     * thread, into a temporary file of this import alone.
+     */
+    fun importPhoto(open: () -> InputStream?, recognise: (Pm3Launcher, File) -> MrzText.Result) {
         if (working != null) return
+        imports.mkdirs()
+        val copy = File.createTempFile("photo-", ".img", imports)
+        importFile = copy
+        importing = true
+        startScan(done = { copy.delete() }) {
+            val job = currentCoroutineContext()
+            try {
+                (open() ?: throw IOException()).use { input ->
+                    copy.outputStream().use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        while (true) {
+                            job.ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                throw IOException("The picture could not be opened.", e)
+            }
+            job.ensureActive()
+            withClient { recognise(it, copy) }
+        }
+    }
+
+    /** Gives up on a picked picture. A provider that hangs is left to itself. */
+    fun cancelImport() {
+        if (!importing) return
+        scanJob?.cancel()
+        scanJob = null
+        importFile?.delete()
+        importing = false
+        working = null
+    }
+
+    private fun withClient(recognise: (Pm3Launcher) -> MrzText.Result): MrzText.Result {
+        launcher.unavailableReason?.let { throw IOException(it) }
+        launcher.prepare()
+        return recognise(launcher)
+    }
+
+    /** [done] runs on success, failure and cancellation alike. */
+    private fun startScan(done: () -> Unit = {}, work: suspend () -> MrzText.Result): Boolean {
+        if (working != null) return false
         working = "Looking for the MRZ in the photo…"
         scanNote = ""
-        viewModelScope.launch {
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
                 val result = withContext(io) {
-                    launcher.unavailableReason?.let { throw java.io.IOException(it) }
-                    launcher.prepare()
-                    recognise(launcher)
+                    try {
+                        work()
+                    } finally {
+                        done()
+                    }
                 }
                 fill(result)
             } catch (e: CancellationException) {
@@ -168,9 +274,19 @@ internal class PassportController(
             } catch (e: Exception) {
                 scanNote = e.message ?: "The photo could not be read."
             } finally {
-                working = null
+                // a cancelled scan must not clear the state of the one after it
+                if (scanJob === coroutineContext[Job]) {
+                    scanJob = null
+                    importing = false
+                    working = null
+                }
             }
         }
+        scanJob = job
+        // also when the job is cancelled before it ever ran
+        job.invokeOnCompletion { if (it is CancellationException) done() }
+        job.start()
+        return true
     }
 
     fun fill(result: MrzText.Result) {

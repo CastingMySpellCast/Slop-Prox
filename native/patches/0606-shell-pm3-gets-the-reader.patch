@@ -1,0 +1,76 @@
+pm3 and pm3-clone reach the reader from the app's console: the client hands it over for the length of the command and names the port in PM3_PORT
+
+diff --git a/client/src/cmdparser.c b/client/src/cmdparser.c
+--- a/client/src/cmdparser.c
++++ b/client/src/cmdparser.c
+@@ -335,6 +335,61 @@
+ }
+ 
+ 
++#if !defined(_WIN32)
++// whether a shell command runs a client of its own: pm3, proxmark3 or pm3-clone
++static bool starts_a_client(const char *command) {
++
++    if (strstr(command, "pm3-clone") != NULL) {
++        return true;
++    }
++
++    const char *names[] = { "pm3", "proxmark3" };
++    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
++        size_t len = strlen(names[i]);
++        for (const char *at = strstr(command, names[i]); at != NULL; at = strstr(at + 1, names[i])) {
++            char before = (at == command) ? ' ' : at[-1];
++            if (strchr(" ;&|(\"'`/", before) != NULL && (at[len] == '\0' || strchr(" ;&|)\"'`", at[len]) != NULL)) {
++                return true;
++            }
++        }
++    }
++    return false;
++}
++#endif
++
++// Under the Android app the reader sits behind a socket that serves one client at
++// a time. A command that starts another client gets the reader for as long as it
++// runs: this client lets go, names the port in PM3_PORT for pm3, and connects
++// again afterwards.
++static int execute_shell_command(const char *command) {
++#if !defined(_WIN32)
++    if (app_markers() && g_session.pm3_present && starts_a_client(command)) {
++        char port[sizeof(g_conn.serial_port_name)];
++        memcpy(port, g_conn.serial_port_name, sizeof(port));
++        uint32_t speed = g_conn.uart_speed;
++
++        StopReconnectProxmark();
++        clearCommandBuffer();
++        WaitForTxIdle(100);
++        CloseProxmark(g_session.current_device);
++
++        setenv("PM3_PORT", port, 1);
++        int ret = execute_system_command(command);
++        unsetenv("PM3_PORT");
++
++        OpenProxmark(&g_session.current_device, port, false, 10, false, speed);
++        if (g_session.pm3_present && TestProxmark(g_session.current_device) != PM3_SUCCESS) {
++            CloseProxmark(g_session.current_device);
++        }
++        if (g_session.pm3_present == false) {
++            PrintAndLogEx(WARNING, "The Proxmark3 did not come back, connect again");
++        }
++        return ret;
++    }
++#endif
++    return execute_system_command(command);
++}
++
+ // Command tree walk state, see walkCommandsRecursive()
+ static command_visitor_t s_walk_visitor = NULL;
+ static void *s_walk_ctx = NULL;
+@@ -425,7 +480,7 @@
+     }
+ 
+     if (Cmd[0] == '!') {
+-        return execute_system_command(Cmd + 1);
++        return execute_shell_command(Cmd + 1);
+     }
+ 
+     char cmd_name[128] = {0};

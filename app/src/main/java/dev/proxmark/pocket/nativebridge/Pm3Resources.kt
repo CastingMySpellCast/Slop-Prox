@@ -74,6 +74,13 @@ object Pm3Resources {
 
     fun listPyScripts(context: Context): List<String> = listScripts(context, "pyscripts", "py")
 
+    /** Whether `-h` only prints help. The client runs a .cmd script whatever its arguments are. */
+    fun scriptHasHelp(name: String, source: String): Boolean = when (name.substringAfterLast('.').lowercase()) {
+        "lua" -> Regex("""==\s*['"]h['"]\s*then""").containsMatchIn(source)
+        "py" -> "ArgumentParser(" in source && "add_help=False" !in source
+        else -> false
+    }
+
     // the user's scripts and the bundled ones, as `script list` shows them
     private fun listScripts(context: Context, folder: String, extension: String): List<String> =
         listOf(pm3Dir(context), shareDir(context)).flatMap { base ->

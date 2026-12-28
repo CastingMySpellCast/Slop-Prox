@@ -54,6 +54,25 @@ All Android hardware streams are bridged into the embedded RRG/Iceman client via
 
 Tap the reader or its **3D** badge on **Home** (after your first connection, **Settings → 3D model**) to inspect the interactive offline RDV4 + Blue Shark 3D model (Closed, Open, Exploded views, antenna swaps, and part highlighting). Runs offline inside Android System WebView from four packaged assets with network loads blocked.
 
+If WebGL or the model fails to load, the **Offline parts guide** keeps the hardware choices and part descriptions available. Select **Retry 3D** to reload the viewer. When the graphics context returns on its own, the model reopens with the current selection. The guide needs a working WebView. All changes in this view affect the illustration only.
+
+With a keyboard, use Tab to reach the model, the arrow keys to rotate, plus or minus to zoom and Home to reset. Press Enter or Space on a part to read its description without moving focus away from the list.
+
+### Testing the viewer independently
+
+The browser tests exercise the packaged assets and an optional self-contained HTML file. Use Node.js 20 or newer and Python with Playwright and Chromium installed. Set `CHROMIUM` to a local browser executable if needed.
+
+```sh
+cd art/viewer
+npm ci
+npm run build -- ../../../pocket-viewer.html
+python3 test_viewer.py ../../../pocket-viewer.html
+```
+
+## App privacy
+
+On Android 13 and newer, Pocket asks Android to hide the app preview in Recents. You can still take screenshots while using the app. File sharing is limited to the app’s workspace, the photo the camera writes while scanning a passport’s MRZ, and copies of pictures you share. Other temporary files stay private.
+
 ## Building and testing
 
 Clone with submodules so upstream `RfidResearchGroup/proxmark3` is checked out at `third_party/proxmark3`:
@@ -76,7 +95,7 @@ Requirements: JDK 17, Android SDK Platform 35, Build Tools 35.0.0, Android NDK `
 ./gradlew -PsplitAbis=true assembleRelease
 ```
 
-Optional private release signing can be supplied via environment variables or Gradle `-P` properties (`PM3_KEYSTORE_PATH`, `PM3_KEYSTORE_PASSWORD`, `PM3_KEY_ALIAS`, `PM3_KEY_PASSWORD`); when unset, `assembleRelease` falls back to the public `app/test-release.keystore` so release APKs are immediately installable and upgrade-compatible.
+Optional private release signing can be supplied via environment variables or Gradle `-P` properties (`PM3_KEYSTORE_PATH`, `PM3_KEYSTORE_PASSWORD`, `PM3_KEY_ALIAS`, `PM3_KEY_PASSWORD`); when unset, `assembleRelease` falls back to the public `app/test-release.keystore` so release APKs are immediately installable and upgrade-compatible. In CI the keystore secrets are used only for `v*` release tags; other builds are signed with the public test key, so Android will not install them over a release signed with yours.
 
 The Compose screens are tested with Robolectric: every page opens in both themes, on a small phone with large text, and sideways. `-Pscreens=build/screens` saves a picture of each.
 

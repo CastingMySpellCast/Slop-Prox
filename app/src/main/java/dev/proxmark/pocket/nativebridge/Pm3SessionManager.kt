@@ -82,6 +82,15 @@ class Pm3SessionManager(
         }
     }
 
+    /** Why the connected reader can't be flashed without a cable, or null when it can. */
+    val wirelessFlashBlock: String? get() = engine.wirelessFlashBlock
+
+    /**
+     * Why [request] would be refused, or null; set [Pm3FlashRequest.wireless] for BT, BLE and
+     * Wi-Fi. A screen can ask before it gives up the link, which a refused flash does not.
+     */
+    fun flashRefusal(request: Pm3FlashRequest): String? = engine.flashRefusal(request)
+
     /** Prompts, device capabilities, plot and picture requests and unsolicited output. */
     fun observe(observer: Pm3Observer?) = nativeEngine.observe(observer)
 
@@ -204,6 +213,8 @@ class Pm3SessionManager(
         ensureReady()
         checkNotFlashing()
         linkLock.withLock {
+            // a connection made while the caller was still waiting stays
+            if (isConnected() || usingDemo) return@withLock Pm3Result(0, "")
             closeLocked()
             if (!nativeEngine.isNativeAvailable) {
                 Pm3Result(
@@ -335,8 +346,11 @@ class Pm3SessionManager(
         linkProvider: (attempt: Int) -> HardwareLink?,
         request: Pm3FlashRequest,
         onChunk: (String) -> Unit
-    ): Pm3Result = overBridge(linkProvider) { port ->
-        nativeEngine.flash(request.copy(port = port), onChunk)
+    ): Pm3Result {
+        checkNotFlashing()
+        // refused before the link is given up
+        nativeEngine.flashRefusal(request)?.let { return Pm3Result(-1, "", it) }
+        return overBridge(linkProvider) { port -> nativeEngine.flash(request.copy(port = port), onChunk) }
     }
 
     private fun overBridge(
@@ -409,6 +423,9 @@ class Pm3SessionManager(
             return@withContext demoEngine.flash(request, onChunk)
         }
         checkNotFlashing()
+        nativeEngine.flashRefusal(request.copy(port = portSpec))?.let {
+            return@withContext Pm3Result(-1, "", it)
+        }
         linkLock.withLock {
             closeLocked()
             isFlashing = true

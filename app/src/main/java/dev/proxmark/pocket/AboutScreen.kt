@@ -68,6 +68,9 @@ internal fun loadNotices(assets: AssetManager): Notices {
     )
 }
 
+/** The version and the source commit, e.g. "1.5.0 (a200bcf)"; "+" marks uncommitted changes. */
+internal val versionLabel = "${BuildConfig.VERSION_NAME} (${BuildConfig.SOURCE_COMMIT})"
+
 /** The one line other screens need: a row that opens the about screen over them. */
 @Composable
 fun AboutEntry() {
@@ -118,7 +121,7 @@ internal fun AboutScreen(close: () -> Unit) {
 @Composable
 private fun About(notices: Notices, show: (String, String) -> Unit) {
     Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Proxmark Pocket ${BuildConfig.VERSION_NAME}", style = typography.headlineSmall)
+        Text("Proxmark Pocket $versionLabel", style = typography.headlineSmall)
         Text("Copyright © the Proxmark Pocket contributors. This program is free software: you can " +
             "redistribute it and/or modify it under the terms of the GNU General Public License, version 3 " +
             "or (at your option) any later version. It comes with no warranty.")

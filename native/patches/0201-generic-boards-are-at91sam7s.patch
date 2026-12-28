@@ -1,0 +1,31 @@
+Define CHIP_AT91SAM7S for every generic board
+
+The CMake build does this (common_arm/Hal.cmake). The Makefile only did for
+LED_ORDER=PM3EASY, so firmware built here for other generic boards, all of
+them AT91SAM7S, reported "hw tia" as unsupported and left the slow clock
+measurement out of "hw status".
+
+--- a/common_arm/Makefile.hal
++++ b/common_arm/Makefile.hal
+@@ -149,8 +149,9 @@
+     endif
+     PLTNAME = Proxmark3 generic target
+     PLATFORM_FPGA = xc2s30
++    PLATFORM_DEFS = -DCHIP_AT91SAM7S
+     ifeq ($(LED_ORDER),PM3EASY)
+-        PLATFORM_DEFS = -DLED_ORDER_PM3EASY -DCHIP_AT91SAM7S
++        PLATFORM_DEFS += -DLED_ORDER_PM3EASY
+     endif
+ else ifeq ($(PLATFORM),PM3GENERIC)
+     # FPGA bitstream files, the order doesn't matter anymore
+@@ -166,8 +167,9 @@
+     endif
+     PLTNAME = Proxmark3 generic target
+     PLATFORM_FPGA = xc2s30
++    PLATFORM_DEFS = -DCHIP_AT91SAM7S
+     ifeq ($(LED_ORDER),PM3EASY)
+-        PLATFORM_DEFS = -DLED_ORDER_PM3EASY -DCHIP_AT91SAM7S
++        PLATFORM_DEFS += -DLED_ORDER_PM3EASY
+     endif
+ else ifeq ($(PLATFORM),PM3ICOPYX)
+     # FPGA bitstream files, the order doesn't matter anymore - only hf has a bitstream

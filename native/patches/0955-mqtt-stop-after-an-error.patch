@@ -1,0 +1,62 @@
+mqtt send: stop after a failed connect, and join the refresher thread once
+
+diff --git a/client/src/cmdmqtt.c b/client/src/cmdmqtt.c
+--- a/client/src/cmdmqtt.c
++++ b/client/src/cmdmqtt.c
+@@ -185,7 +185,7 @@
+ 
+ static int mqtt_send(const char *addr, const char *port, const char *topic, char *msg, const char *fn) {
+ 
+-    uint8_t *data;
++    uint8_t *data = NULL;
+     size_t bytes_read = 0;
+     if (fn != NULL) {
+         int res = loadFile_TXTsafe(fn, "", (void **)&data, &bytes_read, true);
+@@ -199,6 +199,7 @@
+ 
+     if (sockfd == -1) {
+         PrintAndLogEx(FAILED, "Failed to open socket");
++        free(data);
+         return mqtt_exit(PM3_EFAILED, sockfd, NULL);
+     }
+ 
+@@ -223,15 +224,16 @@
+     // check that we don't have any errors
+     if (client.error != MQTT_OK) {
+         PrintAndLogEx(FAILED, "error: %s", mqtt_error_str(client.error));
+-        mqtt_exit(PM3_EFAILED, sockfd, NULL);
++        free(data);
++        return mqtt_exit(PM3_EFAILED, sockfd, NULL);
+     }
+ 
+     // start a thread to refresh the client (handle egress and ingree client traffic)
+     pthread_t client_daemon;
+     if (pthread_create(&client_daemon, NULL, mqtt_client_refresher, &client)) {
+         PrintAndLogEx(FAILED,  "Failed to start client daemon");
+-        mqtt_exit(PM3_EFAILED, sockfd, NULL);
+-
++        free(data);
++        return mqtt_exit(PM3_EFAILED, sockfd, NULL);
+     }
+ 
+     PrintAndLogEx(INFO, _CYAN_("%s") " is ready", cid);
+@@ -244,15 +246,17 @@
+         mqtt_publish(&client, topic, msg, strlen(msg) + 1, MQTT_PUBLISH_QOS_0);
+     }
+ 
++    int res = PM3_SUCCESS;
+     if (client.error != MQTT_OK) {
+         PrintAndLogEx(INFO, "error: %s", mqtt_error_str(client.error));
+-        mqtt_exit(PM3_ESOFT, sockfd, &client_daemon);
++        res = PM3_ESOFT;
+     }
+ 
+     msleep(4000);
+ 
+     PrintAndLogEx(INFO, _CYAN_("%s") " disconnecting from " _CYAN_("%s"), cid, addr);
+-    return mqtt_exit(PM3_SUCCESS, sockfd, &client_daemon);
++    free(data);
++    return mqtt_exit(res, sockfd, &client_daemon);
+ }
+ 
+ static int CmdMqttSend(const char *Cmd) {

@@ -82,11 +82,19 @@ class ClientSettingsHostTest {
             assertEquals(on, apply(PreferenceChange.Output(on)).dense)
             assertEquals(on, apply(PreferenceChange.PlotSliders(on)).plotSliders)
         }
-        assertEquals(PreferenceChange.MAX_DELAY_MS, apply(PreferenceChange.CommandDelay(PreferenceChange.MAX_DELAY_MS)).commandDelayMs)
+        // the client waits this long before each word of a command, so only a short one is read back
+        assertEquals(20, apply(PreferenceChange.CommandDelay(20)).commandDelayMs)
         assertEquals(0, apply(PreferenceChange.CommandDelay(0)).commandDelayMs)
         assertEquals(1500L, apply(PreferenceChange.CommandTimeout(1500)).commandTimeoutMs)
         assertEquals(30L, apply(PreferenceChange.HfFieldTimeout(30)).hfFieldTimeoutSec)
         assertEquals(0L, apply(PreferenceChange.HfFieldTimeout(0)).hfFieldTimeoutSec)
+
+        // the longest delay is taken too; reading it back through the client would take minutes
+        val longest = engine.execute(PreferenceChange.CommandDelay(PreferenceChange.MAX_DELAY_MS).command())
+        assertEquals(longest.output, 0, longest.status)
+        assertEquals(longest.output, emptyList<String>(), ClientMessages.of(longest.output).errors)
+        val saved = root.walk().single { it.name == "preferences.json" }.readText()
+        assertTrue(saved, Regex("""delay"\s*:\s*${PreferenceChange.MAX_DELAY_MS}\b""").containsMatchIn(saved))
     }
 
     @Test
