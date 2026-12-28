@@ -9,7 +9,8 @@
 
 --hf and --lf put a simulated card on an antenna.  What is written to a card
 stays until the simulator exits.  Every request is logged to stderr.  The
-protocol, device and card models are in pm3sim/.
+protocol, device and card models are in pm3sim/.  --slow, --pieces, --half-close,
+--refuse and --mute make the link misbehave.
 """
 
 import argparse
@@ -25,6 +26,44 @@ sys.dont_write_bytecode = True
 
 import pm3sim  # noqa: E402
 from pm3sim import core  # noqa: E402
+
+
+class Relay:
+    """A link that hands over every reply in two parts, as USB and Bluetooth bridges can."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def __getattr__(self, name):
+        return getattr(self.conn, name)
+
+    def sendall(self, data):
+        self.conn.sendall(data[:6])
+        time.sleep(0.1)
+        self.conn.sendall(data[6:])
+
+
+def slow_capabilities(seconds):
+    """Delays the reply that ends the client's handshake."""
+    number = core.C["CMD_CAPABILITIES"]
+    answer = core.HANDLERS[number]
+
+    def late(dev, packet):
+        time.sleep(seconds)
+        answer(dev, packet)
+
+    core.HANDLERS[number] = late
+
+
+def mute(dev, conn):
+    """A reader that takes every command and answers none."""
+    try:
+        while True:
+            packet = core.receive(conn)
+            if packet is not None:
+                dev.record(packet)
+    except (ConnectionError, OSError):
+        pass
 
 
 def listen(args):
@@ -60,6 +99,11 @@ def main():
     group.add_argument("--list-cards", action="store_true")
     parser.add_argument("--hf", help="card on the HF antenna")
     parser.add_argument("--lf", help="card on the LF antenna")
+    parser.add_argument("--slow", type=float, default=0.0, help="seconds before the capabilities reply")
+    parser.add_argument("--pieces", action="store_true", help="send every reply in two parts")
+    parser.add_argument("--half-close", action="store_true", help="on a reset stop reading, keep the link")
+    parser.add_argument("--refuse", action="store_true", help="accept connections and close them at once")
+    parser.add_argument("--mute", action="store_true", help="accept connections and answer nothing")
     args = parser.parse_args()
     if args.list_cards:
         print("\n".join(sorted(core.CARDS)))
@@ -74,6 +118,9 @@ def main():
             if cards[band].band != band:
                 parser.error(f"{name} is not an {band.upper()} card")
     dev = core.Device(**cards)
+    dev.half_close = args.half_close
+    if args.slow:
+        slow_capabilities(args.slow)
     if args.connect:
         conn = call(args.connect)
         print("fake pm3: connected", file=sys.stderr, flush=True)
@@ -89,7 +136,13 @@ def main():
 
     while True:
         conn, _ = server.accept()
-        threading.Thread(target=session, args=(conn,), daemon=True).start()
+        if args.refuse:
+            conn.close()
+            continue
+        if args.mute:
+            threading.Thread(target=mute, args=(dev, conn), daemon=True).start()
+            continue
+        threading.Thread(target=session, args=(Relay(conn) if args.pieces else conn,), daemon=True).start()
 
 
 if __name__ == "__main__":
