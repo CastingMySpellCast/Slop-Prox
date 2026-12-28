@@ -52,11 +52,11 @@ fun PocketApp(
     var reference by rememberSaveable { mutableStateOf<String?>(null) }
     when (reference) {
         "docs" -> {
-            dev.proxmark.pocket.docs.DocsScreen { reference = null }
+            OverlayPage("Documentation", { reference = null }) { dev.proxmark.pocket.screens.DocumentationPage() }
             return
         }
         "passport" -> {
-            dev.proxmark.pocket.passport.PassportScreen(model) { reference = null }
+            OverlayPage("Passport", { reference = null }) { dev.proxmark.pocket.screens.PassportPage(model) }
             return
         }
     }

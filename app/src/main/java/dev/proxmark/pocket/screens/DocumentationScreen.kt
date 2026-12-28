@@ -1,4 +1,4 @@
-package dev.proxmark.pocket.docs
+package dev.proxmark.pocket.screens
 
 import android.content.Context
 import android.content.Intent
@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
@@ -26,7 +25,6 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -40,13 +38,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.proxmark.pocket.R
-import dev.proxmark.pocket.Symbol
+import dev.proxmark.pocket.docs.*
+import dev.proxmark.pocket.ui.*
 import dev.proxmark.pocket.nativebridge.Pm3Runtime
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -69,9 +66,12 @@ private val VisitSaver = listSaver<List<Visit>, Any>(
     restore = { values -> values.chunked(3).map { Visit(it[0] as String, it[1] as Int, it[2] as Int) } }
 )
 
-/** The documentation of the bundled client, offline: index, search and reader. */
+/**
+ * The documentation of the bundled client, offline: index, search and reader. A page
+ * body that scrolls itself; the shell supplies the title and the way out.
+ */
 @Composable
-fun DocsScreen(onClose: () -> Unit) {
+fun DocumentationPage() {
     val context = LocalContext.current
     var failure by remember { mutableStateOf<String?>(null) }
     val library by produceState<DocLibrary?>(null) {
@@ -82,24 +82,16 @@ fun DocsScreen(onClose: () -> Unit) {
         }
     }
     val loaded = library
-    if (loaded == null) {
-        Page("Documentation", onClose) {
-            Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                val problem = failure
-                if (problem != null) Text(problem) else {
-                    CircularProgressIndicator()
-                    Text("Unpacking…", Modifier.padding(top = 12.dp))
-                }
-            }
-        }
-        BackHandler { onClose() }
-    } else {
-        DocsBrowser(loaded, onClose)
+    val problem = failure
+    when {
+        loaded != null -> DocsBrowser(loaded)
+        problem != null -> Body { Banner(problem) }
+        else -> Body { Progress("Unpacking the documentation") }
     }
 }
 
 @Composable
-internal fun DocsBrowser(library: DocLibrary, onClose: () -> Unit) {
+internal fun DocsBrowser(library: DocLibrary) {
     var visits by rememberSaveable(stateSaver = VisitSaver) { mutableStateOf(emptyList()) }
     var query by rememberSaveable { mutableStateOf("") }
     var missing by remember { mutableStateOf<String?>(null) }
@@ -111,48 +103,40 @@ internal fun DocsBrowser(library: DocLibrary, onClose: () -> Unit) {
     }
 
     val current = visits.lastOrNull()
-    val back = { if (visits.isEmpty()) onClose() else visits = visits.dropLast(1) }
-    BackHandler { back() }
+    val back = { visits = visits.dropLast(1) }
+    // on the index, Back belongs to the shell
+    BackHandler(current != null) { back() }
 
     if (current == null) {
-        Page("Documentation", back) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("docs_search"),
-                singleLine = true,
-                shape = RoundedCornerShape(20.dp),
-                placeholder = { Text("Search all documents…") },
-                trailingIcon = {
-                    if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Symbol(R.drawable.ic_close, "Clear search") }
-                }
-            )
+        Column(Modifier.fillMaxSize()) {
+            Body { Field(query, "Search all documents", Modifier.testTag("docs_search"), R.drawable.ic_search) { query = it } }
             val hits by produceState<List<DocHit>?>(null, query, library) {
                 value = null
                 value = withContext(Dispatchers.Default) { library.search(query) }
             }
-            LazyColumn(Modifier.fillMaxSize().testTag("docs_index"), index, PaddingValues(16.dp, 4.dp, 16.dp, 24.dp)) {
+            LazyColumn(Modifier.fillMaxSize().testTag("docs_index"), index, PaddingValues(bottom = Space.section)) {
                 if (query.isBlank()) {
                     for ((section, entries) in library.sections) {
-                        item(key = "section $section") { SectionLabel(section) }
+                        item(key = "section $section") { SectionTitle(section, Modifier.padding(horizontal = Space.edge)) }
                         items(entries, key = { it.path }) { entry ->
-                            DocRow(entry.title, entry.path) { visits = listOf(Visit(entry.path, 0, 0)) }
+                            ListRow(R.drawable.ic_description, entry.title, entry.path) { visits = listOf(Visit(entry.path, 0, 0)) }
                         }
                     }
                 } else {
                     val found = hits
                     if (found != null && found.isEmpty()) {
-                        item { Text("Nothing found.", Modifier.padding(8.dp), color = colorScheme.onSurfaceVariant) }
+                        item { Body { Note("Nothing found. Try fewer words.") } }
                     }
                     items(found.orEmpty()) { hit ->
-                        DocRow(hit.entry.title, hit.snippet) { visits = listOf(Visit(hit.entry.path, hit.block, 0)) }
+                        ListRow(R.drawable.ic_description, hit.entry.title, hit.snippet) {
+                            visits = listOf(Visit(hit.entry.path, hit.block, 0))
+                        }
                     }
                 }
             }
         }
     } else {
         val document = remember(current.path, library) { library.document(current.path) }
-        val title = remember(current.path) { library.entries.firstOrNull { it.path == current.path }?.title ?: current.path.substringAfterLast('/') }
         key(visits.size, current.path) {
             val state = remember { LazyListState(current.block, current.offset) }
             var jump by remember { mutableStateOf<Int?>(null) }
@@ -178,12 +162,18 @@ internal fun DocsBrowser(library: DocLibrary, onClose: () -> Unit) {
                     }
                 }
             }
-            Page(title, back, onIndex = { visits = emptyList() }) {
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = Space.gap), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = back) { Text("Back") }
+                    TextButton(onClick = { visits = emptyList() }) { Text("Index") }
+                    Note(current.path.substringAfterLast('/'), Modifier.weight(1f).padding(start = Space.gap))
+                }
+                HorizontalDivider(color = colorScheme.outlineVariant)
                 SelectionContainer {
                     LazyColumn(
                         Modifier.fillMaxSize().testTag("docs_page"), state,
-                        PaddingValues(16.dp, 4.dp, 16.dp, 32.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        PaddingValues(Space.edge, Space.gap, Space.edge, Space.section),
+                        verticalArrangement = Arrangement.spacedBy(Space.gap)
                     ) {
                         itemsIndexed(document?.blocks.orEmpty()) { _, block ->
                             Block(block, library, current.path, open)
@@ -195,56 +185,12 @@ internal fun DocsBrowser(library: DocLibrary, onClose: () -> Unit) {
     }
 
     missing?.let { path ->
-        AlertDialog(
-            onDismissRequest = { missing = null },
-            title = { Text("Not in the app") },
-            text = { Text("$path is part of the Proxmark3 repository but not bundled. Open it on GitHub?") },
-            dismissButton = { TextButton(onClick = { missing = null }) { Text("Close") } },
-            confirmButton = {
-                TextButton(onClick = {
-                    missing = null
-                    browse(REPOSITORY + Uri.encode(path, "/"))
-                }) { Text("Open GitHub") }
-            }
-        )
-    }
-}
-
-@Composable
-private fun Page(title: String, back: () -> Unit, onIndex: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    Surface(Modifier.fillMaxSize(), color = colorScheme.background) {
-        Column(Modifier.statusBarsPadding().navigationBarsPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = back) { Symbol(R.drawable.ic_arrow_back, "Back") }
-                    Text(
-                        title, Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis
-                    )
-                    if (onIndex != null) TextButton(onClick = onIndex) { Text("Index") }
-                }
-                content()
-            }
-        }
-    }
-}
-
-@Composable
-private fun SectionLabel(text: String) {
-    Text(text, Modifier.padding(start = 4.dp, top = 14.dp, bottom = 6.dp), style = typography.titleSmall, color = colorScheme.primary)
-}
-
-@Composable
-private fun DocRow(title: String, detail: String, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = colorScheme.surfaceContainerLowest
-    ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Text(title, style = typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(detail, style = typography.bodySmall, color = colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Confirm(
+            "Not in the app", "$path is part of the Proxmark3 repository but not bundled.",
+            confirm = "Open GitHub", dismiss = "Close", onDismiss = { missing = null }
+        ) {
+            missing = null
+            browse(REPOSITORY + Uri.encode(path, "/"))
         }
     }
 }
@@ -291,12 +237,7 @@ private fun Block(block: MdBlock, library: DocLibrary, path: String, open: (Stri
             Text(block.marker, Modifier.widthIn(min = 20.dp).padding(end = 6.dp), style = typography.bodyMedium, color = colorScheme.primary)
             Text(annotated(block.text, open), style = typography.bodyMedium)
         }
-        is MdBlock.Code -> Box(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colorScheme.surfaceContainerHigh)
-                .horizontalScroll(rememberScrollState()).padding(12.dp)
-        ) {
-            Text(block.text, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp, softWrap = false)
-        }
+        is MdBlock.Code -> Output(block.text)
         is MdBlock.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
             Box(Modifier.width(3.dp).fillMaxHeight().background(colorScheme.primary.copy(alpha = 0.5f)))
             // tables and pictures cannot be measured intrinsically, quotes show them as text
@@ -304,7 +245,7 @@ private fun Block(block: MdBlock, library: DocLibrary, path: String, open: (Stri
                 for (inner in block.blocks) {
                     when (inner) {
                         is MdBlock.Table, is MdBlock.Image -> Text(inner.plain, style = typography.bodyMedium)
-                        is MdBlock.Code -> Text(inner.text, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                        is MdBlock.Code -> Text(inner.text, fontFamily = FontFamily.Monospace, style = typography.bodySmall)
                         else -> Block(inner, library, path, open)
                     }
                 }

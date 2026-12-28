@@ -18,7 +18,9 @@ import androidx.compose.ui.test.performTextInput
 import androidx.core.view.drawToBitmap
 import dev.proxmark.pocket.ComposeHost
 import dev.proxmark.pocket.HostPm3Launcher
-import dev.proxmark.pocket.PocketTheme
+import dev.proxmark.pocket.OverlayPage
+import dev.proxmark.pocket.screens.PassportView
+import dev.proxmark.pocket.ui.PocketTheme
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import java.io.File
 import java.nio.file.Files
@@ -69,7 +71,7 @@ class PassportScreenTest {
                 override fun cancel() {}
             }, Dispatchers.Unconfined
         )
-        ui.setContent { PocketTheme(night) { PassportContent(controller) {} } }
+        ui.setContent { PocketTheme(night) { OverlayPage("Passport", {}) { PassportView(controller) } } }
         return controller
     }
 
@@ -86,15 +88,15 @@ class PassportScreenTest {
         ui.onNodeWithText("ERIKSSON").assertExists()
         screen("passport-data")
         for (tab in listOf("Personal", "Issuer", "Security", "Files", "Log")) {
-            ui.onNodeWithText(tab).performClick()
+            ui.onNodeWithText(tab).performScrollTo().performClick()
             screen("passport-${tab.lowercase()}")
             if (tab == "Files") {
-                ui.onNodeWithText("EF_DG2").performClick()
+                ui.onNodeWithText("EF_DG2").performScrollTo().performClick()
                 screen("passport-file")
             }
         }
         val dir = requireNotNull(controller.record).directory
-        ui.onNodeWithContentDescription("Delete dump").performClick()
+        ui.onNodeWithText("Delete dump").performScrollTo().performClick()
         ui.onNodeWithText("Delete").performClick()
         ui.waitForIdle()
         assertFalse(dir.exists())
@@ -111,6 +113,28 @@ class PassportScreenTest {
         ui.onNodeWithText("20260101T000000Z").performClick()
         ui.onNodeWithText("ERIKSSON").assertExists()
         screen("passport-data-dark")
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi", fontScale = 1.3f)
+    fun fitsANarrowPhoneWithLargeText() {
+        assumeTrue(launcher.unavailableReason, launcher.unavailableReason == null)
+        SyntheticPassport.write(File(launcher.userDir, "passports/20260101T000000Z"))
+        show()
+        screen("passport-entry-small")
+        ui.onNodeWithText("20260101T000000Z").performScrollTo().performClick()
+        ui.onNodeWithText("ERIKSSON").assertExists()
+        screen("passport-data-small")
+        ui.onNodeWithText("Security").performScrollTo().performClick()
+        screen("passport-security-small")
+    }
+
+    @Test
+    @Config(qualifiers = "w892dp-h412dp-land-xxhdpi")
+    fun fitsAPhoneHeldSideways() {
+        show()
+        ui.onNodeWithText("Read passport").performScrollTo()
+        screen("passport-entry-wide")
     }
 
     /** A drawing of a data page: what the camera would see of the MRZ, in a plain monospace face. */

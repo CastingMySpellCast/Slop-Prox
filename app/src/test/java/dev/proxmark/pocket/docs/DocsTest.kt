@@ -14,7 +14,9 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.core.view.drawToBitmap
 import dev.proxmark.pocket.ComposeHost
-import dev.proxmark.pocket.PocketTheme
+import dev.proxmark.pocket.OverlayPage
+import dev.proxmark.pocket.screens.DocsBrowser
+import dev.proxmark.pocket.ui.PocketTheme
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -153,14 +155,14 @@ class DocsTest {
     @Test fun browsingFromTheIndexThroughSearchAndBack() {
         val library = library()
         var closed = false
-        ui.setContent { PocketTheme(false) { DocsBrowser(library) { closed = true } } }
+        ui.setContent { PocketTheme(false) { OverlayPage("Documentation", { closed = true }) { DocsBrowser(library) } } }
         ui.onNodeWithText("Documentation").assertExists()
         screen("docs-index")
 
         ui.onNodeWithTag("docs_search").performTextInput("T5577 block 0")
         ui.waitUntil(20_000) { ui.onAllNodesWithText("T5577", substring = true).fetchSemanticsNodes().size > 1 }
         screen("docs-search")
-        ui.onNodeWithContentDescription("Clear search").performClick()
+        ui.onNodeWithContentDescription("Clear").performClick()
 
         ui.onNodeWithTag("docs_index").performScrollToNode(hasText("doc/T5577_Guide.md"))
         ui.onNodeWithText("doc/T5577_Guide.md").performClick()
@@ -180,7 +182,7 @@ class DocsTest {
         val document = requireNotNull(library.document("doc/T5577_Guide.md"))
         val image = document.blocks.indexOfFirst { it is MdBlock.Image }
         assertTrue(image > 0)
-        ui.setContent { PocketTheme(true) { DocsBrowser(library) {} } }
+        ui.setContent { PocketTheme(true) { OverlayPage("Documentation", {}) { DocsBrowser(library) } } }
         ui.onNodeWithTag("docs_index").performScrollToNode(hasText("doc/T5577_Guide.md"))
         ui.onNodeWithText("doc/T5577_Guide.md").performClick()
         ui.onNodeWithTag("docs_page").performScrollToNode(androidx.compose.ui.test.hasContentDescription((document.blocks[image] as MdBlock.Image).alt.ifEmpty { "Picture" }))
