@@ -1,0 +1,29 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> 
+[[33m=[0m] --- [36mNDEF Message[0m
+[[32m+[0m] Capability Container: [33mE1101200[0m
+[[32m+[0m]   E1: NDEF Magic Number
+[[32m+[0m]   10: version 1.0 supported by tag
+[[32m+[0m]   12: Physical Memory Size: 144 bytes
+[[32m+[0m]   12: NDEF Memory Size: 144 bytes
+[[32m+[0m]   00: Read access granted without any security
+[[32m+[0m]   00: Write access granted without any security
+
+[[33m=[0m] --- [36mNDEF parsing[0m ----------------
+
+[[32m+[0m] --- [36mNDEF Lock Control[0m ---
+[[32m+[0m]  Pages addr (number of pages).... 10
+[[32m+[0m]  Byte offset (number of bytes)... 0
+[[32m+[0m]  Lock Area size in bits.......... 12 ( 2 bytes )
+[[32m+[0m]         Number of bytes / page... 16
+[[32m+[0m]  Bytes Locked Per LockBit
+[[32m+[0m]   number of bytes that each dynamic lock bit locks... 8
+
+[[32m+[0m] --- [36mNDEF Message[0m ---
+[[32m+[0m] Found NDEF message ( [33m16[0m bytes )
+
+[[32m+[0m] [36mRecord[0m [33m1[0m
+[[33m=[0m] -----------------------------------------------------
+[[33m=[0m] 
+[[33m=[0m] [36mURL[0m
+[[33m=[0m]     uri... [32mhttps://example.com[0m
+[[33m=[0m] 

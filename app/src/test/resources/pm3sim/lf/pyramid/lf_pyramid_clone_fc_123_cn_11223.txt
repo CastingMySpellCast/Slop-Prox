@@ -1,0 +1,11 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[33m=[0m] Preparing to clone Farpointe/Pyramid to [33mT55x7[0m from specified data.
+[[32m+[0m] Blk | Data 
+[[32m+[0m] ----+------------
+[[32m+[0m]  00 | 00107080
+[[32m+[0m]  01 | 00010101
+[[32m+[0m]  02 | 01010101
+[[32m+[0m]  03 | 0101016E
+[[32m+[0m]  04 | B35E5DA4
+[[32m+[0m] Data written and verified
+[[32m+[0m] Done!
+[[33m?[0m] Hint: Try [33m`lf pyramid reader`[0m to verify

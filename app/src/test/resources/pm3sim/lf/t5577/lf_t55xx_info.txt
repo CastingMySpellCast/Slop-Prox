@@ -1,0 +1,22 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> 
+[[33m=[0m] --- [36mT55x7 Configuration & Information[0m ---------
+[[33m=[0m]  Safer key                 : 0
+[[33m=[0m]  reserved                  : 0
+[[33m=[0m]  Data bit rate             : 2 - [32mRF/32[0m
+[[33m=[0m]  eXtended mode             : No
+[[33m=[0m]  Modulation                : 8 - Manchester
+[[33m=[0m]  PSK clock frequency       : 0 - RF/2
+[[33m=[0m]  AOR - Answer on Request   : No
+[[33m=[0m]  OTP - One Time Pad        : No
+[[33m=[0m]  Max block                 : 7
+[[33m=[0m]  Password mode             : No
+[[33m=[0m]  Sequence Terminator       : No
+[[33m=[0m]  Fast Write                : No
+[[33m=[0m]  Inverse data              : No
+[[33m=[0m]  POR-Delay                 : No
+[[33m=[0m] -------------------------------------------------------------
+[[33m=[0m]  Raw Data - Page 0, block 0
+[[33m=[0m]  [32m000880E0[0m - 00000000000010001000000011100000
+[[33m=[0m] --- [36mFingerprint[0m ------------
+[[32m+[0m] Config block match... [33mT55x7 Raw [0m
+

@@ -1,0 +1,11 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[32m+[0m] 6117 | Command successfully executed; 'XX' bytes of data are available and can be requested using GET RESPONSE.
+[[33m=[0m] Requesting [33m0x17[0m bytes response
+[[32m+[0m] [32m9000[0m | Command successfully executed (OK).
+[[33m=[0m] -------------------- [36mTLV decoded[0m --------------------
+[[33m=[0m]  --6f[15] 'File Control Information (FCI) Template':
+[[33m=[0m]     --84[0e] 'Dedicated File (DF) Name':
+[[33m=[0m]     00: 31 50 41 59 2E 53 59 53 2E 44 44 46 30 31       | 1PAY.SYS.DDF01
+[[33m=[0m]     --a5[03] 'File Control Information (FCI) Proprietary Template':
+[[33m=[0m]         --88[01] 'Short File Identifier (SFI)':
+[[33m=[0m]         00: 01                                              | .
+

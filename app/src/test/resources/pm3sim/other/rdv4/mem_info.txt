@@ -1,0 +1,17 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> 
+[[33m=[0m] --- [36mFlash memory Information[0m
+[[33m=[0m] ID...................... D16B5C3E2F1A0B99
+[[33m=[0m] SHA1.................... EBC3DF5A4F8C0D0E8DA533069F212E4E059027D3
+[[33m=[0m] Mfr ID / Dev ID......... [33mEF[0m / [33m11[0m
+[[33m=[0m] JEDEC Mfr ID / Dev ID... [33mEF[0m / [33m4012[0m
+[[33m=[0m] Memory size............. [33m256.0 KB[0m ( 4 * 64 KB )
+
+[[33m=[0m] --- [36mUnknown RSA signature[0m
+[[33m=[0m]  5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A
+[[33m=[0m]  5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A
+[[33m=[0m]  5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A
+[[33m=[0m]  5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A
+[[31m-[0m] Signature............... ( [31mfail[0m )
+
+[[31m-[0m] No genuine Proxmark3 signature detected 
+

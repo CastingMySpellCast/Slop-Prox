@@ -1,0 +1,15 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> 
+[[33m=[0m] Note: False Positives [33mARE[0m possible
+[[33m=[0m] 
+[[33m=[0m] [36mChecking for known tags...[0m
+[[33m=[0m] 
+[[33m=[0m] Searching for auth LF and special cases...
+[[33m=[0m] Couldn't identify a chipset
+[33m[\][0m Searching for MOTOROLA tag...[33m[|][0m Searching for COTAG tag...
+[[33m=[0m] Press [32m<Enter>[0m to exit
+[33m[/][0m Received [33m500000[0m / [33m500000[0m bytes  ([33m100[0m%)[33m[-][0m Received [33m500000[0m / [33m500000[0m bytes  ([33m100[0m%)
+[[32m+[0m] Got [33m500000[0m samples
+[[33m=[0m] signal looks like noise
+
+[[33m?[0m] Hint: try `[33mhf search[0m` - since tag might not be LF
+

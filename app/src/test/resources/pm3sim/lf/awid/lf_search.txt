@@ -1,0 +1,11 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> 
+[[33m=[0m] Note: False Positives [33mARE[0m possible
+[[33m=[0m] 
+[[33m=[0m] [36mChecking for known tags...[0m
+[[33m=[0m] 
+[[32m+[0m] AWID - len: [32m26[0m FC: [32m50[0m Card: [32m1337[0m - Wiegand: [32m2640a73[0m, Raw: 011db288148e281111111111
+
+[[32m+[0m] Valid [32mAWID ID[0m found!
+
+[[33m=[0m] Searching for auth LF and special cases...
+[[33m=[0m] Couldn't identify a chipset

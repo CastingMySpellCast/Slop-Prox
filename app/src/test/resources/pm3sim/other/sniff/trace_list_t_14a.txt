@@ -1,0 +1,23 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[32m+[0m] Recorded activity ( [33m249[0m bytes )
+[[33m=[0m] [33mstart[0m = start of start frame. [33mend[0m = end of frame. [33msrc[0m = source of transfer.
+[[33m=[0m] [33mISO14443A[0m - all times are in carrier periods (1/13.56MHz)
+
+      Start |        End | Src | Data (! denotes parity error)                                           | CRC | Annotation
+------------+------------+-----+-------------------------------------------------------------------------+-----+--------------------
+[33m          0[0m | [33m      1152[0m | [33mRdr[0m |[33m52                                                                      [0m | [33m    [0m| [33mWUPA[0m
+       2352 |       4656 | Tag |44  00                                                                   |     | 
+[33m       5856[0m | [33m      8160[0m | [33mRdr[0m |[33m93  20                                                                  [0m | [33m    [0m| [33mANTICOLL[0m
+       9360 |      15120 | Tag |88  04  A1  B2  9F                                                       |     | 
+[33m      16320[0m | [33m     26688[0m | [33mRdr[0m |[33m93  70  88  04  A1  B2  9F  AE  4B                                      [0m | [33m[32m ok [0m[0m| [33mSELECT_UID[0m
+      27888 |      31344 | Tag |04  DA  17                                                               | [32m ok [0m| 
+[33m      32544[0m | [33m     34848[0m | [33mRdr[0m |[33m95  20                                                                  [0m | [33m    [0m| [33mANTICOLL-2[0m
+      36048 |      41808 | Tag |C3  D4  E5  F6  04                                                       |     | 
+[33m      43008[0m | [33m     53376[0m | [33mRdr[0m |[33m95  70  C3  D4  E5  F6  04  9E  03                                      [0m | [33m[32m ok [0m[0m| [33mSELECT_UID-2[0m
+      54576 |      58032 | Tag |00  FE  51                                                               | [32m ok [0m| 
+[33m      59232[0m | [33m     62688[0m | [33mRdr[0m |[33m60  F8  32                                                              [0m | [33m[32m ok [0m[0m| [33mEV1 VERSION[0m
+      63888 |      75408 | Tag |00  04  04  02  01  00  0F  03  80  91                                   | [32m ok [0m| 
+[33m      76608[0m | [33m     84672[0m | [33mRdr[0m |[33m1B  FF  FF  FF  FF  63  00                                              [0m | [33m[32m ok [0m[0m| [33mPWD-AUTH: [32mFFFFFFFF[0m[0m
+      85872 |      90480 | Tag |00  00  A0  1E                                                           | [32m ok [0m| 
+[33m      91680[0m | [33m     96288[0m | [33mRdr[0m |[33m30  04  26  EE                                                          [0m | [33m[32m ok [0m[0m| [33mREADBLOCK([35m4[0m)[0m
+      97488 |     118224 | Tag |01  03  A0  0C  34  03  00  FE  00  00  00  00  00  00  00  00  85  33   | [32m ok [0m| 
+[33m     119424[0m | [33m    124032[0m | [33mRdr[0m |[33m50  00  57  CD                                                          [0m | [33m[32m ok [0m[0m| [33mHALT[0m
