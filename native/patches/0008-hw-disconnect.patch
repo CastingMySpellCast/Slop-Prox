@@ -1,0 +1,125 @@
+Add hw disconnect, and end the background reconnect before a new connection
+
+diff --git a/client/src/cmdhw.c b/client/src/cmdhw.c
+index d87e788..992fe9e 100644
+--- a/client/src/cmdhw.c
++++ b/client/src/cmdhw.c
+@@ -1727,6 +1727,8 @@ static int CmdConnect(const char *Cmd) {
+         return PM3_EINVARG;
+     }
+ 
++    StopReconnectProxmark();
++
+     // default back to previous used serial port
+     if (strlen(port) == 0) {
+         if (strlen(g_conn.serial_port_name) == 0) {
+@@ -1751,6 +1753,32 @@ static int CmdConnect(const char *Cmd) {
+     return PM3_SUCCESS;
+ }
+ 
++static int CmdDisconnect(const char *Cmd) {
++
++    CLIParserContext *ctx;
++    CLIParserInit(&ctx, "hw disconnect",
++                  "Disconnects from the Proxmark3 device and stops trying to reconnect",
++                  "hw disconnect"
++                 );
++
++    void *argtable[] = {
++        arg_param_begin,
++        arg_param_end
++    };
++    CLIExecWithReturn(ctx, Cmd, argtable, true);
++    CLIParserFree(ctx);
++
++    StopReconnectProxmark();
++    if (g_session.pm3_present) {
++        clearCommandBuffer();
++        SendCommandNG(CMD_QUIT_SESSION, NULL, 0);
++        WaitForTxIdle(100);
++        CloseProxmark(g_session.current_device);
++        PrintAndLogEx(SUCCESS, "Disconnected");
++    }
++    return PM3_SUCCESS;
++}
++
+ static int CmdBreak(const char *Cmd) {
+ 
+     CLIParserContext *ctx;
+@@ -1819,6 +1847,7 @@ static command_t CommandTable[] = {
+     {"break", CmdBreak, IfPm3Present, "Send break loop usb command"},
+     {"bootloader", CmdBootloader, IfPm3Present, "Reboot into bootloader mode"},
+     {"connect", CmdConnect, AlwaysAvailable, "Connect to the device via serial port"},
++    {"disconnect", CmdDisconnect, AlwaysAvailable, "Disconnect from the device"},
+     {"dbg", CmdDbg, IfPm3Present, "Set device side debug level"},
+     {"fpgaoff", CmdFPGAOff, IfPm3Present, "Turn off FPGA on device"},
+     {"lcd", CmdLCD, IfPm3Lcd, "Send command/data to LCD"},
+diff --git a/client/src/comms.c b/client/src/comms.c
+index c71ff68..4c7fa93 100644
+--- a/client/src/comms.c
++++ b/client/src/comms.c
+@@ -47,6 +47,8 @@ capabilities_t g_pm3_capabilities;
+ 
+ static pthread_t communication_thread;
+ static pthread_t reconnect_thread;
++static bool reconnect_thread_started = false;
++static bool reconnect_abort = false;
+ 
+ static bool reconnect_ok = false;
+ 
+@@ -421,7 +423,7 @@ void *uart_reconnect(void *targ) {
+         speed = connection->uart_speed;
+     }
+ 
+-    while (1) {
++    while (__atomic_load_n(&reconnect_abort, __ATOMIC_SEQ_CST) == false) {
+         // throttle
+         msleep(200);
+         if (OpenProxmarkSilent(&g_session.current_device, connection->serial_port_name, speed) == false) {
+@@ -431,6 +433,7 @@ void *uart_reconnect(void *targ) {
+         if (g_session.pm3_present && (TestProxmark(g_session.current_device) != PM3_SUCCESS)) {
+             CloseProxmark(g_session.current_device);
+         } else {
++            __atomic_test_and_set(&reconnect_ok, __ATOMIC_SEQ_CST);
+             break;
+         }
+     }
+@@ -440,14 +443,23 @@ void *uart_reconnect(void *targ) {
+     enableAppNap();
+ #endif
+ 
+-    __atomic_test_and_set(&reconnect_ok, __ATOMIC_SEQ_CST);
+-
+     pthread_exit(NULL);
+     return NULL;
+ }
+ 
+ void StartReconnectProxmark(void) {
+-    pthread_create(&reconnect_thread, NULL, &uart_reconnect, &g_conn);
++    StopReconnectProxmark();
++    __atomic_clear(&reconnect_abort, __ATOMIC_SEQ_CST);
++    reconnect_thread_started = pthread_create(&reconnect_thread, NULL, &uart_reconnect, &g_conn) == 0;
++}
++
++// ends the background reconnect, so a new connection does not race it
++void StopReconnectProxmark(void) {
++    if (reconnect_thread_started) {
++        __atomic_test_and_set(&reconnect_abort, __ATOMIC_SEQ_CST);
++        pthread_join(reconnect_thread, NULL);
++        reconnect_thread_started = false;
++    }
+ }
+ 
+ bool IsReconnectedOk(void) {
+diff --git a/client/src/comms.h b/client/src/comms.h
+index 3d24240..b4f0b84 100644
+--- a/client/src/comms.h
++++ b/client/src/comms.h
+@@ -119,6 +119,7 @@ bool OpenProxmark(pm3_device_t **dev, const char *port, bool wait_for_port, int
+ int TestProxmark(pm3_device_t *dev);
+ void CloseProxmark(pm3_device_t *dev);
+ void StartReconnectProxmark(void);
++void StopReconnectProxmark(void);
+ 
+ size_t WaitForRawDataTimeout(uint8_t *buffer, size_t len, size_t ms_timeout, bool show_process, bool wait_for_first_data);
+ bool WaitForResponseTimeoutW(uint32_t cmd, PacketResponseNG *response, size_t ms_timeout, bool show_warning);
