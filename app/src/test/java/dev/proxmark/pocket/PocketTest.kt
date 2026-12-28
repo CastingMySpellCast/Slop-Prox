@@ -503,6 +503,33 @@ class PocketTest {
         assertNotNull(model.error)
     }
 
+    // a refused flash is one: the reader is still there, and the pairing guide is no help with it
+    @Test fun anErrorWithTheReaderConnectedDoesNotSayTheConnectionEnded() {
+        connectUsbReader()
+        val refusal = "The bootloader can only be flashed over USB."
+        ui.runOnIdle { model.error = refusal }
+        ui.onNodeWithText(refusal).assertIsDisplayed()
+        ui.onNodeWithText("Connection ended").assertDoesNotExist()
+        ui.onNodeWithText("Pairing guide").assertDoesNotExist()
+        tap("Close")
+        ui.onNodeWithText(refusal).assertDoesNotExist()
+        assertTrue(model.connected)
+
+        ui.runOnIdle {
+            model.disconnect()
+            model.error = "The reader connection closed."
+        }
+        ui.onNodeWithText("Connection ended").assertIsDisplayed()
+        ui.onNodeWithText("Pairing guide").assertIsDisplayed()
+
+        // the guide cannot be opened over a host tool that runs on without the reader
+        keepBusy("hitag2crack")
+        ui.onNodeWithText("Connection ended").assertIsDisplayed()
+        ui.onNodeWithText("Pairing guide").assertDoesNotExist()
+        tap("Close")
+        ui.onNodeWithText("Connection ended").assertDoesNotExist()
+    }
+
     @Test fun connectPickerOpensWithoutBluetoothPermissionSoUsbAndTcpStayAccessible() {
         tap("Connect device")
         ui.onNodeWithText("Connect Proxmark").assertIsDisplayed()
