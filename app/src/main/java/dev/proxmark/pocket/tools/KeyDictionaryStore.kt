@@ -1,0 +1,199 @@
+package dev.proxmark.pocket.tools
+
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+
+data class KeyDictionarySummary(
+    val name: String,
+    val file: File,
+    val keyCount: Int,
+    val sampleKeys: List<String>
+)
+
+data class ParsedDictionary(
+    val headerComments: List<String>,
+    val keys: List<String>
+)
+
+/**
+ * Safe reader/writer for Proxmark3 `.dic` key dictionary files inside `~/.proxmark3/dictionaries/`.
+ * Supports MIFARE Classic (12 hex chars / 6 bytes), T5577 & Ultralight PWD (8 hex chars / 4 bytes),
+ * iCLASS/DES (16 hex chars / 8 bytes), and AES-128 (32 hex chars / 16 bytes) keys.
+ *
+ * Uses a fast mtime+size cache for [listDictionaries] so repeated refreshes never re-read
+ * unchanged bundled dictionaries (~31k lines).
+ */
+object KeyDictionaryStore {
+    private val validKeyLengths = setOf(8, 12, 16, 32)
+    private val safeNameRegex = Regex("[^a-zA-Z0-9._-]")
+
+    private data class CachedSummary(
+        val lastModified: Long,
+        val length: Long,
+        val summary: KeyDictionarySummary
+    )
+
+    private val summaryCache = ConcurrentHashMap<String, CachedSummary>()
+
+    fun sanitizeDictionaryName(raw: String): String {
+        val base = raw.trim()
+            .removeSuffix(".dic")
+            .replace(safeNameRegex, "_")
+            .trim('_')
+            .take(64)
+        return if (base.isBlank()) "custom_keys" else base
+    }
+
+    fun normalizeKey(raw: String): String? {
+        var start = 0
+        var end = raw.length
+        while (start < end && raw[start] <= ' ') start++
+        while (end > start && raw[end - 1] <= ' ') end--
+        if (end - start >= 2 && raw[start] == '0' && (raw[start + 1] == 'x' || raw[start + 1] == 'X')) {
+            start += 2
+        }
+        val sb = StringBuilder(end - start)
+        for (i in start until end) {
+            val ch = raw[i]
+            if (ch == ' ' || ch == ':' || ch == '-') continue
+            val up = when (ch) {
+                in '0'..'9', in 'A'..'F' -> ch
+                in 'a'..'f' -> (ch.code - 32).toChar()
+                else -> return null
+            }
+            sb.append(up)
+        }
+        if (sb.length !in validKeyLengths) return null
+        return sb.toString()
+    }
+
+    /** Fast single-pass summary reader (no full LinkedHashSet allocation across 30k+ lines). */
+    private fun summarizeFile(file: File): KeyDictionarySummary {
+        val mtime = file.lastModified()
+        val len = file.length()
+        val key = file.absolutePath
+        summaryCache[key]?.let { cached ->
+            if (cached.lastModified == mtime && cached.length == len) {
+                return cached.summary
+            }
+        }
+        var count = 0
+        val samples = ArrayList<String>(4)
+        runCatching {
+            file.bufferedReader(Charsets.UTF_8).use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    val hash = line.indexOf('#')
+                    val slice = if (hash >= 0) line.substring(0, hash) else line
+                    val norm = normalizeKey(slice) ?: continue
+                    count++
+                    if (samples.size < 4 && norm !in samples) {
+                        samples.add(norm)
+                    }
+                }
+            }
+        }
+        val summary = KeyDictionarySummary(
+            name = file.nameWithoutExtension,
+            file = file,
+            keyCount = count,
+            sampleKeys = samples
+        )
+        summaryCache[key] = CachedSummary(mtime, len, summary)
+        return summary
+    }
+
+    fun listDictionaries(dictDir: File): List<KeyDictionarySummary> {
+        if (!dictDir.isDirectory) return emptyList()
+        return dictDir.listFiles().orEmpty()
+            .filter { it.isFile && it.extension.equals("dic", ignoreCase = true) }
+            .sortedBy { it.name.lowercase() }
+            .map { summarizeFile(it) }
+    }
+
+    fun read(file: File): ParsedDictionary {
+        if (!file.isFile) return ParsedDictionary(emptyList(), emptyList())
+        val comments = mutableListOf<String>()
+        val keys = LinkedHashSet<String>()
+        runCatching {
+            file.bufferedReader(Charsets.UTF_8).use { reader ->
+                while (true) {
+                    val rawLine = reader.readLine() ?: break
+                    val trimmed = rawLine.trim()
+                    if (trimmed.isEmpty()) continue
+                    if (trimmed.startsWith("#")) {
+                        if (keys.isEmpty()) comments += trimmed
+                        continue
+                    }
+                    val token = trimmed.substringBefore('#')
+                    normalizeKey(token)?.let { keys.add(it) }
+                }
+            }
+        }
+        return ParsedDictionary(comments, keys.toList())
+    }
+
+    fun createDictionary(dictDir: File, rawName: String, initialKeys: List<String> = emptyList()): File {
+        dictDir.mkdirs()
+        val safeName = sanitizeDictionaryName(rawName)
+        val target = File(dictDir, "$safeName.dic")
+        val normalized = LinkedHashSet<String>()
+        initialKeys.forEach { normalizeKey(it)?.let(normalized::add) }
+        writeAtomic(
+            target,
+            ParsedDictionary(
+                headerComments = listOf("# Custom key dictionary created in Proxmark Pocket"),
+                keys = normalized.toList()
+            )
+        )
+        summaryCache.remove(target.absolutePath)
+        return target
+    }
+
+    fun addKeys(file: File, rawInput: String): Pair<Int, List<String>> {
+        val current = read(file)
+        val merged = LinkedHashSet(current.keys)
+        var added = 0
+        val rejected = mutableListOf<String>()
+        rawInput.split('\n', '\r', ',', ';')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .forEach { entry ->
+                val norm = normalizeKey(entry)
+                if (norm == null) {
+                    rejected += entry
+                } else if (merged.add(norm)) {
+                    added++
+                }
+            }
+        if (added > 0 || !file.exists()) {
+            writeAtomic(file, current.copy(keys = merged.toList()))
+            summaryCache.remove(file.absolutePath)
+        }
+        return added to rejected
+    }
+
+    fun removeKey(file: File, key: String): Boolean {
+        val norm = normalizeKey(key) ?: return false
+        val current = read(file)
+        val next = current.keys.filterNot { it == norm }
+        if (next.size == current.keys.size) return false
+        writeAtomic(file, current.copy(keys = next))
+        summaryCache.remove(file.absolutePath)
+        return true
+    }
+
+    private fun writeAtomic(file: File, parsed: ParsedDictionary) {
+        file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, ".${file.name}.tmp")
+        val content = buildString {
+            parsed.headerComments.forEach { appendLine(it) }
+            parsed.keys.forEach { appendLine(it) }
+        }
+        tmp.writeText(content, Charsets.UTF_8)
+        if (!tmp.renameTo(file)) {
+            file.writeText(content, Charsets.UTF_8)
+            tmp.delete()
+        }
+    }
+}

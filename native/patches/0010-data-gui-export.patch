@@ -1,0 +1,20 @@
+data gui export: write the buffers without opening the plot
+
+diff --git a/client/src/guiexport.c b/client/src/guiexport.c
+index 1e28579..d66c35f 100644
+--- a/client/src/guiexport.c
++++ b/client/src/guiexport.c
+@@ -460,6 +460,13 @@ int CmdDataGui(const char *Cmd) {
+         ShowGraphWindow();
+         return PM3_SUCCESS;
+ 
++    } else if (strcmp(verb, "export") == 0) {
++        // writes the buffers for the app without opening the plot
++        pthread_mutex_lock(&s_lock);
++        publish_graph("export");
++        pthread_mutex_unlock(&s_lock);
++        return PM3_SUCCESS;
++
+     } else if (strcmp(verb, "hide") == 0) {
+         pthread_mutex_lock(&s_lock);
+         s_plot_visible = false;

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Proxmark3 / Proxmark5 (RRG/Iceman VID 0x9AC4 PID 0x4B8F) -->
+    <usb-device vendor-id="39620" product-id="19343"/>
+    <!-- Legacy Proxmark3 (VID 0x2D2D PID 0x504D) -->
+    <usb-device vendor-id="11565" product-id="20557"/>
+    <!-- Alternate Proxmark3 (VID 0x502D PID 0x502D) -->
+    <usb-device vendor-id="20525" product-id="20525"/>
+    <!-- Generic USB CDC-ACM serial devices (class 2 = Communications) -->
+    <usb-device class="2"/>
+</resources>

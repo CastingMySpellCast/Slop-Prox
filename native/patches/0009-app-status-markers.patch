@@ -1,0 +1,73 @@
+Report command status and device capabilities to the app
+
+diff --git a/client/src/comms.c b/client/src/comms.c
+index 4c7fa93..22f3af1 100644
+--- a/client/src/comms.c
++++ b/client/src/comms.c
+@@ -1265,6 +1265,11 @@ int TestProxmark(pm3_device_t *dev) {
+             PrintAndLogEx(WARNING, "Failed to apply HF field timeout (" _YELLOW_("%u") " s)", g_session.hf_field_timeout_sec);
+         }
+     }
++    const capabilities_t *c = &g_pm3_capabilities;
++    app_marker("device;pm5=%d,rdv4=%d,flash=%d,smartcard=%d,fpc=%d,bwm=%d,lf=%d,hf14a=%d,em=%u",
++               c->is_pm5, c->is_rdv4, c->compiled_with_flash && c->hw_available_flash,
++               c->compiled_with_smartcard && c->hw_available_smartcard, c->via_fpc,
++               c->compiled_with_bwm, c->compiled_with_lf, c->compiled_with_iso14443a, g_conn.em_size);
+     return PM3_SUCCESS;
+ }
+ 
+diff --git a/client/src/proxmark3.c b/client/src/proxmark3.c
+index 68f7979..b995c0f 100644
+--- a/client/src/proxmark3.c
++++ b/client/src/proxmark3.c
+@@ -672,6 +672,7 @@ check_script:
+ #ifdef HAVE_APP_GUI
+                 gui_export_flush();
+ #endif
++                app_marker("status;%d", mainret);
+ 
+                 // exit or quit
+                 if (mainret == PM3_EFATAL) {
+diff --git a/client/src/ui.c b/client/src/ui.c
+index 3999cd6..bf7f8b3 100644
+--- a/client/src/ui.c
++++ b/client/src/ui.c
+@@ -448,6 +448,25 @@ void PrintAndLogEx(logLevel_t level, const char *fmt, ...) {
+     }
+ }
+ 
++void app_marker(const char *fmt, ...) {
++    static int enabled = -1;
++    if (enabled < 0) {
++        enabled = (getenv("PM3_APP_MARKERS") != NULL);
++    }
++    if (enabled == 0) {
++        return;
++    }
++    char event[256] = {0};
++    va_list args;
++    va_start(args, fmt);
++    vsnprintf(event, sizeof(event), fmt, args);
++    va_end(args);
++    pthread_mutex_lock(&g_print_lock);
++    fprintf(stdout, "\x1b]5113;%s\x07", event);
++    fflush(stdout);
++    pthread_mutex_unlock(&g_print_lock);
++}
++
+ static void fPrintAndLog(FILE *stream, const char *fmt, ...) {
+     va_list argptr;
+     static FILE *logfile = NULL;
+diff --git a/client/src/ui.h b/client/src/ui.h
+index 0431594..596f860 100644
+--- a/client/src/ui.h
++++ b/client/src/ui.h
+@@ -87,6 +87,8 @@ extern session_arg_t g_session;
+ #define PROMPT_CLEARLINE PrintAndLogEx(INPLACE, "                                          \r")
+ void PrintAndLogOptions(const char *str[][2], size_t size, size_t space);
+ void PrintAndLogEx(logLevel_t level, const char *fmt, ...) __attribute__((format(PM3_PRINTF_FORMAT, 2, 3)));
++// Writes an event for the Android app (ESC ] 5113 ; event BEL) when PM3_APP_MARKERS is set
++void app_marker(const char *fmt, ...) __attribute__((format(PM3_PRINTF_FORMAT, 1, 2)));
+ void PrintAndLogInfoHeaderWithWidth(const char *title, size_t width);
+ void PrintAndLogInfoHeader(const char *title);
+ void SetFlushAfterWrite(bool value);

@@ -10,7 +10,8 @@
 //
 // stdin  -> terminal input
 // stdout <- terminal output
-// -n turns terminal echo off, the app shows what it sends itself.
+// -n turns terminal echo and line editing off: the app shows what it sends
+//    itself and always sends whole lines, of any length.
 // The exit status is the child's (128+signal when it was killed).
 //
 // Also reached through symlinks in the app's tools directory:
@@ -62,7 +63,9 @@ static int write_all(int fd, const char *data, size_t len) {
     return 0;
 }
 
-static void child_main(const char *slave_name, int cols, int rows, int echo, char **argv) {
+// keep is the parent's handle on the terminal: it stays open until the program
+// has its own, or the master would see a hang up
+static void child_main(const char *slave_name, int keep, char **argv) {
     if (setsid() < 0) {
         perror("pm3pty: setsid");
         _exit(126);
@@ -75,19 +78,9 @@ static void child_main(const char *slave_name, int cols, int rows, int echo, cha
 #ifdef TIOCSCTTY
     ioctl(slave, TIOCSCTTY, 0);
 #endif
-    struct winsize ws = {0};
-    ws.ws_col = (unsigned short)cols;
-    ws.ws_row = (unsigned short)rows;
-    ioctl(slave, TIOCSWINSZ, &ws);
-
-    if (!echo) {
-        struct termios tio;
-        if (tcgetattr(slave, &tio) == 0) {
-            tio.c_lflag &= ~(tcflag_t)(ECHO | ECHOE | ECHOK | ECHONL);
-            tcsetattr(slave, TCSANOW, &tio);
-        }
+    if (keep > STDERR_FILENO) {
+        close(keep);
     }
-
     dup2(slave, STDIN_FILENO);
     dup2(slave, STDOUT_FILENO);
     dup2(slave, STDERR_FILENO);
@@ -102,6 +95,27 @@ static void child_main(const char *slave_name, int cols, int rows, int echo, cha
     execv(argv[0], argv);
     fprintf(stderr, "pm3pty: cannot run %s: %s\n", argv[0], strerror(errno));
     _exit(127);
+}
+
+// Sets the window size and modes before the program starts, so that input which
+// arrives early is not echoed or cut by the default line discipline
+static void configure_terminal(int slave, int cols, int rows, int echo) {
+    struct winsize ws = {0};
+    ws.ws_col = (unsigned short)cols;
+    ws.ws_row = (unsigned short)rows;
+    ioctl(slave, TIOCSWINSZ, &ws);
+
+    if (!echo) {
+        struct termios tio;
+        if (tcgetattr(slave, &tio) == 0) {
+            // no line editing either: the app sends whole lines, and canonical
+            // mode would cut long ones at 4095 bytes
+            tio.c_lflag &= ~(tcflag_t)(ECHO | ECHOE | ECHOK | ECHONL | ICANON);
+            tio.c_cc[VMIN] = 1;
+            tio.c_cc[VTIME] = 0;
+            tcsetattr(slave, TCSANOW, &tio);
+        }
+    }
 }
 
 // "pm3 -c ..." from a script or "!pm3": run the client on the port the app
@@ -211,6 +225,14 @@ int main(int argc, char **argv) {
 
     signal(SIGPIPE, SIG_IGN);
 
+    // the settings stay with the terminal while the master is open
+    int slave = open(slave_name, O_RDWR | O_NOCTTY);
+    if (slave < 0) {
+        perror("pm3pty: open slave");
+        return 126;
+    }
+    configure_terminal(slave, cols, rows, echo);
+
     child = fork();
     if (child < 0) {
         perror("pm3pty: fork");
@@ -218,8 +240,9 @@ int main(int argc, char **argv) {
     }
     if (child == 0) {
         close(master);
-        child_main(slave_name, cols, rows, echo, &argv[i]);
+        child_main(slave_name, slave, &argv[i]);
     }
+    close(slave);
 
     struct sigaction sa = {0};
     sa.sa_handler = forward_signal;
@@ -241,15 +264,15 @@ int main(int argc, char **argv) {
         if (n < 0 && errno != EINTR) {
             break;
         }
+        int relayed = 0;
         if (n > 0 && (fds[1].revents & (POLLIN | POLLHUP | POLLERR))) {
             ssize_t got = read(master, buf, sizeof(buf));
             if (got > 0) {
                 if (write_all(STDOUT_FILENO, buf, (size_t)got) < 0) {
                     break; // the app went away
                 }
-                continue; // drain before looking at the exit status
-            }
-            if (got == 0 || (got < 0 && errno != EINTR && errno != EAGAIN)) {
+                relayed = 1;
+            } else if (got == 0 || (errno != EINTR && errno != EAGAIN)) {
                 break; // every writer of the terminal has closed it
             }
         }
@@ -262,6 +285,9 @@ int main(int argc, char **argv) {
                 fds[0].fd = -1;
                 kill(-child, SIGHUP);
             }
+        }
+        if (relayed) {
+            continue; // drain before looking at the exit status
         }
         if (!exited) {
             pid_t w = waitpid(child, &status, WNOHANG);

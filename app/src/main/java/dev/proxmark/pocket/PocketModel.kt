@@ -4,37 +4,117 @@ import android.Manifest
 import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.usb.UsbDevice
 import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.proxmark.pocket.nativebridge.Pm3Resources
+import dev.proxmark.pocket.nativebridge.Pm3SessionManager
+import dev.proxmark.pocket.nativebridge.WorkspaceEntry
+import dev.proxmark.pocket.terminal.TerminalLine
+import dev.proxmark.pocket.terminal.TerminalMacro
+import dev.proxmark.pocket.terminal.TerminalMacroStore
+import dev.proxmark.pocket.tools.DumpInspector
+import dev.proxmark.pocket.tools.DumpInterop
+import dev.proxmark.pocket.tools.KeyDictionaryStore
+import dev.proxmark.pocket.tools.KeyDictionarySummary
+import dev.proxmark.pocket.tools.MifareDumpSummary
+import dev.proxmark.pocket.tools.ParamFileKind
+import dev.proxmark.pocket.tools.SavedTag
+import dev.proxmark.pocket.tools.StructuredDump
+import dev.proxmark.pocket.tools.TagWalletStore
+import dev.proxmark.pocket.tools.TagWorkflowEngine
+import dev.proxmark.pocket.tools.ToolCatalog
+import dev.proxmark.pocket.tools.ToolCategory
+import dev.proxmark.pocket.tools.WorkflowContext
+import dev.proxmark.pocket.transport.BleDeviceInfo
+import dev.proxmark.pocket.transport.BleScanner
+import dev.proxmark.pocket.transport.TransportKind
+import dev.proxmark.pocket.transport.UsbReaderDevice
+import dev.proxmark.pocket.transport.UsbSerialFinder
+import java.io.File
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
 import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
 
 enum class Page(val title: String, val icon: Int) {
     DEVICE("Device", R.drawable.ic_developer_board),
-    COMMANDS("Commands", R.drawable.ic_commands),
+    TOOLS("Tools", R.drawable.ic_tools),
+    COMMANDS("Terminal", R.drawable.ic_commands),
     HISTORY("History", R.drawable.ic_history),
-    GUIDE("Guide", R.drawable.ic_help_outline)
+    GUIDE("Guide", R.drawable.ic_help_outline);
+
+    companion object {
+        val bottomNav = listOf(DEVICE, TOOLS, COMMANDS, HISTORY)
+    }
 }
 
 enum class Theme { System, Light, Dark }
 enum class Picker { NONE, PERMISSION, OFF, UNAVAILABLE, PAIRED }
+enum class PickerTab(val label: String) {
+    CLASSIC("Blue Shark"),
+    USB("USB OTG"),
+    BLE("BLE (PM5)"),
+    TCP("Wi-Fi / TCP")
+}
 
+data class LastConnection(
+    val kind: TransportKind,
+    val label: String,
+    val address: String,
+    val port: Int = 18888
+) {
+    fun toPickerTab(): PickerTab = when (kind) {
+        TransportKind.BLUETOOTH_CLASSIC -> PickerTab.CLASSIC
+        TransportKind.USB_OTG -> PickerTab.USB
+        TransportKind.BLE -> PickerTab.BLE
+        TransportKind.WIFI_TCP -> PickerTab.TCP
+        else -> PickerTab.CLASSIC
+    }
+}
+
+/**
+ * UI ViewModel coordinating navigation, pickers, Vault, Tag Wallet, History, and Terminal QoL,
+ * while delegating hardware connections and long-running RF/flash execution to the process-scoped
+ * [SessionController] owned by [PocketApplication].
+ */
 class PocketModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("pocket", Context.MODE_PRIVATE)
     private val history = History(prefs)
-    private val radio = Radio(app)
-    private var task: Job? = null
+    private val walletStore = TagWalletStore(prefs)
+    private val macroStore = TerminalMacroStore(prefs)
+    private val ownsController = app !is PocketApplication
+    internal val controller: SessionController =
+        (app as? PocketApplication)?.sessionController ?: SessionController(app)
+    internal val session: Pm3SessionManager get() = controller.session
 
-    var theme by mutableStateOf(Theme.valueOf(prefs.getString("theme", "System")!!))
+    private var stopBleScan: (() -> Unit)? = null
+    private var historyCursor = -1
+
+    // UI navigation & sheet state
+    var theme by mutableStateOf(
+        runCatching { Theme.valueOf(prefs.getString("theme", "System")!!) }.getOrDefault(Theme.System)
+    )
+        private set
+    var themeStyle by mutableStateOf(
+        runCatching { ThemeStyle.valueOf(prefs.getString("theme_style", ThemeStyle.TERRACOTTA.name)!!) }
+            .getOrDefault(ThemeStyle.TERRACOTTA)
+    )
+        private set
+    var fieldMode by mutableStateOf(prefs.getBoolean("field_mode", false))
         private set
     var page by mutableStateOf(Page.DEVICE)
         private set
@@ -44,33 +124,570 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         private set
     var picker by mutableStateOf(Picker.NONE)
         private set
+    var pickerTab by mutableStateOf(PickerTab.CLASSIC)
+        private set
     var paired by mutableStateOf(emptyList<Peer>())
         private set
-    var peer by mutableStateOf<Peer?>(null)
+    var usbDevices by mutableStateOf(emptyList<UsbReaderDevice>())
         private set
-    var connecting by mutableStateOf(false)
+    var bleDevices by mutableStateOf(emptyList<BleDeviceInfo>())
         private set
-    var progress by mutableStateOf<String?>(null)
+    var bleScanning by mutableStateOf(false)
         private set
-    var latency by mutableStateOf<Int?>(null)
+    var tcpHost by mutableStateOf(prefs.getString("tcp_host", "192.168.4.1") ?: "192.168.4.1")
+    var tcpPort by mutableStateOf(prefs.getString("tcp_port", "18888") ?: "18888")
+    var lastConnection by mutableStateOf(loadLastConnection())
         private set
-    var demo by mutableStateOf(false)
-        private set
-    var error by mutableStateOf<String?>(null)
+
+    // Diagnostics & Tag Wallet state
     var reports by mutableStateOf(history.load())
         private set
     private var examples by mutableStateOf(emptyList<Report>())
     val visibleHistory get() = if (demo) examples else reports
-    val connected get() = demo || (peer != null && !connecting)
-    val deviceName get() = peer?.name ?: if (demo) "PM3_RDV4.0" else "Proxmark3"
-    val busy get() = progress != null || connecting
-    val detail get() = result != null || test != null
     var command by mutableStateOf(TestKind.LINK)
         private set
     var pingCount by mutableStateOf(1)
         private set
-    var output by mutableStateOf("")
+
+    // Delegated live session, hardware, terminal, oscilloscope & workflow state (survives Activity recreation)
+    val peer get() = controller.peer
+    val activeUsbDevice get() = controller.activeUsbDevice
+    val activeDeviceLabel get() = controller.activeDeviceLabel
+    val transport get() = controller.transport
+    val isPm5 get() = controller.isPm5
+    val clientVersion get() = controller.clientVersion
+    val resourcesReady get() = controller.resourcesReady
+    val extractingResources get() = controller.extractingResources
+    val extractedFileCount get() = controller.extractedFileCount
+    val flashing get() = controller.flashing
+    val connecting get() = controller.connecting
+    val progress get() = controller.progress
+    val latency get() = controller.latency
+    val demo get() = controller.demo
+    var error: String?
+        get() = controller.error
+        set(value) { controller.error = value }
+
+    val hardwareConnected get() = controller.hardwareConnected
+    val connected get() = controller.connected
+    val deviceName get() = controller.deviceName
+    val busy get() = controller.busy
+    val detail get() = result != null || test != null
+    val promptTag get() = controller.promptTag
+
+    val output get() = controller.output
+    val terminalLines: List<TerminalLine> get() = controller.terminalLines
+    val vocabulary get() = controller.vocabulary
+    val activeCommandLabel get() = controller.activeCommandLabel
+    val cancelRequested get() = controller.cancelRequested
+    val liveTune get() = controller.liveTune
+    val hapticRadarEnabled get() = controller.hapticRadarEnabled
+    val autopwnStage get() = controller.autopwnStage
+    val lastDumpIntel get() = controller.lastDumpIntel
+    val lastAutoHarvestCount get() = controller.lastAutoHarvestCount
+    val knownVaultCard get() = controller.knownVaultCard
+    val waveformSamples get() = controller.waveformSamples
+    val waveformDemodBits get() = controller.waveformDemodBits
+    var showWaveformPlot: Boolean
+        get() = controller.showWaveformPlot
+        set(value) { controller.showWaveformPlot = value }
+    val traceFrames get() = controller.traceFrames
+    var showTraceTimeline: Boolean
+        get() = controller.showTraceTimeline
+        set(value) { controller.showTraceTimeline = value }
+    val workflow: WorkflowContext get() = controller.workflow
+    val guidedLiveOutput get() = controller.guidedLiveOutput
+    val guidedLines: List<TerminalLine> get() = controller.guidedLines
+    val telemetry get() = controller.telemetry
+
+    // Active native Android Phone NFC task modal (works from Device, Field Mode, Tools, or Vault Editor)
+    var activePhoneNfcTask by mutableStateOf<dev.proxmark.pocket.nfc.PhoneNfcTask?>(null)
+
+    // Terminal UI preferences & history
+    var terminalWordWrap by mutableStateOf(true)
+    var terminalFontSizeSp by mutableStateOf(prefs.getInt("term_font_sp", 12).coerceIn(10, 18))
         private set
+    var terminalMacros by mutableStateOf(macroStore.load())
+        private set
+    var terminalInput by mutableStateOf("")
+    var commandHistory by mutableStateOf(loadCommandHistory())
+        private set
+
+    // Tools, Wallet, Scripts & Workspace Vault state
+    var toolCategory by mutableStateOf(ToolCategory.GUIDED)
+    var toolSearch by mutableStateOf("")
+    var showAllHardwareTools by mutableStateOf(false)
+    var savedTags by mutableStateOf(walletStore.load())
+        private set
+    private var demoSavedTags by mutableStateOf<List<SavedTag>>(emptyList())
+    val visibleSavedTags: List<SavedTag> get() = if (demo) demoSavedTags else savedTags
+    var luaScripts by mutableStateOf<List<String>>(emptyList())
+        private set
+    var cmdScripts by mutableStateOf<List<String>>(emptyList())
+        private set
+    var savedDumps by mutableStateOf<List<String>>(emptyList())
+        private set
+    var savedKeys by mutableStateOf<List<String>>(emptyList())
+        private set
+    var savedTraces by mutableStateOf<List<String>>(emptyList())
+        private set
+    var dictionaries by mutableStateOf<List<String>>(emptyList())
+        private set
+    var keyDictionarySummaries by mutableStateOf<List<KeyDictionarySummary>>(emptyList())
+        private set
+    var workspacePath by mutableStateOf("")
+        private set
+    var workspaceEntries by mutableStateOf<List<WorkspaceEntry>>(emptyList())
+        private set
+    var previewFile by mutableStateOf<WorkspaceEntry?>(null)
+        private set
+    var previewContent by mutableStateOf("")
+        private set
+    var previewBytes by mutableStateOf<ByteArray?>(null)
+        private set
+    var previewDumpSummary by mutableStateOf<MifareDumpSummary?>(null)
+        private set
+    var previewStructuredDump by mutableStateOf<StructuredDump?>(null)
+        private set
+
+    private var resourcesRefreshJob: kotlinx.coroutines.Job? = null
+    private var lastResourcesRefreshMs: Long = 0L
+    private var resourcesDirty: Boolean = true
+    private var cachedVocabRef: List<String> = emptyList()
+    private var cachedVocabLower: List<Pair<String, String>> = emptyList()
+
+    private data class ResourcesSnapshot(
+        val lua: List<String>,
+        val cmd: List<String>,
+        val dumps: List<String>,
+        val keys: List<String>,
+        val traces: List<String>,
+        val dicts: List<String>,
+        val dictSummaries: List<KeyDictionarySummary>,
+        val workspace: List<WorkspaceEntry>
+    )
+
+    init {
+        controller.onResourcesChanged = {
+            resourcesDirty = true
+            refreshResourcesState(force = true)
+        }
+        controller.onLastConnectionSaved = { kind, label, addr, port ->
+            viewModelScope.launch { saveLastConnection(kind, label, addr, port) }
+        }
+        controller.onDemoExited = {
+            viewModelScope.launch {
+                examples = emptyList()
+                demoSavedTags = emptyList()
+                navigate(Page.DEVICE)
+            }
+        }
+        refreshResourcesState(force = true)
+    }
+
+    fun setUsbBootloaderPermissionHandler(handler: ((UsbDevice) -> Unit)?) {
+        controller.onRequestUsbPermission = handler
+    }
+
+    /**
+     * Asynchronously refreshes Workspace, Dumps, Dictionaries, and Scripts on [Dispatchers.IO]
+     * so switching tabs or finishing commands NEVER blocks the Compose UI thread.
+     */
+    fun refreshResourcesState(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && !resourcesDirty && (now - lastResourcesRefreshMs) < 5_000L && dictionaries.isNotEmpty()) {
+            return
+        }
+        val path = workspacePath
+        val existingLua = luaScripts
+        val existingCmd = cmdScripts
+        val reloadScripts = force || existingLua.isEmpty() || existingCmd.isEmpty()
+        resourcesRefreshJob?.cancel()
+        resourcesRefreshJob = viewModelScope.launch {
+            val app = getApplication<Application>()
+            val snap = withContext(Dispatchers.IO) {
+                val lua = if (reloadScripts) Pm3Resources.listLuaScripts(app) else existingLua
+                val cmd = if (reloadScripts) Pm3Resources.listCmdScripts(app) else existingCmd
+                val dumps = Pm3Resources.listDumps(app)
+                val keys = Pm3Resources.listKeyFiles(app)
+                val traces = Pm3Resources.listTraces(app)
+                val dicts = Pm3Resources.listDictionaries(app)
+                val dictSummaries = KeyDictionaryStore.listDictionaries(File(Pm3Resources.pm3Dir(app), "dictionaries"))
+                val entries = Pm3Resources.listWorkspace(app, path)
+                ResourcesSnapshot(lua, cmd, dumps, keys, traces, dicts, dictSummaries, entries)
+            }
+            luaScripts = snap.lua
+            cmdScripts = snap.cmd
+            savedDumps = snap.dumps
+            savedKeys = snap.keys
+            savedTraces = snap.traces
+            dictionaries = snap.dicts
+            keyDictionarySummaries = snap.dictSummaries
+            if (workspacePath == path) {
+                workspaceEntries = snap.workspace
+            }
+            resourcesDirty = false
+            lastResourcesRefreshMs = System.currentTimeMillis()
+        }
+    }
+
+    fun filesForParam(kind: ParamFileKind): List<String> = when (kind) {
+        ParamFileKind.DUMP -> (listOfNotNull(workflow.lastDumpFile) + savedDumps).distinct()
+        ParamFileKind.KEY -> (listOfNotNull(workflow.lastKeyFile) + savedKeys).distinct()
+        ParamFileKind.DICTIONARY -> dictionaries
+        ParamFileKind.TRACE -> savedTraces
+        ParamFileKind.NONE -> emptyList()
+    }
+
+    fun clearWorkflowTag() = controller.clearWorkflowTag()
+
+    fun startGuidedScan(scanCmd: String = "auto") {
+        page = Page.TOOLS
+        toolCategory = ToolCategory.GUIDED
+        toolSearch = ""
+        test = null
+        result = null
+        refreshResourcesState()
+        if (connected) {
+            runTerminalCommand(scanCmd, switchToTerminal = false)
+        }
+    }
+
+    fun openPhoneNfcSuite() {
+        page = Page.TOOLS
+        toolCategory = ToolCategory.PHONE_NFC
+        toolSearch = ""
+        test = null
+        result = null
+        refreshResourcesState()
+    }
+
+    /** Executes either a Proxmark CLI guided step or a standalone/dual-radio native Phone NFC step. */
+    fun executeGuidedStep(step: dev.proxmark.pocket.tools.NextStepAction, switchToTerminal: Boolean = false) {
+        val phoneKind = step.phoneNfcKind
+        if (phoneKind == null) {
+            runTerminalCommand(step.command, switchToTerminal = switchToTerminal)
+            return
+        }
+        when (phoneKind) {
+            dev.proxmark.pocket.tools.PhoneNfcStepKind.IDENTIFY_VERIFY -> {
+                activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.Identify
+            }
+            dev.proxmark.pocket.tools.PhoneNfcStepKind.DUMP_MIFARE_CLASSIC -> {
+                activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.DumpMifareClassic(null)
+            }
+            dev.proxmark.pocket.tools.PhoneNfcStepKind.DUMP_NTAG -> {
+                activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.DumpNtagUltralight(null)
+            }
+            dev.proxmark.pocket.tools.PhoneNfcStepKind.PROBE_DESFIRE_EMV -> {
+                activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.ProbeDesfireEmv
+            }
+            dev.proxmark.pocket.tools.PhoneNfcStepKind.DUMP_ISO15693 -> {
+                activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.DumpIso15693
+            }
+            dev.proxmark.pocket.tools.PhoneNfcStepKind.OPEN_VAULT_DUMP -> {
+                val targetName = step.fileArg ?: workflow.lastDumpFile ?: return
+                val base = Pm3Resources.pm3Dir(getApplication())
+                val file = if (File(targetName).isAbsolute) File(targetName) else File(base, targetName)
+                openVaultFile(file)
+            }
+            dev.proxmark.pocket.tools.PhoneNfcStepKind.WRITE_MIFARE_CLASSIC,
+            dev.proxmark.pocket.tools.PhoneNfcStepKind.WRITE_NTAG -> {
+                val targetName = step.fileArg ?: workflow.lastDumpFile ?: return
+                viewModelScope.launch {
+                    val base = Pm3Resources.pm3Dir(getApplication())
+                    val file = if (File(targetName).isAbsolute) File(targetName) else File(base, targetName)
+                    val bytes = withContext(Dispatchers.IO) { DumpInspector.readDumpBytes(file) }
+                    if (bytes == null) {
+                        error = "Could not load saved dump ${file.name} for Phone NFC write."
+                        return@launch
+                    }
+                    activePhoneNfcTask = if (phoneKind == dev.proxmark.pocket.tools.PhoneNfcStepKind.WRITE_MIFARE_CLASSIC) {
+                        dev.proxmark.pocket.nfc.PhoneNfcTask.WriteMifareClassic(
+                            sourceName = file.name,
+                            dumpBytes = bytes,
+                            writeBlock0Cuid = true,
+                            writeTrailers = false,
+                            dictName = null
+                        )
+                    } else {
+                        dev.proxmark.pocket.nfc.PhoneNfcTask.WriteNtagUltralight(
+                            sourceName = file.name,
+                            dumpBytes = bytes,
+                            passwordHex = null,
+                            includeConfigPages = false
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun ingestPhoneNfcScan(scan: PhoneNfcScanResult) {
+        val text = PhoneNfcScanner.toSyntheticScanOutput(scan)
+        controller.appendOutput(text)
+        controller.setGuidedOutput(text)
+        controller.workflow = TagWorkflowEngine.ingest(controller.workflow, "hf 14a info", text)
+        controller.checkKnownVaultUidAsync(
+            controller.workflow.detectedTag?.uidOrId,
+            hasCurrentDump = !controller.workflow.lastDumpFile.isNullOrBlank()
+        )
+    }
+
+    fun ingestPhoneNfcOpResult(result: dev.proxmark.pocket.nfc.PhoneNfcOpResult) {
+        if (result.logText.isNotBlank()) {
+            controller.appendOutput(result.logText)
+            controller.setGuidedOutput(result.logText)
+        }
+        result.scan?.let { scan ->
+            val synthetic = PhoneNfcScanner.toSyntheticScanOutput(scan)
+            var nextWf = TagWorkflowEngine.ingest(controller.workflow, "hf 14a info", synthetic)
+            result.savedDumpFile?.let { f ->
+                nextWf = nextWf.copy(
+                    lastDumpFile = f.name,
+                    lastHfDump = nextWf.detectedTag?.let { dt ->
+                        dev.proxmark.pocket.tools.HfDumpArtifact(
+                            family = dt.family,
+                            title = dt.title,
+                            uidOrId = dt.uidOrId,
+                            dumpFile = f.name,
+                            keyFile = result.savedKeyFile?.name ?: nextWf.lastKeyFile,
+                            mifareSizeFlag = dt.mifareSizeFlag
+                        )
+                    } ?: nextWf.lastHfDump
+                )
+            }
+            result.savedKeyFile?.let { f -> nextWf = nextWf.copy(lastKeyFile = f.name) }
+            controller.workflow = nextWf
+            controller.lastAutoHarvestCount = result.syncedKeyCount
+            if (result.savedDumpFile != null) {
+                controller.knownVaultCard = null
+                controller.analyzeDumpFileAsync(result.savedDumpFile)
+            } else {
+                controller.checkKnownVaultUidAsync(nextWf.detectedTag?.uidOrId, hasCurrentDump = !nextWf.lastDumpFile.isNullOrBlank())
+            }
+        }
+        resourcesDirty = true
+        refreshResourcesState(force = true)
+    }
+
+    fun loadKnownVaultDump(known: dev.proxmark.pocket.tools.KnownVaultCard) = controller.loadKnownVaultDump(known)
+    fun toggleHapticRadar() { controller.hapticRadarEnabled = !controller.hapticRadarEnabled }
+
+    fun openVaultFile(file: File) {
+        if (!file.isFile) return
+        val base = Pm3Resources.pm3Dir(getApplication())
+        val rel = runCatching { file.relativeTo(base).path }.getOrDefault(file.name)
+        setFieldMode(false)
+        page = Page.TOOLS
+        toolCategory = ToolCategory.VAULT
+        refreshResourcesState()
+        previewWorkspaceEntry(
+            WorkspaceEntry(
+                name = file.name,
+                relativePath = rel,
+                file = file,
+                isDirectory = false,
+                sizeBytes = file.length(),
+                lastModified = file.lastModified()
+            )
+        )
+    }
+
+    fun openWorkspaceDir(relativePath: String) {
+        workspacePath = relativePath
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val entries = withContext(Dispatchers.IO) {
+                Pm3Resources.listWorkspace(app, relativePath)
+            }
+            if (workspacePath == relativePath) {
+                workspaceEntries = entries
+            }
+        }
+    }
+
+    fun navigateWorkspaceUp() {
+        if (workspacePath.isEmpty()) return
+        val idx = workspacePath.lastIndexOf('/')
+        openWorkspaceDir(if (idx <= 0) "" else workspacePath.substring(0, idx))
+    }
+
+    fun previewWorkspaceEntry(entry: WorkspaceEntry) {
+        if (entry.isDirectory) {
+            openWorkspaceDir(entry.relativePath)
+            return
+        }
+        previewFile = entry
+        previewBytes = null
+        previewDumpSummary = null
+        previewStructuredDump = null
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val text = Pm3Resources.formatPreview(entry.file)
+                val bytes = DumpInspector.readDumpBytes(entry.file)
+                val structured = DumpInspector.inspectAnyFile(entry.file)
+                Triple(text, bytes, structured)
+            }
+            if (previewFile?.file == entry.file) {
+                previewContent = loaded.first
+                previewBytes = loaded.second
+                previewStructuredDump = loaded.third
+                previewDumpSummary = (loaded.third as? StructuredDump.Mifare)?.summary
+            }
+        }
+    }
+
+    fun closePreview() {
+        previewFile = null
+        previewContent = ""
+        previewBytes = null
+        previewDumpSummary = null
+        previewStructuredDump = null
+    }
+
+    fun otherDumpFiles(excluding: File): List<File> {
+        val base = Pm3Resources.pm3Dir(getApplication())
+        val exts = setOf("bin", "eml", "mfd", "dump", "json", "nfc", "mct")
+        return base.listFiles().orEmpty()
+            .filter {
+                it.isFile &&
+                    it.extension.lowercase() in exts &&
+                    it.absolutePath != excluding.absolutePath &&
+                    !it.name.contains("key", ignoreCase = true)
+            }
+            .sortedByDescending { it.lastModified() }
+            .take(20)
+    }
+
+    suspend fun loadOtherDumpFiles(excluding: File): List<File> = withContext(Dispatchers.IO) {
+        otherDumpFiles(excluding)
+    }
+
+    fun saveModifiedDump(suggestedName: String, bytes: ByteArray, cloneCommand: String? = null): File? {
+        val safeName = suggestedName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "edited_dump.bin" }
+        val base = Pm3Resources.pm3Dir(getApplication())
+        base.mkdirs()
+        val target = File(base, safeName)
+        val saved = runCatching {
+            target.writeBytes(bytes)
+            resourcesDirty = true
+            refreshResourcesState(force = true)
+            target
+        }.getOrNull()
+        if (saved != null && !cloneCommand.isNullOrBlank()) {
+            closePreview()
+            runTerminalCommand(cloneCommand, switchToTerminal = true)
+        }
+        return saved
+    }
+
+    fun createKeyDictionary(rawName: String, initialKeys: String): File? {
+        val dictDir = File(Pm3Resources.pm3Dir(getApplication()), "dictionaries")
+        val file = runCatching {
+            val f = KeyDictionaryStore.createDictionary(dictDir, rawName)
+            if (initialKeys.isNotBlank()) KeyDictionaryStore.addKeys(f, initialKeys)
+            f
+        }.getOrNull()
+        resourcesDirty = true
+        refreshResourcesState(force = true)
+        return file
+    }
+
+    fun addKeysToDictionary(file: File, rawKeys: String): Pair<Int, List<String>> {
+        val res = runCatching { KeyDictionaryStore.addKeys(file, rawKeys) }.getOrDefault(0 to emptyList())
+        resourcesDirty = true
+        refreshResourcesState(force = true)
+        return res
+    }
+
+    fun removeKeyFromDictionary(file: File, key: String): Boolean {
+        val ok = runCatching { KeyDictionaryStore.removeKey(file, key) }.getOrDefault(false)
+        resourcesDirty = true
+        refreshResourcesState(force = true)
+        return ok
+    }
+
+    /** Extracts valid MIFARE keys from a dump or `*-key.bin` file and appends them to `custom_keys.dic`. */
+    fun syncKeysFromFileToDictionary(sourceFile: File, dictName: String = "custom_keys"): Int {
+        val keys = DumpInterop.extractKeysFromFile(sourceFile)
+        if (keys.isEmpty()) return 0
+        val dictDir = File(Pm3Resources.pm3Dir(getApplication()), "dictionaries").apply { mkdirs() }
+        val target = File(dictDir, "${KeyDictionaryStore.sanitizeDictionaryName(dictName)}.dic")
+        if (!target.exists()) {
+            KeyDictionaryStore.createDictionary(dictDir, dictName)
+        }
+        val (added, _) = KeyDictionaryStore.addKeys(target, keys.joinToString("\n"))
+        resourcesDirty = true
+        refreshResourcesState(force = true)
+        return added
+    }
+
+    fun syncWorkflowRecoveredKeys(dictName: String = "custom_keys"): Int {
+        val base = Pm3Resources.pm3Dir(getApplication())
+        val candidates = listOfNotNull(workflow.lastKeyFile, workflow.lastDumpFile)
+            .map { path -> if (File(path).isAbsolute) File(path) else File(base, path) }
+            .filter { it.isFile }
+        var totalAdded = 0
+        for (file in candidates) {
+            totalAdded += syncKeysFromFileToDictionary(file, dictName)
+        }
+        return totalAdded
+    }
+
+    fun deleteWorkspaceEntry(entry: WorkspaceEntry) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { entry.file.deleteRecursively() }
+            withContext(Dispatchers.Main) {
+                if (previewFile?.file == entry.file) closePreview()
+                resourcesDirty = true
+                refreshResourcesState(force = true)
+            }
+        }
+    }
+
+    fun importWorkspaceFile(name: String, bytes: ByteArray): File? {
+        val safeName = name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "imported.bin" }
+        val base = Pm3Resources.pm3Dir(getApplication())
+        val targetDir = if (workspacePath.isBlank()) base else File(base, workspacePath)
+        targetDir.mkdirs()
+        val target = File(targetDir, safeName)
+        return runCatching {
+            target.writeBytes(bytes)
+            resourcesDirty = true
+            refreshResourcesState(force = true)
+            target
+        }.getOrNull()
+    }
+
+    fun saveCurrentTagToWallet(label: String, notes: String = ""): SavedTag? {
+        val saved = SavedTag.fromWorkflow(workflow, label, notes, demo = demo) ?: return null
+        if (demo) {
+            demoSavedTags = (listOf(saved) + demoSavedTags).take(TagWalletStore.LIMIT)
+        } else {
+            val next = (listOf(saved) + savedTags).take(TagWalletStore.LIMIT)
+            savedTags = next
+            walletStore.save(next)
+        }
+        return saved
+    }
+
+    fun loadSavedTagIntoWorkflow(saved: SavedTag) {
+        controller.workflow = saved.toWorkflowContext(controller.workflow.capabilities)
+        page = Page.TOOLS
+        toolCategory = ToolCategory.GUIDED
+        toolSearch = ""
+    }
+
+    fun deleteSavedTag(id: String) {
+        if (demo) {
+            demoSavedTags = demoSavedTags.filterNot { it.id == id }
+        } else {
+            val next = savedTags.filterNot { it.id == id }
+            savedTags = next
+            walletStore.save(next)
+        }
+    }
 
     fun choose(kind: TestKind) {
         if (!busy) command = kind
@@ -80,12 +697,13 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         if (!busy && count in listOf(1, 5, 10)) pingCount = count
     }
 
-    fun clearOutput() { if (!busy) output = "" }
+    fun clearOutput() = controller.clearOutput()
+    fun appendOutput(chunk: String) = controller.appendOutput(chunk)
+    fun plainOutputText(): String = controller.plainOutputText()
 
-    // Plain, bounded session output. No typed command or raw transport input.
     private fun log(line: String) {
         if (page != Page.COMMANDS) return
-        output = (if (output.isEmpty()) line else "$output\n$line").takeLast(8192)
+        appendOutput(if (output.isEmpty() || output.endsWith("\n")) "$line\n" else "\n$line\n")
     }
 
     fun appearance(value: Theme) {
@@ -93,12 +711,27 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putString("theme", value.name).apply()
     }
 
+    @JvmName("updateThemeStyle")
+    fun setThemeStyle(value: ThemeStyle) {
+        themeStyle = value
+        prefs.edit().putString("theme_style", value.name).apply()
+    }
+
+    @JvmName("updateFieldMode")
+    fun setFieldMode(enabled: Boolean) {
+        fieldMode = enabled
+        prefs.edit().putBoolean("field_mode", enabled).apply()
+    }
+
     fun navigate(destination: Page) {
-        if (progress != null) return
+        if (progress != null && destination != Page.COMMANDS) return
         page = destination
         test = null
         result = null
-        picker = Picker.NONE
+        dismissPicker()
+        if (destination == Page.TOOLS) {
+            refreshResourcesState()
+        }
     }
 
     fun select(kind: TestKind) {
@@ -119,84 +752,394 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         getApplication<Application>().checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) ==
             PackageManager.PERMISSION_GRANTED
 
-    fun showDevices() {
-        if (connected || busy) return
+    fun bleScanPermitted(): Boolean = if (Build.VERSION.SDK_INT >= 31) {
+        getApplication<Application>().checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) ==
+            PackageManager.PERMISSION_GRANTED && permitted()
+    } else {
+        getApplication<Application>().checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    fun selectPickerTab(tab: PickerTab) {
+        stopBleScanning()
+        pickerTab = tab
+        when (tab) {
+            PickerTab.CLASSIC -> refreshClassicDevices()
+            PickerTab.USB -> refreshUsbDevices()
+            PickerTab.BLE -> startBleScanning()
+            PickerTab.TCP -> Unit
+        }
+    }
+
+    fun refreshUsbDevices() {
+        usbDevices = UsbSerialFinder.connectedDevices(getApplication())
+    }
+
+    private fun refreshClassicDevices() {
         paired = emptyList()
         picker = try {
             when {
-                !radio.available() -> Picker.UNAVAILABLE
+                !controller.radio.available() -> Picker.UNAVAILABLE
                 !permitted() -> Picker.PERMISSION
-                !radio.enabled() -> Picker.OFF
+                !controller.radio.enabled() -> Picker.OFF
                 else -> {
-                    paired = radio.paired()
+                    paired = controller.radio.paired()
                     Picker.PAIRED
                 }
             }
-        } catch (_: SecurityException) { Picker.PERMISSION }
+        } catch (_: SecurityException) {
+            Picker.PERMISSION
+        }
     }
 
-    fun dismissPicker() { picker = Picker.NONE }
+    fun showDevices(initialTab: PickerTab? = null) {
+        if (connected || busy) return
+        refreshUsbDevices()
+        val chosen = initialTab ?: when {
+            usbDevices.isNotEmpty() -> PickerTab.USB
+            lastConnection != null -> lastConnection!!.toPickerTab()
+            else -> PickerTab.CLASSIC
+        }
+        pickerTab = chosen
+        if (chosen == PickerTab.CLASSIC) {
+            refreshClassicDevices()
+        } else {
+            picker = Picker.PAIRED
+            if (chosen == PickerTab.BLE) startBleScanning()
+        }
+    }
+
+    fun startBleScanning() {
+        stopBleScanning()
+        if (!controller.radio.available() || !controller.radio.enabled() || !bleScanPermitted()) return
+        bleDevices = emptyList()
+        bleScanning = true
+        stopBleScan = BleScanner.scan(getApplication()) { list ->
+            viewModelScope.launch {
+                bleDevices = list
+            }
+        }
+    }
+
+    fun stopBleScanning() {
+        stopBleScan?.invoke()
+        stopBleScan = null
+        bleScanning = false
+    }
+
+    fun dismissPicker() {
+        stopBleScanning()
+        picker = Picker.NONE
+    }
 
     fun refresh() {
-        if (picker != Picker.NONE) showDevices()
-        if (peer != null) {
-            val enabled = try { permitted() && radio.enabled() } catch (_: SecurityException) { false }
+        refreshUsbDevices()
+        if (picker != Picker.NONE && pickerTab == PickerTab.CLASSIC) refreshClassicDevices()
+        if (peer != null && transport == TransportKind.BLUETOOTH_CLASSIC) {
+            val enabled = try { permitted() && controller.radio.enabled() } catch (_: SecurityException) { false }
             if (!enabled) lostConnection()
+        }
+    }
+
+    private fun loadLastConnection(): LastConnection? {
+        val kindName = prefs.getString("last_transport", null) ?: return null
+        val kind = runCatching { TransportKind.valueOf(kindName) }.getOrNull() ?: return null
+        val label = prefs.getString("last_label", null)?.takeIf { it.isNotBlank() } ?: return null
+        val addr = prefs.getString("last_address", null)?.takeIf { it.isNotBlank() } ?: return null
+        val port = prefs.getInt("last_port", 18888)
+        return LastConnection(kind, label, addr, port)
+    }
+
+    private fun saveLastConnection(kind: TransportKind, label: String, address: String, port: Int = 18888) {
+        val conn = LastConnection(kind, label, address, port)
+        lastConnection = conn
+        prefs.edit()
+            .putString("last_transport", kind.name)
+            .putString("last_label", label)
+            .putString("last_address", address)
+            .putInt("last_port", port)
+            .apply()
+    }
+
+    fun reconnectLast(onNeedBluetoothPermission: () -> Unit = {}) {
+        if (busy || connected) return
+        val last = lastConnection ?: return
+        when (last.kind) {
+            TransportKind.BLUETOOTH_CLASSIC -> {
+                if (!permitted()) {
+                    onNeedBluetoothPermission()
+                    return
+                }
+                connect(Peer(last.label, last.address))
+            }
+            TransportKind.USB_OTG -> {
+                refreshUsbDevices()
+                val match = usbDevices.firstOrNull { it.vidPid.equals(last.address, ignoreCase = true) }
+                    ?: usbDevices.firstOrNull { it.isKnownProxmark }
+                if (match != null && UsbSerialFinder.hasPermission(getApplication(), match.device)) {
+                    connectUsb(match)
+                } else {
+                    showDevices(PickerTab.USB)
+                }
+            }
+            TransportKind.BLE -> {
+                if (!bleScanPermitted()) {
+                    showDevices(PickerTab.BLE)
+                    return
+                }
+                connectBle(BleDeviceInfo(last.label, last.address, 0))
+            }
+            TransportKind.WIFI_TCP -> connectTcp(last.address, last.port.toString())
+            else -> showDevices(last.toPickerTab())
         }
     }
 
     fun connect(device: Peer) {
         if (busy || connected) return
         dismissPicker()
-        clearOutput()
-        peer = device
-        connecting = true
-        perform {
-            latency = radio.connect(device)
-            connecting = false
+        controller.connectClassic(device, ::log)
+    }
+
+    fun connectUsb(reader: UsbReaderDevice) {
+        if (busy || connected) return
+        dismissPicker()
+        controller.connectUsb(reader, ::log)
+    }
+
+    fun connectBle(device: BleDeviceInfo) {
+        if (busy || connected) return
+        dismissPicker()
+        controller.connectBle(device, ::log)
+    }
+
+    fun connectTcp(host: String = tcpHost, portText: String = tcpPort) {
+        if (busy || connected) return
+        val portNum = portText.trim().toIntOrNull()
+        if (host.trim().isEmpty() || portNum == null || portNum !in 1..65535) {
+            error = "Enter a valid IP/hostname and TCP port (1–65535)."
+            return
         }
+        tcpHost = host.trim()
+        tcpPort = portNum.toString()
+        prefs.edit().putString("tcp_host", tcpHost).putString("tcp_port", tcpPort).apply()
+        dismissPicker()
+        controller.connectTcp(tcpHost, portNum, ::log)
     }
 
     fun startDemo() {
         if (busy || connected) return
         dismissPicker()
-        clearOutput()
-        demo = true
-        latency = 32
+        controller.startDemo()
     }
 
     fun disconnect() {
-        task?.cancel()
-        radio.close()
-        connecting = false
-        progress = null
-        peer = null
-        latency = null
         if (test != null) result = null
-        if (demo) {
-            demo = false
-            examples = emptyList()
-            output = ""
-            navigate(Page.DEVICE)
-        }
+        controller.disconnect()
     }
 
-    fun cancel() {
-        if (progress == null || !demo) {
-            if (progress != null) log("Cancelled. Connection closed.")
-            disconnect()
-        } else {
-            task?.cancel()
-            progress = null
-            log("Cancelled.")
-        }
+    fun cancel() = controller.cancel(::log)
+
+    fun forceDisconnect() {
+        if (test != null) result = null
+        controller.forceReset(::log)
     }
 
-    fun lostConnection() {
-        if (peer == null) return
-        log("Bluetooth disconnected.")
-        disconnect()
-        error = "The Bluetooth connection closed. Check the adapter power and reconnect."
+    fun lostConnection() = controller.lostConnection(::log)
+
+    fun resetLiveTunePeak() {
+        controller.liveTune = controller.liveTune?.let { it.copy(peakMv = it.latestMv) }
+    }
+
+    fun dismissLiveTune() {
+        controller.liveTune = null
+    }
+
+    fun refreshWaveform(autoShow: Boolean = true) = controller.refreshWaveform(autoShow)
+
+    fun saveWaveformToVault(): File? {
+        val samples = waveformSamples
+        if (samples.isEmpty()) return null
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val base = Pm3Resources.pm3Dir(getApplication()).apply { mkdirs() }
+        val file = File(base, "lf_capture_$stamp.pm3")
+        return runCatching {
+            file.writeText(samples.joinToString("\n") + "\n", Charsets.UTF_8)
+            resourcesDirty = true
+            refreshResourcesState(force = true)
+            appendOutput("\u001B[32m[+] Saved ${samples.size} LF samples to Vault: ${file.name}\u001B[0m\n")
+            file
+        }.getOrNull()
+    }
+
+    fun saveTranscriptToVault(): File? {
+        val text = plainOutputText()
+        if (text.isBlank()) return null
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val logsDir = File(Pm3Resources.pm3Dir(getApplication()), "logs").apply { mkdirs() }
+        val file = File(logsDir, "session_$stamp.log")
+        return runCatching {
+            file.writeText(text + "\n", Charsets.UTF_8)
+            resourcesDirty = true
+            refreshResourcesState(force = true)
+            file
+        }.getOrNull()
+    }
+
+    fun increaseTerminalFont() {
+        val next = (terminalFontSizeSp + 1).coerceAtMost(18)
+        terminalFontSizeSp = next
+        prefs.edit().putInt("term_font_sp", next).apply()
+    }
+
+    fun decreaseTerminalFont() {
+        val next = (terminalFontSizeSp - 1).coerceAtLeast(10)
+        terminalFontSizeSp = next
+        prefs.edit().putInt("term_font_sp", next).apply()
+    }
+
+    fun addTerminalMacro(label: String, command: String) {
+        val cleanLabel = label.trim()
+        val cleanCmd = command.trim()
+        if (cleanLabel.isEmpty() || cleanCmd.isEmpty()) return
+        val macro = TerminalMacro(UUID.randomUUID().toString(), cleanLabel, cleanCmd)
+        val next = (listOf(macro) + terminalMacros).take(TerminalMacroStore.LIMIT)
+        terminalMacros = next
+        macroStore.save(next)
+    }
+
+    fun deleteTerminalMacro(id: String) {
+        val next = terminalMacros.filterNot { it.id == id }
+        terminalMacros = next
+        macroStore.save(next)
+    }
+
+    fun runTerminalCommand(raw: String, switchToTerminal: Boolean = false) {
+        val cmd = raw.trim()
+        if (cmd.isEmpty() || busy) return
+        if (switchToTerminal) {
+            page = Page.COMMANDS
+            test = null
+            result = null
+        }
+        if (cmd.equals("clear", ignoreCase = true) || cmd.equals("cls", ignoreCase = true)) {
+            controller.clearOutput()
+            controller.setGuidedOutput("")
+            terminalInput = ""
+            return
+        }
+        val lowerCmd = cmd.lowercase()
+        recordCommandHistory(cmd)
+        historyCursor = -1
+        terminalInput = ""
+
+        // Legacy Radio Diagnostics fallback (JVM tests without native .so)
+        if (controller.legacyRadioConnected && !session.hasNativeEngine) {
+            when {
+                lowerCmd.startsWith("hw version") -> { command = TestKind.FIRMWARE; runCheck(); return }
+                lowerCmd.startsWith("hw tune") -> { command = TestKind.ANTENNA; runCheck(); return }
+                lowerCmd.startsWith("hw ping") -> { command = TestKind.LINK; runCheck(); return }
+            }
+        }
+        controller.executeCommand(cmd)
+    }
+
+    fun sendTerminalInput(text: String) {
+        controller.sendInput(text)
+        terminalInput = ""
+    }
+
+    fun sendTerminalEnter() = controller.sendEnter()
+
+    fun historyPrevious() {
+        if (commandHistory.isEmpty()) return
+        historyCursor = (historyCursor + 1).coerceAtMost(commandHistory.lastIndex)
+        terminalInput = commandHistory[historyCursor]
+    }
+
+    fun historyNext() {
+        if (historyCursor <= 0) {
+            historyCursor = -1
+            terminalInput = ""
+            return
+        }
+        historyCursor--
+        terminalInput = commandHistory[historyCursor]
+    }
+
+    private fun vocabIndex(): List<Pair<String, String>> {
+        val current = vocabulary
+        if (current !== cachedVocabRef) {
+            cachedVocabRef = current
+            cachedVocabLower = current.map { it to it.lowercase() }
+        }
+        return cachedVocabLower
+    }
+
+    fun autocompleteSuggestions(query: String): List<String> {
+        val trimmedStart = query.trimStart()
+        val q = trimmedStart.lowercase()
+        if (q.isEmpty()) return emptyList()
+        val qTrimEnd = q.trimEnd()
+
+        val flagSuggestions = flagCompletionsFor(trimmedStart)
+        val exactPrefix = mutableListOf<String>()
+        val containsMatch = mutableListOf<String>()
+        val allowContains = q.length >= 3 && !q.contains(" -")
+        for ((item, lower) in vocabIndex()) {
+            if (lower == qTrimEnd) continue
+            when {
+                lower.startsWith(q) -> exactPrefix.add(item)
+                allowContains && lower.contains(qTrimEnd) -> containsMatch.add(item)
+            }
+            if (exactPrefix.size >= 10) break
+        }
+        return (flagSuggestions + exactPrefix + containsMatch).distinct().take(10)
+    }
+
+    private fun flagCompletionsFor(trimmedStart: String): List<String> {
+        val endsWithSpace = trimmedStart.endsWith(" ")
+        val lastToken = if (endsWithSpace) "" else trimmedStart.substringAfterLast(' ', "")
+        val prefixWithoutLast = if (endsWithSpace) trimmedStart.trimEnd()
+        else if (trimmedStart.contains(' ')) trimmedStart.substringBeforeLast(' ').trimEnd()
+        else return emptyList()
+
+        if (!endsWithSpace && !lastToken.startsWith("-")) return emptyList()
+
+        val lowerBase = prefixWithoutLast.lowercase()
+        val matchingTools = ToolCatalog.tools.filter { tool ->
+            val tc = tool.command.lowercase()
+            lowerBase == tc || lowerBase.startsWith("$tc ")
+        }.sortedByDescending { it.command.length }
+
+        val flags = LinkedHashSet<String>()
+        matchingTools.firstOrNull()?.params?.forEach { param ->
+            if (param.flag.isNotBlank()) flags.add(param.flag)
+            param.choices.filter { it.startsWith("-") }.forEach { flags.add(it) }
+        }
+        val knownCommand = matchingTools.isNotEmpty() ||
+            vocabIndex().any { (_, lower) -> lower == lowerBase || lowerBase.startsWith("$lower ") }
+        if (!knownCommand) return emptyList()
+
+        flags.add("-h")
+        val usedTokens = lowerBase.split(Regex("\\s+")).toSet()
+        return flags
+            .filter { f -> f.lowercase() !in usedTokens && (lastToken.isEmpty() || f.startsWith(lastToken, ignoreCase = true)) }
+            .map { f -> "$prefixWithoutLast $f" }
+            .take(8)
+    }
+
+    fun flashFirmware(imagePaths: List<String>, unlockBootloader: Boolean, force: Boolean) {
+        if (busy || imagePaths.isEmpty()) return
+        page = Page.COMMANDS
+        test = null
+        result = null
+        controller.flashFirmware(
+            imagePaths = imagePaths,
+            unlockBootloader = unlockBootloader,
+            force = force,
+            tcpHost = tcpHost,
+            tcpPort = tcpPort.toIntOrNull() ?: 18888
+        )
     }
 
     fun runCheck() {
@@ -206,43 +1149,70 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val count = if (console) pingCount else 5
         val prefix = if (demo) "DEMO" else deviceName
         log("[$prefix]  ${kind.command}")
-        progress = "Reading device…"
+        controller.progress = "Reading device…"
         result = null
-        perform {
+        controller.launchAction(::log) {
             val report = when (kind) {
                 TestKind.LINK -> {
                     val demoTimes = listOf(29, 34, 26, 38, 33)
                     val times = List(count) { index ->
-                        progress = "Ping ${index + 1} of $count"
-                        if (index != 0) delay(220)
-                        val elapsed = if (demo) demoTimes[index % demoTimes.size] else radio.ping()
+                        controller.progress = "Ping ${index + 1} of $count"
+                        if (index != 0) delay(40)
+                        val elapsed = when {
+                            demo -> demoTimes[index % demoTimes.size]
+                            controller.legacyRadioConnected -> controller.radio.ping()
+                            else -> {
+                                val t0 = System.nanoTime()
+                                val r = session.execute("hw ping") {}
+                                if (!r.ok) throw IOException(r.error ?: "Ping failed")
+                                ((System.nanoTime() - t0 + 999_999) / 1_000_000).toInt().coerceAtLeast(1)
+                            }
+                        }
                         log("Reply ${index + 1}/$count   $elapsed ms")
                         elapsed
                     }
-                    latency = times.average().roundToInt()
+                    controller.latency = times.average().roundToInt()
                     Report.link(deviceName, times, demo)
                 }
-                TestKind.FIRMWARE -> if (demo) {
-                    delay(500)
-                    Report.firmware(deviceName, "Proxmark3 RDV4\nOS 4.9237 (sample)", 0x270B0A40, 327680, 524288, true)
-                } else {
-                    val data = radio.firmware()
-                    Report.firmware(deviceName, data.version, data.chipId, data.usedBytes, data.totalBytes, false)
+                TestKind.FIRMWARE -> when {
+                    demo -> {
+                        delay(200)
+                        Report.firmware(deviceName, "Proxmark3 RDV4\nOS 4.9237 (sample)", 0x270B0A40, 327680, 524288, true)
+                    }
+                    controller.legacyRadioConnected -> {
+                        val data = controller.radio.firmware()
+                        Report.firmware(deviceName, data.version, data.chipId, data.usedBytes, data.totalBytes, false)
+                    }
+                    else -> {
+                        val r = session.execute("hw version") {}
+                        if (!r.ok && r.output.isBlank()) throw IOException(r.error ?: "Firmware query failed")
+                        controller.ingestHardwareOutput("hw version", r.output)
+                        ReportParser.parseFirmware(deviceName, r.output, false)
+                    }
                 }
                 TestKind.ANTENNA -> {
-                    progress = "Measuring antennas…"
-                    if (demo) {
-                        delay(850)
-                        val samples = List(256) { (2 + 46 * exp(-((it - 94) / 13.0).pow(2))).toInt() }
-                        Report.antenna(deviceName, 24100, 21970, 18420, 24580, 94, samples, true)
-                    } else Report.antenna(deviceName, radio.antenna())
+                    controller.progress = "Measuring antennas…"
+                    when {
+                        demo -> {
+                            delay(250)
+                            val samples = List(256) { (2 + 46 * exp(-((it - 94) / 13.0).pow(2))).toInt() }
+                            Report.antenna(deviceName, 24100, 21970, 18420, 24580, 94, samples, true)
+                        }
+                        controller.legacyRadioConnected -> Report.antenna(deviceName, controller.radio.antenna())
+                        else -> {
+                            val r = session.execute("hw tune") {}
+                            if (!r.ok && r.output.isBlank()) throw IOException(r.error ?: "Antenna test failed")
+                            controller.ingestHardwareOutput("hw tune", r.output)
+                            ReportParser.parseAntenna(deviceName, r.output, false)
+                        }
+                    }
                 }
             }
             if (console) {
                 if (kind != TestKind.LINK) report.lines.forEach { (label, value) -> log("$label  $value") }
                 log("✓ ${report.summary}\n")
             } else result = report
-            progress = null
+            controller.progress = null
             if (demo) examples = (listOf(report) + examples).take(History.LIMIT)
             else {
                 reports = (listOf(report) + reports).take(History.LIMIT)
@@ -251,24 +1221,31 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun perform(action: suspend () -> Unit) {
-        task = viewModelScope.launch {
-            try {
-                action()
-            } catch (e: IOException) {
-                log("Failed • ${e.message ?: "No reply"}")
-                disconnect()
-                error = e.message?.takeIf { it.isNotBlank() } ?: "The reader stopped responding. Reconnect and try again."
-            } catch (_: SecurityException) {
-                log("Nearby devices permission required.")
-                disconnect()
-                error = "Allow Nearby devices in Android settings to use Bluetooth."
-            }
-        }
+    private fun loadCommandHistory(): List<String> = runCatching {
+        val arr = JSONArray(prefs.getString("cmd_history", "[]"))
+        List(arr.length()) { arr.getString(it) }
+    }.getOrDefault(emptyList())
+
+    private fun recordCommandHistory(cmd: String) {
+        val next = (listOf(cmd) + commandHistory.filterNot { it == cmd }).take(100)
+        commandHistory = next
+        prefs.edit().putString("cmd_history", JSONArray(next).toString()).apply()
     }
 
     override fun onCleared() {
-        task?.cancel()
-        radio.close()
+        stopBleScanning()
+        if (ownsController) {
+            controller.shutdown()
+        } else {
+            // Detach UI callbacks cleanly while keeping active hardware connections,
+            // running RF/flash coroutines, live terminal buffer, and FGS alive!
+            controller.onResourcesChanged = null
+            controller.onLastConnectionSaved = null
+            controller.onRequestUsbPermission = null
+            controller.onDemoExited = null
+            if (!hardwareConnected && !flashing && activeCommandLabel == null) {
+                Pm3ForegroundService.stop(getApplication())
+            }
+        }
     }
 }

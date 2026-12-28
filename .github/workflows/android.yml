@@ -4,21 +4,89 @@ on:
   pull_request:
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   test-and-build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+      - name: Install host native test deps (libbz2-dev, liblz4-dev, zlib1g-dev, pkg-config, ninja)
+        run: sudo apt-get update && sudo apt-get install -y libbz2-dev liblz4-dev zlib1g-dev pkg-config ninja-build
+      - name: Install Android NDK and CMake
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "cmake;3.22.1"
       - uses: gradle/actions/setup-gradle@v4
-      - name: Run tests and build APK
-        run: ./gradlew testDebugUnitTest assembleDebug
+      - name: Configure optional private release keystore
+        env:
+          PM3_KEYSTORE_BASE64: ${{ secrets.PM3_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$PM3_KEYSTORE_BASE64" ]; then
+            echo "$PM3_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "PM3_KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+          fi
+      - name: Run JVM + real host native JNI tests and build Debug & Signed Release APKs
+        env:
+          PM3_KEYSTORE_PASSWORD: ${{ secrets.PM3_KEYSTORE_PASSWORD }}
+          PM3_KEY_ALIAS: ${{ secrets.PM3_KEY_ALIAS }}
+          PM3_KEY_PASSWORD: ${{ secrets.PM3_KEY_PASSWORD }}
+        run: ./gradlew testDebugUnitTest assembleDebug assembleRelease
+      - name: Verify APK signatures, 16 KB ELF alignment, and zero duplicate libraries
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER="$(ls -1 "$SDK_ROOT"/build-tools/*/apksigner | sort -V | tail -n 1)"
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk
+          python3 - <<'PY'
+          import subprocess, zipfile
+          for apk in [
+              "app/build/outputs/apk/debug/app-debug.apk",
+              "app/build/outputs/apk/release/app-release.apk",
+          ]:
+              with zipfile.ZipFile(apk) as z:
+                  libs = sorted(n for n in z.namelist() if n.endswith(".so"))
+                  print(apk, libs)
+                  assert not any("libpm3rrg_rdv4.so" in n for n in libs), f"Duplicate libpm3rrg_rdv4.so in {apk}"
+                  for name in libs:
+                      if "arm64-v8a" not in name:
+                          continue
+                      data = z.read(name)
+                      tmp = "/tmp/check_align.so"
+                      open(tmp, "wb").write(data)
+                      out = subprocess.check_output(["readelf", "-lW", tmp], text=True)
+                      loads = [l for l in out.splitlines() if l.strip().startswith("LOAD")]
+                      assert loads and all("0x4000" in l for l in loads), f"Non-16KB alignment in {name}:\n{out}"
+          PY
       - uses: actions/upload-artifact@v4
         with:
-          name: proxmark-pocket-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: proxmark-pocket-apks
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - name: Publish GitHub Release with APKs (on v* tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          cp app/build/outputs/apk/release/app-release.apk "ProxmarkPocket-${TAG}-release.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "ProxmarkPocket-${TAG}-debug.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              "ProxmarkPocket-${TAG}-release.apk" \
+              "ProxmarkPocket-${TAG}-debug.apk" \
+              --clobber
+          else
+            gh release create "$TAG" \
+              "ProxmarkPocket-${TAG}-release.apk" \
+              "ProxmarkPocket-${TAG}-debug.apk" \
+              --prerelease \
+              --title "Proxmark Pocket ${TAG}" \
+              --generate-notes
+          fi

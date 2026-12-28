@@ -2,9 +2,18 @@ package dev.proxmark.pocket
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -20,110 +29,515 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.proxmark.pocket.terminal.TerminalMacro
+import dev.proxmark.pocket.tools.NextStepAction
+import dev.proxmark.pocket.transport.TransportKind
+import kotlinx.coroutines.launch
+
+private val quickTerminalCommands = listOf(
+    "help", "auto", "lf search", "hf search", "hf mf autopwn",
+    "trace list -t 14a", "lf tune", "hf tune", "lf read", "hw version", "hw tune", "script list"
+)
 
 @Composable
-fun Commands(model: PocketModel, connect: () -> Unit) {
-    val kind = model.command
+fun ColumnScope.Commands(
+    model: PocketModel,
+    connect: () -> Unit,
+    shareText: (String) -> Unit = {}
+) {
     val status = when {
-        model.demo -> "Demo mode  ·  Sample data"
         model.connecting -> "Checking connection…"
-        model.connected -> model.deviceName
-        else -> "No reader connected"
+        model.hardwareConnected -> "${model.deviceName}  ·  ${model.transport.shortLabel}"
+        else -> "Offline Iceman Engine  ·  ${model.clientVersion}"
     }
-    Row(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 8.dp).heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Symbol(if (model.connected && !model.demo) R.drawable.ic_bluetooth_connected else R.drawable.ic_commands,
-            tint = colorScheme.primary)
-        Text(status, Modifier.weight(1f).padding(horizontal = 10.dp), style = typography.titleSmall)
-        if (!model.busy) {
-            when {
-                model.demo -> TextButton(onClick = model::disconnect) { Text("Exit demo") }
-                model.connected -> TextButton(onClick = model::disconnect) { Text("Disconnect") }
-                else -> TextButton(onClick = model::startDemo) { Text("Try demo") }
-            }
-        }
-    }
-    Surface(color = colorScheme.surfaceContainerLowest, shape = RoundedCornerShape(26.dp)) {
-        Column(Modifier.padding(16.dp)) {
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                TestKind.entries.forEachIndexed { index, option ->
-                    SegmentedButton(selected = kind == option, onClick = { model.choose(option) },
-                        enabled = !model.busy,
-                        shape = SegmentedButtonDefaults.itemShape(index, TestKind.entries.size),
-                        icon = {}) {
-                        Text(option.command.substringAfter("hw ").replaceFirstChar { it.uppercase() })
-                    }
-                }
-            }
-            Text(kind.command, Modifier.padding(top = 16.dp, bottom = 6.dp),
-                fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
-            if (kind == TestKind.LINK) {
-                Text("Measure round-trip time over Bluetooth.", style = typography.bodyMedium,
-                    color = colorScheme.onSurfaceVariant)
-                Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Pings", style = typography.labelLarge)
-                    listOf(1, 5, 10).forEach { count ->
-                        FilterChip(model.pingCount == count, onClick = { model.setRepetitions(count) },
-                            enabled = !model.busy, label = { Text(count.toString()) })
-                    }
-                }
-            } else {
-                Text(kind.hint, style = typography.bodyMedium, color = colorScheme.onSurfaceVariant)
-            }
-            Spacer(Modifier.height(14.dp))
-            when {
-                model.busy -> {
-                    model.progress?.let {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                        Text(it, Modifier.padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                            style = typography.labelMedium)
-                    }
-                    Action(if (model.demo || model.connecting) "Cancel" else "Cancel and disconnect",
-                        R.drawable.ic_close, model::cancel)
-                }
-                model.connected -> Action("Run " + kind.command, R.drawable.ic_play_arrow, model::runCheck)
-                else -> Action("Connect device", R.drawable.ic_bluetooth, connect)
-            }
-        }
-    }
-    Spacer(Modifier.height(14.dp))
-    Output(model.output, !model.busy, model::clearOutput)
-}
+    var showQuickChecks by remember { mutableStateOf(false) }
+    var showMacrosSheet by remember { mutableStateOf(false) }
+    var pendingStep by remember { mutableStateOf<NextStepAction?>(null) }
 
-@Composable
-private fun Output(text: String, idle: Boolean, clear: () -> Unit) {
-    val scroll = rememberScrollState()
-    val context = LocalContext.current
-    var copied by remember(text) { mutableStateOf(false) }
-    LaunchedEffect(text, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
-    Surface(Modifier.fillMaxWidth(), color = Color(0xFF211D1B), contentColor = Color(0xFFFFF8F4),
-        shape = RoundedCornerShape(24.dp)) {
-        Column(Modifier.padding(horizontal = 18.dp).padding(top = 4.dp, bottom = 18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Output", Modifier.weight(1f), style = typography.titleMedium)
-                val colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFFB693),
-                    disabledContentColor = Color(0xFF968D87))
-                TextButton(onClick = {
-                    context.getSystemService(ClipboardManager::class.java)?.let { clipboard ->
-                        clipboard.setPrimaryClip(ClipData.newPlainText("Proxmark Pocket", text.trimEnd()))
-                        copied = true
-                    }
-                }, enabled = text.isNotBlank(), colors = colors) {
-                    Text(if (copied) "Copied" else "Copy")
-                }
-                TextButton(onClick = clear, enabled = text.isNotBlank() && idle, colors = colors) { Text("Clear") }
-            }
-            HorizontalDivider(color = Color(0xFF504944))
-            SelectionContainer {
-                Text(text.trimEnd().ifBlank { "Waiting for a command…" },
-                    Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 100.dp, max = 214.dp)
-                        .verticalScroll(scroll).semantics { liveRegion = LiveRegionMode.Polite },
-                    style = typography.bodySmall, fontFamily = FontFamily.Monospace, lineHeight = 19.sp,
-                    color = if (text.isBlank()) Color(0xFFC4B9B1) else Color(0xFFF4EEE8))
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, bottom = 6.dp)
+            .heightIn(min = 38.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val statusIcon = when {
+            model.hardwareConnected && model.transport == TransportKind.USB_OTG -> R.drawable.ic_usb
+            model.hardwareConnected && model.transport == TransportKind.WIFI_TCP -> R.drawable.ic_wifi
+            model.hardwareConnected -> R.drawable.ic_bluetooth_connected
+            else -> R.drawable.ic_commands
+        }
+        Symbol(statusIcon, tint = colorScheme.primary)
+        Text(
+            status,
+            Modifier
+                .weight(1f)
+                .padding(horizontal = 10.dp),
+            style = typography.titleSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (model.waveformSamples.isNotEmpty() && !model.showWaveformPlot) {
+            TextButton(
+                onClick = { model.showWaveformPlot = true },
+                contentPadding = PaddingValues(horizontal = 6.dp)
+            ) { Text("Plot", fontSize = 12.sp) }
+        }
+        if (model.traceFrames.isNotEmpty() && !model.showTraceTimeline) {
+            TextButton(
+                onClick = { model.showTraceTimeline = true },
+                contentPadding = PaddingValues(horizontal = 6.dp)
+            ) { Text("Trace", fontSize = 12.sp) }
+        }
+        if (!model.busy) {
+            if (model.connected) {
+                TextButton(onClick = model::disconnect) { Text("Disconnect") }
+            } else {
+                TextButton(onClick = connect) { Text("Connect") }
             }
         }
+    }
+
+    // Live multi-core ARM NEON stage HUD during autopwn / hardnested / loclass
+    model.autopwnStage?.let { stage ->
+        AutopwnStageCard(
+            state = stage,
+            cancelRequested = model.cancelRequested,
+            onStop = model::cancel,
+            onForceReset = model::forceDisconnect,
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+    }
+
+    // Live RF antenna voltage meter during/after `lf tune`, `hf tune`, or `hw tune`
+    model.liveTune?.let { tuneState ->
+        LiveTuneCard(
+            state = tuneState,
+            onResetPeak = model::resetLiveTunePeak,
+            onDismiss = model::dismissLiveTune,
+            hapticRadarEnabled = model.hapticRadarEnabled,
+            onToggleHapticRadar = model::toggleHapticRadar,
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+    }
+
+    // Oscilloscope LF waveform plot with A/B cursors & DemodBuffer overlay
+    if (model.showWaveformPlot) {
+        WaveformPlotCard(
+            samples = model.waveformSamples,
+            demodBits = model.waveformDemodBits,
+            onRefresh = { model.refreshWaveform(autoShow = true) },
+            onSaveWave = { model.saveWaveformToVault() },
+            onDismiss = { model.showWaveformPlot = false },
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+    }
+
+    // Visual RF Trace Timeline for `trace list` output
+    if (model.showTraceTimeline && model.traceFrames.isNotEmpty()) {
+        TraceTimelineCard(
+            frames = model.traceFrames,
+            onDismiss = { model.showTraceTimeline = false },
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+    }
+
+    // Full-height interactive ANSI terminal console with O(1) LazyColumn lines,
+    // Find-in-output, font size stepper, wrap/wide toggle, and 1-tap Save transcript to Vault.
+    TerminalConsole(
+        model = model,
+        shareText = shareText,
+        modifier = Modifier
+            .fillMaxWidth()
+            .weight(1f)
+    )
+
+    Spacer(Modifier.height(8.dp))
+
+    // Contextual 1-line command/flag autocomplete OR "If This → Then That" suggestion bar
+    val nextSteps = remember(model.workflow, model.connected) { model.workflow.nextSteps(model.connected).take(3) }
+    val suggestions = remember(model.terminalInput, model.vocabulary) {
+        model.autocompleteSuggestions(model.terminalInput)
+    }
+    if (suggestions.isNotEmpty() && !model.busy) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            suggestions.forEach { candidate ->
+                SuggestionChip(
+                    onClick = { model.terminalInput = "$candidate " },
+                    label = {
+                        Text(
+                            candidate,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp
+                        )
+                    }
+                )
+            }
+        }
+    } else if (nextSteps.isNotEmpty() && !model.busy) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = colorScheme.primaryContainer
+            ) {
+                Text(
+                    model.workflow.detectedTag?.title ?: "Next",
+                    Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                    style = typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onPrimaryContainer,
+                    maxLines = 1
+                )
+            }
+            nextSteps.forEach { step ->
+                AssistChip(
+                    onClick = {
+                        if (step.isDestructive && step.phoneNfcKind == null) pendingStep = step
+                        else model.executeGuidedStep(step)
+                    },
+                    label = {
+                        Text(
+                            step.title,
+                            fontSize = 12.sp,
+                            maxLines = 1
+                        )
+                    }
+                )
+            }
+        }
+    }
+
+    pendingStep?.let { step ->
+        AlertDialog(
+            onDismissRequest = { pendingStep = null },
+            title = { Text("Confirm ${step.title}?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!step.placementPrompt.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = colorScheme.primaryContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                step.placementPrompt,
+                                Modifier.padding(10.dp),
+                                style = typography.bodySmall,
+                                color = colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                    Text("This command writes or erases tag memory:", style = typography.bodySmall)
+                    Text(step.command, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingStep = null }) { Text("Cancel") }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val chosen = step
+                    pendingStep = null
+                    model.executeGuidedStep(chosen)
+                }) { Text("Run", color = colorScheme.error) }
+            }
+        )
+    }
+
+    // Command & live stdin input bar
+    val interactiveStdin = model.busy && model.activeCommandLabel != null
+    Surface(
+        color = colorScheme.surfaceContainerLowest,
+        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(10.dp)) {
+            CappedTextScale {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (interactiveStdin) colorScheme.tertiaryContainer else colorScheme.primaryContainer,
+                    modifier = Modifier.weight(1f, fill = false)
+                ) {
+                    Text(
+                        if (interactiveStdin) "stdin>" else "[${model.promptTag}] pm3>",
+                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (interactiveStdin) colorScheme.onTertiaryContainer else colorScheme.onPrimaryContainer
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(
+                    onClick = { showMacrosSheet = true },
+                    enabled = !model.busy,
+                    contentPadding = PaddingValues(horizontal = 6.dp)
+                ) { Text("Macros", fontSize = 12.sp, maxLines = 1) }
+                TextButton(
+                    onClick = model::historyPrevious,
+                    enabled = !model.busy && model.commandHistory.isNotEmpty(),
+                    contentPadding = PaddingValues(horizontal = 6.dp)
+                ) { Text("↑ Prev", fontSize = 12.sp, maxLines = 1) }
+                TextButton(
+                    onClick = model::historyNext,
+                    enabled = !model.busy && model.commandHistory.isNotEmpty(),
+                    contentPadding = PaddingValues(horizontal = 6.dp)
+                ) { Text("↓ Next", fontSize = 12.sp, maxLines = 1) }
+            }
+            }
+
+            Spacer(Modifier.height(4.dp))
+
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = model.terminalInput,
+                    onValueChange = { model.terminalInput = it },
+                    modifier = Modifier.weight(1f),
+                    enabled = !model.connecting,
+                    singleLine = true,
+                    placeholder = {
+                        Text(
+                            if (interactiveStdin) "Send input to running command…"
+                            else "Type any pm3 command (e.g. hf search, help)",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    textStyle = typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                    shape = RoundedCornerShape(16.dp),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Send
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onSend = {
+                            if (interactiveStdin) model.sendTerminalInput(model.terminalInput)
+                            else model.runTerminalCommand(model.terminalInput)
+                        }
+                    )
+                )
+                if (interactiveStdin) {
+                    FilledTonalIconButton(
+                        onClick = { model.sendTerminalInput(model.terminalInput) }
+                    ) {
+                        Symbol(R.drawable.ic_send, "Send stdin")
+                    }
+                    FilledTonalIconButton(
+                        onClick = model::cancel,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = colorScheme.errorContainer,
+                            contentColor = colorScheme.onErrorContainer
+                        )
+                    ) {
+                        Symbol(R.drawable.ic_stop, "Stop command")
+                    }
+                } else if (model.busy) {
+                    FilledTonalIconButton(
+                        onClick = model::cancel,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = colorScheme.errorContainer,
+                            contentColor = colorScheme.onErrorContainer
+                        )
+                    ) {
+                        Symbol(R.drawable.ic_stop, "Stop command")
+                    }
+                } else {
+                    FilledIconButton(
+                        onClick = { model.runTerminalCommand(model.terminalInput) },
+                        enabled = model.terminalInput.isNotBlank()
+                    ) {
+                        Symbol(R.drawable.ic_send, "Run command")
+                    }
+                }
+            }
+
+            if (model.busy) {
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        model.progress ?: "Running…",
+                        Modifier
+                            .weight(1f)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                        style = typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (model.activeCommandLabel != null) {
+                        TextButton(
+                            onClick = model::sendTerminalEnter,
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) { Text("Send Enter", fontSize = 12.sp) }
+                    }
+                    if (model.cancelRequested) {
+                        TextButton(
+                            onClick = model::forceDisconnect,
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) { Text("Force Reset", color = colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(6.dp))
+
+    // One-tap saved macros + quick command chips
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        model.terminalMacros.take(4).forEach { macro ->
+            FilledTonalButton(
+                onClick = { model.runTerminalCommand(macro.command) },
+                enabled = !model.busy,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.height(32.dp)
+            ) {
+                Text(macro.label, fontSize = 11.sp, maxLines = 1)
+            }
+        }
+        quickTerminalCommands.forEach { cmd ->
+            AssistChip(
+                onClick = { model.runTerminalCommand(cmd) },
+                enabled = !model.busy,
+                label = {
+                    Text(cmd, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                }
+            )
+        }
+    }
+
+    Spacer(Modifier.height(6.dp))
+
+    // Collapsible Quick Diagnostics card (saves structured reports to History)
+    Surface(
+        color = colorScheme.surfaceContainerLowest,
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp)
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Structured Hardware Checks",
+                    Modifier.weight(1f),
+                    style = typography.titleSmall,
+                    fontWeight = FontWeight.Medium
+                )
+                TextButton(onClick = { showQuickChecks = !showQuickChecks }) {
+                    Text(if (showQuickChecks) "Hide" else "Show")
+                }
+            }
+            if (showQuickChecks) {
+                val kind = model.command
+                Spacer(Modifier.height(6.dp))
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    TestKind.entries.forEachIndexed { index, option ->
+                        SegmentedButton(
+                            selected = kind == option,
+                            onClick = { model.choose(option) },
+                            enabled = !model.busy,
+                            shape = SegmentedButtonDefaults.itemShape(index, TestKind.entries.size),
+                            icon = {}
+                        ) {
+                            Text(option.command.substringAfter("hw ").replaceFirstChar { it.uppercase() })
+                        }
+                    }
+                }
+                if (kind == TestKind.LINK) {
+                    Row(
+                        Modifier.padding(top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Pings", style = typography.labelLarge)
+                        listOf(1, 5, 10).forEach { count ->
+                            FilterChip(
+                                selected = model.pingCount == count,
+                                onClick = { model.setRepetitions(count) },
+                                enabled = !model.busy,
+                                label = { Text(count.toString()) }
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        kind.hint,
+                        Modifier.padding(top = 8.dp),
+                        style = typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                when {
+                    model.busy -> Action("Stop", R.drawable.ic_stop, model::cancel)
+                    model.connected -> Action("Run " + kind.command, R.drawable.ic_play_arrow, model::runCheck)
+                    else -> Action("Connect device", R.drawable.ic_bluetooth, connect)
+                }
+            }
+        }
+    }
+
+    if (showMacrosSheet) {
+        CommandMacrosSheet(
+            macros = model.terminalMacros,
+            initialCommand = model.terminalInput.ifBlank { model.commandHistory.firstOrNull().orEmpty() },
+            onDismiss = { showMacrosSheet = false },
+            onRun = { cmd ->
+                showMacrosSheet = false
+                model.runTerminalCommand(cmd)
+            },
+            onLoad = { cmd ->
+                showMacrosSheet = false
+                model.terminalInput = cmd
+            },
+            onAdd = { label, cmd -> model.addTerminalMacro(label, cmd) },
+            onDelete = { id -> model.deleteTerminalMacro(id) }
+        )
     }
 }

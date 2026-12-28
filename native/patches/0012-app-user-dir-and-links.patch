@@ -1,0 +1,100 @@
+App workspace, warning prefixes, wireless relays and the optional CUDA cracker
+
+diff --git a/client/pyscripts/mfulc_counterfeit_recovery.py b/client/pyscripts/mfulc_counterfeit_recovery.py
+index 0404310..b1d8d07 100755
+--- a/client/pyscripts/mfulc_counterfeit_recovery.py
++++ b/client/pyscripts/mfulc_counterfeit_recovery.py
+@@ -38,8 +38,12 @@ if sys.version_info < required_version:
+ 
+ tools = {
+     "mfulc_des_brute": find_tool("mfulc_des_brute"),
+-    "mfulc_des_brute_cuda": find_tool("mfulc_des_brute_cuda"),
+ }
++try:
++    tools["mfulc_des_brute_cuda"] = find_tool("mfulc_des_brute_cuda")
++except FileNotFoundError:
++    # only needed for --cuda
++    tools["mfulc_des_brute_cuda"] = None
+ 
+ 
+ def extract_full_key(output: str) -> Optional[str]:
+@@ -540,6 +544,9 @@ def main():
+     get_frequent_chals = args.get_frequent_chals
+     pairs = args.unlock.split(',') if args.unlock else []
+     brute_tool = tools["mfulc_des_brute_cuda"] if use_cuda else tools["mfulc_des_brute"]
++    if brute_tool is None:
++        print("The CUDA cracker is not available here, run without --cuda")
++        return
+ 
+     if get_frequent_chals and (offline or args.json or force or use_cuda):
+         print("[-] Error: --get_frequent_chal can only be combined with --challenges")
+diff --git a/client/src/flash.c b/client/src/flash.c
+index 7236841..e7c9630 100644
+--- a/client/src/flash.c
++++ b/client/src/flash.c
+@@ -519,6 +519,10 @@ static bool port_is_wireless(const char *name) {
+     if (name == NULL) {
+         return false;
+     }
++    // the Android app relays BT and BLE through a local socket
++    if (strncmp(name, "socket:", 7) == 0 && getenv("PM3_WIRELESS_LINK") != NULL) {
++        return true;
++    }
+     return (strncmp(name, "tcp:", 4) == 0) ||
+            (strncmp(name, "udp:", 4) == 0) ||
+            (strncmp(name, "bt:", 3) == 0) ||
+diff --git a/client/src/preferences.c b/client/src/preferences.c
+index 95de03f..e5d5613 100644
+--- a/client/src/preferences.c
++++ b/client/src/preferences.c
+@@ -147,22 +147,34 @@ int preferences_load(void) {
+     setDefaultMqttPort("");
+     setDefaultMqttTopic("");
+ 
++    // the Android app keeps the user's files in a directory of its own
++    const char *app_dir = getenv("PM3_USER_DIR");
++    if (app_dir != NULL && app_dir[0] == '\0') {
++        app_dir = NULL;
++    }
++
+     // default save path
+-    if (get_my_user_directory() != NULL) { // should return path to .proxmark3 folder
++    if (app_dir != NULL) {
++        setDefaultPath(spDefault, app_dir);
++    } else if (get_my_user_directory() != NULL) { // should return path to .proxmark3 folder
+         setDefaultPath(spDefault, get_my_user_directory());
+     } else {
+         setDefaultPath(spDefault, ".");
+     }
+ 
+     // default dump path
+-    if (get_my_user_directory() != NULL) { // should return path to .proxmark3 folder
++    if (app_dir != NULL) {
++        setDefaultPath(spDump, app_dir);
++    } else if (get_my_user_directory() != NULL) { // should return path to .proxmark3 folder
+         setDefaultPath(spDump, get_my_user_directory());
+     } else {
+         setDefaultPath(spDump, ".");
+     }
+ 
+     // default dump path
+-    if (get_my_user_directory() != NULL) {// should return path to .proxmark3 folder
++    if (app_dir != NULL) {
++        setDefaultPath(spTrace, app_dir);
++    } else if (get_my_user_directory() != NULL) { // should return path to .proxmark3 folder
+         setDefaultPath(spTrace, get_my_user_directory());
+     } else {
+         setDefaultPath(spTrace, ".");
+diff --git a/client/src/proxmark3.c b/client/src/proxmark3.c
+index b995c0f..2c3d706 100644
+--- a/client/src/proxmark3.c
++++ b/client/src/proxmark3.c
+@@ -1434,7 +1434,7 @@ int main(int argc, char *argv[]) {
+     if (g_session.stdinOnTTY && g_session.stdoutOnTTY) {
+ #if defined(__linux__) || defined(__APPLE__)
+         g_session.supports_colors = true;
+-        g_session.emoji_mode = EMO_EMOJI;
++        g_session.emoji_mode = getenv("PM3_APP_MARKERS") ? EMO_ALTTEXT : EMO_EMOJI;
+ #elif defined(_WIN32)
+         g_session.supports_colors = DetectWindowsAnsiSupport();
+         g_session.emoji_mode = EMO_ALTTEXT;

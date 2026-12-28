@@ -1,0 +1,147 @@
+package dev.proxmark.pocket.nativebridge
+
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.CharBuffer
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
+
+interface Pm3OutputListener {
+    fun onOutputBytes(data: ByteArray, length: Int)
+}
+
+data class Pm3Result(
+    val status: Int,
+    val output: String,
+    val error: String? = null
+) {
+    val ok: Boolean get() = status == 0
+}
+
+/** One firmware flashing run, the options of the client's `--flash` mode. */
+data class Pm3FlashRequest(
+    val port: String,
+    val images: List<String>,
+    val unlockBootloader: Boolean = false,
+    val force: Boolean = false,
+    /** PM5: leave the FPGA or the BWM module as they are. */
+    val skipFpga: Boolean = false,
+    val skipBwm: Boolean = false,
+    /** Bluetooth or BLE relayed through a local socket. */
+    val wireless: Boolean = false
+)
+
+/** Things the client reports outside the output of a command. Calls arrive on reader threads. */
+interface Pm3Observer {
+    fun onEvent(event: Pm3Event) {}
+
+    /** Output while no command runs, such as a lost link or a reconnect. */
+    fun onIdleOutput(text: String) {}
+
+    fun onClientExit(code: Int) {}
+}
+
+interface Pm3Engine {
+    val isNativeAvailable: Boolean
+    /** Why the client cannot run here, or null. */
+    val unavailableReason: String? get() = if (isNativeAvailable) null else "unsupported ABI"
+    val isBusy: Boolean get() = false
+    fun ensureInitialized(homeDir: File)
+    fun ensureInitialized(homeDir: File, onProgress: ((Int) -> Unit)?) = ensureInitialized(homeDir)
+    fun observe(observer: Pm3Observer?) {}
+    fun open(port: String?, onChunk: (String) -> Unit = {}): Pm3Result
+    fun close()
+    fun isConnected(): Boolean
+    fun isPm5(): Boolean
+    fun isRdv4Fw(): Boolean = false
+    fun hasFlash(): Boolean = false
+    fun hasSmartcard(): Boolean = false
+    fun clientVersion(): String
+    fun execute(command: String, onChunk: (String) -> Unit = {}): Pm3Result
+    fun cancel()
+    /** Stops the running command without ever killing the client. */
+    fun interrupt() = cancel()
+    /** Stops the client; the next command starts a fresh one. */
+    fun kill() {}
+    fun sendInput(text: String): Boolean
+    fun vocabulary(onlyAvailable: Boolean = true): List<String>
+    /** The client's plot, or null when there is nothing to show. */
+    fun graph(): Pm3Graph? = null
+    /** The plot as last reported, without asking the client (safe while a command runs). */
+    fun lastGraph(): Pm3Graph? = graph()
+    fun graphBuffer(maxSamples: Int = 65_536): IntArray {
+        val samples = graph()?.samples ?: return IntArray(0)
+        return if (samples.size <= maxSamples) samples else samples.copyOf(maxSamples)
+    }
+    fun demodBuffer(maxBits: Int = 8192): ByteArray {
+        val demod = graph()?.demod ?: return ByteArray(0)
+        return if (demod.size <= maxBits) demod else demod.copyOf(maxBits)
+    }
+    /** Runs a bundled host tool to completion. */
+    fun runTool(name: String, args: List<String>, onChunk: (String) -> Unit = {}): Pm3Result =
+        Pm3Result(-1, "", "Host tools need the native client.")
+    fun flash(
+        port: String,
+        imagePaths: List<String>,
+        unlockBootloader: Boolean,
+        force: Boolean,
+        onChunk: (String) -> Unit = {}
+    ): Pm3Result
+    fun flash(request: Pm3FlashRequest, onChunk: (String) -> Unit): Pm3Result =
+        flash(request.port, request.images, request.unlockBootloader, request.force, onChunk)
+}
+
+/**
+ * Decodes streamed UTF-8 byte chunks safely across arbitrary pipe read boundaries.
+ */
+internal class StreamingUtf8Collector(
+    private val onChunk: (String) -> Unit
+) : Pm3OutputListener {
+    private val decoder = StandardCharsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPLACE)
+        .onUnmappableCharacter(CodingErrorAction.REPLACE)
+    private var pending = ByteArray(0)
+    private val buffer = StringBuilder()
+
+    @Synchronized
+    override fun onOutputBytes(data: ByteArray, length: Int) {
+        if (length <= 0) return
+        val combined = if (pending.isEmpty()) {
+            ByteBuffer.wrap(data, 0, length)
+        } else {
+            val merged = ByteArray(pending.size + length)
+            System.arraycopy(pending, 0, merged, 0, pending.size)
+            System.arraycopy(data, 0, merged, pending.size, length)
+            pending = ByteArray(0)
+            ByteBuffer.wrap(merged)
+        }
+        val chars = CharBuffer.allocate(combined.remaining() + 4)
+        decoder.decode(combined, chars, false)
+        if (combined.hasRemaining()) {
+            pending = ByteArray(combined.remaining())
+            combined.get(pending)
+        }
+        chars.flip()
+        if (chars.hasRemaining()) {
+            val text = chars.toString()
+            buffer.append(text)
+            onChunk(text)
+        }
+    }
+
+    @Synchronized
+    fun finish(): String {
+        val tail = ByteBuffer.wrap(pending)
+        pending = ByteArray(0)
+        val chars = CharBuffer.allocate(tail.remaining() + 4)
+        decoder.decode(tail, chars, true)
+        decoder.flush(chars)
+        chars.flip()
+        if (chars.hasRemaining()) {
+            val text = chars.toString()
+            buffer.append(text)
+            onChunk(text)
+        }
+        return buffer.toString()
+    }
+}
