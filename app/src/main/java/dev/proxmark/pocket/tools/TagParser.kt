@@ -69,9 +69,14 @@ internal object TagParser {
 
     // Saved artifacts (upstream fileutils.c:583 `Saved 1024 bytes to binary file \`hf-mf-UID-dump.bin\``)
     private val savedFileRe = Regex("""(?:Saved|Wrote)[^\n`']*?(?:to\s+|file\s+)[`']?([^\s`'",)]+\.(?:bin|eml|json|mfd|trace))[`']?""", RegexOption.IGNORE_CASE)
-    private val keyFileRe = Regex("""([A-Za-z0-9_./-]+key[A-Za-z0-9_.-]*\.(?:bin|dic))""", RegexOption.IGNORE_CASE)
+    // only a card's own binary key file: a .dic dictionary must never be restored as one
+    private val keyFileRe = Regex("""([A-Za-z0-9_./-]*keys?(?:-\d+)?\.bin)""", RegexOption.IGNORE_CASE)
     private val dumpFileRe = Regex("""([A-Za-z0-9_./-]+dump[A-Za-z0-9_.-]*\.(?:bin|eml|json|mfd))""", RegexOption.IGNORE_CASE)
-    private val writeErrorRe = Regex("""\b(?:fail|failed|error|cannot|could\s+not|abort|timeout|no\s+tag|not\s+found)\b""", RegexOption.IGNORE_CASE)
+    private val writeErrorRe = Regex("""\b(?:fail|failed|error|cannot|can't|could\s+not|abort|timeout|no\s+tag|not\s+found)\b""", RegexOption.IGNORE_CASE)
+    // the client leaves blocks out and goes on: read-only sectors without --force, a short dump, no answer
+    private val incompleteWriteRe = Regex("""skipping,\s+use|ends\s+before\s+block|time\s+out""", RegexOption.IGNORE_CASE)
+    // `hf mf restore` status table. Key B is tried first, so the last line of a block is its result.
+    private val restoreStatusRe = Regex("""(\d+)\s*\|[^|\n]*\|\s*\(\s*(ok|fail)\s*\)""")
 
     private fun formatSpacedHex(raw: String): Pair<String, String> {
         val compact = raw.replace(" ", "").replace(":", "").uppercase()
@@ -86,7 +91,12 @@ internal object TagParser {
             lowerCmd.startsWith("hf mfu restore") ||
             (lowerCmd.startsWith("lf ") && (lowerCmd.contains(" clone") || lowerCmd.startsWith("lf t55xx wipe") || lowerCmd.startsWith("lf t55xx write")))
 
-    fun hasWriteError(clean: String): Boolean = writeErrorRe.containsMatchIn(clean)
+    fun hasWriteError(clean: String, lowerCmd: String = ""): Boolean {
+        if (incompleteWriteRe.containsMatchIn(clean)) return true
+        if (!lowerCmd.startsWith("hf mf restore")) return writeErrorRe.containsMatchIn(clean)
+        val blocks = restoreStatusRe.findAll(clean).associate { it.groupValues[1] to it.groupValues[2] }
+        return blocks.isEmpty() || "fail" in blocks.values
+    }
 
     fun parseCapabilities(current: DeviceCapabilities, lowerCmd: String, clean: String): DeviceCapabilities? {
         if (!lowerCmd.startsWith("hw status") && !lowerCmd.startsWith("hw version") && !lowerCmd.startsWith("pm5 bwm")) {

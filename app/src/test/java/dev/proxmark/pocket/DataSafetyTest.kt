@@ -4,6 +4,7 @@ import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nfc.NtagVersionInfo
 import dev.proxmark.pocket.nfc.PhoneNfcProtocol
 import dev.proxmark.pocket.tools.KeyDictionaryStore
+import dev.proxmark.pocket.tools.TagParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -80,5 +81,25 @@ class DataSafetyTest {
         assertEquals(complete, save(1))
         assertEquals(listOf("card-dump-001.bin", "card-key-001.bin"), save(0).map { it.name })
         assertEquals(1.toByte(), complete[0].readBytes().single())
+    }
+
+    @Test fun aDictionaryIsNeverTakenForTheCardsKeyFile() {
+        val output = """[+] Loaded 1906 keys from `/data/pm3/dictionaries/mfc_default_keys.dic`
+[+] Saved 192 bytes to binary file `hf-mf-01020304-key.bin`
+[+] loaded 34 hardcoded keys from custom_keys.dic"""
+        assertEquals("hf-mf-01020304-key.bin", TagParser.extractSavedArtifacts(output).second)
+        assertNull(TagParser.extractSavedArtifacts("[+] Loaded 30 keys from custom_keys.dic").second)
+    }
+
+    @Test fun aRestoreThatLeftBlocksOutIsNotAFullCopy() {
+        fun table(vararg rows: String) = rows.joinToString("\n") { "[=] $it" }
+        val cmd = "hf mf restore --1k"
+        val blank = table("  1 | 00 11 | ( fail ) key B", "  1 | 00 11 | ( ok )")
+        assertFalse(TagParser.hasWriteError(blank, cmd))
+        assertTrue(TagParser.hasWriteError(table("  1 | 00 11 | ( fail ) key B", "  1 | 00 11 | ( fail ) key A"), cmd))
+        val skipped = blank + "\n[!] Strict ReadOnly Access Conditions on block 3 detected\n" +
+            "[=] Skipping,  use `--force` to override and write this data"
+        assertTrue(TagParser.hasWriteError(skipped, cmd))
+        assertTrue(TagParser.hasWriteError("[!] could not find file", cmd))
     }
 }

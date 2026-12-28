@@ -36,7 +36,7 @@ object TagWorkflowEngine {
         if (foundDump != null) next = next.copy(lastDumpFile = foundDump)
         if (foundKey != null) next = next.copy(lastKeyFile = foundKey)
 
-        if (TagParser.isWriteCommand(cmd) && clean.isNotBlank() && !TagParser.hasWriteError(clean)) {
+        if (TagParser.isWriteCommand(cmd) && clean.isNotBlank() && !TagParser.hasWriteError(clean, cmd)) {
             next = next.copy(lastWriteSucceeded = true)
         }
 
