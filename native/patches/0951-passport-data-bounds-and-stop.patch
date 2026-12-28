@@ -1,0 +1,600 @@
+Passport and card data stay inside their buffers: lengths, element copies and hash slots claimed by a chip are checked, hex strings fit, JPEG2000 pictures are sized before the library sees them, and a read can be stopped from the keyboard
+
+diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
+--- a/client/src/cmdhfemrtd.c
++++ b/client/src/cmdhfemrtd.c
+@@ -224,6 +224,11 @@
+ }
+ 
+ static int emrtd_get_asn1_data_length(uint8_t *datain, int datainlen, int offset) {
++    // the length bytes themselves must be inside the data
++    if (offset < 0 || offset >= datainlen ||
++            (datain[offset] > 0x80 && datain[offset] <= 0x83 && offset + (datain[offset] - 0x80) >= datainlen)) {
++        return 0;
++    }
+     PrintAndLogEx(DEBUG, "asn1 datalength, datain: %s", sprint_hex_inrow(datain, datainlen));
+     int lenfield = (int) * (datain + offset);
+     PrintAndLogEx(DEBUG, "asn1 datalength, lenfield: %02X", lenfield);
+@@ -254,6 +259,9 @@
+ }
+ 
+ static int emrtd_get_asn1_field_length(uint8_t *datain, int datainlen, int offset) {
++    if (offset < 0 || offset >= datainlen) {
++        return 0;
++    }
+     PrintAndLogEx(DEBUG, "asn1 fieldlength, datain: %s", sprint_hex_inrow(datain, datainlen));
+     int lenfield = (int) * (datain + offset);
+     PrintAndLogEx(DEBUG, "asn1 fieldlength, lenfield: %02X", lenfield);
+@@ -507,6 +515,18 @@
+     return true;
+ }
+ 
++// set once the user stops a read, so that no further file is started
++static bool s_emrtd_stopped = false;
++
++static bool emrtd_stop_asked(void) {
++    if (s_emrtd_stopped == false && kbd_enter_pressed()) {
++        PrintAndLogEx(NORMAL, "");
++        PrintAndLogEx(WARNING, "aborted via keyboard!");
++        s_emrtd_stopped = true;
++    }
++    return s_emrtd_stopped;
++}
++
+ static int emrtd_read_file(uint8_t *dataout, size_t *dataoutlen, emrtd_session_t *ssn) {
+     uint8_t response[EMRTD_MAX_FILE_SIZE] = { 0x00 };
+     size_t resplen = 0;
+@@ -526,13 +546,33 @@
+         }
+     }
+ 
+-    int datalen = emrtd_get_asn1_data_length(response, resplen, 1);
+-    int readlen = datalen - (3 - emrtd_get_asn1_field_length(response, resplen, 1));
+     offset = 4;
++    // a three byte length needs one more byte than the first read gave
++    if (resplen >= 4 && response[1] == 0x83) {
++        if (use_secure) {
++            if (_emrtd_secure_read_binary_decrypt(ssn, offset, 1, tempresponse, &tempresplen) == false) {
++                return false;
++            }
++        } else {
++            if (_emrtd_read_binary(offset, 1, tempresponse, sizeof(tempresponse), &tempresplen) == false) {
++                return false;
++            }
++        }
++        if (tempresplen > 0) {
++            response[resplen++] = tempresponse[0];
++            offset++;
++        }
++    }
++
++    int datalen = emrtd_get_asn1_data_length(response, resplen, 1);
++    int readlen = datalen - (offset - 1 - emrtd_get_asn1_field_length(response, resplen, 1));
+ 
+     uint8_t lnbreak = 32;
+     PrintAndLogEx(INFO, "." NOLF);
+     while (readlen > 0) {
++        if (emrtd_stop_asked()) {
++            return false;
++        }
+         toread = readlen;
+         if (readlen > 118) {
+             toread = 118;
+@@ -550,6 +590,12 @@
+             }
+         }
+ 
++        // the file length is the chip's own claim
++        if (tempresplen > sizeof(response) - resplen) {
++            PrintAndLogEx(NORMAL, "");
++            PrintAndLogEx(ERR, "file is too large, over %d bytes", EMRTD_MAX_FILE_SIZE);
++            return false;
++        }
+         memcpy(response + resplen, tempresponse, tempresplen);
+         offset += toread;
+         readlen -= toread;
+@@ -578,7 +624,7 @@
+     return 1;
+ }
+ 
+-static bool emrtd_lds_get_data_by_tag(uint8_t *datain, size_t datainlen, uint8_t *dataout, size_t *dataoutlen, int tag1, int tag2, bool twobytetag, bool entertoptag, size_t skiptagcount) {
++static bool emrtd_lds_get_data_by_tag(uint8_t *datain, size_t datainlen, uint8_t *dataout, size_t dataoutsize, size_t *dataoutlen, int tag1, int tag2, bool twobytetag, bool entertoptag, size_t skiptagcount) {
+     int offset = 0;
+     int skipcounter = 0;
+ 
+@@ -601,12 +647,23 @@
+         PrintAndLogEx(DEBUG, "emrtd_lds_get_data_by_tag, e_idlen: %02X, e_datalen: %02X, e_fieldlen: %02X", e_idlen, e_datalen, e_fieldlen);
+ 
+         // If the element is what we're looking for, get the data and return true
+-        if (*(datain + offset) == tag1 && (!twobytetag || *(datain + offset + 1) == tag2)) {
++        if (*(datain + offset) == tag1 && (!twobytetag || (offset + 1 < datainlen && *(datain + offset + 1) == tag2))) {
+             if (skipcounter < skiptagcount) {
+                 skipcounter += 1;
+             } else if (datainlen > e_datalen) {
+-                *dataoutlen = e_datalen;
+-                memcpy(dataout, datain + offset + e_idlen + e_fieldlen, e_datalen);
++                size_t start = offset + e_idlen + e_fieldlen;
++                size_t len = e_datalen;
++                if (start > datainlen) {
++                    len = 0;
++                } else if (len > datainlen - start) {
++                    len = datainlen - start;
++                }
++                if (len > dataoutsize) {
++                    PrintAndLogEx(ERR, "error (emrtd_lds_get_data_by_tag) element of %zu bytes is too long", len);
++                    return false;
++                }
++                *dataoutlen = len;
++                memcpy(dataout, datain + start, len);
+                 return true;
+             } else {
+                 PrintAndLogEx(ERR, "error (emrtd_lds_get_data_by_tag) e_datalen out-of-bounds");
+@@ -652,7 +709,7 @@
+     // based on mrpkey.py
+     // Note: Doing file_length - 6 to account for the longest data we're checking.
+     // Checks first byte before the rest to reduce overhead
+-    for (offset = 0; offset < file_length - 6; offset++) {
++    for (offset = 0; offset + 6 < file_length; offset++) {
+         if (file_contents[offset] == 0xFF) {
+             if (memcmp(jpeg_header, file_contents + offset, 4) == 0) {
+                 datalen = file_length - offset;
+@@ -696,7 +753,7 @@
+     size_t datalen = 0;
+ 
+     // If we can't find image in EF_DG5, return false.
+-    if (emrtd_lds_get_data_by_tag(file_contents, file_length, data, &datalen, 0x5F, 0x40, true, true, 0) == false) {
++    if (emrtd_lds_get_data_by_tag(file_contents, file_length, data, sizeof(data), &datalen, 0x5F, 0x40, true, true, 0) == false) {
+         return PM3_ESOFT;
+     }
+ 
+@@ -725,7 +782,7 @@
+     size_t datalen = 0;
+ 
+     // If we can't find image in EF_DG7, return false.
+-    if (emrtd_lds_get_data_by_tag(file_contents, file_length, data, &datalen, 0x5F, 0x42, true, true, 0) == false) {
++    if (emrtd_lds_get_data_by_tag(file_contents, file_length, data, sizeof(data), &datalen, 0x5F, 0x42, true, true, 0) == false) {
+         return PM3_ESOFT;
+     }
+ 
+@@ -753,10 +810,13 @@
+     int fieldlen = emrtd_get_asn1_field_length(file_contents, file_length, 1);
+     int datalen = emrtd_get_asn1_data_length(file_contents, file_length, 1);
+ 
+-    if (fieldlen + 1 > EMRTD_MAX_FILE_SIZE) {
++    if (fieldlen + 1 > EMRTD_MAX_FILE_SIZE || (size_t)fieldlen + 1 >= file_length) {
+         PrintAndLogEx(ERR, "error (emrtd_dump_ef_sod) fieldlen out-of-bounds");
+         return PM3_EOUTOFBOUND;
+     }
++    if ((size_t)datalen > file_length - fieldlen - 1) {
++        datalen = file_length - fieldlen - 1;
++    }
+ 
+     char *filepath = calloc(strlen(path) + 100, sizeof(char));
+     if (filepath == NULL) {
+@@ -1597,6 +1657,7 @@
+ }
+ 
+ int dumpHF_EMRTD(const emrtd_auth_t *auth, const char *path) {
++    s_emrtd_stopped = false;
+     uint8_t response[EMRTD_MAX_FILE_SIZE] = { 0x00 };
+     size_t resplen = 0;
+     emrtd_session_t ssn;
+@@ -1660,7 +1721,7 @@
+     uint8_t filelist[50];
+     size_t filelistlen = 0;
+ 
+-    if (emrtd_lds_get_data_by_tag(response, resplen, filelist, &filelistlen, 0x5c, 0x00, false, true, 0) == false) {
++    if (emrtd_lds_get_data_by_tag(response, resplen, filelist, sizeof(filelist) - 1, &filelistlen, 0x5c, 0x00, false, true, 0) == false) {
+         PrintAndLogEx(ERR, "Failed to read file list from EF_COM");
+         DropField();
+         return PM3_ESOFT;
+@@ -1671,6 +1732,9 @@
+     filelist[filelistlen++] = 0x77;
+     // Dump all files in the file list
+     for (int i = 0; i < filelistlen; i++) {
++        if (emrtd_stop_asked()) {
++            break;
++        }
+         emrtd_dg_t *dg = emrtd_tag_to_dg(filelist[i]);
+         if (dg == NULL) {
+             PrintAndLogEx(INFO, "File tag not found, skipping... %02X", filelist[i]);
+@@ -1780,6 +1844,10 @@
+ 
+ static void emrtd_print_name(char *mrz, int offset, int max_length, bool localized) {
+     char final_name[100] = { 0x00 };
++    // a name outside the MRZ can be any length
++    if (max_length > (int)sizeof(final_name) - 2) {
++        max_length = sizeof(final_name) - 2;
++    }
+     int namelen = emrtd_mrz_determine_length(mrz, offset, max_length);
+     if (namelen == 0) {
+         return;
+@@ -1917,7 +1985,7 @@
+ static int emrtd_print_ef_com_info(uint8_t *data, size_t datalen) {
+     uint8_t filelist[50];
+     size_t filelistlen = 0;
+-    bool res = emrtd_lds_get_data_by_tag(data, datalen, filelist, &filelistlen, 0x5c, 0x00, false, true, 0);
++    bool res = emrtd_lds_get_data_by_tag(data, datalen, filelist, sizeof(filelist) - 1, &filelistlen, 0x5c, 0x00, false, true, 0);
+     if (res == false) {
+         PrintAndLogEx(ERR, "Failed to read file list from EF_COM.");
+         return PM3_ESOFT;
+@@ -1927,6 +1995,9 @@
+     PrintAndLogEx(NORMAL, "");
+     PrintAndLogEx(INFO, "------------------------ " _CYAN_("EF_COM") " ------------------------");
+     for (int i = 0; i < filelistlen; i++) {
++        if (emrtd_stop_asked()) {
++            break;
++        }
+         emrtd_dg_t *dg = emrtd_tag_to_dg(filelist[i]);
+         if (dg == NULL) {
+             PrintAndLogEx(INFO, "File tag not found, skipping: %02X", filelist[i]);
+@@ -1947,10 +2018,10 @@
+ 
+     // MRZ on TD1 is 90 characters, 30 on each row.
+     // MRZ on TD3 is 88 characters, 44 on each row.
+-    char mrz[90] = { 0x00 };
++    char mrz[91] = { 0x00 };
+     size_t mrzlen = 0;
+ 
+-    if (emrtd_lds_get_data_by_tag(data, datalen, (uint8_t *) mrz, &mrzlen, 0x5f, 0x1f, true, true, 0) == false) {
++    if (emrtd_lds_get_data_by_tag(data, datalen, (uint8_t *) mrz, sizeof(mrz) - 1, &mrzlen, 0x5f, 0x1f, true, true, 0) == false) {
+         PrintAndLogEx(ERR, "Failed to read MRZ from EF_DG1.");
+         return PM3_ESOFT;
+     }
+@@ -2091,19 +2162,26 @@
+ static int emrtd_print_ef_dg11_info(uint8_t *data, size_t datalen) {
+     uint8_t taglist[100] = { 0x00 };
+     size_t taglistlen = 0;
+-    uint8_t tagdata[1000] = { 0x00 };
+     size_t tagdatalen = 0;
+ 
+     PrintAndLogEx(NORMAL, "");
+     PrintAndLogEx(INFO, "------------------------ " _CYAN_("EF_DG11") " -----------------------");
+ 
+-    if (emrtd_lds_get_data_by_tag(data, datalen, taglist, &taglistlen, 0x5c, 0x00, false, true, 0) == false) {
++    if (emrtd_lds_get_data_by_tag(data, datalen, taglist, sizeof(taglist) - 1, &taglistlen, 0x5c, 0x00, false, true, 0) == false) {
+         PrintAndLogEx(ERR, "Failed to read file list from EF_DG11.");
+         return PM3_ESOFT;
+     }
+ 
++    // a field can be a whole scanned page
++    uint8_t *tagdata = calloc(EMRTD_MAX_FILE_SIZE, sizeof(uint8_t));
++    if (tagdata == NULL) {
++        PrintAndLogEx(WARNING, "Failed to allocate memory");
++        return PM3_EMALLOC;
++    }
++
+     for (int i = 0; i < taglistlen; i++) {
+-        bool res = emrtd_lds_get_data_by_tag(data, datalen, tagdata, &tagdatalen, taglist[i], taglist[i + 1], taglist[i] == 0x5f, true, 0);
++        tagdatalen = 0;
++        bool res = emrtd_lds_get_data_by_tag(data, datalen, tagdata, EMRTD_MAX_FILE_SIZE - 1, &tagdatalen, taglist[i], taglist[i + 1], taglist[i] == 0x5f, true, 0);
+         (void)res;
+         // Don't bother with empty tags
+         if (tagdatalen == 0) {
+@@ -2165,25 +2243,33 @@
+             PrintAndLogEx(SUCCESS, "Unknown Field %02X......... %s", taglist[i], sprint_hex_inrow(tagdata, tagdatalen));
+         }
+     }
++    free(tagdata);
+     return PM3_SUCCESS;
+ }
+ 
+ static int emrtd_print_ef_dg12_info(uint8_t *data, size_t datalen) {
+     uint8_t taglist[100] = { 0x00 };
+     size_t taglistlen = 0;
+-    uint8_t tagdata[1000] = { 0x00 };
+     size_t tagdatalen = 0;
+ 
+     PrintAndLogEx(NORMAL, "");
+     PrintAndLogEx(INFO, "------------------------ " _CYAN_("EF_DG12") " -----------------------");
+ 
+-    if (emrtd_lds_get_data_by_tag(data, datalen, taglist, &taglistlen, 0x5c, 0x00, false, true, 0) == false) {
++    if (emrtd_lds_get_data_by_tag(data, datalen, taglist, sizeof(taglist) - 1, &taglistlen, 0x5c, 0x00, false, true, 0) == false) {
+         PrintAndLogEx(ERR, "Failed to read file list from EF_DG12.");
+         return PM3_ESOFT;
+     }
+ 
++    // a field can be a whole scanned page
++    uint8_t *tagdata = calloc(EMRTD_MAX_FILE_SIZE, sizeof(uint8_t));
++    if (tagdata == NULL) {
++        PrintAndLogEx(WARNING, "Failed to allocate memory");
++        return PM3_EMALLOC;
++    }
++
+     for (int i = 0; i < taglistlen; i++) {
+-        bool res = emrtd_lds_get_data_by_tag(data, datalen, tagdata, &tagdatalen, taglist[i], taglist[i + 1], taglist[i] == 0x5f, true, 0);
++        tagdatalen = 0;
++        bool res = emrtd_lds_get_data_by_tag(data, datalen, tagdata, EMRTD_MAX_FILE_SIZE - 1, &tagdatalen, taglist[i], taglist[i + 1], taglist[i] == 0x5f, true, 0);
+         (void)res;
+         // Don't bother with empty tags
+         if (tagdatalen == 0) {
+@@ -2232,6 +2318,7 @@
+             PrintAndLogEx(SUCCESS, "Unknown Field %02X......... %s", taglist[i], sprint_hex_inrow(tagdata, tagdatalen));
+         }
+     }
++    free(tagdata);
+     return PM3_SUCCESS;
+ }
+ 
+@@ -2249,7 +2336,7 @@
+     uint8_t *emrtdsigtext = emrtdsig + EMRTD_MAX_FILE_SIZE;
+     size_t toplen, signeddatalen, emrtdsigcontainerlen, emrtdsiglen, emrtdsigtextlen = 0;
+ 
+-    if (emrtd_lds_get_data_by_tag(data, datalen, top, &toplen, 0x30, 0x00, false, true, 0) == false) {
++    if (emrtd_lds_get_data_by_tag(data, datalen, top, EMRTD_MAX_FILE_SIZE, &toplen, 0x30, 0x00, false, true, 0) == false) {
+         PrintAndLogEx(ERR, "Failed to read top from EF_SOD.");
+         free(buffers);
+         return false;
+@@ -2257,7 +2344,7 @@
+ 
+     PrintAndLogEx(DEBUG, "top: %s.", sprint_hex_inrow(top, toplen));
+ 
+-    if (emrtd_lds_get_data_by_tag(top, toplen, signeddata, &signeddatalen, 0xA0, 0x00, false, false, 0) == false) {
++    if (emrtd_lds_get_data_by_tag(top, toplen, signeddata, EMRTD_MAX_FILE_SIZE, &signeddatalen, 0xA0, 0x00, false, false, 0) == false) {
+         PrintAndLogEx(ERR, "Failed to read signedData from EF_SOD.");
+         free(buffers);
+         return false;
+@@ -2266,7 +2353,7 @@
+     PrintAndLogEx(DEBUG, "signeddata: %s.", sprint_hex_inrow(signeddata, signeddatalen));
+ 
+     // Do true on reading into the tag as it's a "sequence"
+-    if (emrtd_lds_get_data_by_tag(signeddata, signeddatalen, emrtdsigcontainer, &emrtdsigcontainerlen, 0x30, 0x00, false, true, 0) == false) {
++    if (emrtd_lds_get_data_by_tag(signeddata, signeddatalen, emrtdsigcontainer, EMRTD_MAX_FILE_SIZE, &emrtdsigcontainerlen, 0x30, 0x00, false, true, 0) == false) {
+         PrintAndLogEx(ERR, "Failed to read eMRTDSignature container from EF_SOD.");
+         free(buffers);
+         return false;
+@@ -2274,7 +2361,7 @@
+ 
+     PrintAndLogEx(DEBUG, "emrtdsigcontainer: %s.", sprint_hex_inrow(emrtdsigcontainer, emrtdsigcontainerlen));
+ 
+-    if (emrtd_lds_get_data_by_tag(emrtdsigcontainer, emrtdsigcontainerlen, emrtdsig, &emrtdsiglen, 0xA0, 0x00, false, false, 0) == false) {
++    if (emrtd_lds_get_data_by_tag(emrtdsigcontainer, emrtdsigcontainerlen, emrtdsig, EMRTD_MAX_FILE_SIZE, &emrtdsiglen, 0xA0, 0x00, false, false, 0) == false) {
+         PrintAndLogEx(ERR, "Failed to read eMRTDSignature from EF_SOD.");
+         free(buffers);
+         return false;
+@@ -2283,7 +2370,7 @@
+     PrintAndLogEx(DEBUG, "emrtdsig: %s.", sprint_hex_inrow(emrtdsig, emrtdsiglen));
+ 
+     // TODO: Not doing memcpy here, it didn't work, fix it somehow
+-    if (emrtd_lds_get_data_by_tag(emrtdsig, emrtdsiglen, emrtdsigtext, &emrtdsigtextlen, 0x04, 0x00, false, false, 0) == false) {
++    if (emrtd_lds_get_data_by_tag(emrtdsig, emrtdsiglen, emrtdsigtext, EMRTD_MAX_FILE_SIZE, &emrtdsigtextlen, 0x04, 0x00, false, false, 0) == false) {
+         PrintAndLogEx(ERR, "Failed to read eMRTDSignature (text) from EF_SOD.");
+         free(buffers);
+         return false;
+@@ -2301,7 +2388,7 @@
+     // We'll return hash algo -1 if we can't find anything
+     *hashalgo = -1;
+ 
+-    if (emrtd_lds_get_data_by_tag(data, datalen, hashalgoset, &hashalgosetlen, 0x30, 0x00, false, true, 0) == false) {
++    if (emrtd_lds_get_data_by_tag(data, datalen, hashalgoset, sizeof(hashalgoset), &hashalgosetlen, 0x30, 0x00, false, true, 0) == false) {
+         PrintAndLogEx(ERR, "Failed to read hash algo set from EF_SOD.");
+         return false;
+     }
+@@ -2310,7 +2397,7 @@
+ 
+     // If last two bytes are 05 00, ignore them.
+     // https://wf.lavatech.top/ave-but-random/emrtd-data-quirks#EF_SOD
+-    if (hashalgoset[hashalgosetlen - 2] == 0x05 && hashalgoset[hashalgosetlen - 1] == 0x00) {
++    if (hashalgosetlen >= 2 && hashalgoset[hashalgosetlen - 2] == 0x05 && hashalgoset[hashalgosetlen - 1] == 0x00) {
+         hashalgosetlen -= 2;
+     }
+ 
+@@ -2360,7 +2447,7 @@
+ 
+     emrtd_parse_ef_sod_hash_algo(emrtdsig, emrtdsiglen, hashalgo);
+ 
+-    if (emrtd_lds_get_data_by_tag(emrtdsig, emrtdsiglen, hashlist, &hashlistlen, 0x30, 0x00, false, true, 1) == false) {
++    if (emrtd_lds_get_data_by_tag(emrtdsig, emrtdsiglen, hashlist, EMRTD_MAX_FILE_SIZE, &hashlistlen, 0x30, 0x00, false, true, 1) == false) {
+         PrintAndLogEx(ERR, "Failed to read hash list from EF_SOD");
+         free(buffers);
+         return false;
+@@ -2375,17 +2462,20 @@
+         // Get the length of the element's length
+         int e_fieldlen = emrtd_get_asn1_field_length(hashlist + offset, hashlistlen - offset, 1);
+ 
++        if (e_datalen < 0 || offset + 1 + e_fieldlen + e_datalen > hashlistlen) {
++            break;
++        }
++
+         switch (hashlist[offset]) {
+             case 0x30: {
+-                // iceman:  if these two calls fails,  feels like we should have a better check in place
+-                bool res = emrtd_lds_get_data_by_tag(hashlist + offset + e_fieldlen + 1, e_datalen, hashidstr, &hashidstrlen, 0x02, 0x00, false, false, 0);
+-                (void)res;
+-                res = emrtd_lds_get_data_by_tag(hashlist + offset + e_fieldlen + 1, e_datalen, hash, &hashlen, 0x04, 0x00, false, false, 0);
+-                (void)res;
+-                if (hashlen <= 64) {
++                uint8_t *entry = hashlist + offset + e_fieldlen + 1;
++                // the data group number picks the slot, the chip supplies it
++                if (emrtd_lds_get_data_by_tag(entry, e_datalen, hashidstr, sizeof(hashidstr), &hashidstrlen, 0x02, 0x00, false, false, 0) &&
++                        emrtd_lds_get_data_by_tag(entry, e_datalen, hash, sizeof(hash), &hashlen, 0x04, 0x00, false, false, 0) &&
++                        hashidstrlen > 0 && hashidstr[0] <= 16) {
+                     memcpy(hashes + (hashidstr[0] * 64), hash, hashlen);
+                 } else {
+-                    PrintAndLogEx(ERR, "error (emrtd_parse_ef_sod_hashes) hashlen out-of-bounds");
++                    PrintAndLogEx(ERR, "error (emrtd_parse_ef_sod_hashes) bad hash entry");
+                 }
+                 break;
+             }
+@@ -2552,6 +2642,7 @@
+ }
+ 
+ int infoHF_EMRTD(const emrtd_auth_t *auth, bool only_fast) {
++    s_emrtd_stopped = false;
+     uint8_t response[EMRTD_MAX_FILE_SIZE] = { 0x00 };
+     size_t resplen = 0;
+     emrtd_session_t ssn;
+@@ -2627,7 +2718,7 @@
+     uint8_t filelist[50];
+     size_t filelistlen = 0;
+ 
+-    if (emrtd_lds_get_data_by_tag(response, resplen, filelist, &filelistlen, 0x5c, 0x00, false, true, 0) == false) {
++    if (emrtd_lds_get_data_by_tag(response, resplen, filelist, sizeof(filelist) - 1, &filelistlen, 0x5c, 0x00, false, true, 0) == false) {
+         PrintAndLogEx(ERR, "Failed to read file list from EF_COM.");
+         DropField();
+         return PM3_ESOFT;
+@@ -2654,6 +2745,9 @@
+ 
+     // Dump all files in the file list
+     for (int i = 0; i < filelistlen; i++) {
++        if (emrtd_stop_asked()) {
++            break;
++        }
+ 
+         emrtd_dg_t *dg = emrtd_tag_to_dg(filelist[i]);
+         if (dg == NULL) {
+@@ -2713,7 +2807,7 @@
+ 
+     uint8_t filelist[50];
+     size_t filelistlen = 0;
+-    res = emrtd_lds_get_data_by_tag(data, datalen, filelist, &filelistlen, 0x5c, 0x00, false, true, 0);
++    res = emrtd_lds_get_data_by_tag(data, datalen, filelist, sizeof(filelist) - 1, &filelistlen, 0x5c, 0x00, false, true, 0);
+     if (res == false) {
+         PrintAndLogEx(ERR, "Failed to read file list from EF_COM");
+         free(data);
+@@ -2767,6 +2861,9 @@
+ 
+     // Read files in the file list
+     for (int i = 0; i < filelistlen; i++) {
++        if (emrtd_stop_asked()) {
++            break;
++        }
+ 
+         emrtd_dg_t *dg = emrtd_tag_to_dg(filelist[i]);
+         if (dg == NULL) {
+diff --git a/client/src/util.c b/client/src/util.c
+--- a/client/src/util.c
++++ b/client/src/util.c
+@@ -498,17 +498,23 @@
+     }
+ }
+ 
++// how many bytes a sprint buffer holds: each takes two digits and its spaces
++static size_t sprint_fit(size_t len, size_t bufsize, size_t spaces_between) {
++    size_t fit = (bufsize - 1) / (2 + spaces_between);
++    return (len < fit) ? len : fit;
++}
++
+ char *sprint_hex(const uint8_t *data, const size_t len) {
+     static char buf[UTIL_BUFFER_SIZE_SPRINT] = {0};
+     memset(buf, 0x00, sizeof(buf));
+-    hex_to_buffer((uint8_t *)buf, data, len, sizeof(buf) - 1, 0, 1, true);
++    hex_to_buffer((uint8_t *)buf, data, sprint_fit(len, sizeof(buf), 1), sizeof(buf) - 1, 0, 1, true);
+     return buf;
+ }
+ 
+ char *sprint_hex_inrow_ex(const uint8_t *data, const size_t len, const size_t min_str_len) {
+     static char buf[UTIL_BUFFER_SIZE_SPRINT] = {0};
+     memset(buf, 0x00, sizeof(buf));
+-    hex_to_buffer((uint8_t *)buf, data, len, sizeof(buf) - 1, min_str_len, 0, true);
++    hex_to_buffer((uint8_t *)buf, data, sprint_fit(len, sizeof(buf), 0), sizeof(buf) - 1, min_str_len, 0, true);
+     return buf;
+ }
+ 
+@@ -519,7 +525,7 @@
+ char *sprint_hex_inrow_spaces(const uint8_t *data, const size_t len, size_t spaces_between) {
+     static char buf[UTIL_BUFFER_SIZE_SPRINT] = {0};
+     memset(buf, 0x00, sizeof(buf));
+-    hex_to_buffer((uint8_t *)buf, data, len, sizeof(buf) - 1, 0, spaces_between, true);
++    hex_to_buffer((uint8_t *)buf, data, sprint_fit(len, sizeof(buf), spaces_between), sizeof(buf) - 1, 0, spaces_between, true);
+     return buf;
+ }
+ 
+diff --git a/client/src/imgjp2.c b/client/src/imgjp2.c
+--- a/client/src/imgjp2.c
++++ b/client/src/imgjp2.c
+@@ -175,6 +175,82 @@
+     rgb[2] = (b < 0) ? 0 : ((b > 255) ? 255 : (uint8_t)b);
+ }
+ 
++static uint32_t jp2_be16(const uint8_t *p) {
++    return ((uint32_t)p[0] << 8) | p[1];
++}
++
++static uint32_t jp2_be32(const uint8_t *p) {
++    return (jp2_be16(p) << 16) | jp2_be16(p + 2);
++}
++
++// openjpeg allocates for every tile and component while it reads the header, and
++// for every palette column while it decodes,  so these are checked before the
++// library sees the data.  A passport picture is a few hundred pixels a side.
++static bool jp2_size_is_sane(const uint8_t *data, size_t datalen, bool boxed) {
++
++    size_t pos = 0;
++    if (boxed) {
++        // walk the boxes to the codestream,  looking inside the header box too
++        size_t end_of_header = 0;
++        while (true) {
++            if (datalen - pos < 8) {
++                return false;
++            }
++            const uint8_t *box = data + pos;
++            uint64_t len = jp2_be32(box);
++            size_t head = 8;
++            if (len == 1) {
++                if (datalen - pos < 16) {
++                    return false;
++                }
++                len = ((uint64_t)jp2_be32(box + 8) << 32) | jp2_be32(box + 12);
++                head = 16;
++            }
++            if (memcmp(box + 4, "jp2c", 4) == 0) {
++                pos += head;
++                break;
++            }
++            if (len < head || len > datalen - pos) {
++                return false;
++            }
++            if (memcmp(box + 4, "jp2h", 4) == 0 && pos >= end_of_header) {
++                end_of_header = pos + len;
++                pos += head;
++                continue;
++            }
++            // entries, then the number of columns
++            if (memcmp(box + 4, "pclr", 4) == 0 && (len < head + 3 || box[head + 2] > 4)) {
++                return false;
++            }
++            pos += len;
++        }
++    }
++
++    // SOC, then the SIZ marker straight after it
++    const uint8_t *p = data + pos;
++    if (datalen - pos < 42 || memcmp(p, j2k_signature, sizeof(j2k_signature)) != 0) {
++        return false;
++    }
++
++    uint32_t x1 = jp2_be32(p + 8), y1 = jp2_be32(p + 12);
++    uint32_t x0 = jp2_be32(p + 16), y0 = jp2_be32(p + 20);
++    uint32_t tw = jp2_be32(p + 24), th = jp2_be32(p + 28);
++    uint32_t tx0 = jp2_be32(p + 32), ty0 = jp2_be32(p + 36);
++    uint32_t comps = jp2_be16(p + 40);
++
++    if (x1 <= x0 || y1 <= y0 || tw == 0 || th == 0 || tx0 > x0 || ty0 > y0 || comps < 1 || comps > 4) {
++        return false;
++    }
++
++    if ((uint64_t)(x1 - x0) * (y1 - y0) > 4096u * 4096u) {
++        return false;
++    }
++
++    uint64_t tiles_wide = ((uint64_t)(x1 - tx0) + tw - 1) / tw;
++    uint64_t tiles_high = ((uint64_t)(y1 - ty0) + th - 1) / th;
++    return tiles_wide <= 1024 && tiles_high <= 1024 && tiles_wide * tiles_high <= 1024;
++}
++
+ uint8_t *jp2_decode_rgb(const uint8_t *data, size_t datalen, int *width, int *height) {
+ 
+     if (data == NULL || width == NULL || height == NULL) {
+@@ -190,6 +266,11 @@
+         codec_format = OPJ_CODEC_JP2;
+     }
+ 
++    if (jp2_size_is_sane(data, datalen, codec_format == OPJ_CODEC_JP2) == false) {
++        PrintAndLogEx(WARNING, "jpeg2000 image is too large or damaged, not decoding it");
++        return NULL;
++    }
++
+     jp2_membuf_t mb = { data, datalen, 0 };
+     uint8_t *rgb = NULL;
+     opj_image_t *image = NULL;

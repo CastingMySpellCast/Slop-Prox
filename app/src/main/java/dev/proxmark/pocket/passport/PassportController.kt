@@ -84,11 +84,14 @@ internal class PassportController(
         viewModelScope.launch { dumps = withContext(io) { store.dumps() } }
     }
 
+    private var cancelled = false
+
     fun read() {
         val typed = key
         if (working != null || typed.problem() != null || reader.unavailable() != null) return
         working = "Reading the chip… keep the passport still."
         reading = true
+        cancelled = false
         error = null
         log = ""
         viewModelScope.launch {
@@ -107,10 +110,11 @@ internal class PassportController(
                 if (withContext(io) { holdsDump(dir) }) {
                     withContext(io) { File(dir, READ_LOG).writeText(text) }
                     load(dir)
-                    error = failure
+                    error = if (cancelled) PassportErrors.CANCELLED else failure
                 } else {
                     withContext(io) { store.discardIfEmpty(dir) }
-                    error = failure ?: result.error?.let { ReadError("The read failed", it) } ?: PassportErrors.NOTHING
+                    error = if (cancelled) PassportErrors.CANCELLED
+                    else failure ?: result.error?.let { ReadError("The read failed", it) } ?: PassportErrors.NOTHING
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -126,6 +130,7 @@ internal class PassportController(
 
     fun cancel() {
         if (!reading) return
+        cancelled = true
         error = PassportErrors.CANCELLED
         reader.cancel()
     }

@@ -30,7 +30,8 @@ Last full run on 91fc8a7's code: 273 app, 37 flashing and 6 client tests passed,
 - Use your own signing key: add the repository secrets `PM3_KEYSTORE_BASE64`, `PM3_KEYSTORE_PASSWORD`,
   `PM3_KEY_ALIAS`, `PM3_KEY_PASSWORD`. Without them a release is signed with the public test keystore in
   the repository (v1.4.0 included). Changing keys means users reinstall, unless you use APK key rotation.
-  Open question for the owner: make tagged releases fail without the key, and stop attaching the debug APK.
+  Keep publishing the debug APK for the time being (owner's choice).
+  Open question for the owner: make tagged releases fail without the key.
 - Run the manual "all firmware" CI workflow and check that it passes.
 
 ## Open bugs
@@ -54,9 +55,9 @@ High
 - [x] `nfc/PhoneNfcOperations.kt:155` NDEF writing never works.
 - [x] `tools/TagParser.kt:89` a restore that skipped a read-only sector is reported as a full clone.
 - [x] `PocketModel.kt:571,649` save, export and import silently overwrite files, including the original dump.
-- [ ] `passport/PassportController.kt:104` Cancel does not stop a passport read.
-- [ ] Hardening: missing length checks in upstream card and passport parsing (`cmdhfemrtd.c`, `util.c`
-      hex output, `mifare/desfirecore.c`, `nfc/ndef.c`). Fix as patches numbered 0951-0969.
+- [x] `passport/PassportController.kt:104` Cancel does not stop a passport read.
+- [ ] Hardening: missing length checks in upstream card parsing (`mifare/desfirecore.c`, `nfc/ndef.c`).
+      Fix as patches numbered 0951-0969. Passport parsing, hex output and pictures are done (0951).
 - [ ] `pm3` and `pm3-clone` run from inside the app cannot reach the reader (`PM3_PORT` is never set).
 - [ ] `pm3-clone` can report success when a Classic clone does not match (Android's `cmp` has no `-n`).
 
