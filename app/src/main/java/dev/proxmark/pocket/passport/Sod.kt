@@ -71,8 +71,8 @@ internal object Sod {
         }.getOrNull() ?: return SodInfo(false, "EF_SOD is not decodable CMS SignedData.")
 
         var message = ""
-        var hashAlgorithm = signed.children[1].children.firstOrNull()
-            ?.let { digestName(SecurityInfos.oid(it.children[0].value)) }.orEmpty()
+        var hashAlgorithm = signed.children[1].children.firstOrNull()?.children?.firstOrNull()
+            ?.let { digestName(SecurityInfos.oid(it.value)) }.orEmpty()
 
         // signer: the last SET holds the signer infos, [0] the certificates
         val signatureAlgorithm = runCatching {

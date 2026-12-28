@@ -136,6 +136,16 @@ class PassportTest {
         assertTrue(PassportRecord.load(File(root, "nothing")).isEmpty)
     }
 
+    @Test fun anOddDigestListInEfSodStillOpensTheDump() {
+        // a plain INTEGER where an AlgorithmIdentifier belongs
+        val files = SyntheticPassport.files(digestAlgorithms = SyntheticPassport.tlv(0x02, byteArrayOf(1)))
+        val record = PassportRecord.load(SyntheticPassport.write(File(root, "dump"), files))
+        assertEquals("ERIKSSON", record.mrz?.surname)
+        assertTrue(record.sod.available)
+        assertEquals("SHA-256", record.sod.hashAlgorithm)
+        assertTrue(record.sod.hashes.all { it.status == SodHash.MATCH })
+    }
+
     @Test fun storeListsAndDeletesDumpsOfTheWorkspace() {
         val user = File(root, "user").apply { mkdirs() }
         val store = PassportStore(user)

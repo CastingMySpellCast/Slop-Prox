@@ -59,7 +59,7 @@ internal object SyntheticPassport {
     private fun image(data: ByteArray) =
         tlv(0x75, tlv(0x7F61, integer(1), tlv(0x7F60, tlv(0xA1, tlv(0x81, bytes(2))), tlv(0x5F2E, ByteArray(46), data))))
 
-    private fun sod(files: Map<String, ByteArray>): ByteArray {
+    private fun sod(files: Map<String, ByteArray>, digestAlgorithms: ByteArray?): ByteArray {
         val sha256 = tlv(0x30, oid("2.16.840.1.101.3.4.2.1"))
         val hashes = files.keys.filter { it.startsWith("EF_DG") }.map { name ->
             tlv(0x30, integer(name.removePrefix("EF_DG").toInt()), tlv(0x04, MessageDigest.getInstance("SHA-256").digest(files.getValue(name))))
@@ -70,14 +70,15 @@ internal object SyntheticPassport {
             tlv(0x30, oid("1.2.840.113549.1.1.11")), tlv(0x04, ByteArray(16))
         )
         val signed = tlv(
-            0x30, integer(3), tlv(0x31, sha256),
+            0x30, integer(3), tlv(0x31, digestAlgorithms ?: sha256),
             tlv(0x30, oid("2.23.136.1.1.1"), tlv(0xA0, tlv(0x04, security))),
             tlv(0xA0, Base64.getDecoder().decode(CERTIFICATE)), tlv(0x31, signer)
         )
         return tlv(0x77, tlv(0x30, oid("1.2.840.113549.1.7.2"), tlv(0xA0, signed)))
     }
 
-    fun files(): Map<String, ByteArray> {
+    /** [digestAlgorithms] replaces the digest list of EF_SOD, to build a malformed one. */
+    fun files(digestAlgorithms: ByteArray? = null): Map<String, ByteArray> {
         val files = linkedMapOf(
             "EF_DG1" to tlv(0x61, text(0x5F1F, LINE1 + LINE2)),
             "EF_DG2" to image(Base64.getDecoder().decode(PORTRAIT)),
@@ -97,7 +98,7 @@ internal object SyntheticPassport {
             0x60, text(0x5F01, "0107"), text(0x5F36, "040000"),
             tlv(0x5C, bytes(0x61, 0x75, 0x63, 0x6B, 0x6C, 0x6E))
         )
-        files["EF_SOD"] = sod(files)
+        files["EF_SOD"] = sod(files, digestAlgorithms)
         return files
     }
 
