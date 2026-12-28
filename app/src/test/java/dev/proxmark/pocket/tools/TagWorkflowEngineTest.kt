@@ -545,6 +545,16 @@ class TagWorkflowEngineTest {
         }
     }
 
+    @Test fun desfireKeysSavedByAKeyCheckAreNotADump() {
+        val dumped = ingest(scanned(), "hf mf dump --1k", savedLine("/d/hf-mf-DEADBEEF-dump.bin"))
+        val after = ingest(dumped, "hf mfdes chk --aid 123456 --pattern1b -j keys", "[+] Saved to json file /d/keys.json\n")
+        assertEquals("/d/hf-mf-DEADBEEF-dump.bin", after.lastDumpFile)
+        assertEquals("/d/hf-mf-DEADBEEF-dump.bin", after.lastHfDump?.dumpFile)
+        // the name the client's notes use, whatever command saved it
+        val named = "[+] Saved to json file /d/hf-mfdes-04AABBCCDDEEFF-keys.json\n"
+        assertNull(TagParser.extractSavedArtifacts(named, "script run mine").first)
+    }
+
     @Test fun chainedCommandsStillSayWhichCardWasRead() {
         val after = ingest(WorkflowContext(), "hf mf info; hf mf sim --1k", fixture("hf/mf-info-mfc1k"))
         assertEquals("DEADBEEF", after.detectedTag?.uidOrId)

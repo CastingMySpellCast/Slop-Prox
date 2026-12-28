@@ -1238,13 +1238,14 @@ internal object TagParser {
     )
     // saves that are not a card's memory: client settings, nonces, reader captures and key files
     private val notADumpRe = Regex(
-        """^preferences\.json$|-nonces|keyroll|^(?:hf|lf)-[a-z0-9]{1,12}-[0-9a-f]{8,20}-key[-.]""",
+        """^preferences\.json$|-nonces|keyroll|^(?:hf|lf)-[a-z0-9]{1,12}-[0-9a-f]{8,20}-keys?[-.]""",
         RegexOption.IGNORE_CASE
     )
     // commands whose files are not a card to write: settings, flash, samples, NDEF and MAD data,
-    // passport files, loclass keys and decrypted copies
+    // passport files, loclass and DESFire keys and decrypted copies
     private val notACardCommandRe = Regex(
-        """^(?:prefs|hw|mem|data|trace|mad|nfc|hf (?:emrtd|fido|seos managekeys|iclass (?:managekeys|loclass|decrypt)))\b|\bndefread\b"""
+        """^(?:prefs|hw|mem|data|trace|mad|nfc|""" +
+            """hf (?:emrtd|fido|mfdes chk|seos managekeys|iclass (?:managekeys|loclass|decrypt)))\b|\bndefread\b"""
     )
     private val dumpExtensions = setOf("bin", "eml", "json", "mfd")
 
