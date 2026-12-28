@@ -1,6 +1,7 @@
 package dev.proxmark.pocket.tools
 
 import dev.proxmark.pocket.HostPm3Launcher
+import dev.proxmark.pocket.nfc.Iso15693DumpResult
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
@@ -284,6 +285,39 @@ class VaultActionsTest {
             action.inputs.filterIsInstance<ActionInput.Hex>().forEach { input ->
                 assertEquals(null, command(iclassKeys, action.id, mapOf(input.id to "00; hw reset")))
             }
+        }
+    }
+
+    @Test
+    fun theClientReadsEveryCopyTheEditorSaves() {
+        val iso = Iso15693DumpResult(
+            uid = byteArrayOf(1, 2, 3, 4, 5, 6, 4, -32), dsfid = 0, afi = 0, icReference = 1, blockSize = 4,
+            blocks = (0 until 8).associateWith { byteArrayOf(0x5A, 0x5B, 0x5C, it.toByte()) },
+            declaredBlocks = 8, locks = emptyMap(), cardGone = false
+        )
+        val t55 = ByteArray(48).also { byteArrayOf(0x00, 0x08, -128, -32).copyInto(it) }
+        val sources = listOf(
+            file("hf-mf-04112233-dump.bin", classic(1024)) to "04 11 22 33",
+            file("hf-mfu-04112233445566-dump.bin", ultralight(45)) to "04 11 22 BF",
+            file("lf-t55xx-000880E0-dump.bin", t55) to "000880E0"
+        )
+        val commands = LinkedHashMap<String, String>()
+        for ((source, marker) in sources) {
+            val document = vault.open(source).document!!
+            for (format in document.formats) {
+                val copy = vault.save(source, document, format, edited = true)
+                val view = command(copy, "view")
+                commands[view!!] = marker
+            }
+        }
+        commands[command(file("hf-15-E004-phone-dump.json", iso.json()!!), "view")!!] = "5A 5B 5C 07"
+
+        val output = client(commands.keys.joinToString("; "))
+        val sections = output.split("pm3 --> ").drop(1).associateBy { it.lineSequence().first().trim() }
+        for ((command, marker) in commands) {
+            val section = sections.getValue(command)
+            assertTrue("$command:\n$section", marker.replace(" ", "") in section.replace(" ", ""))
+            assertTrue("$command:\n$section", "[!!]" !in section && "[-]" !in section)
         }
     }
 
