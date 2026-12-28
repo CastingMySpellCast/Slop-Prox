@@ -4,6 +4,7 @@
 
     python3 native/test/fake_pm3.py --socket pm3-test            # client: -p socket:pm3-test
     python3 native/test/fake_pm3.py --tcp 18888 --hf mfc1k       # client: -p tcp:127.0.0.1:18888
+    python3 native/test/fake_pm3.py --connect 18888              # client: hw connect -p tcp:127.0.0.1:18888 --wait
     python3 native/test/fake_pm3.py --list-cards
 
 --hf and --lf put a simulated card on an antenna.  What is written to a card
@@ -16,6 +17,7 @@ import os
 import socket
 import sys
 import threading
+import time
 
 # also with python3 -I, which leaves the script's folder off the path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -37,11 +39,24 @@ def listen(args):
     return server
 
 
+def call(port, timeout=20):
+    """The other way round: the reader calls a client which waits with `--wait`."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return socket.create_connection(("127.0.0.1", port))
+        except ConnectionRefusedError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.1)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--socket", help="abstract namespace unix socket name")
     group.add_argument("--tcp", type=int, help="TCP port on 127.0.0.1")
+    group.add_argument("--connect", type=int, help="connect to a client listening on this TCP port")
     group.add_argument("--list-cards", action="store_true")
     parser.add_argument("--hf", help="card on the HF antenna")
     parser.add_argument("--lf", help="card on the LF antenna")
@@ -59,6 +74,11 @@ def main():
             if cards[band].band != band:
                 parser.error(f"{name} is not an {band.upper()} card")
     dev = core.Device(**cards)
+    if args.connect:
+        conn = call(args.connect)
+        print("fake pm3: connected", file=sys.stderr, flush=True)
+        core.serve(dev, conn)
+        return
     server = listen(args)
     print("fake pm3: listening", file=sys.stderr, flush=True)
     lock = threading.Lock()

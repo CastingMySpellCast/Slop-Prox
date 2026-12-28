@@ -322,6 +322,9 @@ class Notices:
             ("idna", "BSD-3-Clause", ["LICENSE.md"]),
             ("charset-normalizer", "MIT", ["LICENSE"]),
             ("certifi", "MPL-2.0", ["LICENSE"]),
+            ("bitstring", "MIT", ["LICENSE"]),
+            ("pexpect", "ISC", ["LICENSE"]),
+            ("ptyprocess", "ISC", ["LICENSE"]),
         ]:
             texts = self.pin(name, *[(m, dist + re.escape(m)) for m in members])
             if name == "certifi":
@@ -331,6 +334,15 @@ class Notices:
         add("ansicolors", "ansicolors", version("ansicolors"), "ISC", "Python",
             self.pin("ansicolors", ("METADATA", dist + "METADATA"), ("colors/colors.py", r"colors/colors\.py")),
             ["ansicolors"], note="The wheel has no license file; these are its metadata and source.")
+        add("base58", "base58", version("base58"), "MIT", "Python",
+            self.pin("base58", ("METADATA", dist + "METADATA"), ("base58.py", r"base58\.py")),
+            ["base58"], note="The wheel has no license file; these are its metadata and source.")
+        ripemd = self.cache.member("sslcrypto", r"sslcrypto/_ripemd\.py")
+        add("sslcrypto", "sslcrypto", version("sslcrypto"), "MIT AND BSD-2-Clause", "Python",
+            self.pin("sslcrypto", ("LICENSE", dist + "LICENSE"))
+            + [("sslcrypto/_ripemd.py", head(ripemd, r"SUCH DAMAGE\."))], ["sslcrypto"])
+        add("pyaes", "pyaes", version("pyaes"), "MIT", "Python",
+            self.pin("pyaes", ("LICENSE.txt", r"[^/]+/LICENSE\.txt")), ["pyaes"])
 
     def ndk(self):
         ndk = self.sdk / "ndk" / build.NDK_VERSION

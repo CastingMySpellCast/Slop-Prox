@@ -77,6 +77,11 @@ jobs:
             app/build/pm3/assets/pm3/firmware
             app/build/pm3/work/stamps/firmware
           key: ${{ steps.firmware.outputs.cache-primary-key }}
+      - name: Flash a simulated Proxmark3 with the real client
+        run: |
+          python3 native/host.py
+          python3 native/test/test_flash.py
+          python3 native/test/test_client.py
       - uses: gradle/actions/setup-gradle@v4
       - name: Configure optional private release keystore
         env:

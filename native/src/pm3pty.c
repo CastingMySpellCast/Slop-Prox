@@ -119,7 +119,7 @@ static void configure_terminal(int slave, int cols, int rows, int echo) {
 }
 
 // "pm3 -c ..." from a script or "!pm3": run the client on the port the app
-// is bridging, PM3_PORT, unless a port is named
+// is bridging, PM3_PORT, unless a port is named or -o asks for none
 static int client_shortcut(int argc, char **argv) {
     char client[PATH_MAX];
     const char *configured = getenv("PM3_CLIENT");
@@ -138,9 +138,12 @@ static int client_shortcut(int argc, char **argv) {
     }
 
     int has_port = 0;
+    int offline = 0;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-p") == 0 || strcmp(argv[i], "--port") == 0) {
             has_port = 1;
+        } else if (strcmp(argv[i], "-o") == 0 || strcmp(argv[i], "--offline") == 0) {
+            offline = 1;
         }
     }
 
@@ -151,12 +154,15 @@ static int client_shortcut(int argc, char **argv) {
     }
     int n = 0;
     args[n++] = client;
-    if (!has_port && port != NULL && port[0] != '\0') {
+    if (!has_port && !offline && port != NULL && port[0] != '\0') {
         args[n++] = "-p";
         args[n++] = (char *)port;
     }
     for (int i = 1; i < argc; i++) {
-        args[n++] = argv[i];
+        // the desktop wrapper's option, the client does not know it
+        if (strcmp(argv[i], "-o") != 0 && strcmp(argv[i], "--offline") != 0) {
+            args[n++] = argv[i];
+        }
     }
     execv(client, args);
     fprintf(stderr, "pm3: cannot run %s: %s\n", client, strerror(errno));
@@ -285,6 +291,13 @@ int main(int argc, char **argv) {
             } else if (got == 0 || (errno != EINTR && errno != EAGAIN)) {
                 break; // every writer of the terminal has closed it
             }
+        }
+        // the app closed its end while the program was not taking input: poll would
+        // report that over and over, and the session is over anyway
+        if (n > 0 && pending && (fds[0].revents & (POLLHUP | POLLERR))) {
+            pending = 0;
+            fds[0].fd = -1;
+            kill(-child, SIGHUP);
         }
         if (n > 0 && !pending && fds[0].fd >= 0 && (fds[0].revents & (POLLIN | POLLHUP | POLLERR))) {
             ssize_t got = read(STDIN_FILENO, input, sizeof(input));

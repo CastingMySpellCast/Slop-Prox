@@ -27,7 +27,9 @@ class Pm3SessionManager(
         val b = AbstractSocketBridge(link) { onDisc() }
         b.start()
         b.pm3PortSpec to b
-    }
+    },
+    private val flashBridgeFactory: ((attempt: Int) -> HardwareLink?) -> ReconnectableSocketBridge =
+        { ReconnectableSocketBridge(it) }
 ) {
     @Volatile private var bridge: Closeable? = null
     @Volatile private var activeTransport: TransportKind = TransportKind.OFFLINE
@@ -54,6 +56,24 @@ class Pm3SessionManager(
      */
     private val engine: Pm3Engine
         get() = if (usingDemo) demoEngine else nativeEngine
+
+    /** Whether the reader is taken to be an iCopy-X, see [setICopyX]. */
+    val iCopyX: Boolean get() = nativeEngine.iCopyX
+
+    /**
+     * Says whether the reader is an iCopy-X, which it cannot report itself. Kept across
+     * restarts. A change closes the link, and the next connect or command starts the client
+     * built for that reader.
+     */
+    suspend fun setICopyX(enabled: Boolean) = withContext(Dispatchers.IO) {
+        checkNotFlashing()
+        linkLock.withLock {
+            if (nativeEngine.iCopyX != enabled) {
+                if (!usingDemo) closeLocked()
+                nativeEngine.iCopyX = enabled
+            }
+        }
+    }
 
     /** Prompts, device capabilities, plot and picture requests and unsolicited output. */
     fun observe(observer: Pm3Observer?) = nativeEngine.observe(observer)
@@ -88,22 +108,29 @@ class Pm3SessionManager(
         onChunk: (String) -> Unit
     ): Pm3Result {
         val asked = aborts.get()
-        return withContext(Dispatchers.IO) {
-            ensureReady()
-            checkNotFlashing()
-            linkLock.withLock {
-                closeLocked()
-                val (portSpec, newBridge) = bridgeFactory(link, onDisconnected)
-                bridge = newBridge
-                val result = engine.open(portSpec, onChunk)
-                checkStillWanted(asked)
-                if (!result.ok) {
+        var bridged = false
+        try {
+            return withContext(Dispatchers.IO) {
+                ensureReady()
+                checkNotFlashing()
+                linkLock.withLock {
                     closeLocked()
-                    throw IOException(result.error ?: "Proxmark did not respond on ${link.label}.")
+                    val (portSpec, newBridge) = bridgeFactory(link, onDisconnected)
+                    bridge = newBridge
+                    bridged = true
+                    val result = engine.open(portSpec, onChunk)
+                    checkStillWanted(asked)
+                    if (!result.ok) {
+                        closeLocked()
+                        throw IOException(result.error ?: "Proxmark did not respond on ${link.label}.")
+                    }
+                    activeTransport = link.kind
+                    result
                 }
-                activeTransport = link.kind
-                result
             }
+        } finally {
+            // the bridge closes its link, without one it is closed here
+            if (!bridged) runCatching { link.close() }
         }
     }
 
@@ -263,7 +290,7 @@ class Pm3SessionManager(
         checkNotFlashing()
         linkLock.withLock {
             closeLocked()
-            val flashBridge = ReconnectableSocketBridge(linkProvider)
+            val flashBridge = flashBridgeFactory(linkProvider)
             isFlashing = true
             bridge = flashBridge
             flashBridge.start()

@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""`hw connect` of the patched client, against the simulated Proxmark3.
+
+    python3 native/host.py
+    python3 native/test/test_client.py [--build app/build/pm3-host]
+"""
+
+import argparse
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+FAKE = ROOT / "native/test/fake_pm3.py"
+BUILD = ROOT / "app/build/pm3-host"
+VERSION_BLOCK = ["Client....", "Bootrom... Iceman/fake", "OS........ Iceman/fake v4.0",
+                 "ARM firmware does not match"]
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def plain(text):
+    return re.sub(r"\x1b\[[0-9;]*m|\x1b\][^\x07]*\x07", "", text)
+
+
+class Terminal:
+    """A client on pm3pty, as the app runs it: its input is a terminal, not a pipe."""
+
+    def __init__(self, process):
+        self.process = process
+        self.raw = bytearray()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        while chunk := self.process.stdout.read1(65536):
+            self.raw += chunk
+
+    def send(self, line):
+        self.process.stdin.write(f"{line}\n".encode())
+        self.process.stdin.flush()
+
+    def wait_for(self, text, count=1, timeout=10):
+        deadline = time.monotonic() + timeout
+        while plain(self.raw.decode(errors="replace")).count(text) < count:
+            if time.monotonic() > deadline:
+                output = plain(self.raw.decode(errors="replace"))
+                raise AssertionError(f"no {text!r} within {timeout}s\n{output[-1500:]}")
+            time.sleep(0.05)
+
+
+class Connect(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.TemporaryDirectory()
+        self.addCleanup(self.home.cleanup)
+        self.port = free_port()
+        self.processes = []
+        self.addCleanup(self.stop)
+
+    def stop(self):
+        for process in self.processes:
+            process.kill()
+            process.communicate()
+
+    def start(self, command, **kwargs):
+        process = subprocess.Popen(command, **kwargs)
+        self.processes.append(process)
+        return process
+
+    def listening_device(self):
+        device = self.start([sys.executable, "-I", str(FAKE), "--tcp", str(self.port)],
+                            stderr=subprocess.PIPE, text=True)
+        self.assertIn("listening", device.stderr.readline())
+
+    def environment(self, app=True):
+        env = {**os.environ, "HOME": self.home.name, "PM3_SHARE_DIR": str(BUILD / "share")}
+        env.pop("PM3_APP_MARKERS", None)
+        env.pop("PM3_APP_SECRET", None)
+        if app:
+            env["PM3_APP_MARKERS"] = "1"
+        return env
+
+    def terminal(self):
+        return Terminal(self.start([str(BUILD / "pm3pty"), "-n", "--", str(BUILD / "proxmark3")],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=self.environment(),
+                                   cwd=self.home.name))
+
+    def calling_device(self):
+        device = self.start([sys.executable, "-I", str(FAKE), "--connect", str(self.port)],
+                            stderr=subprocess.PIPE, text=True)
+        self.assertIn("connected", device.stderr.readline())
+        threading.Thread(target=device.stderr.read, daemon=True).start()
+        return device
+
+    def client(self, app=True, arguments=()):
+        return self.start([str(BUILD / "proxmark3"), *arguments], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, env=self.environment(app), cwd=self.home.name)
+
+    def finish(self, process, commands=()):
+        text = "".join(f"{line}\n" for line in [*commands, "quit"])
+        output, _ = process.communicate(text.encode(), timeout=60)
+        return plain(output.decode(errors="replace"))
+
+    def test_version_block_under_the_app(self):
+        self.listening_device()
+        output = self.finish(self.client(), [f"hw connect -p tcp:127.0.0.1:{self.port}"])
+        for wanted in VERSION_BLOCK:
+            self.assertIn(wanted, output)
+
+    def test_no_version_block_without_the_app(self):
+        self.listening_device()
+        output = self.finish(self.client(app=False), [f"hw connect -p tcp:127.0.0.1:{self.port}"])
+        self.assertIn("Communicating with", output)
+        self.assertNotIn("Bootrom...", output)
+
+    def test_wait_listens_for_the_device(self):
+        client = self.client()
+        device = self.start([sys.executable, "-I", str(FAKE), "--connect", str(self.port)],
+                            stderr=subprocess.PIPE, text=True)
+        client.stdin.write(f"hw connect -p tcp:127.0.0.1:{self.port} --wait\n".encode())
+        client.stdin.flush()
+        self.assertIn("connected", device.stderr.readline())
+        output = self.finish(client, ["hw ping"])
+        for wanted in [*VERSION_BLOCK, "Ping response received"]:
+            self.assertIn(wanted, output)
+
+    def test_wait_ends_with_enter(self):
+        client = self.client()
+        client.stdin.write(f"hw connect -p tcp:127.0.0.1:{self.port} --wait\n".encode())
+        client.stdin.flush()
+        time.sleep(1)
+        output = self.finish(client, ["", "rem still-there"])
+        self.assertIn("aborted", output)
+        self.assertIn("remark: still-there", output)
+
+    def test_wait_on_the_command_line_gives_up_once(self):
+        client = self.client(arguments=["-p", f"tcp:127.0.0.1:{self.port}", "--wait"])
+        time.sleep(1)
+        client.stdin.write(b"\n")
+        client.stdin.flush()
+        # one <Enter> ends the client, it does not listen again
+        output = plain(client.communicate(timeout=10)[0].decode(errors="replace"))
+        self.assertEqual(output.count("aborted"), 1)
+        self.assertNotEqual(client.returncode, 0)
+
+    def test_reconnect_of_a_listening_link_leaves_stdin_alone(self):
+        terminal = self.terminal()
+        terminal.send(f"hw connect -p tcp:127.0.0.1:{self.port} --wait")
+        device = self.calling_device()
+        terminal.send("hw ping")
+        terminal.wait_for("Ping response received")
+
+        # the link drops: the client listens again in the background
+        device.kill()
+        device.wait()
+        time.sleep(0.5)
+        for number in range(8):
+            terminal.send(f"rem line-{number}")
+            terminal.wait_for(f"remark: line-{number}")
+            time.sleep(0.3)
+
+        # the device calls back and is found again
+        device = self.calling_device()
+        time.sleep(1.5)
+        terminal.send("hw ping")
+        terminal.wait_for("Ping response received", count=2)
+
+        # and after another drop the background reconnect can still be stopped
+        device.kill()
+        device.wait()
+        time.sleep(0.5)
+        terminal.send("rem dropped-again")
+        terminal.wait_for("remark: dropped-again")
+        time.sleep(1)
+        terminal.send("hw disconnect")
+        terminal.send("rem done")
+        terminal.wait_for("remark: done")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--build", type=Path, default=BUILD)
+    args, rest = parser.parse_known_args()
+    BUILD = args.build.resolve()
+    unittest.main(argv=[sys.argv[0], *rest])
