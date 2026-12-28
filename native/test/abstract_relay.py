@@ -5,7 +5,8 @@
     python3 native/test/abstract_relay.py NAME PORT
 
 Every connection to NAME is passed on to 127.0.0.1:PORT, where the test listens.
-Closing stdin stops listening; connections already made carry on until they end.
+Closing stdin stops listening, which "closed" confirms;
+connections already made carry on until they end.
 """
 
 import select
@@ -45,6 +46,7 @@ def main():
             thread.start()
             pumps.append(thread)
     server.close()
+    print("closed", flush=True)
     for thread in pumps:
         thread.join()
 

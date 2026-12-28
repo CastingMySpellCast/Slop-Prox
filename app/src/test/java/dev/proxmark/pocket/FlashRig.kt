@@ -15,6 +15,7 @@ import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.InflaterInputStream
 import kotlin.concurrent.thread
 import org.json.JSONObject
@@ -115,8 +116,16 @@ internal class RelayBridgeServer(name: String) : BridgeServer {
         "python3", "-I", File(repository, "native/test/abstract_relay.py").path, name, server.localPort.toString()
     ).redirectError(ProcessBuilder.Redirect.INHERIT).start()
 
+    private val said = relay.inputStream.bufferedReader()
+    private val closed = AtomicBoolean(false)
+
     init {
-        check(relay.inputStream.bufferedReader().readLine() == "listening") { "The relay did not start" }
+        // like AndroidLocalBridgeServer, fail with an IOException, which the bridge retries
+        if (said.readLine() != "listening") {
+            server.close()
+            relay.destroy()
+            throw IOException("The relay did not start")
+        }
     }
 
     override fun accept(): BridgeEndpoint {
@@ -128,8 +137,11 @@ internal class RelayBridgeServer(name: String) : BridgeServer {
         }
     }
 
+    /** Returns once the name is free again, as closing a real socket does. */
     override fun close() {
+        if (!closed.compareAndSet(false, true)) return
         runCatching { relay.outputStream.close() }
+        runCatching { said.readLine() }
         runCatching { server.close() }
     }
 }
