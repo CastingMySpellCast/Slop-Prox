@@ -57,7 +57,9 @@ data class Pm3Picture(val file: String, val title: String, val revision: Int = 0
  */
 class SessionController(
     private val appContext: Context,
-    internal val session: Pm3SessionManager = Pm3SessionManager(appContext)
+    internal val session: Pm3SessionManager = Pm3SessionManager(appContext),
+    // where the session's client writes pictures
+    guiDir: File = Pm3Runtime(appContext).guiDir
 ) {
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal val radio = Radio(appContext)
@@ -145,7 +147,7 @@ class SessionController(
     /** The client's plot window, as far as it has been exported. */
     var plotGraph by mutableStateOf<Pm3Graph?>(null)
     /** The picture window. */
-    internal val gallery = PictureGallery(Pm3Runtime(appContext).guiDir)
+    internal val gallery = PictureGallery(guiDir)
     /** The full plot window. */
     internal val plot = PlotSession(scope, SessionPlotClient(this))
     var flashPercent by mutableStateOf<Int?>(null)

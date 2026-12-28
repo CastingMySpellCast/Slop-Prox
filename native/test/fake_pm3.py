@@ -84,8 +84,10 @@ def serve(conn, log=True):
                 body = struct.pack("<III", 0x270B0A40, 327680, len(text)) + text
                 conn.sendall(response(cmd, body))
             elif cmd == CMD_MEASURE_ANTENNA_TUNING:
-                # v_lf125, v_lf134, v_lfconf, v_hf, peak_v, peak_f, results[256]
-                body = struct.pack("<IIIIII", 24100, 21970, 0, 24580, 18420, 94) + bytes(256)
+                # antenna_tuning_t: v_lf134, v_lf125, v_lfconf, v_hf, peak_v, peak_f, divisor,
+                # and the LF sweep "hw tune" plots, peaking at divisor 94
+                sweep = bytes(max(0, 220 - 2 * abs(i - 94)) for i in range(256))
+                body = struct.pack("<IIIIIIi", 21970, 24100, 0, 24580, 18420, 94, 95) + sweep
                 conn.sendall(response(cmd, body))
             elif cmd == CMD_HARDWARE_RESET:
                 return

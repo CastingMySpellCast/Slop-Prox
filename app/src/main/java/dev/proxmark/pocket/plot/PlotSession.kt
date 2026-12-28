@@ -60,6 +60,9 @@ class PlotSession(
     /** True while they wait for a running command to end. */
     var waiting by mutableStateOf(false)
         private set
+
+    /** Everything asked for, showing and hiding included, has reached the client. */
+    val idle: Boolean get() = queue.isEmpty() && sending == null
     var helpShown by mutableStateOf(false)
 
     // the slider window's positions, which it keeps while the plot is closed
