@@ -46,6 +46,7 @@ import dev.proxmark.pocket.PocketModel
 import dev.proxmark.pocket.R
 import dev.proxmark.pocket.Symbol
 import dev.proxmark.pocket.startChooser
+import dev.proxmark.pocket.nativebridge.Pm3Launcher
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3Runtime
 import java.io.File
@@ -90,6 +91,7 @@ internal fun PassportContent(controller: PassportController, onClose: () -> Unit
     val back = {
         when {
             controller.reading -> controller.cancel()
+            controller.importing -> controller.cancelImport()
             record != null -> controller.close()
             else -> onClose()
         }
@@ -160,18 +162,13 @@ private fun Entry(controller: PassportController, delete: (File) -> Unit) {
     val idle = controller.working == null
     val photo = remember { File(context.cacheDir, "passport/camera/photo.jpg") }
     val scratch = remember { File(context.cacheDir, "passport") }
-    fun recognise(file: File) = controller.scan { launcher -> recognisePhoto(file, scratch) { tesseract(launcher, it) } }
+    val recognise = { launcher: Pm3Launcher, file: File -> recognisePhoto(file, scratch) { tesseract(launcher, it) } }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
-        if (taken) recognise(photo) else photo.delete()
+        if (taken) controller.scanPhoto(photo, recognise) else photo.delete()
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
-            runCatching {
-                photo.parentFile?.mkdirs()
-                context.contentResolver.openInputStream(uri)!!.use { input -> photo.outputStream().use { input.copyTo(it) } }
-                recognise(photo)
-            }.onFailure { controller.scanNote = "The picture could not be opened." }
-        }
+        val resolver = context.applicationContext.contentResolver
+        if (uri != null) controller.importPhoto({ resolver.openInputStream(uri) }, recognise)
     }
     val dates = KeyboardOptions(keyboardType = KeyboardType.Number)
     val letters = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii)
