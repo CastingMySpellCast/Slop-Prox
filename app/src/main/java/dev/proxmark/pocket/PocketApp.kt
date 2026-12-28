@@ -120,7 +120,11 @@ fun PocketApp(app: AppScope) {
     } else model.error?.let { message ->
         val close = { model.error = null }
         // a refused flash, for one, is reported with the reader still there
-        val title = if (model.connected) "Not done" else "Connection ended"
+        val title = when {
+            model.connected -> "Not done"
+            message == model.connectError -> "Couldn’t connect"
+            else -> "Connection ended"
+        }
         // the guide is for a reader that is gone, and cannot be opened over a host tool that runs on
         if (!model.connected && model.canOpen(Page.GUIDE)) {
             Confirm(title, message, confirm = "Pairing guide", dismiss = "Close", onDismiss = close) {

@@ -238,7 +238,7 @@ class MainActivity : ComponentActivity() {
             if (granted && UsbSerialFinder.hasPermission(context, target.device)) {
                 model.connectUsb(target)
             } else {
-                model.error = "USB permission was denied for ${target.name}."
+                model.connectFailed("USB permission was denied for ${target.name}.")
             }
         }
     }
@@ -359,7 +359,7 @@ class MainActivity : ComponentActivity() {
     private fun requestAndConnectUsb(reader: UsbReaderDevice) {
         val manager = getSystemService(UsbManager::class.java)
         if (manager == null) {
-            model.error = "USB Host is unavailable on this device."
+            model.connectFailed("USB Host is unavailable on this device.")
             return
         }
         if (manager.hasPermission(reader.device)) {

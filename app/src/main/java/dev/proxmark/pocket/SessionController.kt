@@ -161,6 +161,9 @@ class SessionController(
     var latency by mutableStateOf<Int?>(null)
     var demo by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
+    /** The [error] of a connection that never opened, which therefore did not end either. */
+    var connectError by mutableStateOf<String?>(null)
+        private set
     /** The network reader in use while [transport] is [TransportKind.WIFI_TCP]. */
     var networkEndpoint by mutableStateOf<NetworkEndpoint?>(null)
         private set
@@ -1062,7 +1065,7 @@ class SessionController(
     fun listenForReader(port: Int = NetworkProtocol.TCP.defaultPort, onLog: (String) -> Unit = {}) {
         if (busy || connected) return
         if (port !in 1..65535) {
-            error = "The port must be a number from 1 to 65535."
+            connectFailed("The port must be a number from 1 to 65535.")
             return
         }
         probeJob?.cancel()
@@ -2205,6 +2208,11 @@ class SessionController(
         }
     }
 
+    fun connectFailed(message: String) {
+        connectError = message
+        error = message
+    }
+
     internal fun launchAction(onLog: (String) -> Unit = {}, action: suspend () -> Unit) {
         linkDroppedWhileConnecting = false
         task = scope.launch {
@@ -2214,6 +2222,7 @@ class SessionController(
                 // an attempt the user gave up on has nothing left to report
                 if (!isActive) return@launch
                 val dropped = linkDroppedWhileConnecting
+                val attempt = connecting
                 // taken before disconnect() forgets the link
                 val refused = (e as? Pm3ConnectException)?.let { FirmwareMismatch.inspect(it.output) }
                     ?.let(::warningFor)
@@ -2222,12 +2231,15 @@ class SessionController(
                 if (refused != null) firmwareWarning = refused
                 val reason = e.message?.takeIf { it.isNotBlank() }
                     ?: "The reader stopped responding. Reconnect and try again."
-                error = if (dropped) "The reader link closed while connecting.\n$reason" else reason
+                val message = if (dropped) "The reader link closed while connecting.\n$reason" else reason
+                if (attempt) connectFailed(message) else error = message
             } catch (_: SecurityException) {
                 if (!isActive) return@launch
                 onLog("Nearby devices permission required.")
+                val attempt = connecting
                 disconnect()
-                error = "Allow Nearby devices in Android settings to use Bluetooth."
+                val message = "Allow Nearby devices in Android settings to use Bluetooth."
+                if (attempt) connectFailed(message) else error = message
             }
         }
     }
