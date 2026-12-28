@@ -92,6 +92,19 @@ class SimLfParserTest {
     }
 
     @Test
+    fun aDetectThatReadsNothingClaimsNothingAndOffersNoWrite() {
+        val context = TagWorkflowEngine.ingest(
+            WorkflowContext(), "lf t55xx detect", captured("t5577-password", "lf t55xx detect")
+        )
+        assertEquals("T55xx Not Read", context.detectedTag?.title)
+        assertEquals(
+            listOf("lf t55xx detect", "lf t55xx chk -f t55xx_default_pwds"),
+            context.nextSteps().map { it.command }
+        )
+        assertFalse(context.nextSteps().any { it.isDestructive })
+    }
+
+    @Test
     fun aScannedCredentialIsOfferedForTheBlank() {
         var context = TagWorkflowEngine.ingest(WorkflowContext(), "lf search", captured("em410x", "lf search"))
         context = TagWorkflowEngine.ingest(context, "lf t55xx detect", captured("t5577", "lf t55xx detect"))

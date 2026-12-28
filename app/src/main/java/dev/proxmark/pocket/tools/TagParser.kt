@@ -5,6 +5,9 @@ package dev.proxmark.pocket.tools
  * for LF credentials, HF tags, hardware capability flags, and saved dump/key artifacts.
  */
 internal object TagParser {
+    /** [DetectedTag.uidOrId] after a `lf t55xx detect` that could not read anything. */
+    const val T55XX_UNREAD = "T55XX-UNREAD"
+
     // HF patterns (supports both colon `UID:` and upstream dot-padded `UID.......` / `PUPI.....` / `CSN...` / `IDm....`)
     private val uidRe = Regex("""\bUID\s*(?::|\.{2,})\s*([0-9A-Fa-f]{2}(?:[\s:][0-9A-Fa-f]{2}){2,9}|[0-9A-Fa-f]{8,20})""")
     private val pupiRe = Regex("""\bPUPI\s*(?::|\.{2,})\s*([0-9A-Fa-f]{2}(?:[\s:][0-9A-Fa-f]{2}){3}|[0-9A-Fa-f]{8})""")
@@ -365,18 +368,18 @@ internal object TagParser {
             )
         }
 
-        // `lf t55xx detect` found no modulation/downlink combination that reads the tag -- the
-        // behavior of a password-protected T5577 before it is unlocked, with no chip type to show.
+        // `lf t55xx detect` read nothing. A password protected T5577 looks like that until it is
+        // unlocked, and so do an empty antenna and other tags: offer the password check, claim nothing.
         if (t55xxUndetectedRe.containsMatchIn(cleanText)) {
             val foundPwd = t55xxFoundPwdRe.find(cleanText)?.groupValues?.getOrNull(1)?.uppercase()
             return DetectedTag(
                 family = TagFamily.T55XX,
                 frequency = TagFrequency.LF_125,
-                title = "T55xx Rewritable Blank (Locked)",
-                summaryBadge = "Password Locked · Unknown Modulation",
-                uidOrId = "T55XX-LOCKED",
+                title = "T55xx Not Read",
+                summaryBadge = "No tag in place, or password locked",
+                uidOrId = T55XX_UNREAD,
                 fields = buildList {
-                    add("Password" to "Enabled (locked)")
+                    add("Status" to "No modulation found: password locked, out of place, or not a T55xx")
                     foundPwd?.let { add("Found Password" to it) }
                 },
                 passwordLocked = true,

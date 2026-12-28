@@ -512,16 +512,28 @@ object TagWorkflowEngine {
 
             TagFamily.T55XX -> {
                 if (tag.passwordLocked && tag.t55xxPassword == null) {
+                    val unread = tag.uidOrId == TagParser.T55XX_UNREAD
+                    if (unread) {
+                        steps += NextStepAction(
+                            id = "t55_detect_again",
+                            stepBadge = "Retry",
+                            title = "Read the Tag Again",
+                            subtitle = "Reposition the tag, then detect it again.",
+                            command = "lf t55xx detect",
+                            placementPrompt = "Keep the tag flat on the LF (coil) antenna."
+                        )
+                    }
                     steps += NextStepAction(
                         id = "t55_chk_pwd",
                         stepBadge = "Step 1 · Unlock",
                         title = "Crack Default T55xx Passwords",
-                        subtitle = "This T5577 chip has password mode enabled. Try default passwords first.",
+                        subtitle = if (unread) "If this is a T5577 with a password, try the default passwords."
+                        else "This T5577 chip has password mode enabled. Try default passwords first.",
                         command = "lf t55xx chk -f t55xx_default_pwds",
                         placementPrompt = "Keep the locked T5577 tag on the LF (coil) antenna.",
                         isPrimary = !ctx.lastWriteSucceeded
                     )
-                    steps += NextStepAction(
+                    if (!unread) steps += NextStepAction(
                         id = "t55_wipe_locked",
                         stepBadge = "Reset",
                         title = "Wipe / Reset T5577",
