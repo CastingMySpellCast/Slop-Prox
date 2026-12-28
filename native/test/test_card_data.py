@@ -627,6 +627,13 @@ class Files(Base):
             self.view("hf mf view" if word == b"Block" else "hf mfu view", "d.nfc",
                       head + b"Device type: " + kind + b"\n" + b"\n".join(lines) + b"\n")
 
+    def test_a_dictionary_larger_than_the_flash_memory(self):
+        (self.home / "big.dic").write_text("".join(f"{key:012X}\n" for key in range(200000)))  # 1.2 MB
+        port = serve(self, {})
+        code, output, _ = self.client("-p", port, "-c", "mem load -f big.dic --mfc")
+        self.assertSurvived(code, output)
+        self.assertIn("larger than available memory", output)
+
 
 class Fixes(Base):
     """Card bytes and option values the client used to mishandle."""
@@ -636,6 +643,14 @@ class Fixes(Base):
         code, output, _ = self.client(*arguments, "-c", "; ".join(commands))
         self.assertSurvived(code, output)
         return output
+
+    def test_a_debug_message_shorter_than_its_header(self):
+        def thinfilm(dev, packet):
+            dev.reply("CMD_DEBUG_PRINT_STRING", b"x")
+            dev.reply(packet.cmd, status="PM3_ENODATA")
+
+        port = serve(self, {"CMD_HF_THINFILM_READ": thinfilm})
+        self.assertIn("still here", self.run_commands("hf thinfilm info", "rem still here", port=port))
 
     def test_a_thinfilm_url_is_not_a_format_string(self):
         tag = bytes([0xB7, 0x04]) + b"a.io/%s%s%x\xfe\x00\x00"

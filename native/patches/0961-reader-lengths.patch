@@ -1,0 +1,213 @@
+Lengths the reader reports are checked, and a large dictionary is not written past the flash buffer
+
+- mem load: the dictionary was read without a limit, the size was checked after
+- download chunk offsets that wrap, debug prints shorter than their header
+- UID and ATR lengths longer than their fields, 0 bits per sample, a 0 V bar
+
+diff --git a/client/src/cmdflashmem.c b/client/src/cmdflashmem.c
+index 4a7fc60..b1c1819 100644
+--- a/client/src/cmdflashmem.c
++++ b/client/src/cmdflashmem.c
+@@ -376,6 +376,12 @@ static int CmdFlashMemLoad(const char *Cmd) {
+         return res;
+     }
+ 
++    // a limit of 0 would mean none
++    if (spi_flash_pages == 0) {
++        PrintAndLogEx(ERR, "No flash memory reported by the device");
++        return PM3_ESOFT;
++    }
++
+     size_t datalen = 0;
+     uint32_t keycount = 0;
+     uint8_t keylen = 0;
+@@ -390,7 +396,10 @@ static int CmdFlashMemLoad(const char *Cmd) {
+     switch (d) {
+         case DICTIONARY_MIFARE: {
+             keylen = MF_KEY_LENGTH;
+-            res = loadFileDICTIONARY(filename, data, &datalen, keylen, &keycount);
++            res = loadFileDICTIONARYEx(filename, data, FLASH_MEM_MAX_SIZE_P(spi_flash_pages), &datalen, keylen, &keycount, 0, NULL, true);
++            if (res == 1) {
++                PrintAndLogEx(ERR, "error, filesize is larger than available memory");
++            }
+             if (res || !keycount) {
+                 free(data);
+                 return PM3_EFILE;
+@@ -405,7 +414,10 @@ static int CmdFlashMemLoad(const char *Cmd) {
+         }
+         case DICTIONARY_T55XX: {
+             keylen = T55XX_KEY_LENGTH;
+-            res = loadFileDICTIONARY(filename, data, &datalen, keylen, &keycount);
++            res = loadFileDICTIONARYEx(filename, data, FLASH_MEM_MAX_SIZE_P(spi_flash_pages), &datalen, keylen, &keycount, 0, NULL, true);
++            if (res == 1) {
++                PrintAndLogEx(ERR, "error, filesize is larger than available memory");
++            }
+             if (res || !keycount) {
+                 free(data);
+                 return PM3_EFILE;
+@@ -420,7 +432,10 @@ static int CmdFlashMemLoad(const char *Cmd) {
+         }
+         case DICTIONARY_ICLASS: {
+             keylen = ICLASS_KEY_LENGTH;
+-            res = loadFileDICTIONARY(filename, data, &datalen, keylen, &keycount);
++            res = loadFileDICTIONARYEx(filename, data, FLASH_MEM_MAX_SIZE_P(spi_flash_pages), &datalen, keylen, &keycount, 0, NULL, true);
++            if (res == 1) {
++                PrintAndLogEx(ERR, "error, filesize is larger than available memory");
++            }
+             if (res || !keycount) {
+                 free(data);
+                 return PM3_EFILE;
+@@ -435,7 +450,10 @@ static int CmdFlashMemLoad(const char *Cmd) {
+         }
+         case DICTIONARY_MIFARE_ULC: {
+             keylen = MFULC_KEY_LENGTH;
+-            res = loadFileDICTIONARY(filename, data, &datalen, keylen, &keycount);
++            res = loadFileDICTIONARYEx(filename, data, FLASH_MEM_MAX_SIZE_P(spi_flash_pages), &datalen, keylen, &keycount, 0, NULL, true);
++            if (res == 1) {
++                PrintAndLogEx(ERR, "error, filesize is larger than available memory");
++            }
+             if (res || !keycount) {
+                 free(data);
+                 return PM3_EFILE;
+@@ -450,7 +468,10 @@ static int CmdFlashMemLoad(const char *Cmd) {
+         }
+         case DICTIONARY_MIFARE_ULAES: {
+             keylen = MFULAES_KEY_LENGTH;
+-            res = loadFileDICTIONARY(filename, data, &datalen, keylen, &keycount);
++            res = loadFileDICTIONARYEx(filename, data, FLASH_MEM_MAX_SIZE_P(spi_flash_pages), &datalen, keylen, &keycount, 0, NULL, true);
++            if (res == 1) {
++                PrintAndLogEx(ERR, "error, filesize is larger than available memory");
++            }
+             if (res || !keycount) {
+                 free(data);
+                 return PM3_EFILE;
+diff --git a/client/src/cmdhf14a.c b/client/src/cmdhf14a.c
+index 5f00a5c..ec4b383 100644
+--- a/client/src/cmdhf14a.c
++++ b/client/src/cmdhf14a.c
+@@ -2281,7 +2281,7 @@ static int waitCmd(bool i_select, uint32_t timeout, bool verbose, CrcType_t crc_
+     uint16_t rlen = 0;
+ 
+     if (WaitForIso14aReply(&resp, timeout + 1500, &rlen, NULL)) {
+-        uint16_t len = rlen;
++        uint16_t len = MIN(rlen, sizeof(resp.data));
+         if (i_select) {
+             len = ((const iso14a_card_select_t *)resp.data.asBytes)->uidlen;
+             if (len) {
+diff --git a/client/src/cmdhfmf.c b/client/src/cmdhfmf.c
+index d38aea5..1bb2653 100644
+--- a/client/src/cmdhfmf.c
++++ b/client/src/cmdhfmf.c
+@@ -462,6 +462,7 @@ int mf_read_uid(uint8_t *uid, int *uidlen, int *nxptype) {
+                                   );
+     }
+ 
++    card.uidlen = MIN(card.uidlen, sizeof(card.uid));
+     memcpy(uid, card.uid, card.uidlen * sizeof(uint8_t));
+     *uidlen = card.uidlen;
+ 
+diff --git a/client/src/cmdhfmfu.c b/client/src/cmdhfmfu.c
+index 19e7cab..f8ab3e7 100644
+--- a/client/src/cmdhfmfu.c
++++ b/client/src/cmdhfmfu.c
+@@ -2173,7 +2173,8 @@ int mfu_get_version_uid(uint8_t *version, uint8_t *uid) {
+     if (ul_select(&card) == false) {
+         return PM3_ESOFT;
+     }
+-    memcpy(uid, card.uid, card.uidlen);
++    // callers give room for 7 bytes
++    memcpy(uid, card.uid, MIN(card.uidlen, 7));
+ 
+     uint8_t v[10] = {0x00};
+     int len  = ulev1_getVersion(v, sizeof(v), false);
+diff --git a/client/src/cmdlf.c b/client/src/cmdlf.c
+index 4e29384..4352e7c 100644
+--- a/client/src/cmdlf.c
++++ b/client/src/cmdlf.c
+@@ -819,7 +819,8 @@ static int lf_read_internal(bool realtime, bool verbose, uint64_t samples, bool
+         return retval;
+     }
+     clearCommandBuffer();
+-    const uint8_t bits_per_sample = current_config.bits_per_sample;
++    // a divisor below, and the reader's to report
++    const uint8_t bits_per_sample = current_config.bits_per_sample > 0 ? current_config.bits_per_sample : 8;
+     const bool is_trigger_threshold_set = (current_config.trigger_threshold > 0);
+ 
+     if (realtime) {
+@@ -1006,7 +1007,8 @@ int lf_sniff(bool realtime, bool verbose, uint64_t samples) {
+         return retval;
+     }
+     clearCommandBuffer();
+-    const uint8_t bits_per_sample = current_config.bits_per_sample;
++    // a divisor below, and the reader's to report
++    const uint8_t bits_per_sample = current_config.bits_per_sample > 0 ? current_config.bits_per_sample : 8;
+     const bool is_trigger_threshold_set = (current_config.trigger_threshold > 0);
+ 
+     if (realtime) {
+diff --git a/client/src/cmdsmartcard.c b/client/src/cmdsmartcard.c
+index 5eb5d79..b72ea2c 100644
+--- a/client/src/cmdsmartcard.c
++++ b/client/src/cmdsmartcard.c
+@@ -770,6 +770,7 @@ static int CmdSmartInfo(const char *Cmd) {
+ 
+     smart_card_atr_t card;
+     memcpy(&card, (smart_card_atr_t *)resp.data.asBytes, sizeof(smart_card_atr_t));
++    card.atr_len = MIN(card.atr_len, sizeof(card.atr));
+ 
+     // print header
+     PrintAndLogEx(INFO, "--- " _CYAN_("Smartcard Information") " ---------");
+@@ -846,6 +847,7 @@ static int CmdSmartReader(const char *Cmd) {
+         return PM3_ESOFT;
+     }
+     smart_card_atr_t *card = (smart_card_atr_t *)resp.data.asBytes;
++    card->atr_len = MIN(card->atr_len, sizeof(card->atr));
+     PrintAndLogEx(INFO, "ISO7816-3 ATR... %s", sprint_hex(card->atr, card->atr_len));
+ 
+     // convert bytes to str.
+@@ -1944,6 +1946,7 @@ bool smart_select(bool verbose, smart_card_atr_t *atr) {
+ 
+     smart_card_atr_t card;
+     memcpy(&card, (smart_card_atr_t *)resp.data.asBytes, sizeof(smart_card_atr_t));
++    card.atr_len = MIN(card.atr_len, sizeof(card.atr));
+ 
+     if (atr) {
+         memcpy(atr, &card, sizeof(smart_card_atr_t));
+diff --git a/client/src/comms.c b/client/src/comms.c
+index 2f6b578..2150605 100644
+--- a/client/src/comms.c
++++ b/client/src/comms.c
+@@ -380,7 +380,10 @@ static void PacketResponseReceived(PacketResponseNG *packet) {
+                     uint8_t buf[PM3_CMD_DATA_SIZE - sizeof(uint16_t)];
+                 } PACKED;
+                 const struct d *data = (struct d *)&packet->data.asBytes;
+-                len = packet->length - sizeof(data->flag);
++                if (packet->length < sizeof(data->flag)) {
++                    break;
++                }
++                len = MIN(packet->length - sizeof(data->flag), sizeof(data->buf));
+                 flag = data->flag;
+                 memcpy(s, data->buf, len);
+             } else {
+@@ -1773,7 +1776,8 @@ static bool dl_it(uint8_t *dest, uint32_t bytes, PacketResponseNG *response, siz
+                 copy_bytes = MIN(copy_bytes, PM3_CMD_DATA_SIZE);
+ 
+                 // extended bounds check2.
+-                if (offset + copy_bytes > bytes) {
++                // written so that a huge offset cannot wrap around the sum
++                if (offset > bytes || copy_bytes > bytes - offset) {
+                     PrintAndLogEx(FAILED, "ERROR: Out of bounds when downloading from device,  offset %u | len %u | total len %u > buf_size %u", offset, copy_bytes,  offset + copy_bytes,  bytes);
+                     break;
+                 }
+diff --git a/client/src/ui.c b/client/src/ui.c
+index 86fa0de..8692c1d 100644
+--- a/client/src/ui.c
++++ b/client/src/ui.c
+@@ -849,6 +849,8 @@ void memcpy_filter_emoji(void *dest, size_t dest_size, const void *src, size_t n
+ void print_progress(uint64_t count, uint64_t max, barMode_t style) {
+     int cols = 100 + 35;
+     max = (count > max) ? count : max;
++    // an antenna that reads 0 V is a divisor below
++    max = (max == 0) ? 1 : max;
+ #if defined(HAVE_READLINE)
+     static int prev_cols = 0;
+     int tmp_cols;
