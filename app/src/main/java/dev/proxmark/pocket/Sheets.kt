@@ -440,7 +440,7 @@ fun Appearance(model: PocketModel, dismiss: () -> Unit) {
             )
             Spacer(Modifier.height(20.dp))
             Text(
-                "Proxmark Pocket  ·  ${BuildConfig.VERSION_NAME}  ·  GPLv3",
+                "Proxmark Pocket  ·  $versionLabel  ·  GPLv3",
                 style = typography.labelMedium,
                 color = colorScheme.primary
             )
