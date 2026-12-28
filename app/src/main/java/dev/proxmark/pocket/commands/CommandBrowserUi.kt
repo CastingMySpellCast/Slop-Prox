@@ -60,6 +60,7 @@ fun CommandBrowserDialog(model: PocketModel, onDismiss: () -> Unit) {
 @Composable
 internal fun CommandBrowser(model: PocketModel, state: CommandBrowserState, onClose: () -> Unit) {
     LaunchedEffect(Unit) { state.load(model.session) }
+    DisposableEffect(Unit) { onDispose { state.invalidateDevice() } }
     LaunchedEffect(model.connected, model.isPm5, model.demo, model.busy) {
         if (!model.busy) state.refreshDevice(model.session, model.connected, model.isPm5, model.demo)
     }
@@ -140,7 +141,7 @@ private fun ColumnScope.CommandList(model: PocketModel, state: CommandBrowserSta
             items(node.children, key = { it.path }) { child ->
                 val command = child.command
                 if (child.isCategory || command == null) {
-                    CategoryRow(child, state.dump?.categories?.get(child.path)) { state.path = child.path }
+                    CategoryRow(child, child.title) { state.path = child.path }
                 } else {
                     CommandRow(state, command, child.word, model.connected)
                 }
@@ -227,7 +228,7 @@ private fun ColumnScope.CommandDetail(
     }
     val form = remember(doc) { CommandFormParser.parse(doc) }
     val values = state.values(form)
-    val built = CommandLineBuilder.build(form, values)
+    val built = state.line(form)
     val context = LocalContext.current
     var confirm by remember(name) { mutableStateOf<String?>(null) }
     var picking by remember(name) { mutableStateOf<Pair<CommandOption, FileKind>?>(null) }
@@ -299,18 +300,16 @@ private fun ColumnScope.CommandDetail(
             item(key = "notes") {
                 Column {
                     Text("Examples and notes", style = typography.titleSmall)
-                    doc.notes.forEach { note ->
-                        val example = note.substringBefore("->").trim().removeSuffix("-").trim()
-                        val runnable = example == name || example.startsWith("$name ")
+                    state.notes(name).forEach { note ->
                         Text(
-                            note,
+                            listOf(note.text, note.comment).filter { it.isNotEmpty() }.joinToString(" -> "),
                             Modifier
                                 .fillMaxWidth()
-                                .then(if (runnable) Modifier.clickable { loadIntoTerminal(example) } else Modifier)
+                                .then(if (note.runnable) Modifier.clickable { loadIntoTerminal(note.text) } else Modifier)
                                 .padding(vertical = 3.dp),
                             fontFamily = FontFamily.Monospace,
                             fontSize = 12.sp,
-                            color = if (runnable) colorScheme.primary else colorScheme.onSurfaceVariant
+                            color = if (note.runnable) colorScheme.primary else colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -345,6 +344,7 @@ private fun ColumnScope.CommandDetail(
             }
             built.errors.forEach { Text(it, style = typography.bodySmall, color = colorScheme.error) }
             built.warnings.forEach { Text(it, style = typography.bodySmall, color = colorScheme.tertiary) }
+            CommandStop.of(name, built.line).hint?.let { Text(it, style = typography.bodySmall) }
             if (model.busy) {
                 Text("A command is running; stop it first.", style = typography.bodySmall, color = colorScheme.error)
             }
@@ -357,7 +357,7 @@ private fun ColumnScope.CommandDetail(
                 Spacer(Modifier.weight(1f))
                 Button(
                     onClick = {
-                        if (CommandRisk.needsConfirmation(name)) confirm = built.line else run(built.line)
+                        if (CommandRisk.needsConfirmation(name, built.line)) confirm = built.line else run(built.line)
                     },
                     enabled = built.runnable && !model.busy
                 ) { Text("Run") }

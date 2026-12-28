@@ -20,7 +20,9 @@ class CommandBrowserState {
         private set
     var dump by mutableStateOf<CommandDump?>(null)
         private set
+    // the reader the dump was read from, and whether it has to be asked again
     private var dumpKey: Any? = null
+    private var dumpStale = true
 
     var query by mutableStateOf("")
     /** The category being listed, such as "hf mf"; empty at the top. */
@@ -43,6 +45,9 @@ class CommandBrowserState {
 
     fun doc(name: String): CommandDoc? = help[name] ?: catalog?.commands?.get(name)
 
+    /** Whether [doc] is the running client's own help, so that its form has exactly its options. */
+    fun helpLoaded(name: String): Boolean = name in help
+
     fun values(form: CommandForm): Map<String, List<String>> = entered[form.command] ?: form.initialValues
 
     fun setValue(form: CommandForm, key: String, value: List<String>) {
@@ -58,6 +63,13 @@ class CommandBrowserState {
     fun reset(form: CommandForm) {
         entered.remove(form.command)
     }
+
+    /** What the form of [name] builds. */
+    fun line(form: CommandForm): CommandLine = CommandLineBuilder.build(form, values(form))
+
+    /** The examples and remarks of [name]. */
+    fun notes(name: String): List<CommandNote> =
+        CommandNotes.parse(doc(name)?.notes.orEmpty(), catalog?.commands?.keys.orEmpty())
 
     fun availability(name: String, connected: Boolean): Availability {
         val listed = dump?.available?.get(name)
@@ -79,7 +91,7 @@ class CommandBrowserState {
                 return
             }
             val parsed = withContext(Dispatchers.IO) { CommandCatalog.parse(file.readText()) }
-            catalog = dump?.let { parsed.plus(it.missingFrom(parsed)) } ?: parsed
+            catalog = dump?.let { parsed.plus(it.missingFrom(parsed), it.categories) } ?: parsed
         } catch (e: IOException) {
             loadError = "The command list could not be read: ${e.message}"
         } catch (e: JSONException) {
@@ -87,13 +99,24 @@ class CommandBrowserState {
         }
     }
 
+    /**
+     * Has the next [refreshDevice] ask again: a reader of the same kind can have other
+     * firmware. Call it when the browser is left.
+     */
+    fun invalidateDevice() {
+        dumpStale = true
+    }
+
     /** Asks the client which commands the connected reader has. */
     suspend fun refreshDevice(session: Pm3SessionManager, connected: Boolean, pm5: Boolean, demo: Boolean) {
-        val key = listOf(connected, pm5, demo)
-        if (key == dumpKey) return
+        val key = listOf(connected, pm5, demo, session.isRdv4Fw(), session.hasFlash(), session.hasSmartcard())
+        if (key == dumpKey && !dumpStale) return
+        // what another reader had says nothing about this one
+        if (key != dumpKey) dump = null
         if (demo || !session.hasNativeEngine) {
             dump = null
             dumpKey = key
+            dumpStale = false
             return
         }
         val output = run(session, CommandDump.COMMAND) ?: return
@@ -101,11 +124,14 @@ class CommandBrowserState {
         if (parsed.available.isEmpty()) return
         dump = parsed
         dumpKey = key
-        catalog = catalog?.let { it.plus(parsed.missingFrom(it)) }
+        dumpStale = false
+        catalog = catalog?.let { it.plus(parsed.missingFrom(it), parsed.categories) }
     }
 
     /** Reads `<command> -h`, which the client answers without running anything. */
     suspend fun loadHelp(session: Pm3SessionManager, name: String, demo: Boolean) {
+        // these two ignore -h and would end the client
+        if (name == "quit" || name == "exit") return
         if (demo || name in help || !session.hasNativeEngine) return
         val output = run(session, "$name -h") ?: return
         val read = CommandFormParser.parseHelp(name, output) ?: return

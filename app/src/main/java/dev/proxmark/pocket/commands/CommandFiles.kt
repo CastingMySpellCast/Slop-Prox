@@ -37,7 +37,11 @@ object CommandFiles {
         return when {
             command == "trace load" -> FileKind.TRACE
             command == "data load" -> FileKind.SIGNAL
+            // a list of passwords, which the help only calls "file name"
+            command == "lf t55xx chk" -> FileKind.DICTIONARY
             "dictionary" in help || "*.dic" in help -> FileKind.DICTIONARY
+            // a Nedap profile, not the keys its help mentions
+            "profile" in help -> FileKind.ANY
             option.flags.any { it == "-k" || it == "--keys" || it == "--kf" || it == "--kfn" } ||
                 "key" in help -> FileKind.KEY
             "dump" in help -> FileKind.DUMP
@@ -60,7 +64,7 @@ object CommandFiles {
         if (option.flags.any { it == "--out" || it == "--output" || it == "--save" }) return true
         if ("load" !in help && (Regex("\\bsave\\b").containsMatchIn(help) || "output" in help)) return true
         if (command == "mem spiffs dump") return "--dest" in option.flags
-        if (command in setOf("emv scan", "mqtt receive", "lf nedap create", "hw readmem")) return true
+        if (command in setOf("emv scan", "mqtt receive", "lf nedap create", "hw readmem", "hf mf isen")) return true
         return "-f" in option.flags && command.substringAfterLast(' ') in outputCommands
     }
 
@@ -84,7 +88,8 @@ object CommandFiles {
             .onEnter { it == userDir || (it.name != "logs" && !it.name.startsWith(".")) }
             .filter { it.isFile && !it.name.startsWith(".") && it.name != "preferences.json" }
             .filter { everything || matches(it) }
-            .sortedByDescending { it.lastModified() }
+            // key files share their extension with dumps: list each first where it belongs
+            .sortedWith(compareBy<File> { misplaced(kind, it.name) }.thenByDescending { it.lastModified() })
             .map { FileChoice(it.relativeTo(userDir).path, bundled = false) }
             .toList()
         val (folder, pathOnly) = when (kind) {
@@ -98,6 +103,11 @@ object CommandFiles {
             .sortedBy { it.name.lowercase() }
             .map { FileChoice(if (pathOnly) it.absolutePath else it.name, bundled = true) }
         return own + bundled
+    }
+
+    private fun misplaced(kind: FileKind, name: String): Boolean {
+        val key = name.contains("key", ignoreCase = true)
+        return kind == FileKind.DUMP && key || kind == FileKind.KEY && !key
     }
 
     private const val USER_DEPTH = 3

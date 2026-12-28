@@ -46,7 +46,10 @@ data class CommandDump(
         .map { CommandDoc(name = it, description = descriptions[it].orEmpty()) }
 }
 
-/** Commands that change a tag, the reader or its firmware, which the browser confirms first. */
+/**
+ * Commands that change a tag, the reader or its firmware, can damage one, or hand data or
+ * control to someone else: the browser confirms them first.
+ */
 object CommandRisk {
     private val verbs = setOf(
         "write", "wrbl", "wrpg", "wrpwd", "wipe", "cwipe", "cwrite", "awrite", "erase", "format", "formatall",
@@ -61,13 +64,30 @@ object CommandRisk {
         "slixeasenable", "slixeasdisable", "credit", "creditepurse", "purchase", "overdraft", "value", "upload",
         "upgrade", "factory", "provision", "tidprovision", "tidsetuid", "tidsetauth", "tidsetcard", "tiderase",
         "tidcreatebin", "tidcreatedf", "tidcreaterec", "dangerraw", "blacktears", "countertear", "otptear",
-        "pinchange", "pinreset", "pinunblock", "unblock", "setkey", "setpin", "lock", "unlock", "bootloader"
+        "pinchange", "pinreset", "pinunblock", "unblock", "setkey", "setpin", "lock", "unlock", "bootloader",
+        "settime", "timetravel"
     )
     private val commands = setOf(
         "hf iclass encode", "hf mf encodehid", "hf mf setmod", "hf mfdes setconfig", "hf ntag424 setconfig",
-        "mem load", "mem spiffs copy", "pm5 bwm setcap", "pm5 bwm ble forget"
+        "mem load", "mem spiffs copy", "pm5 bwm setcap", "pm5 bwm ble forget",
+        // irreversible, or the client warns that they can damage a tag
+        "hf 15 cfinalize", "hf 14b tearoff", "hf 14a apdufind", "hf iclass liberate", "hf iclass tear",
+        "hf iclass legrec", "hf mfu incr", "hf mfu tamper", "lf em 4x70 autorecover", "lf t55xx bruteforce",
+        "lf t55xx chk", "lf t55xx recoverpw",
+        // they write although their names do not say so
+        "hf legic migrate", "hf mf gchpwd", "hf mfdes chfilesettings", "hf mfp chconf", "hf mfp commitp",
+        "hf mfp wrp", "hf saflok modify", "hf st25ta pwd", "hf fmcos append", "hf fmcos key", "hf fmcos block",
+        "hf fido make", "hf fido reg", "hf goodisplay load", "hf waveshare load",
+        // the reader, its add-ons or what a script does; and what leaves the phone
+        "hw tearoff", "hw standalone", "mem spiffs check", "usart btfactory", "usart btpin", "script run",
+        "mqtt send", "ws"
     )
+    // a password-less tag can be damaged once the client is told not to check
+    private val overridden = setOf("lf t55xx detect", "lf t55xx dump", "lf t55xx read")
+    private val override = setOf("-o", "--override")
 
-    fun needsConfirmation(command: String): Boolean =
-        command in commands || command.substringAfterLast(' ') in verbs
+    /** Whether [line], a command line of [command], is one to confirm. */
+    fun needsConfirmation(command: String, line: String = command): Boolean =
+        command in commands || command.substringAfterLast(' ') in verbs ||
+            (command in overridden && line.split(' ').any { it in override })
 }

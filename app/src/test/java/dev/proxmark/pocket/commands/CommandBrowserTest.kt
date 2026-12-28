@@ -32,7 +32,7 @@ class CommandBrowserTest {
         assertTrue("Only ${catalog.commands.size} commands", catalog.commands.size > 1000)
         val problems = catalog.commands.values.flatMap { doc ->
             val form = CommandFormParser.parse(doc)
-            val listed = doc.options.count { !it.startsWith("-h, --help") }
+            val listed = doc.options.count { it.isNotBlank() && !it.trim().startsWith("-h, --help") }
             // a positional the usage names but the options do not is added
             val missing = if (form.options.size < listed) listOf("lost ${listed - form.options.size} options") else emptyList()
             (form.problems + missing).map { "${doc.name}: $it" }
@@ -90,6 +90,8 @@ class CommandBrowserTest {
         assertTrue(line("hf mf eload").errors.single().contains("-f is required"))
         assertFalse(line("hf mf eload", "-f" to "a;hw reset").runnable)
         assertFalse(line("hf mf eload", "-f" to "a\nb").runnable)
+        assertFalse(line("hf mf eload", "-f" to "a\u001b[Ab").runnable)
+        assertFalse(line("hf mf eload", "-f" to "é".repeat(2100)).runnable)
         assertFalse(line("hf mf eload", "-f" to "it's here.bin").runnable)
         assertTrue(line("hf mf eload", "-f" to "it's.bin").runnable)
         assertFalse(line("script run", "#0" to "my script").runnable)
@@ -136,7 +138,7 @@ class CommandBrowserTest {
         assertEquals(listOf("trace list -t raw              -> just show raw data"), read.notes)
         val form = CommandFormParser.parse(read)
         assertEquals(emptyList<String>(), form.problems)
-        assertEquals(9, form.options.size)
+        assertEquals(8, form.options.size)
         assertEquals("show hexdump to convert to pcap(ng) or to import into Wireshark", form.options.first { it.key == "-x" }.help)
         assertNull(CommandFormParser.parseHelp("x", "[!] This command is not available"))
     }
@@ -168,18 +170,77 @@ class CommandBrowserTest {
         assertTrue(catalog.root["hf"]!!.isCategory)
         assertEquals("hf mf autopwn", catalog.search("hf mf autopwn").first().name)
         assertEquals("hf mf autopwn", catalog.search("autopwn mf").first().name)
+        // found through what the category is known as, and through the client's title for it
         assertTrue(catalog.search("desfire").size > 20)
+        assertTrue(catalog.search("iso14443a sniff").any { it.name == "hf 14a sniff" })
+        assertTrue(catalog.search("t5577 wipe").any { it.name == "lf t55xx wipe" })
         assertTrue(catalog.search("  ").isEmpty())
+        val titled = catalog.plus(emptyList(), mapOf("lf pac" to "PAC/Stanley RFIDs"))
+        assertTrue(titled.search("stanley clone").any { it.name == "lf pac clone" })
+        assertEquals("PAC/Stanley RFIDs", titled.node("lf pac")!!.title)
+    }
+
+    @Test fun examplesAreToldFromRemarks() {
+        val notes = CommandNotes.parse(
+            listOf(
+                "hf mf rdbl --blk 0 -k FFFFFFFFFFFF   -> read block 0",
+                "hf iclass sim -t 2                  --> execute loclass attack online part",
+                "data qrcode -f <filename>",
+                "Card must be on the antenna",
+                "",
+                "clear the buffer first"
+            ),
+            catalog.commands.keys
+        )
+        assertEquals(CommandNote("hf mf rdbl --blk 0 -k FFFFFFFFFFFF", "read block 0", true, true), notes[0])
+        assertEquals(CommandNote("hf iclass sim -t 2", "execute loclass attack online part", true, true), notes[1])
+        assertEquals(CommandNote("data qrcode -f <filename>", isExample = true), notes[2])
+        assertEquals(listOf(false, false), notes.drop(3).map { it.isExample })
+        val all = catalog.commands.values.flatMap { CommandNotes.parse(it.notes, catalog.commands.keys) }
+        assertTrue(all.count { it.runnable } > 2000)
+        assertTrue(all.none { it.runnable && '<' in it.text })
+    }
+
+    @Test fun eachWayOfStoppingIsToldApart() {
+        val named = CommandStop.buttonOnly + CommandStop.detached + CommandStop.interactive.keys + CommandStop.live +
+            CommandStop.finite
+        assertEquals(emptyList<String>(), named.filter { it !in catalog.commands })
+        for ((name, flags) in CommandStop.interactive) {
+            val known = form(name).options.flatMap { it.flags }
+            assertEquals(name, emptyList<String>(), flags.filter { it !in known })
+        }
+        fun stop(name: String, line: String = name) = CommandStop.of(name, line)
+        assertEquals(CommandStop.STOP, stop("hf 14a sniff", "hf 14a sniff -i"))
+        assertEquals(CommandStop.READER_KEEPS_RUNNING, stop("hf 14a sniff"))
+        assertEquals(CommandStop.STOP, stop("hf mf sim", "hf mf sim -e -x --1k"))
+        assertEquals(CommandStop.BUTTON, stop("hf iclass sniff"))
+        assertEquals(CommandStop.STOP, stop("lf hid sim"))
+        assertEquals(CommandStop.READER_KEEPS_RUNNING, stop("lf hitag sim"))
+        assertEquals(CommandStop.STOP, stop("lf em 410x reader", "lf em 410x reader -@"))
+        assertEquals(CommandStop.ON_ITS_OWN, stop("lf sniff", "lf sniff -s 3000"))
+        assertEquals(CommandStop.STOP, stop("lf sniff", "lf sniff -@"))
+        assertEquals(CommandStop.ON_ITS_OWN, stop("lf t55xx sniff"))
+        assertEquals(CommandStop.ON_ITS_OWN, stop("hf texkom sim", "hf texkom sim --raw FFFF --timeout 1000"))
+        assertEquals(CommandStop.READER_KEEPS_RUNNING, stop("hf texkom sim", "hf texkom sim --raw FFFF"))
+        assertEquals(CommandStop.ON_ITS_OWN, stop("hf mf rdbl"))
     }
 
     @Test fun writingCommandsAreConfirmed() {
         for (command in listOf(
             "hf mf wrbl", "hf mf restore", "hf mf cload", "lf t55xx wipe", "lf em 410x clone", "hf mfu setuid",
             "mem load", "mem spiffs wipe", "smart upgrade", "pm5 fpga upgrade", "hf iclass encode",
-            "hf mfdes formatpicc", "hw bootloader"
+            "hf mfdes formatpicc", "hw bootloader", "hf 15 cfinalize", "lf t55xx chk", "hf mfp chconf", "script run",
+            "hf iclass legrec"
         )) {
             assertTrue(command, CommandRisk.needsConfirmation(command))
         }
+        // whatever warns of damage in its help is among them
+        val warns = Regex("brick|irreversib|DANGER!", RegexOption.IGNORE_CASE)
+        val flagged = catalog.commands.values.filter { warns.containsMatchIn(it.description) }
+        assertTrue(flagged.size >= 5)
+        assertEquals(emptyList<String>(), flagged.map { it.name }.filterNot { CommandRisk.needsConfirmation(it) })
+        assertTrue(CommandRisk.needsConfirmation("lf t55xx read", "lf t55xx read -b 0 -o"))
+        assertFalse(CommandRisk.needsConfirmation("lf t55xx read", "lf t55xx read -b 0"))
         for (command in listOf(
             "hf mf rdbl", "hf search", "lf search", "trace list", "trace load", "data load", "wiegand encode",
             "hf mf eload", "hf 14a sniff", "hw version"
@@ -206,6 +267,9 @@ class CommandBrowserTest {
         assertNull(kind("mem spiffs upload", "-d"))
         assertNull(kind("hf emrtd dump", "--dir"))
         assertNull(kind("prefs set savepaths", "--dump"))
+        assertEquals(FileKind.DICTIONARY, kind("lf t55xx chk", "-f"))
+        assertNull(kind("hf mf isen", "-f"))
+        assertEquals(FileKind.ANY, kind("lf nedap sim", "-f"))
 
         val root = Files.createTempDirectory("pm3-files-").toFile()
         try {
@@ -228,6 +292,9 @@ class CommandBrowserTest {
                 CommandFiles.list(user, share, kind, everything).map { it.argument }.sorted()
 
             assertEquals(listOf("hf-mf-01020304-dump.bin", "hf-mf-01020304-key.bin"), names(FileKind.DUMP))
+            fun first(kind: FileKind) = CommandFiles.list(user, share, kind).first().argument
+            assertEquals("hf-mf-01020304-dump.bin", first(FileKind.DUMP))
+            assertEquals("hf-mf-01020304-key.bin", first(FileKind.KEY))
             assertTrue("notes.txt" in names(FileKind.DUMP, everything = true))
             assertFalse("preferences.json" in names(FileKind.DUMP, everything = true))
             assertEquals(listOf("mfc_default_keys.dic"), names(FileKind.DICTIONARY))
