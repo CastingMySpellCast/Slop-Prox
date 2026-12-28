@@ -109,6 +109,8 @@ class SessionController(
 ) {
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal val radio = Radio(appContext)
+    // tests put their own link here, they have no BLE reader to offer
+    internal var openBleLink: (BleDeviceInfo) -> HardwareLink = { BleScanner.connect(appContext, it.address, it.name) }
     internal val lineBuffer = TerminalLineBuffer()
     internal val guidedLineBuffer = TerminalLineBuffer(maxLines = GUIDED_MAX_LINES)
 
@@ -1000,8 +1002,8 @@ class SessionController(
         connecting = true
         launchAction(onLog) {
             awaitPendingDisconnect()
-            reopenLink = { BleScanner.connect(appContext, device.address, device.name) }
-            val link = openLink { BleScanner.connect(appContext, device.address, device.name) }
+            reopenLink = { openBleLink(device) }
+            val link = openLink { openBleLink(device) }
             val start = System.nanoTime()
             if (session.hasNativeEngine) {
                 val openRes = session.openHardwareLink(

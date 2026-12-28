@@ -1,6 +1,10 @@
 package dev.proxmark.pocket
 
+import android.Manifest
 import android.app.Notification
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
 import android.os.Looper
 import dev.proxmark.pocket.firmware.FirmwareTarget
 import dev.proxmark.pocket.nativebridge.PM3_APP_SECRET
@@ -18,11 +22,13 @@ import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 import dev.proxmark.pocket.nativebridge.ProcessPm3Engine
 import dev.proxmark.pocket.nativebridge.StreamingUtf8Collector
+import dev.proxmark.pocket.transport.BleDeviceInfo
 import dev.proxmark.pocket.transport.HardwareLink
 import dev.proxmark.pocket.transport.TransportKind
 import java.io.ByteArrayInputStream
 import android.content.pm.ServiceInfo
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -621,6 +627,61 @@ class EngineReviewTest {
             }
             assertEquals("04A1B2C3D4E5F6", controller.workflow.detectedTag?.uidOrId)
             assertEquals("14a", controller.workflow.lastTraceProtocol)
+        } finally {
+            controller.shutdown()
+        }
+    }
+
+    @Test
+    fun bluetoothReadersConnectAndALinkThatDropsOrFailsIsReported() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+        val adapter = app.getSystemService(BluetoothManager::class.java).adapter
+        shadowOf(adapter).setState(BluetoothAdapter.STATE_ON)
+        val paired = adapter.getRemoteDevice("00:11:22:33:44:55")
+        shadowOf(paired).setType(BluetoothDevice.DEVICE_TYPE_CLASSIC)
+        shadowOf(adapter).setBondedDevices(setOf(paired))
+
+        val engine = StubEngine()
+        val opened = CopyOnWriteArrayList<HardwareLink>()
+        val dropped = CopyOnWriteArrayList<() -> Unit>()
+        val session = Pm3SessionManager(
+            context = app,
+            nativeEngine = engine,
+            resourceExtractor = { Pm3Resources.homeDir(it).apply { mkdirs() } },
+            bridgeFactory = { link, onDisconnect ->
+                opened.add(link)
+                dropped.add(onDisconnect)
+                "socket:test" to Closeable { link.close() }
+            }
+        )
+        val controller = SessionController(app, session)
+        try {
+            eventually("startup") { controller.resourcesReady }
+            controller.connectClassic(Peer("PM3_RDV4.0", "00:11:22:33:44:55"))
+            eventually("the connection") { controller.hardwareConnected && !controller.busy }
+            assertEquals(TransportKind.BLUETOOTH_CLASSIC, controller.transport)
+            assertEquals("PM3_RDV4.0", opened.single().label)
+            // the client was started on the bridge's port
+            assertEquals("socket:test", engine.ports.last())
+            // the bridge saw the socket end
+            dropped.single()()
+            eventually("the loss") { !controller.connected }
+            assertNotNull(controller.error)
+
+            var ble: HardwareLink? = null
+            controller.openBleLink = { ble ?: throw IOException("The reader did not answer.") }
+            controller.connectBle(BleDeviceInfo("PM5 BWM", "00:11:22:33:44:66", -40))
+            eventually("the failure") { !controller.busy && controller.error == "The reader did not answer." }
+            assertFalse(controller.connected)
+
+            val link = FakeHardwareLink()
+            ble = link
+            controller.connectBle(BleDeviceInfo("PM5 BWM", "00:11:22:33:44:66", -40))
+            eventually("the connection") { controller.hardwareConnected && !controller.busy }
+            assertEquals(TransportKind.BLE, controller.transport)
+            controller.disconnect()
+            eventually("the link to close") { link.closed }
         } finally {
             controller.shutdown()
         }

@@ -7,7 +7,10 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
 import android.net.Uri
 import android.os.Looper
 import android.webkit.WebResourceRequest
@@ -37,6 +40,7 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -46,6 +50,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadow.api.Shadow
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
@@ -452,6 +457,50 @@ class PocketTest {
         tap("Cards")
         open("History")
         ui.onNodeWithText("Firmware details").assertIsDisplayed()
+    }
+
+    /** What Android broadcasts when a reader goes away ends that reader's session, and nothing else. */
+    @Test fun aReaderThatGoesAwayEndsItsSessionButNotAFlash() {
+        val app = ui.activity.application
+        fun broadcast(intent: Intent) {
+            app.sendBroadcast(intent)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        // Robolectric gives every USB device the same id, so only one is used
+        val device = Shadow.newInstanceOf(UsbDevice::class.java)
+        val unplugged = Intent(UsbManager.ACTION_USB_DEVICE_DETACHED).putExtra(UsbManager.EXTRA_DEVICE, device)
+
+        connectUsbReader()
+        broadcast(unplugged)
+        assertTrue("a reader the session does not use", model.connected)
+        ui.runOnIdle {
+            model.controller.activeUsbDevice = device
+            // the flasher restarts the reader on purpose
+            model.controller.flashing = true
+        }
+        broadcast(unplugged)
+        assertTrue(model.connected)
+        ui.runOnIdle { model.controller.flashing = false }
+        broadcast(unplugged)
+        assertFalse(model.connected)
+        assertNotNull(model.error)
+
+        val adapter = app.getSystemService(BluetoothManager::class.java)!!.adapter
+        fun lost(address: String) = broadcast(
+            Intent(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+                .putExtra(BluetoothDevice.EXTRA_DEVICE, adapter.getRemoteDevice(address))
+        )
+        ui.runOnIdle {
+            model.error = null
+            model.controller.peer = Peer("PM3_RDV4.0", "00:11:22:33:44:55")
+            model.controller.activeDeviceLabel = "PM3_RDV4.0"
+            model.controller.transport = TransportKind.BLUETOOTH_CLASSIC
+        }
+        lost("00:11:22:33:44:66")
+        assertTrue(model.connected)
+        lost("00:11:22:33:44:55")
+        assertFalse(model.connected)
+        assertNotNull(model.error)
     }
 
     @Test fun connectPickerOpensWithoutBluetoothPermissionSoUsbAndTcpStayAccessible() {
