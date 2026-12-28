@@ -104,6 +104,23 @@ class CardVaultTest {
     }
 
     @Test
+    fun aKnownCardIsMatchedByItsWholeUidAndARandomIdMatchesNothing() {
+        // a 4 byte UID is the start of this 7 byte one, which is another card
+        file("hf-mfu-04112233445566-dump.bin", ByteArray(64))
+        assertNull(SmartKeyring.findExistingVaultCard(root, "04112233"))
+        // a random ID is new at each scan: a file saved under it may be any card's
+        file("hf-mf-08112233-dump.bin", classic(1))
+        assertNull(SmartKeyring.findExistingVaultCard(root, "08112233"))
+    }
+
+    @Test
+    fun whatWasReadIsOfferedBeforeAnEditedCopy() {
+        file("hf-mf-04112233-dump.bin", classic(1)).setLastModified(1_000)
+        file("hf-mf-04112233-dump_edited.bin", classic(1)).setLastModified(9_000)
+        assertEquals("hf-mf-04112233-dump.bin", SmartKeyring.findExistingVaultCard(root, "04112233")!!.dumpFile.name)
+    }
+
+    @Test
     fun analysisFollowsTheIdentifiedType() {
         assertNull(DumpIntelligence.analyzeFile(file("hf-legic-01020304-dump.bin", classic(1))))
         assertNull("Only the length says MIFARE", DumpIntelligence.analyzeFile(file("card.bin", ByteArray(1024))))
