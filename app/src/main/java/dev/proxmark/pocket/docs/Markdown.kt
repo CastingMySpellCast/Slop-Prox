@@ -50,7 +50,14 @@ internal sealed interface MdBlock {
     }
 }
 
+/** The text of a block as a search reads it, made once. */
+internal class Searchable(val plain: String, val heading: Boolean) {
+    val lower = plain.lowercase()
+}
+
 internal class MdDocument(val blocks: List<MdBlock>, anchors: Map<String, Int>) {
+    val searchable: List<Searchable> by lazy { blocks.map { Searchable(it.plain, it is MdBlock.Heading) } }
+
     /** Heading slugs and HTML anchors to the index of the block they precede. */
     val anchors: Map<String, Int> = anchors
 

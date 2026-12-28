@@ -1,6 +1,10 @@
 package dev.proxmark.pocket.docs
 
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 /** Where a link of a document leads. */
 internal sealed interface DocTarget {
@@ -50,7 +54,10 @@ internal class DocLibrary(val root: File) {
         files.map { file ->
             val path = file.relativeTo(root).path.replace('\\', '/')
             val section = SECTIONS.firstOrNull { path.startsWith(it.first) }?.second ?: "Project"
-            DocEntry(path, document(path)?.title ?: file.nameWithoutExtension, section)
+            val document = document(path)
+            // ready before the first search
+            document?.searchable
+            DocEntry(path, document?.title ?: file.nameWithoutExtension, section)
         }.sortedWith(
             compareBy<DocEntry>(
                 { if (it.path in FEATURED) FEATURED.indexOf(it.path) else FEATURED.size },
@@ -121,31 +128,43 @@ internal class DocLibrary(val root: File) {
         return if (found != null) DocTarget.Document(found, anchor) else DocTarget.Upstream(path)
     }
 
-    /** Blocks holding every word of [query], best documents first. */
-    fun search(query: String, perDocument: Int = 3, limit: Int = 100): List<DocHit> {
-        val words = query.lowercase().split(' ').filter { it.isNotBlank() }
+    /**
+     * [search] for a query still being typed: cancel it when the query changes.
+     * Nothing is scanned until typing pauses, and a scan under way then stops.
+     */
+    suspend fun find(query: String): List<DocHit> {
+        delay(TYPING_PAUSE_MS)
+        return withContext(Dispatchers.Default) { search(query) { ensureActive() } }
+    }
+
+    /**
+     * Blocks holding every word of [query], best documents first. [check] is
+     * called as the scan goes and may throw to end it.
+     */
+    fun search(query: String, perDocument: Int = 3, limit: Int = 100, check: () -> Unit = {}): List<DocHit> {
+        val words = query.lowercase().split(SPACES).filter { it.isNotEmpty() }
         if (words.isEmpty() || words.sumOf { it.length } < 2) return emptyList()
         val found = entries.mapNotNull { entry ->
-            val blocks = document(entry.path)?.blocks ?: return@mapNotNull null
-            val hits = blocks.mapIndexedNotNull { index, block ->
-                val plain = block.plain
-                val lower = plain.lowercase()
-                if (words.all { it in lower }) Triple(index, block, snippet(plain, words)) else null
+            val blocks = document(entry.path)?.searchable ?: return@mapNotNull null
+            val hits = ArrayList<IndexedValue<Searchable>>()
+            blocks.forEachIndexed { index, block ->
+                check()
+                if (words.all { it in block.lower }) hits.add(IndexedValue(index, block))
             }
             val named = words.count { it in entry.title.lowercase() || it in entry.path.lowercase() }
             if (hits.isEmpty() && named < words.size) return@mapNotNull null
-            val headings = hits.count { it.second is MdBlock.Heading }
+            val headings = hits.count { it.value.heading }
             // a document about one of the words beats a long one that mentions them often
             val score = if (entry.path == "CHANGELOG.md") 0 else named * 1000 + headings * 50 + hits.size
-            val shown = hits.sortedBy { if (it.second is MdBlock.Heading) 0 else 1 }.take(perDocument)
-                .map { DocHit(entry, it.first, it.third) }
+            val shown = hits.sortedBy { if (it.value.heading) 0 else 1 }.take(perDocument)
+                .map { DocHit(entry, it.index, snippet(it.value.plain, words)) }
             score to shown.ifEmpty { listOf(DocHit(entry, 0, entry.path)) }
         }
         return found.sortedByDescending { it.first }.flatMap { it.second }.take(limit)
     }
 
     private fun snippet(plain: String, words: List<String>): String {
-        val at = plain.lowercase().indexOf(words.first()).coerceAtLeast(0)
+        val at = plain.indexOf(words.first(), ignoreCase = true).coerceAtLeast(0)
         // the line of the match, a window of it when long
         val start = maxOf(plain.lastIndexOf('\n', at) + 1, at - 40)
         val end = plain.indexOf('\n', at).let { if (it < 0) plain.length else it }
@@ -161,6 +180,10 @@ internal class DocLibrary(val root: File) {
     private fun escape(path: String) = path.replace("%", "%25").replace("#", "%23").replace("?", "%3F")
 
     private companion object {
+        const val TYPING_PAUSE_MS = 150L
+        /** Spaces of every kind, the unbreakable ones too. */
+        val SPACES = Regex("[\\s\\p{Z}]+")
+
         val PICTURES = setOf("png", "jpg", "jpeg", "gif", "webp", "bmp")
 
         val UPSTREAM = Regex("https://github\\.com/(?:RfidResearchGroup|Proxmark)/proxmark3/(?:blob|tree)/(?:master|main)/([^#?]+)(?:#(.*))?")

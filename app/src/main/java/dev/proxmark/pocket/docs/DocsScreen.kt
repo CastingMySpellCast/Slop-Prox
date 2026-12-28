@@ -124,7 +124,7 @@ internal fun DocsBrowser(library: DocLibrary, onClose: () -> Unit) {
             )
             val hits by produceState<List<DocHit>?>(null, query, library) {
                 value = null
-                value = withContext(Dispatchers.Default) { library.search(query) }
+                value = library.find(query)
             }
             LazyColumn(Modifier.fillMaxSize().testTag("docs_index"), index, PaddingValues(16.dp, 4.dp, 16.dp, 24.dp)) {
                 if (query.isBlank()) {
