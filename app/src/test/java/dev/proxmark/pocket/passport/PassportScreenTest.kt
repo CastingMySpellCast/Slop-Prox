@@ -9,6 +9,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -84,12 +86,15 @@ class PassportScreenTest {
         ui.waitForIdle()
         assertEquals(null, controller.error?.title)
         ui.onNodeWithText("ERIKSSON").assertExists()
+        // the portrait is decoded in the background
+        ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription("Portrait").fetchSemanticsNodes().isNotEmpty() }
         screen("passport-data")
         for (tab in listOf("Personal", "Issuer", "Security", "Files", "Log")) {
             ui.onNodeWithText(tab).performClick()
             screen("passport-${tab.lowercase()}")
             if (tab == "Files") {
                 ui.onNodeWithText("EF_DG2").performClick()
+                ui.waitUntil(10_000) { ui.onAllNodesWithText("0000  ", substring = true).fetchSemanticsNodes().isNotEmpty() }
                 screen("passport-file")
             }
         }
