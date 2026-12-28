@@ -1149,6 +1149,12 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun cancel() = controller.cancel(::log)
 
+    /** For a screen that runs its own client command, see [SessionController.holdReader]. */
+    suspend fun <T> holdReader(label: String, onStop: () -> Unit, work: suspend () -> T): T =
+        controller.holdReader(label, onStop, work)
+
+    fun stopHolder() = controller.stopHolder()
+
     fun forceDisconnect() {
         if (test != null) result = null
         controller.forceReset(::log)

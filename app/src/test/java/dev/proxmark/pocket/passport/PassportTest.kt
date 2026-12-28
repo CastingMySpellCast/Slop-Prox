@@ -1,10 +1,17 @@
 package dev.proxmark.pocket.passport
 
+import android.os.Looper
 import dev.proxmark.pocket.HostPm3Launcher
+import dev.proxmark.pocket.Pm3ForegroundService
+import dev.proxmark.pocket.PocketModel
+import dev.proxmark.pocket.awaitOnMain
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.ProcessPm3Engine
+import dev.proxmark.pocket.screens.passportReader
+import dev.proxmark.pocket.transport.TransportKind
 import java.io.File
 import java.nio.file.Files
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -18,6 +25,8 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -359,6 +368,85 @@ class PassportTest {
         passport.read()
         assertEquals("The read did not finish", passport.error?.title)
         assertNotNull(passport.record)
+    }
+
+    @Test fun aStoppedReadKeepsNothing() {
+        client()
+        for (during in listOf("the preparation", "the read")) {
+            var stops = 0
+            var runs = 0
+            lateinit var passport: PassportController
+            passport = PassportController(launcher, File(root, "scratch"), object : PassportReaderLink {
+                override fun unavailable(): String? = null
+                override suspend fun <T> hold(stopped: () -> Unit, read: suspend () -> T): T {
+                    if (during == "the preparation") passport.cancel()
+                    return read()
+                }
+                override suspend fun execute(command: String, onChunk: (String) -> Unit): Pm3Result {
+                    runs++
+                    SyntheticPassport.write(target(command))
+                    passport.cancel()
+                    passport.cancel()
+                    return Pm3Result(0, "[=] Read EF_COM, len 24\n")
+                }
+                override fun cancel() { stops++ }
+            }, Dispatchers.Unconfined)
+            passport.key = PassportKey(can = "123456")
+            passport.read()
+            assertEquals(during, 1, stops)
+            assertEquals(during, if (during == "the read") 1 else 0, runs)
+            assertEquals(during, "Cancelled", passport.error?.title)
+            assertNull(during, passport.record)
+            assertNull(during, passport.working)
+            assertTrue(during, passport.store.root.listFiles().orEmpty().isEmpty())
+        }
+    }
+
+    @Test fun aReadIsTheRunningCommandAndTakesOneStop() {
+        client()
+        val model = PocketModel(RuntimeEnvironment.getApplication())
+        model.controller.activeDeviceLabel = "PM3_RDV4.0"
+        model.controller.transport = TransportKind.USB_OTG
+        fun idle() = shadowOf(Looper.getMainLooper()).idle()
+        // the Stop of the notification, the terminal's Enter and giving up on a stuck reader
+        val ways = listOf<Pair<String, () -> Unit>>(
+            "notification" to { Pm3ForegroundService.onStopRequested!!.invoke() },
+            "Enter" to { model.sendTerminalEnter() },
+            "Force Reset" to { model.forceDisconnect() }
+        )
+        for ((way, stop) in ways) {
+            model.controller.activeDeviceLabel = "PM3_RDV4.0"
+            val release = CompletableDeferred<Unit>()
+            val link = passportReader(model)
+            val passport = PassportController(launcher, File(root, "scratch"), object : PassportReaderLink by link {
+                override suspend fun execute(command: String, onChunk: (String) -> Unit): Pm3Result {
+                    SyntheticPassport.write(target(command))
+                    release.await()
+                    return Pm3Result(0, "[=] Read EF_COM, len 24\n")
+                }
+            }, Dispatchers.Unconfined)
+            passport.key = PassportKey(can = "123456")
+            passport.read()
+            idle()
+            // the screen stays on and the notification offers Stop, as for any command
+            assertTrue(way, model.busy)
+            assertEquals(way, "hf emrtd dump", model.activeCommandLabel)
+            stop()
+            idle()
+            assertEquals(way, "Cancelled", passport.error?.title)
+            assertTrue(way, passport.stopped)
+            if (way != "Force Reset") {
+                // a second Stop goes no further than the first: the reader stays connected
+                model.cancel()
+                assertTrue(way, model.hardwareConnected)
+            }
+            release.complete(Unit)
+            awaitOnMain("the read to end") { passport.working == null }
+            assertFalse(way, model.busy)
+            assertNull(way, model.activeCommandLabel)
+            assertNull(way, passport.record)
+            assertTrue(way, passport.store.root.listFiles().orEmpty().isEmpty())
+        }
     }
 
     @Test fun aFailedReadExplainsItselfAndLeavesNoFolder() {

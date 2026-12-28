@@ -53,21 +53,27 @@ fun PassportPage(model: PocketModel) {
     val context = LocalContext.current.applicationContext
     val controller = viewModel<PassportController>(factory = viewModelFactory {
         initializer {
-            PassportController(Pm3Runtime(context), File(context.cacheDir, "passport"), object : PassportReaderLink {
-                override fun unavailable(): String? = when {
-                    !model.hardwareConnected -> "Connect a Proxmark3 to read a passport."
-                    model.busy -> "Another command is running on the reader."
-                    else -> null
-                }
-
-                override suspend fun execute(command: String, onChunk: (String) -> Unit): Pm3Result =
-                    model.session.execute(command, onChunk)
-
-                override fun cancel() = model.session.cancel()
-            })
+            PassportController(Pm3Runtime(context), File(context.cacheDir, "passport"), passportReader(model))
         }
     })
     PassportView(controller)
+}
+
+/** The model's reader. A read counts as its running command, with all that follows from it. */
+internal fun passportReader(model: PocketModel): PassportReaderLink = object : PassportReaderLink {
+    override fun unavailable(): String? = when {
+        !model.hardwareConnected -> "Connect a Proxmark3 to read a passport."
+        model.busy -> "Another command is running on the reader."
+        else -> null
+    }
+
+    override suspend fun <T> hold(stopped: () -> Unit, read: suspend () -> T): T =
+        model.holdReader("hf emrtd dump", stopped, read)
+
+    override suspend fun execute(command: String, onChunk: (String) -> Unit): Pm3Result =
+        model.session.execute(command, onChunk)
+
+    override fun cancel() = model.stopHolder()
 }
 
 private val ON_SHARE = { context: Context, file: File ->
@@ -84,20 +90,16 @@ internal fun PassportView(controller: PassportController) {
     var deleting by remember { mutableStateOf<File?>(null) }
     val record = controller.record
     LaunchedEffect(Unit) { controller.refresh() }
-    // on the entry form with nothing running, Back belongs to the shell
-    BackHandler(controller.reading || controller.importing || record != null) {
-        when {
-            controller.reading -> controller.cancel()
-            controller.importing -> controller.cancelImport()
-            else -> controller.close()
-        }
+    // on the entry form, Back belongs to the shell, which also asks before it stops a read
+    BackHandler(controller.importing || record != null) {
+        if (controller.importing) controller.cancelImport() else controller.close()
     }
 
     Column(Modifier.fillMaxSize()) {
         controller.working?.let { working ->
             Body {
                 Progress(working)
-                if (controller.reading) TextButton(onClick = controller::cancel) { Text("Cancel") }
+                if (controller.reading) TextButton(onClick = controller::cancel, enabled = !controller.stopped) { Text("Cancel") }
             }
         }
         controller.error?.let { error ->
@@ -181,7 +183,8 @@ private fun Entry(controller: PassportController, delete: (File) -> Unit) {
                 onClick = controller::read, enabled = idle && problem == null && unavailable == null,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = Corner.control
             ) { Text("Read passport", style = typography.titleMedium) }
-            val hint = unavailable ?: problem.takeIf { key != PassportKey(mode = key.mode) }
+            // during its own read the reader is busy, which is no news to anyone
+            val hint = (unavailable ?: problem.takeIf { key != PassportKey(mode = key.mode) }).takeIf { !controller.reading }
             if (hint != null) Note(hint, Modifier.padding(top = Space.gap))
             if (controller.log.isNotEmpty()) {
                 SectionTitle("Last read")

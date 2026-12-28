@@ -232,9 +232,14 @@ internal class PassportStore(val userDir: File, private val remove: (File) -> Bo
         return left
     }
 
+    /** The folder of a read of this screen, with all that is in it. */
+    fun discard(dir: File) {
+        if (dir.parentFile == root) dir.deleteRecursively()
+    }
+
     /** Folders of reads that got nothing. */
     fun discardIfEmpty(dir: File) {
-        if (dir.parentFile == root && !holdsDump(dir)) dir.deleteRecursively()
+        if (!holdsDump(dir)) discard(dir)
     }
 }
 

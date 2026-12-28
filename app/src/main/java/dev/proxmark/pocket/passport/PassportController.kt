@@ -30,6 +30,9 @@ internal interface PassportReaderLink {
 
     suspend fun execute(command: String, onChunk: (String) -> Unit): Pm3Result
     fun cancel()
+
+    /** Runs a whole read as one use of the reader. A Stop from outside the screen calls [stopped]. */
+    suspend fun <T> hold(stopped: () -> Unit, read: suspend () -> T): T = read()
 }
 
 /**
@@ -84,44 +87,61 @@ internal class PassportController(
         viewModelScope.launch { dumps = withContext(io) { store.dumps() } }
     }
 
-    private var cancelled = false
+    /** The read that is running was told to stop: what it wrote is not kept. */
+    var stopped by mutableStateOf(false)
+        private set
 
     fun read() {
         val typed = key
         if (working != null || typed.problem() != null || reader.unavailable() != null) return
         working = "Reading the chip… keep the passport still."
         reading = true
-        cancelled = false
+        stopped = false
         error = null
         log = ""
         viewModelScope.launch {
+            var folder: File? = null
             try {
-                val dir = withContext(io) {
-                    launcher.prepare()
-                    store.newDump()
-                }
                 val received = StringBuilder()
-                val result = reader.execute("@private hf emrtd dump ${typed.arguments()} --dir \"${dir.absolutePath}\"") { chunk ->
-                    synchronized(received) { received.append(chunk) }
+                val result = reader.hold(::markStopped) {
+                    val dir = withContext(io) {
+                        launcher.prepare()
+                        store.newDump()
+                    }
+                    folder = dir
+                    // a Stop that came while this was prepared keeps the command from the chip
+                    if (stopped) null
+                    else reader.execute("@private hf emrtd dump ${typed.arguments()} --dir \"${dir.absolutePath}\"") { chunk ->
+                        synchronized(received) { received.append(chunk) }
+                    }
                 }
-                val printed = plainLines(synchronized(received) { received.toString() }.ifEmpty { result.output })
+                val dir = checkNotNull(folder)
+                val printed = plainLines(synchronized(received) { received.toString() }.ifEmpty { result?.output.orEmpty() })
                 val text = redact(printed)
                 log = text.trim()
-                val failure = PassportErrors.classify(printed.lines(), usedCan = typed.can.isNotEmpty())
-                if (withContext(io) { holdsDump(dir) }) {
-                    withContext(io) { File(dir, READ_LOG).writeText(text) }
-                    load(dir)
-                    error = if (cancelled) PassportErrors.CANCELLED
-                    else failure ?: result.error?.let { ReadError("The read did not finish", it) }
+                if (stopped) {
+                    // half a dump would pass for the whole document
+                    withContext(io) { store.discard(dir) }
                 } else {
-                    withContext(io) { store.discardIfEmpty(dir) }
-                    error = if (cancelled) PassportErrors.CANCELLED
-                    else failure ?: result.error?.let { ReadError("The read failed", it) } ?: PassportErrors.NOTHING
+                    val failure = PassportErrors.classify(printed.lines(), usedCan = typed.can.isNotEmpty())
+                    if (withContext(io) { holdsDump(dir) }) {
+                        reading = false
+                        working = "Opening the dump…"
+                        withContext(io) { File(dir, READ_LOG).writeText(text) }
+                        load(dir)
+                        error = failure ?: result?.error?.let { ReadError("The read did not finish", it) }
+                    } else {
+                        withContext(io) { store.discardIfEmpty(dir) }
+                        error = failure ?: result?.error?.let { ReadError("The read failed", it) } ?: PassportErrors.NOTHING
+                    }
                 }
             } catch (e: CancellationException) {
+                // the screen is gone, a stopped read still leaves nothing
+                if (stopped) folder?.let(store::discard)
                 throw e
             } catch (e: Exception) {
-                error = ReadError("The read failed", e.message ?: "The client could not run.")
+                withContext(io) { folder?.let { if (stopped) store.discard(it) else store.discardIfEmpty(it) } }
+                if (!stopped) error = ReadError("The read failed", e.message ?: "The client could not run.")
             } finally {
                 working = null
                 reading = false
@@ -130,11 +150,16 @@ internal class PassportController(
         }
     }
 
+    /** One Stop per read: a second would end the client and disconnect the reader. */
     fun cancel() {
-        if (!reading) return
-        cancelled = true
-        error = PassportErrors.CANCELLED
+        if (!reading || stopped) return
+        markStopped()
         reader.cancel()
+    }
+
+    private fun markStopped() {
+        stopped = true
+        error = PassportErrors.CANCELLED
     }
 
     fun open(dir: File) {

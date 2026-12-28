@@ -113,6 +113,8 @@ class SessionController(
     private var disconnectJob: Job? = null
     private var startupJob: Job? = null
     private var execGeneration: Long = 0L
+    /** Set while a screen has the reader through [holdReader], and tells it to stop. */
+    private var holderStop: (() -> Unit)? = null
     internal var legacyRadioConnected = false
 
     // Coalesced stream chunk staging so high-throughput commands (`hf mf autopwn`, `trace list`,
@@ -1129,6 +1131,7 @@ class SessionController(
         legacyRadioConnected = false
         connecting = false
         flashing = false
+        holderStop = null
         progress = null
         activeCommandLabel = null
         cancelRequested = false
@@ -1190,6 +1193,8 @@ class SessionController(
         }
         appendNotice("\n\u001B[31m[!] Force reset requested — tearing down transport and resetting command state.\u001B[0m\n")
         onLog("Transport force-reset.")
+        // for whoever holds the reader this is a Stop
+        holderStop?.invoke()
         session.killClient()
         disconnect()
     }
@@ -1205,6 +1210,10 @@ class SessionController(
                 if (stops) "\n\u001B[33m[^C] Stopping…\u001B[0m\n"
                 else "\n\u001B[33m[!] Stopping is ignored while firmware is being written.\u001B[0m\n"
             )
+            return
+        }
+        if (holderStop != null) {
+            stopHolder()
             return
         }
         if (activeCommandLabel != null && !connecting && !cancelRequested) {
@@ -1242,6 +1251,49 @@ class SessionController(
             liveTune = liveTune?.copy(active = false)
             onLog("Cancelled.")
         }
+    }
+
+    /**
+     * Runs a screen's own client work as the running command: the reader counts as busy, the
+     * screen stays on, the notification offers Stop and nothing else can be started. [onStop]
+     * is told when a Stop arrives, then the client is asked to stop.
+     */
+    suspend fun <T> holdReader(label: String, onStop: () -> Unit, work: suspend () -> T): T {
+        if (busy) throw IOException("Another command is running on the reader.")
+        probeJob?.cancel()
+        probeJob = null
+        val generation = ++execGeneration
+        holderStop = onStop
+        progress = "Running $label…"
+        activeCommandLabel = label
+        cancelRequested = false
+        endInput()
+        syncForegroundService()
+        try {
+            return work()
+        } finally {
+            // a disconnect meanwhile has cleared all of it already
+            if (execGeneration == generation) {
+                holderStop = null
+                progress = null
+                activeCommandLabel = null
+                cancelRequested = false
+                syncForegroundService()
+            }
+        }
+    }
+
+    /**
+     * Stop for the work of [holdReader]: one stop signal. It never goes further, so a second
+     * tap cannot kill a client that is slow to answer.
+     */
+    fun stopHolder() {
+        val stop = holderStop ?: return
+        if (cancelRequested) return
+        cancelRequested = true
+        stop()
+        session.cancel()
+        appendNotice("\n\u001B[33m[^C] Stop requested… (tap Force Reset if the reader is stuck)\u001B[0m\n")
     }
 
     /** Reads the preferences with `prefs show --json` into [clientPreferences]. */
@@ -2064,6 +2116,11 @@ class SessionController(
         if (activeCommandLabel == null) return false
         val line = text.trimEnd('\r', '\n').replace(Regex("[\r\n]+"), " ")
         flushPendingOutput()
+        // Enter is how such a command is stopped, and whoever holds the reader has to hear of it
+        if (holderStop != null && line.isEmpty()) {
+            stopHolder()
+            return true
+        }
         if (!session.sendInput(line)) {
             if (line.isNotEmpty()) {
                 appendNotice("\u001B[33m[!] Nothing was sent: the running command is not asking for input.\u001B[0m\n")
