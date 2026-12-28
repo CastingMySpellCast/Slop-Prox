@@ -136,27 +136,7 @@ object DumpInterop {
         val compact = d.replace(" ", "").replace(":", "")
         if (!compact.all { it in '0'..'9' || it in 'A'..'F' }) return null
 
-        val lower = kt.lowercase()
-        val (clone, sim) = when {
-            lower.contains("em4100") || lower.contains("em410") ->
-                "lf em 410x clone --id $compact" to "lf em 410x sim --id $compact"
-            lower.contains("h10301") -> {
-                val fc = compact.take(2).toIntOrNull(16)
-                val cn = compact.drop(2).take(4).toIntOrNull(16)
-                if (fc != null && cn != null) {
-                    "lf hid clone -w H10301 --fc $fc --cn $cn" to "lf hid sim -w H10301 --fc $fc --cn $cn"
-                } else {
-                    "lf hid clone -r $compact" to "lf hid sim -r $compact"
-                }
-            }
-            lower.contains("indala") ->
-                "lf indala clone -r $compact" to "lf indala sim -r $compact"
-            lower.contains("awid") ->
-                "lf awid clone -r $compact" to "lf awid sim -r $compact"
-            lower.contains("ioprox") ->
-                "lf io clone -r $compact" to "lf io sim -r $compact"
-            else -> null to null
-        }
+        val (clone, sim) = flipperCommands(kt.lowercase(), compact)
 
         return FlipperRfidCard(
             keyType = kt,
@@ -165,6 +145,58 @@ object DumpInterop {
             cloneCommand = clone,
             simCommand = sim
         )
+    }
+
+    /**
+     * Clone and sim commands for a Flipper key. Its Data field holds what the Flipper decoded,
+     * which for AWID, Indala and ioProx is not the raw frame the client's --raw takes. The layouts
+     * are those of lib/lfrfid/protocols in the Flipper firmware.
+     */
+    private fun flipperCommands(type: String, hex: String): Pair<String?, String?> {
+        val none: Pair<String?, String?> = null to null
+        fun both(command: String, args: String): Pair<String?, String?> =
+            "$command clone $args" to "$command sim $args"
+        // bits counted from the start of the data, most significant first
+        val bits = hex.map { it.digitToInt(16).toString(2).padStart(4, '0') }.joinToString("")
+        fun value(from: Int, length: Int) = bits.substring(from, from + length).toInt(2)
+
+        return when {
+            type.contains("em410") -> {
+                // EM4100/32 and /16 are slower variants, and the client cannot simulate the second
+                val clock = type.substringAfter('/', "")
+                when (clock) {
+                    "" -> both("lf em 410x", "--id $hex")
+                    "32" -> both("lf em 410x", "--clk 32 --id $hex")
+                    "16" -> "lf em 410x clone --clk 16 --id $hex" to null
+                    else -> none
+                }
+            }
+            type.contains("h10301") ->
+                if (hex.length == 6) both("lf hid", "-w H10301 --fc ${value(0, 8)} --cn ${value(8, 16)}") else none
+            // 4 bytes: 29 bits of a 64-bit frame that starts with the preamble a0000000 1
+            type.contains("indala") ->
+                if (hex.length == 8) {
+                    val word = "1" + bits.substring(0, 27) + "00" + bits.substring(27, 29)
+                    both("lf indala", "-r a0000000%08x".format(word.toLong(2)))
+                } else {
+                    none
+                }
+            // 9 bytes: the format length, then the Wiegand bits. Only 26-bit has known fields
+            type.contains("awid") ->
+                if (hex.length == 18 && value(0, 8) == 26) {
+                    both("lf awid", "--fmt 26 --fc ${value(9, 8)} --cn ${value(17, 16)}")
+                } else {
+                    none
+                }
+            // 4 bytes: facility code, version, card number
+            type.contains("ioprox") ->
+                if (hex.length == 8) {
+                    both("lf io", "--vn ${value(8, 8)} --fc ${value(0, 8)} --cn ${value(16, 16)}")
+                } else {
+                    none
+                }
+            else -> none
+        }
     }
 
     /** Parses MIFARE Classic Tool (`.mct`) dumps (`+Sector: N` followed by 32-hex lines). */
