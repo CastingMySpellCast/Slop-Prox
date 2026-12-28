@@ -99,6 +99,7 @@ class ProcessPm3Engine(
     override fun isRdv4Fw(): Boolean = client.connected && client.capabilities?.isRdv4 == true
     override fun hasFlash(): Boolean = client.connected && client.capabilities?.hasFlash == true
     override fun hasSmartcard(): Boolean = client.connected && client.capabilities?.hasSmartcard == true
+    override fun viaFpc(): Boolean = client.connected && client.capabilities?.viaFpc == true
     override fun clientVersion(): String = if (isNativeAvailable) launcher.version else "Unavailable"
 
     override fun execute(command: String, onChunk: (String) -> Unit): Pm3Result {

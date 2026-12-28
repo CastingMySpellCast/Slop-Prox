@@ -33,6 +33,7 @@ import dev.proxmark.pocket.tools.WorkflowContext
 import dev.proxmark.pocket.transport.BleDeviceInfo
 import dev.proxmark.pocket.transport.BleScanner
 import dev.proxmark.pocket.transport.TransportKind
+import dev.proxmark.pocket.transport.UsbAdapters
 import dev.proxmark.pocket.transport.UsbReaderDevice
 import dev.proxmark.pocket.transport.UsbSerialFinder
 import java.io.File
@@ -130,6 +131,12 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         private set
     var usbDevices by mutableStateOf(emptyList<UsbReaderDevice>())
         private set
+    /** The speed a serial adapter is opened at; a Proxmark's own USB port ignores it. */
+    var adapterBaud by mutableStateOf(
+        prefs.getInt("usb_adapter_baud", UsbAdapters.DEFAULT_BAUD)
+            .takeIf { it in UsbAdapters.BAUD_RANGE } ?: UsbAdapters.DEFAULT_BAUD
+    )
+        private set
     var bleDevices by mutableStateOf(emptyList<BleDeviceInfo>())
         private set
     var bleScanning by mutableStateOf(false)
@@ -152,6 +159,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     // Delegated live session, hardware, terminal, oscilloscope & workflow state (survives Activity recreation)
     val peer get() = controller.peer
     val activeUsbDevice get() = controller.activeUsbDevice
+    val activeAdapter get() = controller.activeAdapter
     val activeDeviceLabel get() = controller.activeDeviceLabel
     val transport get() = controller.transport
     val isPm5 get() = controller.isPm5
@@ -775,6 +783,12 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         usbDevices = UsbSerialFinder.connectedDevices(getApplication())
     }
 
+    fun selectAdapterBaud(baudRate: Int) {
+        if (baudRate !in UsbAdapters.BAUD_RANGE) return
+        adapterBaud = baudRate
+        prefs.edit().putInt("usb_adapter_baud", baudRate).apply()
+    }
+
     private fun refreshClassicDevices() {
         paired = emptyList()
         picker = try {
@@ -874,7 +888,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             }
             TransportKind.USB_OTG -> {
                 refreshUsbDevices()
-                val match = usbDevices.firstOrNull { it.vidPid.equals(last.address, ignoreCase = true) }
+                val same = usbDevices.filter { it.vidPid.equals(last.address, ignoreCase = true) }
+                // the port number tells an adapter's serial ports apart
+                val match = same.firstOrNull { it.port == last.port } ?: same.firstOrNull()
                     ?: usbDevices.firstOrNull { it.isKnownProxmark }
                 if (match != null && UsbSerialFinder.hasPermission(getApplication(), match.device)) {
                     connectUsb(match)
@@ -903,7 +919,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun connectUsb(reader: UsbReaderDevice) {
         if (busy || connected) return
         dismissPicker()
-        controller.connectUsb(reader, ::log)
+        controller.connectUsb(reader, ::log, adapterBaud)
     }
 
     fun connectBle(device: BleDeviceInfo) {
@@ -1127,6 +1143,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             .map { f -> "$prefixWithoutLast $f" }
             .take(8)
     }
+
+    /** Why the reader in use cannot be flashed, or null. Ask before offering to flash. */
+    fun flashRefusal(): String? = controller.flashRefusal()
 
     fun flashFirmware(imagePaths: List<String>, unlockBootloader: Boolean, force: Boolean) {
         if (busy || imagePaths.isEmpty()) return

@@ -20,6 +20,8 @@ import dev.proxmark.pocket.transport.BleDeviceInfo
 import dev.proxmark.pocket.transport.BleScanner
 import dev.proxmark.pocket.transport.HardwareLink
 import dev.proxmark.pocket.transport.TransportKind
+import dev.proxmark.pocket.transport.UsbAdapterChip
+import dev.proxmark.pocket.transport.UsbAdapters
 import dev.proxmark.pocket.transport.UsbReaderDevice
 import dev.proxmark.pocket.transport.UsbSerialFinder
 import java.io.File
@@ -41,6 +43,9 @@ import kotlinx.coroutines.withContext
 
 /** A picture the client opened, such as an e-passport face or an NDEF image. */
 data class Pm3Picture(val file: String, val title: String)
+
+/** The serial adapter a USB connection goes through, and how its port is set. */
+data class ActiveAdapter(val chip: UsbAdapterChip, val port: Int, val baudRate: Int)
 
 /**
  * Process-scoped session & command execution controller owned by [PocketApplication].
@@ -86,6 +91,9 @@ class SessionController(
     // Connection & hardware state
     var peer by mutableStateOf<Peer?>(null)
     var activeUsbDevice by mutableStateOf<UsbDevice?>(null)
+    /** Set while the USB device in use is a serial adapter rather than the Proxmark itself. */
+    var activeAdapter by mutableStateOf<ActiveAdapter?>(null)
+        private set
     var activeDeviceLabel by mutableStateOf<String?>(null)
     var transport by mutableStateOf(TransportKind.OFFLINE)
     var isPm5 by mutableStateOf(false)
@@ -610,24 +618,34 @@ class SessionController(
         }
     }
 
-    fun connectUsb(reader: UsbReaderDevice, onLog: (String) -> Unit = {}) {
+    /** [baudRate] is the UART speed for a serial adapter; a Proxmark's own port ignores it. */
+    fun connectUsb(reader: UsbReaderDevice, onLog: (String) -> Unit = {}, baudRate: Int = UsbAdapters.DEFAULT_BAUD) {
         if (busy || connected) return
         probeJob?.cancel()
         clearOutput()
+        val adapter = reader.adapter?.let { ActiveAdapter(it, reader.port, baudRate) }
         activeUsbDevice = reader.device
+        activeAdapter = adapter
         activeDeviceLabel = reader.name
         transport = TransportKind.USB_OTG
         connecting = true
         launchAction(onLog) {
             awaitPendingDisconnect()
-            val link = openLink { UsbSerialFinder.open(appContext, reader.device) }
+            val link = openLink {
+                UsbSerialFinder.open(appContext, reader.device, adapter?.baudRate ?: UsbAdapters.DEFAULT_BAUD, reader.port)
+            }
             val start = System.nanoTime()
             if (session.hasNativeEngine) {
-                val openRes = session.openHardwareLink(
-                    link = link,
-                    onDisconnected = { scope.launch { lostConnection(onLog) } },
-                    onChunk = { chunk -> enqueueStreamChunk(chunk) }
-                )
+                val openRes = try {
+                    session.openHardwareLink(
+                        link = link,
+                        onDisconnected = { scope.launch { lostConnection(onLog) } },
+                        onChunk = { chunk -> enqueueStreamChunk(chunk) }
+                    )
+                } catch (e: IOException) {
+                    // over a UART the usual causes are the wiring, the speed and the firmware
+                    throw adapter?.let { IOException(UsbAdapters.noAnswer(it.chip, it.baudRate, e.message), e) } ?: e
+                }
                 flushPendingOutput()
                 latency = ((System.nanoTime() - start + 999_999) / 1_000_000).toInt().coerceAtLeast(1)
                 isPm5 = session.isPm5()
@@ -638,7 +656,8 @@ class SessionController(
                 link.close()
                 throw IOException("USB OTG requires the native Proxmark3 engine.")
             }
-            onLastConnectionSaved?.invoke(TransportKind.USB_OTG, reader.name, reader.vidPid, 0)
+            // for USB the port is the adapter's serial port
+            onLastConnectionSaved?.invoke(TransportKind.USB_OTG, reader.name, reader.vidPid, reader.port)
             connecting = false
             syncForegroundService()
             schedulePostConnectTelemetryProbe()
@@ -764,6 +783,7 @@ class SessionController(
         knownVaultCard = null
         peer = null
         activeUsbDevice = null
+        activeAdapter = null
         activeDeviceLabel = null
         isPm5 = false
         latency = null
@@ -1097,12 +1117,15 @@ class SessionController(
         attempt: Int,
         requestedDeviceIds: MutableSet<Int>
     ): HardwareLink? {
-        if (attempt == 0 && UsbSerialFinder.hasPermission(appContext, initialDevice)) {
+        // the bootloader only speaks USB, so a serial adapter is never the reader here
+        if (attempt == 0 && UsbSerialFinder.hasPermission(appContext, initialDevice) &&
+            UsbSerialFinder.adapterOf(initialDevice) == null
+        ) {
             return runCatching { UsbSerialFinder.open(appContext, initialDevice) }.getOrNull()
         }
         val start = System.currentTimeMillis()
         while (System.currentTimeMillis() - start < BOOTLOADER_WAIT_MS && flashing) {
-            val devices = UsbSerialFinder.connectedDevices(appContext)
+            val devices = UsbSerialFinder.connectedDevices(appContext).filter { it.adapter == null }
             // the old device can linger for a moment while the reader restarts
             val candidates = devices.filter {
                 attempt != 1 || it.device.deviceId != initialDevice.deviceId ||
@@ -1125,6 +1148,15 @@ class SessionController(
         return null
     }
 
+    /** Why the reader in use cannot be flashed or put into its bootloader, or null. */
+    fun flashRefusal(): String? = when {
+        demo -> null
+        activeAdapter != null -> UsbAdapters.FLASH_REFUSED
+        // such as a UART bridge that presents itself as CDC-ACM
+        hardwareConnected && transport == TransportKind.USB_OTG && session.viaFpc() -> UsbAdapters.FLASH_REFUSED_UART
+        else -> null
+    }
+
     fun flashFirmware(
         imagePaths: List<String>,
         unlockBootloader: Boolean,
@@ -1135,6 +1167,11 @@ class SessionController(
         skipBwm: Boolean = false
     ) {
         if (busy || imagePaths.isEmpty()) return
+        flashRefusal()?.let { refusal ->
+            appendOutput("\u001B[31m[-] $refusal\u001B[0m\n")
+            error = refusal
+            return
+        }
         probeJob?.cancel()
         val names = imagePaths.joinToString(", ") { File(it).name }
         appendOutput("\u001B[1;33m[flash]\u001B[0m Flashing $names…\n")
@@ -1190,7 +1227,13 @@ class SessionController(
                     }
                     transport == TransportKind.WIFI_TCP ->
                         session.flashOverTcp(tcpHost, tcpPort, request, output)
-                    else -> throw IOException("Plug the reader in by USB, or connect it first.")
+                    else -> throw IOException(
+                        if (UsbSerialFinder.connectedDevices(appContext).any { it.adapter != null }) {
+                            UsbAdapters.FLASH_REFUSED
+                        } else {
+                            "Plug the reader in by USB, or connect it first."
+                        }
+                    )
                 }
                 finished = true
                 flushPendingOutput()

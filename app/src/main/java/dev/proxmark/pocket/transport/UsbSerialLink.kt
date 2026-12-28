@@ -16,12 +16,27 @@ data class UsbReaderDevice(
     val device: UsbDevice,
     val name: String,
     val vidPid: String,
-    val isKnownProxmark: Boolean
-)
+    val isKnownProxmark: Boolean,
+    /** Set for a USB to UART bridge, which leads to a Proxmark's UART and is not one itself. */
+    val adapter: UsbAdapterChip? = null,
+    /** Which of the adapter's serial ports this entry stands for, from 0. */
+    val port: Int = 0,
+    val portCount: Int = 1
+) {
+    /** What the device is, for the line under its name. */
+    val description: String
+        get() = when {
+            adapter != null -> "Serial adapter (${adapter.label})" +
+                if (portCount > 1) " · port ${port + 1} of $portCount" else ""
+            isKnownProxmark -> "Proxmark"
+            else -> "CDC-ACM"
+        }
+}
 
 /**
- * Pure Android UsbManager CDC-ACM serial driver supporting Proxmark3 RDV4, PM3 Easy,
- * Generic Proxmark3, and Proxmark5 wired over USB OTG without external serial libraries.
+ * The USB devices a Proxmark can be reached through: the reader itself over CDC-ACM
+ * (Proxmark3 RDV4, PM3 Easy, Generic Proxmark3 and Proxmark5, driven here without a
+ * serial library), or a CP210x, FTDI, CH34x or PL2303 adapter wired to its UART.
  */
 object UsbSerialFinder {
     const val ACTION_USB_PERMISSION = "dev.proxmark.pocket.USB_PERMISSION"
@@ -32,8 +47,15 @@ object UsbSerialFinder {
         0x502D to 0x502D  // Alternate Proxmark3 VID/PID (upstream udev rules)
     )
 
+    private fun isKnownProxmark(device: UsbDevice) =
+        (device.vendorId to device.productId) in KNOWN_PROXMARK_IDS
+
+    /** The bridge chip [device] is, or null for a Proxmark or anything else. */
+    fun adapterOf(device: UsbDevice): UsbAdapterChip? =
+        if (isKnownProxmark(device)) null else UsbAdapterChip.of(device.vendorId, device.productId)
+
     fun isSupported(device: UsbDevice): Boolean {
-        if ((device.vendorId to device.productId) in KNOWN_PROXMARK_IDS) return true
+        if (isKnownProxmark(device) || adapterOf(device) != null) return true
         if (device.deviceClass == UsbConstants.USB_CLASS_COMM) return true
         for (i in 0 until device.interfaceCount) {
             val iface = device.getInterface(i)
@@ -50,22 +72,34 @@ object UsbSerialFinder {
         val manager = context.getSystemService(UsbManager::class.java) ?: return emptyList()
         return manager.deviceList.values
             .filter { isSupported(it) }
-            .map { dev ->
-                val known = (dev.vendorId to dev.productId) in KNOWN_PROXMARK_IDS
+            .flatMap { dev ->
+                val known = isKnownProxmark(dev)
+                val adapter = adapterOf(dev)
                 val prod = dev.productName?.trim().orEmpty()
                 val label = when {
                     prod.isNotEmpty() -> prod
                     known -> "Proxmark (USB)"
+                    adapter != null -> "${adapter.label} serial adapter"
                     else -> "USB Serial (${"%04X:%04X".format(dev.vendorId, dev.productId)})"
                 }
-                UsbReaderDevice(
-                    device = dev,
-                    name = label,
-                    vidPid = "%04X:%04X".format(dev.vendorId, dev.productId),
-                    isKnownProxmark = known
-                )
+                // one entry for each serial port of an adapter, as a desktop lists them
+                val ports = adapter?.ports(dev)?.size?.coerceAtLeast(1) ?: 1
+                List(ports) { port ->
+                    UsbReaderDevice(
+                        device = dev,
+                        name = label,
+                        vidPid = "%04X:%04X".format(dev.vendorId, dev.productId),
+                        isKnownProxmark = known,
+                        adapter = adapter,
+                        port = port,
+                        portCount = ports
+                    )
+                }
             }
-            .sortedWith(compareBy<UsbReaderDevice>({ !it.isKnownProxmark }, { it.name.lowercase() }))
+            .sortedWith(
+                compareBy<UsbReaderDevice>({ !it.isKnownProxmark }, { it.adapter != null }, { it.name.lowercase() })
+                    .thenBy { it.port }
+            )
     }
 
     fun hasPermission(context: Context, device: UsbDevice): Boolean {
@@ -73,7 +107,14 @@ object UsbSerialFinder {
         return manager.hasPermission(device)
     }
 
-    fun open(context: Context, device: UsbDevice, baudRate: Int = 115200): UsbSerialLink {
+    /** [baudRate] and [port] matter for adapters; a Proxmark's own port ignores the rate. */
+    fun open(
+        context: Context,
+        device: UsbDevice,
+        baudRate: Int = UsbAdapters.DEFAULT_BAUD,
+        port: Int = 0
+    ): HardwareLink {
+        adapterOf(device)?.let { return UsbAdapters.open(context, device, it, port, baudRate) }
         val manager = context.getSystemService(UsbManager::class.java)
             ?: throw IOException("USB Host is unavailable on this device.")
         if (!manager.hasPermission(device)) {

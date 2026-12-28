@@ -56,6 +56,8 @@ interface Pm3Engine {
     fun isRdv4Fw(): Boolean = false
     fun hasFlash(): Boolean = false
     fun hasSmartcard(): Boolean = false
+    /** The connected reader answers over its UART (FPC or an add-on on it), not USB. */
+    fun viaFpc(): Boolean = false
     fun clientVersion(): String
     fun execute(command: String, onChunk: (String) -> Unit = {}): Pm3Result
     fun cancel()

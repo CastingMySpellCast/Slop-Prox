@@ -74,6 +74,7 @@ class Pm3SessionManager(
     fun isRdv4Fw(): Boolean = engine.isRdv4Fw()
     fun hasFlash(): Boolean = engine.hasFlash()
     fun hasSmartcard(): Boolean = engine.hasSmartcard()
+    fun viaFpc(): Boolean = engine.viaFpc()
 
     suspend fun openHardwareLink(
         link: HardwareLink,
