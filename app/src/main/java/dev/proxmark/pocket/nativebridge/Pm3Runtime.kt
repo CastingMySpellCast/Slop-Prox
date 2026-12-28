@@ -139,6 +139,7 @@ class Pm3Runtime(
 
         for (name in toolNames()) link(File(nativeDir, "lib$name.so"), File(binDir, name))
         for (name in listOf("pm3", "proxmark3", "dir")) link(pty, File(binDir, name))
+        for (name in listOf("python3", "python")) link(File(nativeDir, "libpm3python.so"), File(binDir, name))
         // some host tools look for dictionaries in the desktop source layout
         val desktop = File(homeDir, "proxmark3/client").apply { mkdirs() }
         for (name in listOf("dictionaries", "resources")) link(File(shareDir, name), File(desktop, name))
@@ -156,6 +157,8 @@ class Pm3Runtime(
         "PM3_SHARE_DIR" to shareDir.absolutePath,
         "PM3_USER_DIR" to userDir.absolutePath,
         "PYTHONHOME" to pythonDir.absolutePath,
+        // OpenSSL's built-in certificate path does not exist on Android, HTTPS from scripts needs this
+        "SSL_CERT_FILE" to File(pythonDir, "lib/python3.11/site-packages/certifi/cacert.pem").absolutePath,
         "LD_LIBRARY_PATH" to nativeDir.absolutePath,
         "TMPDIR" to tmpDir.absolutePath,
         "PATH" to binDir.absolutePath + ":/system/bin",
