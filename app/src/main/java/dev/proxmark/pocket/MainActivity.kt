@@ -59,6 +59,18 @@ internal object FileStaging {
         return if (cleaned.isBlank() || cleaned == "." || cleaned == "..") fallback else cleaned
     }
 
+    /** `dir/name`, or `name-001` and so on when a file with other contents already has that name. */
+    fun unusedFile(dir: File, name: String, contents: ByteArray): File {
+        val stem = name.substringBeforeLast('.')
+        val extension = name.removePrefix(stem)
+        var n = 0
+        while (true) {
+            val file = File(dir, if (n == 0) name else "$stem-${n.toString().padStart(3, '0')}$extension")
+            if (!file.exists() || (file.isFile && file.readBytes().contentEquals(contents))) return file
+            n++
+        }
+    }
+
     fun stageStream(
         stream: InputStream?,
         targetDir: File,

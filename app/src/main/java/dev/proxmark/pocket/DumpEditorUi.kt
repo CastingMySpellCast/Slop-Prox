@@ -45,7 +45,7 @@ internal fun WorkspaceInspectorSheet(
     onDismiss: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
-    onSaveModifiedDump: (suggestedName: String, bytes: ByteArray, cloneCommand: String?) -> Unit,
+    onSaveModifiedDump: (suggestedName: String, bytes: ByteArray, cloneCommand: String?) -> String?,
     onSyncKeysToDictionary: (File) -> Int,
     onWriteViaPhoneNfc: (name: String, bytes: ByteArray, structured: StructuredDump) -> Unit = { _, _, _ -> },
     onRunCommand: (String) -> Unit
@@ -236,9 +236,9 @@ internal fun WorkspaceInspectorSheet(
                                 if (exported != null) {
                                     val stem = entry.file.nameWithoutExtension
                                     val outName = if (dirty) "${stem}_edited.${fmt.extension}" else "$stem.${fmt.extension}"
-                                    onSaveModifiedDump(outName, exported, null)
-                                    dirty = false
-                                    statusMessage = "Saved $outName to Vault."
+                                    val saved = onSaveModifiedDump(outName, exported, null)
+                                    dirty = dirty && saved == null
+                                    statusMessage = if (saved != null) "Saved $saved to Vault." else "Could not save $outName."
                                 }
                             },
                             label = { Text(fmt.label, fontSize = 11.sp) }
@@ -303,9 +303,9 @@ internal fun WorkspaceInspectorSheet(
                                     } else {
                                         workingBytes!!
                                     }
-                                    onSaveModifiedDump(suggestedName, payload, null)
-                                    dirty = false
-                                    statusMessage = "Saved $suggestedName to Vault."
+                                    val saved = onSaveModifiedDump(suggestedName, payload, null)
+                                    dirty = saved == null
+                                    statusMessage = if (saved != null) "Saved $saved to Vault." else "Could not save $suggestedName."
                                 },
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)

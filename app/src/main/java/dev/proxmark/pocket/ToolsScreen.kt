@@ -583,7 +583,7 @@ fun ColumnScope.ToolsScreen(
             onShare = { shareFile(entry.file) },
             onDelete = { model.deleteWorkspaceEntry(entry) },
             onSaveModifiedDump = { suggestedName, bytes, cloneCmd ->
-                model.saveModifiedDump(suggestedName, bytes, cloneCmd)
+                model.saveModifiedDump(suggestedName, bytes, cloneCmd)?.name
             },
             onSyncKeysToDictionary = { file -> model.syncKeysFromFileToDictionary(file) },
             onWriteViaPhoneNfc = { name, bytes, structured ->

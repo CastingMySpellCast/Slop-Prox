@@ -580,8 +580,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val safeName = suggestedName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "edited_dump.bin" }
         val base = Pm3Resources.pm3Dir(getApplication())
         base.mkdirs()
-        val target = File(base, safeName)
         val saved = runCatching {
+            val target = FileStaging.unusedFile(base, safeName, bytes)
             target.writeBytes(bytes)
             resourcesDirty = true
             refreshResourcesState(force = true)
@@ -589,7 +589,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }.getOrNull()
         if (saved != null && !cloneCommand.isNullOrBlank()) {
             closePreview()
-            runTerminalCommand(cloneCommand, switchToTerminal = true)
+            runTerminalCommand(cloneCommand.replace(suggestedName, saved.name), switchToTerminal = true)
         }
         return saved
     }
@@ -663,8 +663,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val base = Pm3Resources.pm3Dir(getApplication())
         val targetDir = if (workspacePath.isBlank()) base else File(base, workspacePath)
         targetDir.mkdirs()
-        val target = File(targetDir, safeName)
         return runCatching {
+            val target = FileStaging.unusedFile(targetDir, safeName, bytes)
             target.writeBytes(bytes)
             resourcesDirty = true
             refreshResourcesState(force = true)

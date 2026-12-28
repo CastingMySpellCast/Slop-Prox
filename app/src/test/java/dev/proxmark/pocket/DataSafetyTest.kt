@@ -102,4 +102,15 @@ class DataSafetyTest {
         assertTrue(TagParser.hasWriteError(skipped, cmd))
         assertTrue(TagParser.hasWriteError("[!] could not find file", cmd))
     }
+
+    @Test fun savingUnderATakenNameKeepsBothFiles() {
+        val dir = tmp.newFolder("vault")
+        val original = File(dir, "card-dump.bin").apply { writeBytes(byteArrayOf(1)) }
+        assertEquals(original, FileStaging.unusedFile(dir, "card-dump.bin", byteArrayOf(1)))
+        val other = FileStaging.unusedFile(dir, "card-dump.bin", byteArrayOf(2))
+        assertEquals("card-dump-001.bin", other.name)
+        other.writeBytes(byteArrayOf(2))
+        assertEquals("card-dump-002.bin", FileStaging.unusedFile(dir, "card-dump.bin", byteArrayOf(3)).name)
+        assertEquals("notes-001", FileStaging.unusedFile(File(dir, ".").also { File(dir, "notes").writeText("a") }, "notes", byteArrayOf()).name)
+    }
 }
