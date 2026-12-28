@@ -64,16 +64,17 @@ object UsbAdapters {
     val BAUD_RANGE = 300..6_000_000
 
     const val FLASH_REFUSED = "Firmware cannot be flashed through a serial adapter: the bootloader only answers " +
-        "on the Proxmark's own USB port. Disconnect, plug the Proxmark into the phone with a USB cable, then flash."
+        "on the Proxmark's own USB port. Unplug the adapter, connect the Proxmark to the phone with a USB cable, " +
+        "then flash."
 
     const val FLASH_REFUSED_UART = "This reader is connected over its UART, and the bootloader only answers on " +
         "the Proxmark's own USB port. Disconnect, plug the Proxmark into the phone with a USB cable, then flash."
 
     fun noAnswer(chip: UsbAdapterChip, baudRate: Int, clientSaid: String?): String =
         "Could not reach a Proxmark through the ${chip.label} serial adapter at $baudRate baud. Check that TX and RX " +
-            "are crossed (adapter TX to FPC pin 6, adapter RX to pin 7), GND is connected and the reader is powered, " +
-            "that this is the baud rate of its UART, and that its firmware has FPC UART support (the Blue Shark build)." +
-            clientSaid?.let { " The client said: $it" }.orEmpty()
+            "are crossed (on an RDV4 the adapter's TX goes to FPC pin 6 and its RX to pin 7), GND is connected and " +
+            "the reader is powered, that this is the baud rate of its UART, and that its firmware has FPC UART " +
+            "support (the Blue Shark build)." + clientSaid?.let { " The client said: $it" }.orEmpty()
 
     @Throws(IOException::class)
     fun open(context: Context, device: UsbDevice, chip: UsbAdapterChip, portIndex: Int, baudRate: Int): HardwareLink {
