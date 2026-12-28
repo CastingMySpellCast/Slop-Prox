@@ -1,0 +1,29 @@
+doc: list hw disconnect
+
+The Android app builds its command list and completion from this file, which
+lacked the command patch 0008 adds.  The entry is generated with
+client/pyscripts/pm3_help2json.py from the help of this client.
+
+diff --git a/doc/commands.json b/doc/commands.json
+index 250fae5..5b073bc 100644
+--- a/doc/commands.json
++++ b/doc/commands.json
+@@ -12051,6 +12051,18 @@
+             ],
+             "usage": "hw detectreader [-hLH]"
+         },
++        "hw disconnect": {
++            "command": "hw disconnect",
++            "description": "Disconnects from the Proxmark3 device and stops trying to reconnect",
++            "notes": [
++                "hw disconnect"
++            ],
++            "offline": true,
++            "options": [
++                "-h, --help This help"
++            ],
++            "usage": "hw disconnect [-h]"
++        },
+         "hw fpgaoff": {
+             "command": "hw fpgaoff",
+             "description": "Turn of fpga and antenna field",

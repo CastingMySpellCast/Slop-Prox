@@ -11,6 +11,7 @@ waiting, like firmware that ignores a command. A card model is registered with
 and one LF card (dev.hf, dev.lf), or None.
 """
 import re
+import socket
 import struct
 import sys
 import time
@@ -95,6 +96,7 @@ class Device:
         self.store = {}            # per module state, keyed by module name
         self.conn = None
         self.inbox = []            # packets received while a handler was waiting
+        self.half_close = False    # on a reset keep the link and stop reading it
 
     # -- replies --------------------------------------------------------------
     def reply(self, cmd, data=b"", status=SUCCESS, reason=-1, ng=True):
@@ -224,7 +226,10 @@ def receive(conn, timeout=None):
     length, cmd = struct.unpack("<HH", _read_exact(conn, 4))
     ng = bool(length & 0x8000)
     payload = _read_exact(conn, length & 0x7FFF)
-    _read_exact(conn, 2)
+    if _read_exact(conn, 2) != struct.pack("<H", REQUEST_POSTAMBLE):
+        # like the firmware, drop a frame without the "no CRC" mark the client sends on these links
+        print(f"fake pm3: dropped 0x{cmd:04x}, bad postamble", file=sys.stderr, flush=True)
+        return None
     if not ng and len(payload) >= 24:
         return Packet(cmd, payload[24:], False, struct.unpack_from("<QQQ", payload))
     return Packet(cmd, payload, ng)
@@ -241,6 +246,10 @@ def serve(dev, conn):
             if not packet.recorded:
                 dev.record(packet)
             if packet.cmd == C["CMD_HARDWARE_RESET"]:
+                if dev.half_close:
+                    # a link that takes nothing more: the client's next write fails
+                    conn.shutdown(socket.SHUT_RD)
+                    time.sleep(3600)
                 return
             handler = HANDLERS.get(packet.cmd)
             if handler is None:

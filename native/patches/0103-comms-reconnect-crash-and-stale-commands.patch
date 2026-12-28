@@ -1,0 +1,183 @@
+comms: survive a failing reconnect and do not replay commands on a new link
+
+- check_comm and the reconnect thread could both close a connection, which
+  freed it twice and crashed the client when the peer accepted and then closed
+- a command still queued when the link was lost went out on the next
+  connection, to another reader for example, a block write included
+- while reconnecting the client showed [usb] and sent commands, those of
+  scripts too, over a link no handshake had verified
+- hw disconnect and hw connect waited two minutes for a reconnect attempt to a
+  host that no longer answers; connecting is now limited to 5 seconds
+
+diff --git a/client/src/cmdparser.c b/client/src/cmdparser.c
+index 9c61483..93725a5 100644
+--- a/client/src/cmdparser.c
++++ b/client/src/cmdparser.c
+@@ -60,7 +60,8 @@ bool IfClientDebugEnabled(void) {
+ bool IfPm3Present(void) {
+     if (g_session.help_dump_mode)
+         return false;
+-    return g_session.pm3_present;
++    // not over a link the background reconnect has yet to verify
++    return g_session.pm3_present && IsReconnecting() == false;
+ }
+ 
+ bool IfPm3Rdv4Fw(void) {
+diff --git a/client/src/comms.c b/client/src/comms.c
+index 22f3af1..2b3c9c9 100644
+--- a/client/src/comms.c
++++ b/client/src/comms.c
+@@ -123,6 +123,11 @@ bool WaitForTxIdle(uint32_t ms_timeout) {
+     }
+ }
+ 
++// the connection the background reconnect opens is its own until a handshake has succeeded
++static bool may_send(void) {
++    return g_session.pm3_present && (IsReconnecting() == false || pthread_equal(pthread_self(), reconnect_thread));
++}
++
+ static void send_command_old(uint64_t cmd, uint64_t arg0, uint64_t arg1, uint64_t arg2, const void *data, size_t len, bool pad) {
+ 
+     PacketCommandOLD c = {CMD_UNKNOWN, {0, 0, 0}, {{0}}};
+@@ -151,7 +156,7 @@ static void send_command_old(uint64_t cmd, uint64_t arg0, uint64_t arg1, uint64_
+     print_hex_break((uint8_t *)&c.d, sizeof(c.d), 32);
+ #endif
+ 
+-    if (g_session.pm3_present == false) {
++    if (may_send() == false) {
+         PrintAndLogEx(WARNING, "Sending bytes to Proxmark3 failed ( " _RED_("offline") " )");
+         return;
+     }
+@@ -209,7 +214,7 @@ void SendCommandNG(uint16_t cmd, uint8_t *data, size_t len) {
+     PrintAndLogEx(INFO, "Sending NG");
+ #endif
+ 
+-    if (!g_session.pm3_present) {
++    if (may_send() == false) {
+         PrintAndLogEx(INFO, "Sending bytes to proxmark failed - offline");
+         return;
+     }
+@@ -450,6 +455,7 @@ void *uart_reconnect(void *targ) {
+ void StartReconnectProxmark(void) {
+     StopReconnectProxmark();
+     __atomic_clear(&reconnect_abort, __ATOMIC_SEQ_CST);
++    __atomic_clear(&reconnect_ok, __ATOMIC_SEQ_CST);
+     reconnect_thread_started = pthread_create(&reconnect_thread, NULL, &uart_reconnect, &g_conn) == 0;
+ }
+ 
+@@ -462,6 +468,12 @@ void StopReconnectProxmark(void) {
+     }
+ }
+ 
++// true while the background thread opens and closes the connection by itself, which
++// makes the link its own until a handshake has succeeded
++bool IsReconnecting(void) {
++    return reconnect_thread_started && (IsReconnectedOk() == false);
++}
++
+ bool IsReconnectedOk(void) {
+     bool ret = __atomic_load_n(&reconnect_ok, __ATOMIC_SEQ_CST);
+     return ret;
+@@ -1010,6 +1022,14 @@ void StopRawDataStream(void) {
+     pthread_mutex_unlock(&comm_raw_stream_mutex);
+ }
+ 
++// what was queued for one connection must not go out on another, a block write for example
++static void txbuffer_drop(void) {
++    pthread_mutex_lock(&txBufferMutex);
++    txBuffer_pending = false;
++    txBufferNGLen = 0;
++    pthread_mutex_unlock(&txBufferMutex);
++}
++
+ bool OpenProxmarkSilent(pm3_device_t **dev, const char *port, uint32_t speed) {
+ 
+     sp = uart_open(port, speed, true);
+@@ -1036,6 +1056,7 @@ bool OpenProxmarkSilent(pm3_device_t **dev, const char *port, uint32_t speed) {
+         // "Session" flag, to tell via which interface next msgs should be sent: USB or FPC USART
+         g_conn.send_via_fpc_usart = false;
+ 
++        txbuffer_drop();
+         pthread_create(&communication_thread, NULL, &uart_communication, &g_conn);
+         __atomic_clear(&comm_thread_dead, __ATOMIC_SEQ_CST);
+         __atomic_clear(&reconnect_ok, __ATOMIC_SEQ_CST);
+@@ -1115,6 +1136,7 @@ bool OpenProxmark(pm3_device_t **dev, const char *port, bool wait_for_port, int
+         // "Session" flag, to tell via which interface next msgs should be sent: USB or FPC USART
+         g_conn.send_via_fpc_usart = false;
+ 
++        txbuffer_drop();
+         pthread_create(&communication_thread, NULL, &uart_communication, &g_conn);
+         __atomic_clear(&comm_thread_dead, __ATOMIC_SEQ_CST);
+         g_session.pm3_present = true; // TODO support for multiple devices
+@@ -1302,6 +1324,8 @@ void CloseProxmark(pm3_device_t *dev) {
+     memset(&communication_thread, 0, sizeof(pthread_t));
+ #endif
+ 
++    txbuffer_drop();
++
+     g_session.pm3_present = false;
+ }
+ 
+diff --git a/client/src/comms.h b/client/src/comms.h
+index b4f0b84..bf698eb 100644
+--- a/client/src/comms.h
++++ b/client/src/comms.h
+@@ -101,6 +101,7 @@ void clearCommandBuffer(void);
+ #define FLASHMODE_SPEED 460800
+ 
+ bool IsReconnectedOk(void);
++bool IsReconnecting(void);
+ bool IsCommunicationThreadDead(void);
+ bool SetCommunicationReceiveMode(bool isRawMode);
+ void SetCommunicationRawReceiveBuffer(uint8_t *buffer, size_t len);
+diff --git a/client/src/proxmark3.c b/client/src/proxmark3.c
+index db40873..3285a60 100644
+--- a/client/src/proxmark3.c
++++ b/client/src/proxmark3.c
+@@ -329,7 +329,7 @@ static const char *prompt_net = "";
+ 
+ 
+ static void prompt_set(void) {
+-    if (g_session.pm3_present) {
++    if (g_session.pm3_present && IsReconnecting() == false) {
+ 
+         switch (g_conn.send_via_ip) {
+             case PM3_TCPv4:
+@@ -375,7 +375,8 @@ static bool c_update_reconnect_prompt = false;
+ // This function is hooked via RL_EVENT_HOOK.
+ static int check_comm(void) {
+     // If communications thread goes down. Device disconnected then this should hook up PM3 again.
+-    if (IsCommunicationThreadDead() && g_session.pm3_present) {
++    // while it reconnects, the connection is the reconnect thread's: closing it here too frees it twice
++    if (IsReconnecting() == false && IsCommunicationThreadDead() && g_session.pm3_present) {
+ 
+ #ifndef HAVE_READLINE
+         PrintAndLogEx(INFO, _YELLOW_("OFFLINE") " mode. Use "_YELLOW_("\"hw connect\"") " to reconnect\n");
+@@ -719,6 +720,9 @@ check_script:
+         }
+     } // end while
+ 
++    // end a background reconnect before the connection is closed below
++    StopReconnectProxmark();
++
+     if (g_session.pm3_present) {
+         clearCommandBuffer();
+         SendCommandNG(CMD_QUIT_SESSION, NULL, 0);
+diff --git a/client/src/uart/uart_posix.c b/client/src/uart/uart_posix.c
+index 50cecc6..c5bc4b0 100644
+--- a/client/src/uart/uart_posix.c
++++ b/client/src/uart/uart_posix.c
+@@ -350,7 +350,13 @@ serial_port uart_open(const char *pcPortName, uint32_t speed, bool slient) {
+                 return INVALID_SERIAL_PORT;
+             }
+ 
++            // a host that is gone drops the SYNs, do not sit in connect() for two minutes
++            struct timeval limit = {.tv_sec = 5, .tv_usec = 0};
++            setsockopt(sfd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit));
+             if (connect(sfd, rp->ai_addr, rp->ai_addrlen) != -1) {
++                // the limit was for connecting only
++                limit.tv_sec = 0;
++                setsockopt(sfd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit));
+                 break;
+             }
+ 

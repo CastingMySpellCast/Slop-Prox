@@ -33,7 +33,7 @@ import emulate  # noqa: E402
 import phone  # noqa: E402
 
 BASE = phone.SHARED / "diff"
-ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 
 
 class Sides:
@@ -63,8 +63,10 @@ class Sides:
         text = "".join(c.replace("{t}", str(BASE / "traces")).replace("{share}", str(BASE / "share")) + "\n" for c in commands) + "quit\n"
         try:
             if side == "android":
+                # without the app's user directory and terminal type the client uses HOME, like the other side
                 result = self.device.run(args=[], stdin=text, timeout=timeout, cwd=str(work),
-                                         env={"HOME": str(home), "PM3_APP_MARKERS": None})
+                                         env={"HOME": str(home), "PM3_APP_MARKERS": None,
+                                              "PM3_USER_DIR": None, "TERM": None})
             else:
                 env = {"HOME": str(home), "PM3_SHARE_DIR": str(BASE / "share"), "PATH": os.environ["PATH"],
                        "PYTHONPATH": self.pythonpath or "", "TMPDIR": str(home), "LANG": "C.UTF-8"}
