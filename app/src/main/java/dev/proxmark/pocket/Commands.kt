@@ -17,14 +17,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -34,9 +38,13 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.proxmark.pocket.nativebridge.InputPrompts
+import dev.proxmark.pocket.nativebridge.Pm3Key
+import dev.proxmark.pocket.terminal.Completion
 import dev.proxmark.pocket.terminal.TerminalMacro
 import dev.proxmark.pocket.tools.NextStepAction
 import dev.proxmark.pocket.transport.TransportKind
+import java.io.IOException
 import kotlinx.coroutines.launch
 
 private val quickTerminalCommands = listOf(
@@ -169,10 +177,26 @@ fun Commands(
 
     // Contextual 1-line command/flag autocomplete OR "If This → Then That" suggestion bar
     val nextSteps = remember(model.workflow, model.connected) { model.workflow.nextSteps(model.connected).take(3) }
-    val suggestions = remember(model.terminalInput, model.vocabulary) {
-        model.autocompleteSuggestions(model.terminalInput)
+    // commands, options, choices and file names that could come next
+    var completion by remember { mutableStateOf(Completion("")) }
+    LaunchedEffect(model.terminalInput, model.busy, model.connected) {
+        completion = if (model.busy || model.terminalInput.isBlank()) Completion("")
+        else try {
+            model.complete(model.terminalInput)
+        } catch (_: IOException) {
+            Completion("")
+        }
     }
-    if (suggestions.isNotEmpty() && !model.busy) {
+    // commands run before that hold what's typed, ahead of the completions
+    val earlier = remember(model.terminalInput, model.commandHistory) {
+        val typed = model.terminalInput.trim()
+        if (typed.length < 2) emptyList() else model.searchHistory(typed).filter { it != typed }.take(3)
+    }
+    completion.hint?.takeIf { !model.busy }?.let {
+        Text(it, Modifier.padding(start = 4.dp, bottom = 4.dp), style = typography.labelSmall,
+            color = colorScheme.onSurfaceVariant)
+    }
+    if ((completion.candidates.isNotEmpty() || earlier.isNotEmpty()) && !model.busy) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -180,12 +204,19 @@ fun Commands(
                 .padding(bottom = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            suggestions.forEach { candidate ->
+            earlier.forEach { line ->
                 SuggestionChip(
-                    onClick = { model.terminalInput = "$candidate " },
+                    onClick = { model.terminalInput = line },
+                    modifier = Modifier.semantics { contentDescription = "Earlier command: $line" },
+                    label = { Text("↺ $line", fontFamily = FontFamily.Monospace, fontSize = 12.sp, maxLines = 1) }
+                )
+            }
+            completion.candidates.take(12).forEach { candidate ->
+                SuggestionChip(
+                    onClick = { model.terminalInput = candidate.line },
                     label = {
                         Text(
-                            candidate,
+                            candidate.label,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 12.sp
                         )
@@ -272,6 +303,37 @@ fun Commands(
 
     // Command & live stdin input bar
     val interactiveStdin = model.busy && model.activeCommandLabel != null
+    if (interactiveStdin) model.inputPrompt?.let { prompt ->
+        Surface(
+            color = colorScheme.tertiaryContainer,
+            contentColor = colorScheme.onTertiaryContainer,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
+        ) {
+            Column(Modifier.padding(12.dp)) {
+                Text(
+                    prompt.question,
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = typography.bodyMedium,
+                    fontFamily = FontFamily.Monospace
+                )
+                if (prompt.answers.isNotEmpty()) {
+                    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        prompt.answers.forEach { answer ->
+                            FilledTonalButton(onClick = { model.sendTerminalInput(answer.send) }) { Text(answer.label) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // `hf iclass tagsim` is steered with keys rather than lines
+    if (interactiveStdin && model.runningCommand?.let(InputPrompts::readsArrowKeys) == true) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("↑" to Pm3Key.UP, "↓" to Pm3Key.DOWN, "←" to Pm3Key.LEFT, "→" to Pm3Key.RIGHT, "Esc" to Pm3Key.ESCAPE)
+                .forEach { (label, key) -> OutlinedButton(onClick = { model.sendTerminalKey(key) }) { Text(label) } }
+        }
+    }
     Surface(
         color = colorScheme.surfaceContainerLowest,
         shape = RoundedCornerShape(22.dp),
@@ -337,8 +399,11 @@ fun Commands(
                     singleLine = true,
                     placeholder = {
                         Text(
-                            if (interactiveStdin) "Send input to running command…"
-                            else "Type any pm3 command (e.g. hf search, help)",
+                            when {
+                                !interactiveStdin -> "Type any pm3 command (e.g. hf search, help)"
+                                model.takesText -> "Answer the running command…"
+                                else -> "Send Enter or Stop"
+                            },
                             fontFamily = FontFamily.Monospace,
                             fontSize = 13.sp,
                             maxLines = 1,

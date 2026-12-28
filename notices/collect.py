@@ -496,6 +496,20 @@ class Notices:
         if left:
             raise SystemExit(f"add a family for these Gradle dependencies: {sorted(left)}")
 
+    def vendored(self):
+        """Sources copied into app/src/main/java, pinned by the record next to them."""
+        directory = ROOT / "app/src/main/java/com/hoho/android/usbserial"
+        record = (directory / "VENDORED.txt").read_text()
+
+        def value(label):
+            return re.search(rf"^{label}:\s+(\S+)", record, re.M).group(1)
+
+        self.add("usb-serial-for-android", "usb-serial-for-android (USB serial adapter drivers)", value("Tag"),
+                 "MIT", "app", [("LICENSE.txt", (directory / "LICENSE.txt").read_text())],
+                 source=f"https://github.com/mik3y/usb-serial-for-android/tree/{value('Tag')}",
+                 note="The CP210x, FTDI, CH34x and PL2303 drivers, copied unmodified into the app.",
+                 archive={"url": value("Source archive"), "sha256": value("Archive SHA-256")})
+
     def assets(self):
         for ident, name, version, license, file, source in [
             ("three", "three.js", "r" + re.search(r'"three":\s*"\^?0\.(\d+)',
@@ -583,6 +597,7 @@ def main():
     notices.toolchains()
     notices.crates()
     notices.android()
+    notices.vendored()
     notices.assets()
     notices.write(commit)
     print(f"{len(notices.components)} components, {len(notices.texts)} texts")

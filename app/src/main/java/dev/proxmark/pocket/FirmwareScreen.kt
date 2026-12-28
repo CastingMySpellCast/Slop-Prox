@@ -157,6 +157,7 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                     tcpPort = tcpPort,
                     onTcpPort = { tcpPort = it }
                 )
+                if (choice.target == FirmwareTarget.Current) model.flashRefusal()?.let { Warning(it) }
 
                 Section("Flasher options") {
                     Check(unlock, { unlock = it }, "Unlock bootloader", "--unlock-bootloader, needed to write the bootrom")
@@ -289,7 +290,8 @@ private fun targetChoices(model: PocketModel): List<TargetChoice> {
     return FirmwareTargets.list(
         connected = if (model.hardwareConnected) "${model.deviceName} · ${model.transport.shortLabel}" else null,
         activeUsbId = model.activeUsbDevice?.deviceId,
-        usb = model.usbDevices.map {
+        // the bootloader only answers on the Proxmark's own port, never through a serial adapter
+        usb = model.usbDevices.filter { it.adapter == null }.map {
             UsbChoice(it.device.deviceId, it.name, it.vidPid, FirmwareTarget.Usb(it.device))
         },
         last = model.controller.attemptedConnection ?: model.lastConnection,

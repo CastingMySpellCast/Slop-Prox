@@ -2009,6 +2009,25 @@
    ]
   },
   {
+   "id": "usb-serial-for-android",
+   "name": "usb-serial-for-android (USB serial adapter drivers)",
+   "version": "3.12.0",
+   "license": "MIT",
+   "part": "app",
+   "texts": [
+    {
+     "title": "LICENSE.txt",
+     "file": "texts/6f467d3d79c5d317.txt"
+    }
+   ],
+   "source": "https://github.com/mik3y/usb-serial-for-android/tree/3.12.0",
+   "note": "The CP210x, FTDI, CH34x and PL2303 drivers, copied unmodified into the app.",
+   "archive": {
+    "url": "https://codeload.github.com/mik3y/usb-serial-for-android/tar.gz/refs/tags/3.12.0",
+    "sha256": "20506e7cda7f183132e4142fd226af07884cf8951dcfa9cca43f15bcc7a866aa"
+   }
+  },
+  {
    "id": "three",
    "name": "three.js",
    "version": "r174",

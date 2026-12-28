@@ -348,7 +348,10 @@ class MainActivity : ComponentActivity() {
         model.refreshUsbDevices()
         val match = model.usbDevices.firstOrNull { it.device.deviceId == attached.deviceId }
             ?: UsbSerialFinder.connectedDevices(this).firstOrNull { it.device.deviceId == attached.deviceId }
-        if (match != null) {
+        // the port and speed of a serial adapter are the user's choice, so only offer it
+        if (match?.adapter != null) {
+            model.showDevices(PickerTab.USB)
+        } else if (match != null) {
             requestAndConnectUsb(match)
         }
     }
