@@ -519,12 +519,13 @@ class SessionController(
     private fun syncClientConnection(command: String = "") {
         if (demo || connecting || flashing || !session.hasNativeEngine) return
         val online = session.isConnected()
+        val connects = command.startsWith("hw connect", ignoreCase = true)
         val port = typedPort(command)
         val endpoint = NetworkEndpoint.fromPortSpec(port)
         if (hardwareConnected && !online) {
             appendNotice("\u001B[33m[!] The client closed the connection to the reader.\u001B[0m\n")
             disconnect()
-        } else if (online && (!hardwareConnected || endpoint != null && command.startsWith("hw connect"))) {
+        } else if (online && (!hardwareConnected || endpoint != null && connects)) {
             // `hw connect` typed while connected moves the client; the old link is not needed
             if (hardwareConnected) {
                 session.abortBridgeNonBlocking()
@@ -534,7 +535,7 @@ class SessionController(
                 reopenLink = null
             }
             // `--wait` turns the address around: the reader connected to the phone
-            listenLink = command.startsWith("hw connect") && " --wait" in command
+            listenLink = connects && " --wait" in command
             networkEndpoint = endpoint?.takeUnless { listenLink }
             activeDeviceLabel = when {
                 listenLink && endpoint != null -> listenLabel(endpoint.port)
@@ -1129,12 +1130,21 @@ class SessionController(
             )
         )
         setGuidedOutput("")
-        scope.launch {
-            awaitPendingDisconnect()
-            session.openDemo { chunk -> enqueueStreamChunk(chunk) }
-            flushPendingOutput()
-            clientVersion = session.clientVersion()
-            ensureVocabularyLoaded()
+        // in line with the disconnects, so that leaving the demo closes it and a command waits for it
+        val previous = disconnectJob
+        disconnectJob = scope.launch {
+            startupJob?.join()
+            previous?.join()
+            // left again meanwhile
+            if (!demo) return@launch
+            try {
+                session.openDemo { chunk -> enqueueStreamChunk(chunk) }
+                flushPendingOutput()
+                clientVersion = session.clientVersion()
+                ensureVocabularyLoaded()
+            } catch (e: IOException) {
+                appendNotice("\u001B[31m[!] ${e.message ?: "The demo could not start."}\u001B[0m\n")
+            }
         }
     }
 
@@ -1450,7 +1460,8 @@ class SessionController(
     }
 
     fun lostConnection(onLog: (String) -> Unit = {}) {
-        if (!hardwareConnected && !connecting) return
+        // while flashing the link belongs to the flasher, and the reader drops it to restart
+        if (flashing || !hardwareConnected && !connecting) return
         if (connecting) {
             // the connect attempt fails by itself, and says why
             linkDroppedWhileConnecting = true
@@ -1530,6 +1541,8 @@ class SessionController(
                 var traceOutput = ""
                 var lastSubCmd = subCommands.first()
                 var lastRes = Pm3Result(0, "")
+                // the reader a chain moved to, whatever ran after that
+                var connectCmd: String? = null
 
                 for ((idx, rawSub) in subCommands.withIndex()) {
                     if (execGeneration != gen || cancelRequested) break
@@ -1570,6 +1583,7 @@ class SessionController(
                     }
 
                     runningCommand = sub
+                    if (subLower.startsWith("hw connect")) connectCmd = sub
                     val res = session.execute(TuneStreamParser.withNumbers(sub)) { chunk ->
                         enqueueStreamChunk(chunk, guidedGen = gen, isTuneCmd = subIsTune, trackHud = subTrackHud)
                     }
@@ -1689,7 +1703,7 @@ class SessionController(
                     // ended by a disconnect meanwhile: the client may still be closing the old link
                     if (execGeneration != gen) return@launch
                     onResourcesChanged?.invoke()
-                    syncClientConnection(lastSubCmd)
+                    syncClientConnection(connectCmd ?: lastSubCmd)
                 }
             } catch (e: IOException) {
                 flushPendingOutput()
@@ -1730,7 +1744,8 @@ class SessionController(
         initialDevice: UsbDevice,
         attempt: Int,
         requestedDeviceIds: MutableSet<Int>,
-        otherReaders: Set<Int>
+        otherReaders: Set<Int>,
+        run: Int
     ): HardwareLink? {
         // the bootloader only speaks USB, so a serial adapter is never the reader here
         if (attempt == 0 && UsbSerialFinder.hasPermission(appContext, initialDevice) &&
@@ -1740,7 +1755,8 @@ class SessionController(
         }
         val start = System.currentTimeMillis()
         var toldToUnplug = false
-        while (System.currentTimeMillis() - start < BOOTLOADER_WAIT_MS && flashing) {
+        // the thread waiting here can outlive its job, and must leave the next one's reader alone
+        while (System.currentTimeMillis() - start < BOOTLOADER_WAIT_MS && flashing && run == readerJobs) {
             val devices = UsbSerialFinder.connectedDevices(appContext).filter { it.adapter == null }
                 .associateBy { it.device.deviceId }
             // the old device can linger for a moment while the reader restarts
@@ -1837,9 +1853,10 @@ class SessionController(
                 is ReaderRoute.Usb -> {
                     val requestedIds = mutableSetOf<Int>()
                     val others = readersBeside(route.device)
+                    val run = readerJobs
                     session.closeAsync()
                     session.flashOverUsb(
-                        { attempt -> openBootloaderUsbLink(route.device, attempt, requestedIds, others) },
+                        { attempt -> openBootloaderUsbLink(route.device, attempt, requestedIds, others, run) },
                         prepared,
                         output
                     )
@@ -1883,14 +1900,18 @@ class SessionController(
             if (operation is Pm3OneShot.DumpMemory) {
                 withContext(Dispatchers.IO) { File(operation.file).parentFile?.mkdirs() }
             }
+            // a Stop tapped before the client runs has nothing to hit
+            if (firmwareStopped) return@readerJob stoppedEarly()
             val result = when (route) {
                 ReaderRoute.Demo -> session.oneShotOverTcp("demo", 18888, operation, output)
                 is ReaderRoute.Usb -> {
                     val requestedIds = mutableSetOf<Int>()
                     val others = readersBeside(route.device)
+                    val run = readerJobs
                     session.closeAsync()
+                    if (firmwareStopped) return@readerJob stoppedEarly()
                     session.oneShotOverBridge(
-                        { attempt -> openBootloaderUsbLink(route.device, attempt, requestedIds, others) },
+                        { attempt -> openBootloaderUsbLink(route.device, attempt, requestedIds, others, run) },
                         operation,
                         false,
                         output
@@ -1898,6 +1919,7 @@ class SessionController(
                 }
                 is ReaderRoute.Wireless -> {
                     session.closeAsync()
+                    if (firmwareStopped) return@readerJob stoppedEarly()
                     session.oneShotOverBridge({ _ -> runCatching { route.open() }.getOrNull() }, operation, true, output)
                 }
                 is ReaderRoute.Tcp -> session.oneShotOverTcp(route.host, route.port, operation, output)
@@ -1923,6 +1945,9 @@ class SessionController(
             }
         }
     }
+
+    private fun stoppedEarly() =
+        FirmwareStatus.Outcome(false, "Stopped before it finished.", next = listOf(NextStep.RETRY))
 
     // the client's own messages say why, and what to do about it
     private fun failedJob(result: Pm3Result, fallback: String): FirmwareStatus.Outcome {
@@ -2056,6 +2081,8 @@ class SessionController(
     }
 
     private var firmwareStopped = false
+    // counts flash, reboot and dump runs
+    @Volatile private var readerJobs = 0
 
     private fun appendFirmware(text: String) {
         appendNotice(text)
@@ -2079,6 +2106,7 @@ class SessionController(
         probeJob?.cancel()
         firmware.start(title, oneShot, job, operation)
         firmwareStopped = false
+        readerJobs++
         appendFirmware("\u001B[1;33m[flash]\u001B[0m $intro\n")
         progress = if (oneShot) "$title…" else "Flashing firmware…"
         flashPercent = null
@@ -2100,7 +2128,7 @@ class SessionController(
                 // stopped on request: not a fault of the reader or the cable
                 if (firmwareStopped && !outcome.ok) {
                     outcome = if (oneShot) {
-                        FirmwareStatus.Outcome(false, "Stopped before it finished.", next = listOf(NextStep.RETRY))
+                        stoppedEarly()
                     } else {
                         FirmwareStatus.Outcome(
                             false, "Stopped before anything was written. The reader waits in its bootloader: flash it, or replug it.",
@@ -2126,7 +2154,9 @@ class SessionController(
                 activeCommandLabel = null
                 cancelRequested = false
                 endInput()
-                if (finished && !demo) disconnect()
+                // a run that failed half way may have closed the link without saying so
+                val closed = hardwareConnected && session.hasNativeEngine && !session.isConnected()
+                if (!demo && (finished || closed)) disconnect()
                 syncForegroundService()
             }
         }

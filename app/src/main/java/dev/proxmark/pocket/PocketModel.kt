@@ -1507,7 +1507,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             controller.onLastConnectionSaved = null
             controller.onRequestUsbPermission = null
             controller.onDemoExited = null
-            if (!hardwareConnected && !flashing && activeCommandLabel == null) {
+            if (!hardwareConnected && !flashing && activeCommandLabel == null && listening == null) {
                 Pm3ForegroundService.stop(getApplication())
             }
         }
