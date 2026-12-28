@@ -74,7 +74,9 @@ object FirmwareTargets {
 
     /** Whether a job through [choice] goes over Bluetooth or the network. */
     fun isWireless(choice: TargetChoice, usbInUse: Boolean, transport: TransportKind): Boolean =
-        choice.wireless || (choice.key == CURRENT && !usbInUse && transport in listOf(
-            TransportKind.BLUETOOTH_CLASSIC, TransportKind.BLE, TransportKind.WIFI_TCP
-        ))
+        choice.wireless || (choice.key == CURRENT && currentIsWireless(usbInUse, transport))
+
+    /** The same for [CURRENT], the reader in use. */
+    fun currentIsWireless(usbInUse: Boolean, transport: TransportKind): Boolean =
+        !usbInUse && transport in listOf(TransportKind.BLUETOOTH_CLASSIC, TransportKind.BLE, TransportKind.WIFI_TCP)
 }

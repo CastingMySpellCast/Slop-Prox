@@ -182,13 +182,9 @@ class MainActivity : ComponentActivity() {
                     stagedDir.deleteRecursively()
                     stageImages(contentResolver, uris, stagedDir)
                 }
-                // never flash part of a selection
-                val problem = images.error
-                if (problem == null) {
-                    model.flashFirmware(images.files.map { it.absolutePath }, unlock, force)
-                } else {
-                    model.actionFailed(problem) { pickFirmwareDocuments.launch(arrayOf("*/*")) }
-                }
+                // never flash part of a selection, and nothing before the user confirms
+                val problem = images.error ?: model.offerFlash(images.images, unlock, force)
+                if (problem != null) model.actionFailed(problem) { pickFirmwareDocuments.launch(arrayOf("*/*")) }
             }
         }
 

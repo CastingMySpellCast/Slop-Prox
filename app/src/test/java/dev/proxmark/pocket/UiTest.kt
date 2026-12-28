@@ -16,8 +16,10 @@ import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -26,6 +28,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.core.view.drawToBitmap
 import androidx.lifecycle.ViewModelProvider
+import dev.proxmark.pocket.firmware.ElfImage
+import dev.proxmark.pocket.firmware.StagedImage
 import dev.proxmark.pocket.nativebridge.FirmwareMismatch
 import dev.proxmark.pocket.screens.icon
 import dev.proxmark.pocket.transport.TransportKind
@@ -132,6 +136,34 @@ class UiTest {
         ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithContentDescription("Settings").performClick()
         ui.onNodeWithText("Interface mode").assertIsDisplayed()
+    }
+
+    @Test fun pickedFirmwareIsNotWrittenBeforeAYes() {
+        fun picked(writesBootloader: Boolean) = listOf(StagedImage(
+            File(ui.activity.cacheDir, "picked.elf"), ElfImage(ElfImage.Chip.AT91, writesBootloader)))
+        ui.waitUntil(10_000) { !model.busy }
+        ui.runOnIdle {
+            // the bootrom is refused without the box that unlocks it
+            assertEquals("Writing the bootrom needs Unlock bootloader.", model.offerFlash(picked(true), false, false))
+            assertNull(model.quickFlash)
+            assertNull(model.offerFlash(picked(true), true, false))
+        }
+        ui.onNodeWithText("Flash your firmware?").assertIsDisplayed()
+        ui.onNodeWithText("only a JTAG programmer", substring = true).assertExists()
+        ui.onNodeWithText("Cancel").performClick()
+        ui.onNodeWithText("Flash your firmware?").assertDoesNotExist()
+        ui.runOnIdle {
+            assertNull(model.quickFlash)
+            assertFalse(model.busy)
+            assertNull(model.offerFlash(picked(false), false, false))
+        }
+        ui.onNode(hasText("Flash") and hasAnyAncestor(isDialog())).performClick()
+        // no reader is there, so the job that the yes started ends by saying so
+        ui.waitUntil(10_000) { model.error != null }
+        ui.runOnIdle {
+            assertEquals("Plug the reader in by USB, or connect it first.", model.error)
+            model.error = null
+        }
     }
 
     @Test fun aFirmwareMismatchOffersTheFirmwarePage() {

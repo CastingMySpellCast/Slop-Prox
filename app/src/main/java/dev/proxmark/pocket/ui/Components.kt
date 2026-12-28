@@ -275,7 +275,9 @@ fun EmptyState(title: String, text: String, action: String, onClick: () -> Unit)
 fun Confirm(title: String, text: String, confirm: String, dismiss: String?, danger: Boolean = false,
             onDismiss: () -> Unit, onConfirm: () -> Unit) {
     AlertDialog(onDismissRequest = onDismiss, shape = Corner.panel,
-        title = { Text(title, style = typography.titleLarge) }, text = { Note(text) },
+        title = { Text(title, style = typography.titleLarge) },
+        // a long warning has to be readable to its end on a small phone
+        text = { Note(text, Modifier.verticalScroll(rememberScrollState())) },
         dismissButton = dismiss?.let { label -> { TextButton(onClick = onDismiss) { Text(label) } } },
         confirmButton = { TextButton(onClick = onConfirm) {
             Text(confirm, color = if (danger) colorScheme.error else Color.Unspecified)

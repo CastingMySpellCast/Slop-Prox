@@ -11,6 +11,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.proxmark.pocket.firmware.FirmwarePlanner
+import dev.proxmark.pocket.firmware.FirmwareTargets
+import dev.proxmark.pocket.firmware.FlashJob
+import dev.proxmark.pocket.firmware.FlashOptions
+import dev.proxmark.pocket.firmware.FlashPlan
+import dev.proxmark.pocket.firmware.FlashSource
+import dev.proxmark.pocket.firmware.StagedImage
 import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 import dev.proxmark.pocket.nativebridge.WorkspaceEntry
@@ -1380,16 +1387,35 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     /** Why the reader in use cannot be flashed, or null. Ask before offering to flash. */
     fun flashRefusal(): String? = controller.flashRefusal()
 
-    fun flashFirmware(imagePaths: List<String>, unlockBootloader: Boolean, force: Boolean) {
-        if (busy || imagePaths.isEmpty()) return
-        show(Page.COMMANDS)
-        controller.flashFirmware(
-            imagePaths = imagePaths,
-            unlockBootloader = unlockBootloader,
-            force = force,
-            tcpHost = tcpHost,
-            tcpPort = tcpPort.toIntOrNull() ?: 18888
+    /** Picked images that wait for a yes: nothing is written before it. */
+    var quickFlash by mutableStateOf<FlashPlan?>(null)
+        private set
+
+    /** Asks before [images] are written. Returns why they cannot be flashed, or null. */
+    fun offerFlash(images: List<StagedImage>, unlockBootloader: Boolean, force: Boolean): String? {
+        if (busy || images.isEmpty()) return null
+        flashRefusal()?.let { return it }
+        val job = FlashJob(
+            FlashSource.Files(images), FlashOptions(unlockBootloader, force),
+            tcpHost = tcpHost, tcpPort = tcpPort.toIntOrNull() ?: FlashJob.DEFAULT_TCP_PORT
         )
+        val wireless = FirmwareTargets.currentIsWireless(activeUsbDevice != null, transport)
+        // the user's own files need neither the bundled images nor the iCopy-X client
+        val plan = FirmwarePlanner.plan(job, null, controller.readerTraits, wireless, icopyxBundled = false)
+        if (plan.blocker == null) quickFlash = plan
+        return plan.blocker
+    }
+
+    fun confirmQuickFlash() {
+        val plan = quickFlash ?: return
+        quickFlash = null
+        if (busy) return
+        show(Page.COMMANDS)
+        controller.flashFirmware(plan.job)
+    }
+
+    fun dropQuickFlash() {
+        quickFlash = null
     }
 
     /**

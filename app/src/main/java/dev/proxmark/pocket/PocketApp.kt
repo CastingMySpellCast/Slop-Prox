@@ -105,6 +105,16 @@ fun PocketApp(app: AppScope) {
             model.cancel()
         }
     }
+    model.quickFlash?.let { plan ->
+        val reader = if (model.connected) "${model.deviceName} · ${model.transport.shortLabel}" else "the reader on USB"
+        Confirm(
+            plan.title,
+            (listOf("Images: ${plan.images.joinToString(", ")}\nThrough: $reader") + plan.warnings +
+                "Keep the reader connected and the app open until it finishes.").joinToString("\n\n"),
+            confirm = "Flash", dismiss = "Cancel", danger = true, onDismiss = model::dropQuickFlash,
+            onConfirm = model::confirmQuickFlash
+        )
+    }
     val warning = model.firmwareWarning?.takeIf { !model.busy }
     if (warning != null) {
         // a refused reader also sets the error, which this dialog stands in for
