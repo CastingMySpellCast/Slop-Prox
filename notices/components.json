@@ -1,5 +1,5 @@
 {
- "upstream": "fe95ebdc1b126afa840c80afb4f64f610aa3725a",
+ "upstream": "788c59c98ab089951731c251480f95bf2e318c64",
  "upstreamUrl": "https://github.com/RfidResearchGroup/proxmark3",
  "appUrl": "https://github.com/castingmyspellcast/slop-prox",
  "components": [
@@ -25,7 +25,7 @@
   {
    "id": "proxmark3",
    "name": "Proxmark3 (Iceman fork): client, host tools, scripts, firmware",
-   "version": "fe95ebdc",
+   "version": "788c59c9",
    "license": "GPL-3.0-or-later",
    "part": "client, tools, scripts, firmware",
    "texts": [
@@ -38,7 +38,7 @@
      "file": "texts/1e230cc6dfce54f6.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64",
    "note": "Modified for Android by the patches in native/patches. Some files are GPL-2.0-or-later or carry the notices listed separately here."
   },
   {
@@ -53,7 +53,7 @@
      "file": "texts/b66c57df1c7de7a6.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/deps/liblua",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/deps/liblua",
    "paths": [
     "client/deps/liblua"
    ]
@@ -70,7 +70,7 @@
      "file": "texts/8c1d7582211d3608.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/deps/jansson",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/deps/jansson",
    "note": "Permission notice: the MIT License, as reproduced for tinycbor below; the vendored copy carries only the copyright header.",
    "paths": [
     "client/deps/jansson"
@@ -88,7 +88,7 @@
      "file": "texts/f5e749a8b3c6f313.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/deps/tinycbor",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/deps/tinycbor",
    "paths": [
     "client/deps/tinycbor"
    ]
@@ -105,7 +105,7 @@
      "file": "texts/30158c74b0678d82.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/deps/cliparser",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/deps/cliparser",
    "paths": [
     "client/deps/cliparser"
    ]
@@ -122,7 +122,7 @@
      "file": "texts/212b1a67ff684b2a.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/deps/cliparser",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/deps/cliparser",
    "paths": [
     "client/deps/cliparser"
    ]
@@ -139,7 +139,7 @@
      "file": "texts/834c3a6b552170b5.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/deps/whereami",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/deps/whereami",
    "paths": [
     "client/deps/whereami"
    ]
@@ -156,7 +156,7 @@
      "file": "texts/c9c55a4c14867328.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/deps/vec",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/deps/vec",
    "paths": [
     "client/deps/vec"
    ]
@@ -173,7 +173,7 @@
      "file": "texts/cbe37055767cf19a.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/deps/mqtt",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/deps/mqtt",
    "paths": [
     "client/deps/mqtt"
    ]
@@ -190,7 +190,7 @@
      "file": "texts/7a81d5bbd4008c63.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/deps/openjpeg",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/deps/openjpeg",
    "paths": [
     "client/deps/openjpeg"
    ]
@@ -207,7 +207,7 @@
      "file": "texts/6176b3c703cd3877.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/deps/amiitool",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/deps/amiitool",
    "paths": [
     "client/deps/amiitool"
    ]
@@ -224,7 +224,7 @@
      "file": "texts/e2d3d740d84eb021.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/deps/id48",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/deps/id48",
    "paths": [
     "client/deps/id48"
    ]
@@ -241,7 +241,7 @@
      "file": "texts/62951486fddf0235.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/deps/hardnested",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/deps/hardnested",
    "paths": [
     "client/deps/hardnested"
    ]
@@ -258,7 +258,7 @@
      "file": "texts/f729c8b719cd2dbc.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/deps/reveng",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/deps/reveng",
    "paths": [
     "client/deps/reveng"
    ]
@@ -279,7 +279,7 @@
      "file": "texts/c1b9df1275e769f3.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/common/mbedtls",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/common/mbedtls",
    "paths": [
     "common/mbedtls"
    ]
@@ -296,7 +296,7 @@
      "file": "texts/0d6bb02fd4f238a8.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/common/lz4",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/common/lz4",
    "paths": [
     "common/lz4"
    ]
@@ -313,7 +313,7 @@
      "file": "texts/3307e2658e85be3b.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/src/qrcode",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/src/qrcode",
    "paths": [
     "client/src/qrcode"
    ]
@@ -330,7 +330,7 @@
      "file": "texts/af3ae244492d90fe.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/tools/mfd_aes_brute/detectaes.h",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/tools/mfd_aes_brute/detectaes.h",
    "paths": [
     "tools/mfd_aes_brute/detectaes.h"
    ]
@@ -347,7 +347,7 @@
      "file": "texts/c4fe4ece68d8d400.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/lualibs/dkjson.lua",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/lualibs/dkjson.lua",
    "paths": [
     "client/lualibs/dkjson.lua"
    ]
@@ -364,7 +364,7 @@
      "file": "texts/e0f9662615b8570a.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/lualibs/getopt.lua",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/lualibs/getopt.lua",
    "paths": [
     "client/lualibs/getopt.lua"
    ]
@@ -381,7 +381,7 @@
      "file": "texts/577a2c0ec239af83.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/lualibs/md5.lua",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/lualibs/md5.lua",
    "paths": [
     "client/lualibs/md5.lua"
    ]
@@ -398,7 +398,7 @@
      "file": "texts/a644315c84be1554.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/pyscripts/niimbot_tag_patcher.py",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/pyscripts/niimbot_tag_patcher.py",
    "paths": [
     "client/pyscripts/niimbot_tag_patcher.py"
    ]
@@ -415,7 +415,7 @@
      "file": "texts/f7543d2a10c90499.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/pyscripts/fm11rf08s_full.py",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/pyscripts/fm11rf08s_full.py",
    "paths": [
     "client/pyscripts/fm11rf08s_full.py"
    ]
@@ -436,7 +436,7 @@
      "file": "texts/c1b9df1275e769f3.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/resources/stations",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/resources/stations",
    "paths": [
     "client/resources/stations"
    ]
@@ -453,7 +453,7 @@
      "file": "texts/f42f2ec3d5f548d9.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/include/at91sam7s512.h",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/include/at91sam7s512.h",
    "paths": [
     "include/at91sam7s512.h"
    ]
@@ -470,7 +470,7 @@
      "file": "texts/f74b2a4b6e88762a.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/armsrc/printf.c",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/armsrc/printf.c",
    "paths": [
     "armsrc/printf.c"
    ]
@@ -487,7 +487,7 @@
      "file": "texts/0df5c35d459bf97a.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/common_arm/fpga/fpga_gw_jtag.c",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/common_arm/fpga/fpga_gw_jtag.c",
    "paths": [
     "common_arm/fpga/fpga_gw_jtag.c"
    ]
@@ -508,7 +508,7 @@
      "file": "texts/c1b9df1275e769f3.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/armlib/at32_sys/cmsis",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/armlib/at32_sys/cmsis",
    "paths": [
     "armlib/at32_sys/cmsis"
    ]
@@ -525,7 +525,7 @@
      "file": "texts/af0706921ba445f3.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/armlib",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/armlib",
    "note": "Upstream links this into the Proxmark5 firmware. Its terms limit use to Artery microcontrollers; compatibility with the GPL has not been established.",
    "paths": [
     "armlib"
@@ -552,7 +552,7 @@
   {
    "id": "fpga-pm5",
    "name": "Proxmark5 FPGA image (prebuilt)",
-   "version": "fe95ebdc",
+   "version": "788c59c9",
    "license": "GPL-2.0-or-later",
    "part": "client resources",
    "texts": [
@@ -561,7 +561,7 @@
      "file": "texts/8ceb4b9ee5adedde.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/fpga",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/fpga",
    "files": [
     "client/resources/fpga_pm5.bin"
    ]
@@ -575,10 +575,10 @@
    "texts": [
     {
      "title": "Status",
-     "file": "texts/c31c4242fbe6a8ac.txt"
+     "file": "texts/973158931e31e0dd.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/resources",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/resources",
    "note": "Upstream ships this file without a license or source for it. Redistribution terms have not been established.",
    "files": [
     "client/resources/sim024.bin"
@@ -593,10 +593,10 @@
    "texts": [
     {
      "title": "Status",
-     "file": "texts/c31c4242fbe6a8ac.txt"
+     "file": "texts/973158931e31e0dd.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/resources",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/788c59c98ab089951731c251480f95bf2e318c64/client/resources",
    "note": "Upstream ships this file without a license or source for it. Redistribution terms have not been established.",
    "files": [
     "client/resources/key_retail.bin"
