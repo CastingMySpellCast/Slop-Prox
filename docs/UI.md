@@ -6,6 +6,21 @@ How the app's interface is put together and how to add to it. Read this before c
 
 The same page is in the app: **Settings → UI kit** in debug builds. Pick from it before making something new.
 
+## Pages
+
+The app is organised around what a person wants to do with a card, not around commands.
+
+| Page | Listed | Holds |
+| --- | --- | --- |
+| Home | Quick menu | The connection and the ways to connect, phone NFC shortcuts, and the guided scan card, where each result decides what is offered next |
+| Cards | Quick menu | The saved tag wallet. Under it: **Dumps and keys** (files, key dictionaries, inspector, editor, compare) and **History** |
+| Tools | Quick menu | **Search commands** and the command categories, which open **Commands and scripts**; the diagnostics. Under it: **Reader bench**, **Firmware**, **Phone NFC** |
+| Terminal | Quick menu | The console, macros, traces, the scope and the plotters |
+| Guide | Quick menu until switched off | Pairing steps, with **Hardware commands** and **Connection problems** under it |
+| Settings | The gear in the top bar | Interface mode, appearance, palette, engine and data notes, the switches for Guide and the 3D model, About and licenses. Under it: **3D model** (also the card on Home) |
+
+**Field** in the top bar of those pages replaces them with Field Mode, a one-screen cockpit. Debug builds add **UI kit** under Settings.
+
 ## Where things are
 
 Kotlin paths are under `app/src/main/java/dev/proxmark/pocket/`.
@@ -14,9 +29,11 @@ Kotlin paths are under `app/src/main/java/dev/proxmark/pocket/`.
 | --- | --- | --- |
 | `Pages.kt` | Every page and where it's listed | Add pages here |
 | `PocketApp.kt` | The shell: top bar, menus, Back, scrolling, wide layout, dialogs, notices | New pages shouldn't need changes here |
-| `screens/` | One file per page | Built from `ui/`, no colors, sizes or radii of its own |
+| `screens/` | One file per page. `ToolPages.kt` has the Tools tab, the pages under it and the frames around the larger screens | Built from `ui/`, no colors, sizes or radii of its own |
 | `screens/Shared.kt` | Pieces used by several screens that read the model | |
-| `ui/Theme.kt` | Colors, text styles, `Space`, `Corner` | The only place these are defined |
+| `ToolsScreen.kt`, `VaultUi.kt`, `Commands.kt`, `GuidedWorkflowUi.kt`, `ProxmarkLiveDeck.kt`, `FieldModeScreen.kt`, `nfc/PhoneNfcUi.kt` | The larger screens, which pages wrap | They predate `ui/` and style themselves. Move them onto it when you change them |
+| `ui/Theme.kt` | The default colors, text styles, `Space`, `Corner` | The only place these are defined |
+| `PocketThemes.kt` | The other palettes a person can pick in Settings | |
 | `ui/Components.kt`, `ui/Charts.kt` | The parts | Plain values in, callbacks out. Never import `PocketModel` |
 | `ui/Icons.kt` | List of every icon | **Tested**: matches `res/drawable/ic_*` |
 | `PocketModel.kt` | State and actions, including the back stack | Screens call it and never touch `Radio` |
@@ -69,18 +86,16 @@ Entries must come after the page they're placed under. Other options: `heading` 
 
 ## Add a diagnostic
 
-A diagnostic appears on Device, in Commands and in History from one `TestKind`.
+A diagnostic appears on Tools, in the Terminal's structured hardware checks and in History from one `TestKind`.
 
 1. `Report.kt`: add a `TestKind` entry, and a function in `Report.Companion` that turns the reading into a `Report`.
-2. Build. The compiler points at each `when` that needs a branch: `runCheck` in `PocketModel.kt` (include sample data for demo mode), `Options` in `CommandsScreen.kt` and `Chart` in `CheckScreen.kt`. Return `Unit` where there's nothing to show.
+2. Build. The compiler points at each `when` that needs a branch: `runCheck` in `PocketModel.kt` (include sample data for demo mode) and `Chart` in `screens/CheckScreen.kt`. Return `Unit` where there's nothing to show.
 
 Never rename or remove a `TestKind` entry. Saved history refers to them by name, and one unknown name discards all of it.
 
-Commands turns its row of choices into a list by itself after six.
-
 ## Add a setting
 
-Add a control to `SettingsScreen.kt`, under a `SectionTitle`. Keep the value in `PocketModel` and save it to `prefs` the way `showModel` does. Pages placed under Settings list themselves.
+Add a control to `screens/SettingsScreen.kt`, under a `SectionTitle`. Keep the value in `PocketModel` and save it to `prefs` the way `showModel` does. Pages placed under Settings list themselves.
 
 ## Rearrange the app
 
@@ -127,6 +142,7 @@ Add a control to `SettingsScreen.kt`, under a `SectionTitle`. Keep the value in 
 | Before losing something | `Confirm(…, danger = true)` |
 | After doing something reversible | `app.notify("Removed", "Undo") { }` |
 | Icon | `Symbol(R.drawable.ic_…, description)` |
+| Buttons side by side that may not fit | `FlowRow` with `maxItemsInEachRow = if (cramped()) 1 else 2` |
 
 If nothing fits, add the part to `ui/`, then show it in `screens/KitScreen.kt` and add a row here. Don't build one-off versions inside a screen.
 
@@ -145,7 +161,7 @@ If nothing fits, add the part to `ui/`, then show it in `screens/KitScreen.kt` a
 - Text contrast is at least 4.5:1. **Tested** for theme colors.
 - Icons that act alone have a description. Decorative ones pass none.
 - State that should survive rotation is in the model or `rememberSaveable`.
-- Decoration steps aside. The 3D model greets people on Device, hides after their first connection, and stays available in Settings.
+- Decoration steps aside. The 3D model greets people on Home, hides after their first connection, and stays available in Settings.
 
 ## Check your work
 

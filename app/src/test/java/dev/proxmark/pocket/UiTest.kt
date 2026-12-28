@@ -223,9 +223,10 @@ class UiTest {
     }
 
     // The picture in docs/UI.md.
-    @Test @Config(qualifiers = "w412dp-h3600dp-xhdpi") fun kitFitsOnePicture() {
+    @Test @Config(qualifiers = "w412dp-h3700dp-xhdpi") fun kitFitsOnePicture() {
         ui.runOnIdle { model.navigate(Page.KIT) }
         ui.onNodeWithText("BarChart").assertIsDisplayed()
+        ui.onNodeWithText("wifi").assertIsDisplayed() // the last icon
         screen("ui-kit")
     }
 }

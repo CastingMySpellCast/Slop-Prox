@@ -176,7 +176,7 @@ class PocketTest {
         ui.onNodeWithText("Demo mode").assertIsDisplayed()
         ui.onNodeWithText("Connect device").assertDoesNotExist()
         ui.onNodeWithText("Phone NFC Standalone").assertDoesNotExist()
-        screen("home-connected")
+        screen("home-demo")
         tap("Tools")
         open("Reader bench")
         ui.onNodeWithText("Dual-Band Antenna Meters").assertIsDisplayed()
@@ -406,6 +406,7 @@ class PocketTest {
         ui.waitUntil(5000) { ui.onAllNodesWithText("Connected").fetchSemanticsNodes().isNotEmpty() }
         // The first real connection puts the 3D model away.
         ui.onNodeWithContentDescription("Explore in 3D").assertDoesNotExist()
+        screen("home-connected")
         tap("Terminal")
         tap("Show")
         tap("Version")

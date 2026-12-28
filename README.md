@@ -3,7 +3,7 @@
 A native Android companion embedding the full upstream **RRG/Iceman Proxmark3 / Proxmark5** client (`libpm3rrg_rdv4`) with a Material 3 tool suite, an interactive ANSI `pm3>` terminal, multi-transport connectivity, and an offline 3D RDV4 hardware viewer. Built with Kotlin, Jetpack Compose, C/JNI (NDK), and Material 3. Works on Android 8.0 and later.
 
 <p>
-  <img src="docs/home.png" width="30%" alt="Home: connecting a reader and the guided scan card">
+  <img src="docs/home.png" width="30%" alt="Home: a connected reader and the guided scan card">
   <img src="docs/tools.png" width="30%" alt="Tools: the command catalog, diagnostics, the reader and the phone">
   <img src="docs/exploded.png" width="30%" alt="Standalone 3D viewer showing the battery cell and both antenna layers">
 </p>
