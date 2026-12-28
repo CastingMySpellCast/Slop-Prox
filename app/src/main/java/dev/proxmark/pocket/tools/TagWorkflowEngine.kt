@@ -159,21 +159,23 @@ object TagWorkflowEngine {
     // build it from the dump. Only a file that can be a key file goes on a write command.
     private fun withSourceKeys(ctx: WorkflowContext): WorkflowContext {
         val source = ctx.lastHfDump?.takeIf { it.family == TagFamily.MIFARE_CLASSIC } ?: return ctx
-        val sectors = when (source.mifareSizeFlag) {
-            "--4k" -> 40
-            "--2k" -> 32
-            "--1k" -> 16
-            else -> 5
-        }
+        val sectors = sectorsOf(source.mifareSizeFlag)
         val keys = source.keyFile?.takeIf { VaultActions.mayBeKeyFile(it, sectors) }
             ?: VaultActions.keyFileBeside(source.dumpFile, source.uidOrId)
         if (keys == source.keyFile) return ctx
         val onSource = ctx.detectedTag?.uidOrId.equals(source.uidOrId, ignoreCase = true)
-        val adopt = onSource && (ctx.lastKeyFile == null || ctx.lastKeyFile == source.keyFile)
+        val adopt = onSource && ctx.lastKeyFile.let { it == null || it == source.keyFile || !VaultActions.mayBeKeyFile(it, sectors) }
         return ctx.copy(
             lastHfDump = source.copy(keyFile = keys),
             lastKeyFile = if (adopt) keys else ctx.lastKeyFile
         )
+    }
+
+    private fun sectorsOf(mifareSizeFlag: String?): Int = when (mifareSizeFlag) {
+        "--4k" -> 40
+        "--2k" -> 32
+        "--1k" -> 16
+        else -> 5
     }
 
     // a plain reader command says less about the same card than `hf mf info` did
@@ -410,7 +412,8 @@ object TagWorkflowEngine {
                 } else {
                     val dump = ctx.lastDumpFile!!
                     val safeDump = quoteArg(dump)
-                    val keyArg = ctx.lastKeyFile?.let { " -k ${quoteArg(it)}" }
+                    val keyArg = ctx.lastKeyFile?.takeIf { VaultActions.mayBeKeyFile(it, sectorsOf(tag.mifareSizeFlag)) }
+                        ?.let { " -k ${quoteArg(it)}" }
                     steps += NextStepAction(
                         id = "mf_step2_cload",
                         stepBadge = "Step 2 · Clone (Gen1A)",

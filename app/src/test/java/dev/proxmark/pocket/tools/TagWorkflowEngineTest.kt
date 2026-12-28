@@ -631,6 +631,20 @@ class TagWorkflowEngineTest {
         }
     }
 
+    @Test fun aKeyFileTooShortForTheCardIsNotRestoredWith() {
+        val folder = temp.newFolder("short")
+        val short = File(folder, "hf-mf-A1B2C3D4-key.bin").apply { writeBytes(ByteArray(192)) }
+        val card = ingest(WorkflowContext(), "hf search", fixture("hf/search-mfc4k"))
+        val found = "[+] Loaded binary key file `${short.absolutePath}`\n"
+        // the dump cannot be read from here, so no other key file can be made
+        val unread = ingest(card, "hf mf dump --4k", found + savedLine("/d/hf-mf-A1B2C3D4-dump.bin", 4096))
+        assertTrue(unread.nextSteps().none { it.id == "mf_step2_restore" })
+        val dump = File(folder, "hf-mf-A1B2C3D4-dump.bin").apply { writeBytes(ByteArray(4096) { (it % 251).toByte() }) }
+        val read = ingest(card, "hf mf dump --4k", found + savedLine(dump.absolutePath, 4096))
+        val restore = read.nextSteps().first { it.id == "mf_step2_restore" }.command
+        assertTrue(restore, "-k ${folder.absolutePath}/hf-mf-A1B2C3D4-key-001.bin" in restore)
+    }
+
     @Test fun laterMacCapturesAreOfferedToLoclassToo() {
         for (name in listOf("iclass_mac_attack.bin", "iclass_mac_attack-001.bin")) {
             val after = ingest(WorkflowContext(), "hf iclass sim -t 2", savedLine("/d/$name", 216))
