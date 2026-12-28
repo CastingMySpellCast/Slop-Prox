@@ -80,6 +80,13 @@ PINS = {
            ["https://github.com/libgd/libgd/releases/download/gd-2.3.3/libgd-2.3.3.tar.gz"]),
     "ffi": ("libffi-3.4.6.tar.gz", "b0dea9df23c863a7a50e825440f3ebffabd65df1497108e5d437747843895a4e",
             ["https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz"]),
+    # OCR for the passport screen's camera, the engine the desktop ePassport viewer uses
+    "leptonica": ("leptonica-1.85.0.tar.gz", "3745ae3bf271a6801a2292eead83ac926e3a9bc1bf622e9cd4dd0f3786e17205",
+                  ["https://github.com/DanBloomberg/leptonica/releases/download/1.85.0/leptonica-1.85.0.tar.gz"]),
+    "tesseract": ("tesseract-5.5.0.tar.gz", "f2fb34ca035b6d087a42875a35a7a5c4155fa9979c6132365b1e5a28ebc3fc11",
+                  ["https://codeload.github.com/tesseract-ocr/tesseract/tar.gz/refs/tags/5.5.0"]),
+    "tessdata-eng": ("eng.traineddata", "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+                     ["https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata"]),
     "py-arm64-v8a": _chaquopy("arm64-v8a", "399b58d04898f2c7d5f0044e141bdf3818552e538e5f36d06d7fe0bebc298582"),
     "py-armeabi-v7a": _chaquopy("armeabi-v7a", "7516b90fcb8a5a2df70e5f9899aab7e63fa43efa0455c3ba7b846ae54d70ee2c"),
     "py-x86_64": _chaquopy("x86_64", "a479a9c74ca9e900f30b6089ffd23a10d74fe7a9f427d967bceddf8f3fe206f1"),
@@ -164,6 +171,20 @@ PLATFORMS = {
     "pm5-bwm": {"name": "Proxmark5 with Wi-Fi/Bluetooth module", "args": ["PLATFORM=PM5", "PLATFORM_EXTRAS=BWM"],
                 "standalone": True},
 }
+
+
+# the documentation a desktop install ships, for the app's Documentation screen.
+# Paths stay those of the repository, so links between the documents keep working.
+DOC_TYPES = {".md", ".png", ".jpg", ".jpeg", ".gif", ".txt"}
+DOC_EXTRAS = ["README.md", "CHANGELOG.md", "AUTHORS.md", "CONTRIBUTING.md", "SECURITY.md",
+              "LICENSE.txt", "armsrc/Standalone/readme.md"]
+
+
+def doc_files(source):
+    """(path relative to the source tree, file)."""
+    found = [p for p in (source / "doc").rglob("*") if p.suffix.lower() in DOC_TYPES]
+    found += [source / name for name in DOC_EXTRAS]
+    return [(p.relative_to(source).as_posix(), p) for p in sorted(found) if p.is_file()]
 
 
 def log(message):
@@ -540,6 +561,43 @@ class Builder:
         inputs = [self.source_key, deps_key, {k: v for k, v in tools.items()}]
         return self.step(f"{abi}-tools", inputs, [out / n for n in tools], compile_tools)
 
+    # --------------------------------------------------------------------- OCR
+
+    def ocr(self, abi):
+        """Tesseract as one more bundled program. It reads PGM files, so it needs no image libraries."""
+        binary = self.work / abi / "build/tesseract/bin/tesseract"
+
+        def compile_ocr():
+            sources = self.work / "deps"
+            leptonica = self.unpack("leptonica", sources / f"leptonica-{abi}")
+            without = [f"-DENABLE_{name}=OFF" for name in ["ZLIB", "PNG", "GIF", "JPEG", "TIFF", "WEBP", "OPENJPEG"]]
+            self.cmake_install(abi, "leptonica", leptonica,
+                               ["-DBUILD_SHARED_LIBS=OFF", "-DBUILD_PROG=OFF", "-DSW_BUILD=OFF", *without])
+            tesseract = self.unpack("tesseract", sources / f"tesseract-{abi}")
+            # it asks for Google's cpu_features package, the NDK's own cpu-features.c does the same
+            features = self.ndk / "sources/android/cpufeatures"
+            listing = tesseract / "CMakeLists.txt"
+            text, count = re.subn(r"find_package\(CpuFeaturesNdkCompat REQUIRED\).*?CpuFeatures::ndk_compat\)",
+                                  "enable_language(C)\n  target_sources(libtesseract PRIVATE "
+                                  f"{features}/cpu-features.c)\n"
+                                  f"  target_include_directories(libtesseract PRIVATE {features})",
+                                  listing.read_text(), flags=re.S)
+            if count != 1:
+                raise SystemExit("tesseract's CMakeLists changed, check the cpufeatures replacement")
+            listing.write_text(text)
+            self.cmake_install(abi, "tesseract", tesseract,
+                               ["-DBUILD_SHARED_LIBS=OFF", "-DBUILD_TRAINING_TOOLS=OFF", "-DBUILD_TESTS=OFF",
+                                "-DSW_BUILD=OFF", "-DOPENMP_BUILD=OFF", "-DGRAPHICS_DISABLED=ON",
+                                "-DDISABLE_CURL=ON", "-DDISABLE_ARCHIVE=ON", "-DDISABLE_TIFF=ON",
+                                # its probe for TIFF cannot run when cross compiling; there is none
+                                "-DLEPT_TIFF_RESULT=1", "-DLEPT_TIFF_RESULT__TRYRUN_OUTPUT=",
+                                "-DANDROID_STL=c++_static", "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-z,max-page-size=16384",
+                                f"-DLeptonica_DIR={self.prefix(abi)}/lib/cmake/leptonica"])
+            if not binary.is_file():
+                raise SystemExit(f"tesseract was not built at {binary}")
+
+        return self.step(f"{abi}-ocr", [PINS["leptonica"][1], PINS["tesseract"][1]], [binary], compile_ocr)
+
     # ----------------------------------------------------------- Python modules
 
     def extension(self, abi, sources, output, includes=(), defines=(), flags=(), libraries=()):
@@ -680,6 +738,7 @@ class Builder:
             "libpm3.so": self.work / abi / "client-rdv4/proxmark3",
             "libpm3icopyx.so": self.work / abi / "client-icopyx/proxmark3",
             "libpm3pty.so": self.work / abi / "pm3pty",
+            "libtesseract.so": self.work / abi / "build/tesseract/bin/tesseract",
         }
         for name in _tools():
             binaries[f"lib{name}.so"] = self.work / abi / "tools" / name
@@ -806,6 +865,8 @@ class Builder:
             for directory in ["dictionaries", "resources", "luascripts", "lualibs", "cmdscripts", "pyscripts"]:
                 entries += self.files_under(client / directory, directory)
             entries += self.files_under(self.src / "traces", "traces")
+            entries += doc_files(self.src)
+            entries.append(("tessdata/eng.traineddata", self.fetch("tessdata-eng")))
             # the helper scripts of the tools directory, installed flat like on the desktop
             for directory in [self.src / "tools", self.src / "tools/mfc"]:
                 for pattern in ["*.py", "*.sh", "*.pl"]:
@@ -814,7 +875,8 @@ class Builder:
             shutil.copy2(self.src / "doc/commands.json", assets / "commands.json")
             shutil.copy2(self.fetch("py-stdlib"), assets / "python-stdlib.zip")
 
-        self.step("assets-share", [self.source_key, PINS["py-stdlib"][1]],
+        self.step("assets-share", [self.source_key, PINS["py-stdlib"][1], sorted(DOC_TYPES), DOC_EXTRAS,
+                                   PINS["tessdata-eng"][1]],
                   [assets / "share.zip", assets / "commands.json", assets / "python-stdlib.zip"], share)
 
         for abi in self.abis:
@@ -837,7 +899,7 @@ class Builder:
         manifest = {
             "upstream": self.commit,
             "version": self.version,
-            "tools": sorted(_tools()),
+            "tools": sorted([*_tools(), "tesseract"]),
             "files": files,
         }
         manifest_path.write_text(json.dumps(manifest, indent=1, sort_keys=True))
@@ -854,6 +916,7 @@ class Builder:
                 self.client(abi, "icopyx", deps),
                 self.launcher(abi),
                 self.tools(abi, deps),
+                self.ocr(abi),
             ]
             python_keys[abi] = self.modules(abi, deps)
             self.jni_libs(abi, [*keys, deps])

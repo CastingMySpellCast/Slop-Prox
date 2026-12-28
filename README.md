@@ -69,6 +69,7 @@ Optional private release signing can be supplied via environment variables or Gr
 Because Proxmark Pocket statically links the upstream [`RfidResearchGroup/proxmark3`](https://github.com/RfidResearchGroup/proxmark3) client library, this project is licensed under **GNU GPLv3 or later** (see [LICENSE](LICENSE)).
 
 - Upstream Proxmark3 / Iceman client, dictionaries, Lua scripts, and resources: [RFID Research Group](https://github.com/RfidResearchGroup/proxmark3) (GPLv3+).
+- [Tesseract](https://github.com/tesseract-ocr/tesseract) and its `eng` model from [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) (Apache 2.0, see [notices/tesseract-LICENSE.txt](notices/tesseract-LICENSE.txt)), with [Leptonica](https://github.com/DanBloomberg/leptonica) (BSD 2-clause, see [notices/leptonica-LICENSE.txt](notices/leptonica-LICENSE.txt)), read the MRZ from a photo for the passport viewer.
 - Google [Material Icons](https://github.com/google/material-design-icons) (Apache 2.0, see [notices/material-icons-LICENSE.txt](notices/material-icons-LICENSE.txt)).
 - [Three.js](https://threejs.org/) (MIT, see [notices/three-LICENSE.txt](notices/three-LICENSE.txt)).
 - Proxmark Pocket is an independent project and is not affiliated with RFID Research Group.
