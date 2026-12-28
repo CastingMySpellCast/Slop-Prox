@@ -31,7 +31,6 @@ import dev.proxmark.pocket.tools.DetectedTag
 import dev.proxmark.pocket.tools.NextStepAction
 import dev.proxmark.pocket.tools.SavedTag
 import dev.proxmark.pocket.tools.TagFamily
-import dev.proxmark.pocket.tools.ToolCategory
 
 /**
  * Focused, one-handed Field Mode cockpit that adapts dynamically:
@@ -78,8 +77,7 @@ internal fun FieldModeScreen(
                 },
                 onOpenVault = {
                     model.setFieldMode(false)
-                    model.navigate(Page.TOOLS)
-                    model.toolCategory = ToolCategory.VAULT
+                    model.navigate(Page.VAULT)
                 },
                 onOpenTerminal = {
                     model.setFieldMode(false)

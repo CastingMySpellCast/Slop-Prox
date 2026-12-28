@@ -3,28 +3,42 @@
 A native Android companion embedding the full upstream **RRG/Iceman Proxmark3 / Proxmark5** client (`libpm3rrg_rdv4`) with a Material 3 tool suite, an interactive ANSI `pm3>` terminal, multi-transport connectivity, and an offline 3D RDV4 hardware viewer. Built with Kotlin, Jetpack Compose, C/JNI (NDK), and Material 3. Works on Android 8.0 and later.
 
 <p>
-  <img src="docs/device.png" width="30%" alt="Device screen in light mode">
+  <img src="docs/home.png" width="30%" alt="Home: connecting a reader and the guided scan card">
+  <img src="docs/tools.png" width="30%" alt="Tools: the command catalog, diagnostics, the reader and the phone">
   <img src="docs/exploded.png" width="30%" alt="Standalone 3D viewer showing the battery cell and both antenna layers">
-  <img src="docs/commands.png" width="30%" alt="Hardware commands and sample Bluetooth response times">
 </p>
+
+## Finding things
+
+The app is organised by task. Each result decides what is offered next, so the common jobs need no commands.
+
+| Tab | Holds |
+| --- | --- |
+| **Home** | The connection (with reconnect and USB, BLE and Wi-Fi shortcuts) and the guided scan card with its recommended next steps |
+| **Cards** | The saved tag wallet, **Dumps and keys** (vault, editor, compare, dictionaries, import and export) and diagnostic **History** |
+| **Tools** | **Search commands** and the HF, LF, scripts and hardware catalog, diagnostics, **Reader bench**, **Firmware** and **Phone NFC** |
+| **Terminal** | The interactive `pm3>` console |
+| **Guide** | Pairing steps and help. It can be taken out of the bar in Settings |
+
+**Settings** (the gear on any tab) has Field Mode, light or dark, seven themes, the 3D model and About and licenses. The **Field** button next to it opens the one-handed cockpit.
 
 ## Full RRG/Iceman Capabilities
 
 Proxmark Pocket statically compiles and embeds the real upstream [`RfidResearchGroup/proxmark3`](https://github.com/RfidResearchGroup/proxmark3) client (`client/experimental_lib`) via JNI (`libpm3_jni.so`), along with its bundled key dictionaries, Lua libraries (`pm3_cmd.lua`, `mfc_default_keys.lua`), Lua scripts, command scripts, Wiegand tables, and ATR/AID/hardnested resources.
 
 - **Interactive `pm3>` Terminal**: Run any RRG/Iceman command (`hw`, `lf`, `hf`, `mem`, `smart`, `nfc`, `trace`, `data`, `wiegand`, `analyse`, `script`, `prefs`, `reveng`, etc.) with live streaming ANSI color output, upstream command & flag autocomplete (`pm3line_vocabulary`), find-in-scrollback, font-size zoom (`10–18 sp`), word-wrap toggle, custom persistent macro chips, save-log-to-Vault, persistent command history (`↑` / `↓`), interactive `Send Enter`, and soft `Stop (^C)` interrupt via upstream `kbd_set_hook`.
-- **Visual Tool Suite (`Tools`)**:
-  - **Guided Workflow ("If This → Then That")**: Default landing tab — tap **Scan Tag (Auto)** (or **Phone NFC** using Android’s built-in NFC reader even with no Proxmark connected) to identify HF/LF cards and surface pre-filled next steps (MIFARE Classic `autopwn` → Gen1A `cload` / Gen2 `restore` / `sim` with swap-card placement prompts; EM410x/HID → 1-tap T5577 clone; sniff → `trace list` & `loclass`), persistent **Tag Wallet**, 1-tap **Sync keys → `custom_keys.dic`**, and an inline live ANSI console.
+- **Guided Flow and Visual Tool Suite**:
+  - **Guided Workflow ("If This → Then That")**: On **Home** — tap **Scan Tag (Auto)** (or **Phone NFC** using Android’s built-in NFC reader even with no Proxmark connected) to identify HF/LF cards and surface pre-filled next steps (MIFARE Classic `autopwn` → Gen1A `cload` / Gen2 `restore` / `sim` with swap-card placement prompts; EM410x/HID → 1-tap T5577 clone; sniff → `trace list` & `loclass`), persistent **Tag Wallet**, 1-tap **Sync keys → `custom_keys.dic`**, and an inline live ANSI console.
   - **Live RF Oscilloscope & Trace Timeline**: Real-time `hw tune` voltage sparkline + peak meter, pinch-zoomable `g_GraphBuffer` LF oscilloscope with A/B measurement cursors (Δ samples, μs, estimated bitrate) and `g_DemodBuffer` decoded bit strip, plus a visual **Trace Timeline** dissecting Rdr→Tag / Tag→Rdr frames with CRC badges and tap-to-inspect detail.
   - **Interactive Dump Editor, Diff & Cross-Format Vault**: Browse `~/.proxmark3/`, inspect and edit MIFARE Classic (UID/BCC auto-recalc, Key A/B, access-bits presets, value blocks), NTAG/Ultralight (ASCII/NDEF pages, config/lock bytes), and T5577 (block 0 bitrate/modulation/blocks/password) dumps, compare any two dumps side-by-side (`Diff`), convert/export across **`.bin` / `.mfd`**, **upstream Iceman `.json`** (`mfc v2`/`v3`, `mfu`, `t55x7`), **`.eml`**, **Flipper Zero `.nfc` & `.rfid`** (with 1-tap T5577 clone/sim), and **MIFARE Classic Tool `.mct`**, manage custom `.dic` key dictionaries, and export files via Android `FileProvider`.
   - **Search & Auto / HF / LF / Hardware / Scripts**: Full parameterized tools for MIFARE Classic/Ultralight/NTAG/DESFire/Plus, ISO 14443-A/B, ISO 15693, iCLASS, FeliCa, LEGIC, Topaz, EMV/PIV/FIDO, EM410x/HID/AWID/Indala/IOProx/Paradox/Pyramid/Viking/FDX-B/Hitag, T55xx, RDV4 SPI flash & ISO-7816 smartcard (with automatic RDV4/PM5 capability filtering), bundled Lua & cmd scripts, and `.elf` **Firmware Flasher** (`pm3_flash`) with USB OTG bootloader re-enumeration permission handoff.
-- **Native Android Phone NFC Suite (Standalone — No Proxmark Needed)**: Use your phone’s built-in 13.56 MHz NFC antenna directly under **Tools → Phone NFC** (or from **Device**, **Field Mode**, and **Vault Dump Editor**):
+- **Native Android Phone NFC Suite (Standalone — No Proxmark Needed)**: Use your phone’s built-in 13.56 MHz NFC antenna directly under **Tools → Phone NFC** (or from **Home**, **Field Mode**, and the **Dump Editor**):
   - **MIFARE Classic Dictionary Dump & Gen2/CUID Clone**: Check keys from `custom_keys.dic` + bundled Iceman `.dic` files, dump sectors & `*-key.bin` straight into Vault, and write/clone dumps (including Block 0 UID on Gen2/CUID magic cards with trailer access-bit safety validation).
   - **NTAG213/215/216 & MIFARE Ultralight**: Auto-detect chip size via `GET_VERSION`, optional 4-byte `PWD_AUTH`, dump all pages → Vault, and write user pages back to blank/unlocked tags.
   - **NDEF Writer & Phone HCE Emulator**: Write URL, Text, and tap-to-join Wi-Fi (`application/vnd.wfa.wsc`) NDEF tags; emulate an NFC Forum Type 4 NDEF Tag (`AID D2760000850101`) via Android Host Card Emulation (`PocketHceService`) with a live 13.56 MHz ISO-DEP reader APDU counter.
   - **DESFire, EMV, ISO 15693 & Raw APDU Console**: Probe DESFire `GET_VERSION` + AIDs, read contactless EMV PPSE/AIDs/masked PAN, dump ISO 15693 (`NfcV`) memory blocks to Vault, and run custom hex C-APDUs over `IsoDep` with decoded ISO 7816-4 status words.
-- **Connected Proxmark Live Instrument Deck**: Plugging in a Proxmark3 RDV4, PM3 Easy, or Proxmark5 transforms the **Device** screen into an active RF bench with live board/MCU/OS/FPGA capability badges, visual dual-band **LF 125 kHz** & **HF 13.56 MHz** antenna voltage health meters, and 1-tap Proxmark-exclusive superpowers (**LF 125 kHz + T5577**, **MIFARE Autopwn/Hardnested**, **HF 14A RF Sniff**, **LF Oscilloscope**, **Card Emulation**).
-- **Focused Field Mode & 6 Simple Themes**: Toggle **Field** from the top bar (or Settings) for a distraction-free one-handed cockpit that runs native Phone NFC controls standalone and automatically upgrades to a dual-band Proxmark RF dock when connected. Switch instantly between **Terracotta**, **Slate**, **OLED Black** (true `#000000` stealth), **Phosphor**, **Amber Lab**, and **Daylight** (high-contrast outdoor) palettes.
+- **Connected Proxmark Live Instrument Deck**: With a Proxmark3 RDV4, PM3 Easy, or Proxmark5 connected, **Tools → Reader bench** is an active RF bench with live board/MCU/OS/FPGA capability badges, visual dual-band **LF 125 kHz** & **HF 13.56 MHz** antenna voltage health meters, and 1-tap Proxmark-exclusive superpowers (**LF 125 kHz + T5577**, **MIFARE Autopwn/Hardnested**, **HF 14A RF Sniff**, **LF Oscilloscope**, **Card Emulation**).
+- **Focused Field Mode & 7 Themes**: Toggle **Field** from the top bar (or Settings) for a distraction-free one-handed cockpit that runs native Phone NFC controls standalone and automatically upgrades to a dual-band Proxmark RF dock when connected. Switch instantly between **Pocket** (the default), **Terracotta**, **Slate**, **OLED Black** (true `#000000` stealth), **Phosphor**, **Amber Lab**, and **Daylight** (high-contrast outdoor) palettes.
 - **Process-Scoped Session Resilience & Offline Engine**: Active hardware links, long-running RF attacks (`hardnested`, `sniff`), firmware flashes, and streaming terminal buffers live in `SessionController` + `Pm3ForegroundService` across Activity recreation. Offline Iceman CLI commands (`help`, `wiegand`, `analyse`, `trace`, `hf mf view`, `nfc decode`, Lua scripts) run locally even with no reader attached.
 
 ## Supported Transports
@@ -38,7 +52,7 @@ All Android hardware streams are bridged into the embedded RRG/Iceman client via
 
 ## Explore the reader (3D Viewer)
 
-Tap the reader or its **3D** badge on **Device** to inspect the interactive offline RDV4 + Blue Shark 3D model (Closed, Open, Exploded views, antenna swaps, and part highlighting). Runs offline inside Android System WebView from four packaged assets with network loads blocked.
+Tap the reader or its **3D** badge on **Home** (after your first connection, **Settings → 3D model**) to inspect the interactive offline RDV4 + Blue Shark 3D model (Closed, Open, Exploded views, antenna swaps, and part highlighting). Runs offline inside Android System WebView from four packaged assets with network loads blocked.
 
 ## Building and testing
 
@@ -63,6 +77,12 @@ Requirements: JDK 17, Android SDK Platform 35, Build Tools 35.0.0, Android NDK `
 ```
 
 Optional private release signing can be supplied via environment variables or Gradle `-P` properties (`PM3_KEYSTORE_PATH`, `PM3_KEYSTORE_PASSWORD`, `PM3_KEY_ALIAS`, `PM3_KEY_PASSWORD`); when unset, `assembleRelease` falls back to the public `app/test-release.keystore` so release APKs are immediately installable and upgrade-compatible.
+
+The Compose screens are tested with Robolectric: every page opens in both themes, on a small phone with large text, and sideways. `-Pscreens=build/screens` saves a picture of each.
+
+## Changing the interface
+
+[docs/UI.md](docs/UI.md) is the reference for people and coding agents. Every page is one entry in `Pages.kt`, which also says where it is listed, and the shell builds the menus, top bar, Back and wide layout from it. Shared parts and design tokens are in `ui/`. Debug builds show them under **Settings → UI kit**.
 
 ## License & Credits
 

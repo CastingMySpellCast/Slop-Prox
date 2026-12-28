@@ -20,7 +20,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.proxmark.pocket.tools.ToolCategory
 import dev.proxmark.pocket.transport.TransportKind
 
 /**
@@ -224,8 +223,7 @@ internal fun ProxmarkLiveDeck(
         Spacer(Modifier.height(10.dp))
         Surface(
             onClick = {
-                model.navigate(Page.TOOLS)
-                model.toolCategory = ToolCategory.GUIDED
+                model.navigate(Page.HOME)
             },
             Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -363,7 +361,7 @@ private fun AntennaBarRow(
                 .fillMaxWidth()
                 .height(7.dp)
                 .clip(CircleShape)
-                .background(colorScheme.surfaceContainerHigh)
+                .background(colorScheme.surfaceContainerHighest)
         ) {
             Box(
                 Modifier

@@ -79,8 +79,11 @@ def verify(browser, standalone=None):
         assert node("#component-name").inner_text() == "Battery cell"
         click("[data-id=switches]")
         assert node("#component-name").inner_text() == "Switches"
+        assert node("[data-id=panel]").count() == 0
         click("#shark")
         assert node("[data-id=cell]").count() == 0
+        click("[data-id=panel]")
+        assert node("#component-name").inner_text() == "Control cover"
         click("[data-id=leds]")
         assert node("#component-name").inner_text() == "LEDs"
         click("[data-id=usb]")

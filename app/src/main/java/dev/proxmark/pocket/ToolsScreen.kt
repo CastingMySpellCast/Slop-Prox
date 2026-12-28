@@ -24,7 +24,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.proxmark.pocket.tools.KeyDictionarySummary
-import dev.proxmark.pocket.tools.NextStepAction
 import dev.proxmark.pocket.tools.ParamFileKind
 import dev.proxmark.pocket.tools.ProxTool
 import dev.proxmark.pocket.tools.TagWorkflowEngine
@@ -32,22 +31,18 @@ import dev.proxmark.pocket.tools.ToolCatalog
 import dev.proxmark.pocket.tools.ToolCategory
 import java.io.File
 
-private data class PendingWrite(
-    val title: String,
-    val command: String,
-    val placementPrompt: String? = null,
-    val switchToTerminal: Boolean = true,
-    val guidedStep: NextStepAction? = null
-)
-
 @Composable
 fun ColumnScope.ToolsScreen(
     model: PocketModel,
     connect: () -> Unit,
     pickImportFile: () -> Unit,
     pickFirmwareFiles: (unlockBootloader: Boolean, force: Boolean) -> Unit,
-    shareFile: (File) -> Unit
+    shareFile: (File) -> Unit,
+    /** The categories this page offers. With only one, there is nothing to search or choose. */
+    categories: List<ToolCategory> = catalogCategories
 ) {
+    val browsing = categories.size > 1
+    val category = categories.singleOrNull() ?: model.toolCategory
     var activeTool by remember { mutableStateOf<ProxTool?>(null) }
     var pendingDestructive by remember { mutableStateOf<PendingWrite?>(null) }
     var activeScript by remember { mutableStateOf<String?>(null) }
@@ -80,54 +75,56 @@ fun ColumnScope.ToolsScreen(
         }
     }
 
-    // Search bar across all tools & scripts
-    OutlinedTextField(
-        value = model.toolSearch,
-        onValueChange = { model.toolSearch = it },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        shape = RoundedCornerShape(20.dp),
-        placeholder = { Text("Filter tools, commands, or Lua scripts…") },
-        trailingIcon = {
-            if (model.toolSearch.isNotEmpty()) {
-                IconButton(onClick = { model.toolSearch = "" }) {
-                    Symbol(R.drawable.ic_close, "Clear filter")
+    if (browsing) {
+        // Search bar across all tools & scripts
+        OutlinedTextField(
+            value = model.toolSearch,
+            onValueChange = { model.toolSearch = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            shape = RoundedCornerShape(20.dp),
+            placeholder = { Text("Filter tools, commands, or Lua scripts…") },
+            trailingIcon = {
+                if (model.toolSearch.isNotEmpty()) {
+                    IconButton(onClick = { model.toolSearch = "" }) {
+                        Symbol(R.drawable.ic_close, "Clear filter")
+                    }
                 }
             }
-        }
-    )
+        )
 
-    Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(8.dp))
 
-    // Category tabs
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(7.dp)
-    ) {
-        ToolCategory.entries.forEach { cat ->
-            FilterChip(
-                selected = model.toolCategory == cat,
-                onClick = {
-                    model.toolCategory = cat
-                    if (cat == ToolCategory.VAULT || cat == ToolCategory.SCRIPTS) {
-                        model.refreshResourcesState()
-                    }
-                },
-                label = { Text(cat.title) }
-            )
+        // Category tabs
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            categories.forEach { cat ->
+                FilterChip(
+                    selected = category == cat,
+                    onClick = {
+                        model.toolCategory = cat
+                        if (cat == ToolCategory.VAULT || cat == ToolCategory.SCRIPTS) {
+                            model.refreshResourcesState()
+                        }
+                    },
+                    label = { Text(cat.title) }
+                )
+            }
         }
+
+        Spacer(Modifier.height(10.dp))
     }
 
-    Spacer(Modifier.height(10.dp))
-
     val listState = rememberLazyListState()
-    LaunchedEffect(model.toolCategory, model.toolSearch) {
+    LaunchedEffect(category, model.toolSearch) {
         listState.scrollToItem(0)
     }
 
-    val query = model.toolSearch.trim()
+    val query = if (browsing) model.toolSearch.trim() else ""
     val matchingTools = remember(query) {
         if (query.isEmpty()) emptyList() else ToolCatalog.search(query)
     }
@@ -142,15 +139,15 @@ fun ColumnScope.ToolsScreen(
         }
     }
 
-    val categoryTools = remember(model.toolCategory, model.workflow.capabilities, model.showAllHardwareTools) {
-        when (model.toolCategory) {
+    val categoryTools = remember(category, model.workflow.capabilities, model.showAllHardwareTools) {
+        when (category) {
             ToolCategory.GUIDED, ToolCategory.PHONE_NFC, ToolCategory.VAULT -> emptyList()
             ToolCategory.HARDWARE -> TagWorkflowEngine.filterHardwareTools(
                 ToolCatalog.byCategory(ToolCategory.HARDWARE),
                 model.workflow.capabilities,
                 model.showAllHardwareTools
             )
-            else -> ToolCatalog.byCategory(model.toolCategory)
+            else -> ToolCatalog.byCategory(category)
         }
     }
     val groupedCategoryTools = remember(categoryTools) {
@@ -226,43 +223,7 @@ fun ColumnScope.ToolsScreen(
                 }
             }
 
-            model.toolCategory == ToolCategory.GUIDED -> {
-                item(key = "guided_root", contentType = "guided") {
-                    Column(Modifier.fillMaxWidth()) {
-                        GuidedWorkflowSection(
-                            model = model,
-                            connect = connect,
-                            onRunStep = { step ->
-                                if (step.isDestructive && step.phoneNfcKind == null) {
-                                    pendingDestructive = PendingWrite(
-                                        title = step.title,
-                                        command = step.command,
-                                        placementPrompt = step.placementPrompt,
-                                        switchToTerminal = false,
-                                        guidedStep = step
-                                    )
-                                } else {
-                                    model.executeGuidedStep(step, switchToTerminal = false)
-                                }
-                            },
-                            onEditStep = onLoadToTerminal
-                        )
-                    }
-                }
-            }
-
-            model.toolCategory == ToolCategory.PHONE_NFC -> {
-                item(key = "phone_nfc_root", contentType = "phone_nfc") {
-                    Column(Modifier.fillMaxWidth()) {
-                        dev.proxmark.pocket.nfc.PhoneNfcSuiteSection(
-                            model = model,
-                            onStartTask = { task -> model.activePhoneNfcTask = task }
-                        )
-                    }
-                }
-            }
-
-            model.toolCategory == ToolCategory.SCRIPTS -> {
+            category == ToolCategory.SCRIPTS -> {
                 if (groupedCategoryTools.isNotEmpty()) {
                     toolGroupItems(
                         prefix = "trace_calc",
@@ -322,7 +283,7 @@ fun ColumnScope.ToolsScreen(
                 }
             }
 
-            model.toolCategory == ToolCategory.VAULT -> {
+            category == ToolCategory.VAULT -> {
                 vaultSectionItems(
                     model = model,
                     vaultTab = vaultTab,
@@ -362,7 +323,7 @@ fun ColumnScope.ToolsScreen(
                     }
                 }
 
-                if (model.toolCategory == ToolCategory.HARDWARE) {
+                if (category == ToolCategory.HARDWARE) {
                     item(key = "fw_flash_card", contentType = "flash_card") {
                         FirmwareFlashCard(
                             model = model,
@@ -413,7 +374,7 @@ fun ColumnScope.ToolsScreen(
                 }
 
                 toolGroupItems(
-                    prefix = model.toolCategory.name,
+                    prefix = category.name,
                     groups = groupedCategoryTools,
                     onSelectTool = onSelectTool,
                     onLoadToTerminal = onLoadToTerminal
@@ -495,70 +456,7 @@ fun ColumnScope.ToolsScreen(
 
     // Destructive write / wipe confirmation dialog with card-swap placement guidance
     pendingDestructive?.let { pending ->
-        AlertDialog(
-            onDismissRequest = { pendingDestructive = null },
-            title = { Text("Confirm ${pending.title}?") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!pending.placementPrompt.isNullOrBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = colorScheme.primaryContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(Modifier.padding(10.dp)) {
-                                Text(
-                                    "Card & Antenna Placement",
-                                    style = typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colorScheme.onPrimaryContainer
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    pending.placementPrompt,
-                                    style = typography.bodySmall,
-                                    color = colorScheme.onPrimaryContainer
-                                )
-                            }
-                        }
-                    }
-                    Text(
-                        "This command writes or erases tag/device memory:",
-                        style = typography.bodySmall,
-                        color = colorScheme.onSurfaceVariant
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFF1A1614),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            pending.command,
-                            Modifier.padding(10.dp),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF69DB7C)
-                        )
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDestructive = null }) { Text("Cancel") }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val chosen = pending
-                    pendingDestructive = null
-                    val guided = chosen.guidedStep
-                    if (guided != null) {
-                        model.executeGuidedStep(guided, switchToTerminal = chosen.switchToTerminal)
-                    } else {
-                        model.runTerminalCommand(chosen.command, switchToTerminal = chosen.switchToTerminal)
-                    }
-                }) { Text("Run", color = colorScheme.error) }
-            }
-        )
+        ConfirmWriteDialog(pending, model) { pendingDestructive = null }
     }
 
     // Interactive Vault Inspector / Dump Editor / Diff sheet (loads diff candidates off Main thread)

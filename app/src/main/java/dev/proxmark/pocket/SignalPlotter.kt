@@ -202,7 +202,7 @@ fun LiveTuneCard(
                     .fillMaxWidth()
                     .height(8.dp),
                 color = gaugeColor,
-                trackColor = colorScheme.surfaceContainerHigh
+                trackColor = colorScheme.surfaceContainerHighest
             )
             if (state.historyMv.size >= 2) {
                 Spacer(Modifier.height(10.dp))

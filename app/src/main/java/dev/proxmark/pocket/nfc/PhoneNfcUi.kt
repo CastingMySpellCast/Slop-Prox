@@ -741,7 +741,7 @@ private fun MfcWriteConfigSheet(
             Text("Clone MIFARE Classic via Phone NFC", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
             if (mfcFiles.isEmpty()) {
                 Text(
-                    "No MIFARE Classic dumps found in Vault yet. Dump a card first or import a .bin/.json/.nfc/.mct file in Tools → Vault.",
+                    "No MIFARE Classic dumps found in Vault yet. Dump a card first or import a .bin/.json/.nfc/.mct file under Cards → Dumps and keys.",
                     style = typography.bodyMedium,
                     color = colorScheme.onSurfaceVariant
                 )

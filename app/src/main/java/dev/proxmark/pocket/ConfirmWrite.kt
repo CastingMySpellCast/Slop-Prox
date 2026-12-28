@@ -1,0 +1,92 @@
+package dev.proxmark.pocket
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.material3.MaterialTheme.colorScheme
+import androidx.compose.material3.MaterialTheme.typography
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.proxmark.pocket.tools.NextStepAction
+
+/** A command that writes or erases, waiting for the person to agree to it. */
+internal data class PendingWrite(
+    val title: String,
+    val command: String,
+    val placementPrompt: String? = null,
+    val switchToTerminal: Boolean = true,
+    val guidedStep: NextStepAction? = null
+)
+
+/** Says where the card goes and shows the exact command. Nothing runs until "Run". */
+@Composable
+internal fun ConfirmWriteDialog(pending: PendingWrite, model: PocketModel, dismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Confirm ${pending.title}?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!pending.placementPrompt.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = colorScheme.primaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(10.dp)) {
+                            Text(
+                                "Card & Antenna Placement",
+                                style = typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onPrimaryContainer
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                pending.placementPrompt,
+                                style = typography.bodySmall,
+                                color = colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                }
+                Text(
+                    "This command writes or erases tag/device memory:",
+                    style = typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant
+                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF1A1614),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        pending.command,
+                        Modifier.padding(10.dp),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF69DB7C)
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = dismiss) { Text("Cancel") }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                dismiss()
+                val guided = pending.guidedStep
+                if (guided != null) {
+                    model.executeGuidedStep(guided, switchToTerminal = pending.switchToTerminal)
+                } else {
+                    model.runTerminalCommand(pending.command, switchToTerminal = pending.switchToTerminal)
+                }
+            }) { Text("Run", color = colorScheme.error) }
+        }
+    )
+}

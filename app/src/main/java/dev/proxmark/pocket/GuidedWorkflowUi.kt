@@ -38,7 +38,9 @@ internal fun GuidedWorkflowSection(
     model: PocketModel,
     connect: () -> Unit,
     onRunStep: (NextStepAction) -> Unit,
-    onEditStep: (String) -> Unit
+    onEditStep: (String) -> Unit,
+    /** False where the page already offers to connect. */
+    showConnectHint: Boolean = true
 ) {
     val workflow = model.workflow
     val tag = workflow.detectedTag
@@ -46,7 +48,7 @@ internal fun GuidedWorkflowSection(
     var savingTag by remember { mutableStateOf(false) }
     var keySyncNotice by remember(workflow.lastDumpFile, workflow.lastKeyFile) { mutableStateOf<String?>(null) }
 
-    if (!model.connected) {
+    if (!model.connected && showConnectHint) {
         Surface(
             Modifier
                 .fillMaxWidth()

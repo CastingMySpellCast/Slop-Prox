@@ -36,13 +36,13 @@ function studio(renderer) {
 }
 
 // Every component in the exported assembly uses the same origin, with +Z up.
-const lift = {base:-20, hf:5, lf:34, cell:7, battery:37, accessory:16, cover:0};
+const lift = {base:-16, hf:4, lf:21, cell:9, battery:29, panel:14, accessory:10, cover:0};
 // Small controls share a mesh with their housing. Point the camera at their
 // physical positions and keep them centered while the user rotates the model.
 const features = {
-  usb: {part:'base', at:[37,-28,-3.1], radius:[6,1.7,2.4]},
-  switches: {part:'battery', at:[34.7,-26,11.5], radius:[10,6,5]},
-  leds: {part:'base', at:[45.9,0,1.4], radius:[5,24,1.5]}
+  usb: {part:'base', at:[35,26.5,4], radius:[5,2,2.2]},
+  switches: {part:'battery', at:[29.6,-24.6,13.8], radius:[10,3.4,2.6]},
+  leds: {part:'panel', at:[39,0,10], radius:[3.6,20,.5]}
 };
 export async function makeScene(canvas, embedded) {
   const renderer = new T.WebGLRenderer({canvas, alpha:true, antialias:true, powerPreference:'low-power'});
@@ -71,14 +71,14 @@ export async function makeScene(canvas, embedded) {
     objects.set(id, part);
     orbit.add(part);
   }
-  for (const id of ['base','hf','lf','cell','battery','cover']) add(id,model.getObjectByName(id));
+  for (const id of ['base','panel','hf','lf','cell','battery','cover']) add(id,model.getObjectByName(id));
 
   function configure({board, mode, shark, selected}) {
     const show = new Set(['base']);
     if (shark) {
       show.add('battery');
       show.add('cell');
-    }
+    } else show.add('panel');
     if (mode === 'closed') show.add('cover');
     if (board === 0) {
       show.add('hf');
@@ -126,8 +126,8 @@ export async function makeScene(canvas, embedded) {
     const wide = boards[board].wide;
     const padding = Math.min(98, height * .30);
     const scale = zoom * Math.min(
-      (width * .90) / Math.max(wide ? 166 : 112, bounds.max.x - bounds.min.x),
-      (height - padding) / Math.max(wide ? 125 : 68, bounds.max.y - bounds.min.y)
+      (width * .90) / Math.max(wide ? 138 : 96, bounds.max.x - bounds.min.x),
+      (height - padding) / Math.max(wide ? 104 : 58, bounds.max.y - bounds.min.y)
     );
     camera.left = center.x - width / (2 * scale);
     camera.right = center.x + width / (2 * scale);
@@ -147,7 +147,7 @@ export async function makeScene(canvas, embedded) {
     const xyz = hit.object.worldToLocal(hit.point).toArray();
     for (const [id,feature] of Object.entries(features)) {
       if (part === feature.part && xyz.every((v,i) => Math.abs(v-feature.at[i]) <= feature.radius[i])
-          && !(id === 'leds' && objects.get('battery').visible)) return id;
+) return id;
     }
     return part;
   }

@@ -1,4 +1,4 @@
-package dev.proxmark.pocket
+package dev.proxmark.pocket.screens
 
 import android.annotation.SuppressLint
 import android.content.res.AssetManager
@@ -9,46 +9,48 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme.colorScheme
+import androidx.compose.material3.MaterialTheme.typography
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import dev.proxmark.pocket.R
+import dev.proxmark.pocket.ui.Corner
+import dev.proxmark.pocket.ui.Panel
+import dev.proxmark.pocket.ui.Symbol
 import java.io.IOException
 
 @Composable
-internal fun ViewerLauncher(explore: () -> Unit) {
-    Box(Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(20.dp))
-        .clickable(role = Role.Button, onClick = explore)
+internal fun ViewerLauncher(explore: () -> Unit, hide: () -> Unit) = Box(Modifier.padding(bottom = 20.dp)) {
+    Panel(Modifier.height(200.dp).clip(Corner.panel).clickable(role = Role.Button, onClick = explore)
         .clearAndSetSemantics { contentDescription = "Explore in 3D" }) {
-        ReaderArt(Modifier.fillMaxSize(), colorScheme.primary)
-        Surface(Modifier.align(Alignment.BottomEnd).padding(bottom = 8.dp),
-            shape = CircleShape, color = Color(0xFFAF3C12), contentColor = Color.White,
-            shadowElevation = 2.dp) {
-            Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Symbol(R.drawable.ic_view3d, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(5.dp))
-                Text("3D", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        Box {
+            ReaderArt(Modifier.fillMaxSize())
+            Surface(Modifier.align(Alignment.BottomEnd).padding(12.dp), shape = Corner.chip, color = colorScheme.surface) {
+                Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), Arrangement.spacedBy(6.dp),
+                    Alignment.CenterVertically) {
+                    Symbol(R.drawable.ic_view3d, modifier = Modifier.size(16.dp))
+                    Text("3D", style = typography.labelLarge)
+                }
             }
         }
+    }
+    IconButton(onClick = hide, Modifier.align(Alignment.TopEnd)) {
+        Symbol(R.drawable.ic_close, "Hide 3D model", Modifier.size(20.dp), colorScheme.onSurfaceVariant)
     }
 }
 
@@ -58,55 +60,44 @@ private val cameraState = Regex("[a-zA-Z0-9._,=+-]{0,128}")
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-internal fun ViewerScreen(back: () -> Unit) {
-    BackHandler(onBack = back)
+internal fun ColumnScope.ViewerScreen() {
     val surfaceColor = colorScheme.surface
     val theme = if (surfaceColor.luminance() < .5f) "dark" else "light"
     var fragment by rememberSaveable { mutableStateOf("") }
     var unavailable by remember { mutableStateOf(false) }
-    Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.safeDrawingPadding()) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 8.dp, end = 16.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = back) { Symbol(R.drawable.ic_arrow_back, "Back") }
-                Text("Proxmark3 RDV4", fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-.65).sp)
-            }
-            if (unavailable) {
-                Text("The 3D viewer is unavailable. Check that Android System WebView is enabled and up to date.",
-                    Modifier.padding(24.dp), style = MaterialTheme.typography.bodyLarge)
-            } else key(theme) {
-                AndroidView(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    factory = { context ->
-                        val browser = try {
-                            WebView(context)
-                        } catch (_: RuntimeException) {
-                            // A disabled WebView provider must not close the Bluetooth session.
-                            unavailable = true
-                            null
-                        }
-                        browser?.apply {
-                            setBackgroundColor(surfaceColor.toArgb())
-                            settings.apply {
-                                allowFileAccess = false
-                                allowContentAccess = false
-                                // HTTPS interception is still invoked with network loads blocked.
-                                blockNetworkLoads = true
-                                domStorageEnabled = false
-                                javaScriptEnabled = true
-                            }
-                            webViewClient = ViewerAssets(context.assets,
-                                rememberCamera = { fragment = it }, onFailure = { unavailable = true })
-                            val saved = if (fragment.isEmpty()) "" else "#$fragment"
-                            loadUrl("$ORIGIN$PAGE?theme=$theme$saved")
-                        } ?: View(context)
-                    },
-                    onReset = null,
-                    onRelease = { (it as? WebView)?.destroy() }
-                )
-            }
-        }
+    if (unavailable) {
+        Text("The 3D viewer is unavailable. Check that Android System WebView is enabled and up to date.",
+            Modifier.padding(24.dp), style = typography.bodyLarge)
+    } else key(theme) {
+        AndroidView(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            factory = { context ->
+                val browser = try {
+                    WebView(context)
+                } catch (_: RuntimeException) {
+                    // A disabled WebView provider must not close the Bluetooth session.
+                    unavailable = true
+                    null
+                }
+                browser?.apply {
+                    setBackgroundColor(surfaceColor.toArgb())
+                    settings.apply {
+                        allowFileAccess = false
+                        allowContentAccess = false
+                        // HTTPS interception is still invoked with network loads blocked.
+                        blockNetworkLoads = true
+                        domStorageEnabled = false
+                        javaScriptEnabled = true
+                    }
+                    webViewClient = ViewerAssets(context.assets,
+                        rememberCamera = { fragment = it }, onFailure = { unavailable = true })
+                    val saved = if (fragment.isEmpty()) "" else "#$fragment"
+                    loadUrl("$ORIGIN$PAGE?theme=$theme$saved")
+                } ?: View(context)
+            },
+            onReset = null,
+            onRelease = { (it as? WebView)?.destroy() }
+        )
     }
 }
 

@@ -1,16 +1,18 @@
 package dev.proxmark.pocket
 
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import dev.proxmark.pocket.ui.darkColors
+import dev.proxmark.pocket.ui.lightColors
 
 /**
- * Simple, cohesive visual themes built for both lab work and outdoor/night field use.
+ * The looks people can pick in Settings. [POCKET] is the app's own, from ui/Theme.kt; the others
+ * recolor it for lab work and outdoor or night use.
  */
 enum class ThemeStyle(
     val label: String,
@@ -20,6 +22,12 @@ enum class ThemeStyle(
     val forcesDark: Boolean = false,
     val forcesLight: Boolean = false
 ) {
+    POCKET(
+        label = "Pocket",
+        subtitle = "Clean default",
+        swatchPrimary = Color(0xFFB23C0F),
+        swatchBackground = Color(0xFFFFFFFF)
+    ),
     TERRACOTTA(
         label = "Terracotta",
         subtitle = "Warm classic",
@@ -204,6 +212,7 @@ internal fun resolveEffectiveDark(theme: Theme, style: ThemeStyle, systemDark: B
 }
 
 internal fun colorSchemeFor(style: ThemeStyle, dark: Boolean): ColorScheme = when (style) {
+    ThemeStyle.POCKET -> if (dark) darkColors else lightColors
     ThemeStyle.TERRACOTTA -> if (dark) terracottaDark else terracottaLight
     ThemeStyle.SLATE -> if (dark) slateDark else slateLight
     ThemeStyle.OLED -> oledBlack
@@ -213,6 +222,15 @@ internal fun colorSchemeFor(style: ThemeStyle, dark: Boolean): ColorScheme = whe
 }
 
 internal fun extrasFor(style: ThemeStyle, dark: Boolean): PocketExtras = when (style) {
+    ThemeStyle.POCKET -> PocketExtras(
+        isDark = dark,
+        terminalBackground = darkColors.surfaceContainerLow,
+        terminalDivider = darkColors.outlineVariant,
+        terminalText = darkColors.onSurface,
+        terminalAccent = darkColors.primary,
+        statusConnected = if (dark) darkColors.tertiary else lightColors.tertiary,
+        cardBorderAlpha = 1f
+    )
     ThemeStyle.TERRACOTTA -> PocketExtras(
         isDark = dark,
         terminalBackground = Color(0xFF1A1614),
@@ -269,10 +287,11 @@ internal fun extrasFor(style: ThemeStyle, dark: Boolean): PocketExtras = when (s
     )
 }
 
+/** The picked look, applied through the framework's [dev.proxmark.pocket.ui.PocketTheme]. */
 @Composable
 fun PocketTheme(
     night: Boolean,
-    style: ThemeStyle = ThemeStyle.TERRACOTTA,
+    style: ThemeStyle = ThemeStyle.POCKET,
     content: @Composable () -> Unit
 ) {
     val effectiveDark = when {
@@ -280,14 +299,13 @@ fun PocketTheme(
         style.forcesLight -> false
         else -> night
     }
-    val scheme = colorSchemeFor(style, effectiveDark).completed(effectiveDark)
     val extras = extrasFor(style, effectiveDark)
+    var scheme = colorSchemeFor(style, effectiveDark)
+    // The other palettes leave roles unset, and use tertiary for "connected" like the app's own.
+    if (style != ThemeStyle.POCKET) {
+        scheme = scheme.completed(effectiveDark).copy(tertiary = extras.statusConnected)
+    }
     CompositionLocalProvider(LocalPocketExtras provides extras) {
-        MaterialTheme(
-            colorScheme = scheme,
-            typography = PocketTypography,
-            shapes = PocketShapes,
-            content = content
-        )
+        dev.proxmark.pocket.ui.PocketTheme(effectiveDark, scheme, content)
     }
 }

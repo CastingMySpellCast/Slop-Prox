@@ -254,6 +254,41 @@ class MainActivity : ComponentActivity() {
         model.setUsbBootloaderPermissionHandler { dev -> requestBootloaderUsbPermission(dev) }
         handleUsbAttachIntent(intent)
 
+        val app = AppScope(
+            model = model,
+            connect = { model.showDevices(null) },
+            connectTab = { tab -> model.showDevices(tab) },
+            openBluetooth = { settings(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) },
+            openPermissions = {
+                settings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            },
+            requestBluetoothPermission = {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    nearby.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                } else {
+                    model.showDevices(PickerTab.CLASSIC)
+                }
+            },
+            requestBleScanPermission = {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    blePermissions.launch(
+                        arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT))
+                } else {
+                    blePermissions.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION))
+                }
+            },
+            connectUsb = { reader -> requestAndConnectUsb(reader) },
+            pickImportFile = { importDocument.launch(arrayOf("*/*")) },
+            pickFirmwareFiles = { unlock, force ->
+                pendingFlashUnlock = unlock
+                pendingFlashForce = force
+                pickFirmwareDocuments.launch(arrayOf("*/*"))
+            },
+            share = { report -> sharePlainText(report.shareText(), "Share diagnostic report") },
+            shareText = { text -> sharePlainText(text, "Share Proxmark output") },
+            shareFile = { file -> shareWorkspaceFile(file) }
+        )
+
         setContent {
             val dark = resolveEffectiveDark(model.theme, model.themeStyle, isSystemInDarkTheme())
             LaunchedEffect(dark) {
@@ -282,49 +317,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             PocketTheme(night = dark, style = model.themeStyle) {
-                PocketApp(
-                    model = model,
-                    connect = { model.showDevices(null) },
-                    connectTab = { tab -> model.showDevices(tab) },
-                    bluetooth = { settings(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) },
-                    permissions = {
-                        settings(
-                            Intent(
-                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.parse("package:$packageName")
-                            )
-                        )
-                    },
-                    requestBluetoothPermission = {
-                        if (Build.VERSION.SDK_INT >= 31) {
-                            nearby.launch(Manifest.permission.BLUETOOTH_CONNECT)
-                        } else {
-                            model.showDevices(PickerTab.CLASSIC)
-                        }
-                    },
-                    requestBleScanPermission = {
-                        if (Build.VERSION.SDK_INT >= 31) {
-                            blePermissions.launch(
-                                arrayOf(
-                                    Manifest.permission.BLUETOOTH_SCAN,
-                                    Manifest.permission.BLUETOOTH_CONNECT
-                                )
-                            )
-                        } else {
-                            blePermissions.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION))
-                        }
-                    },
-                    connectUsb = { reader -> requestAndConnectUsb(reader) },
-                    pickImportFile = { importDocument.launch(arrayOf("*/*")) },
-                    pickFirmwareFiles = { unlock, force ->
-                        pendingFlashUnlock = unlock
-                        pendingFlashForce = force
-                        pickFirmwareDocuments.launch(arrayOf("*/*"))
-                    },
-                    share = { report -> sharePlainText(report.shareText(), "Share diagnostic report") },
-                    shareText = { text -> sharePlainText(text, "Share Proxmark output") },
-                    shareFile = { file -> shareWorkspaceFile(file) }
-                )
+                PocketApp(app)
             }
         }
     }

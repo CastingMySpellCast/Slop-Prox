@@ -50,17 +50,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
-enum class Page(val title: String, val icon: Int) {
-    DEVICE("Device", R.drawable.ic_developer_board),
-    TOOLS("Tools", R.drawable.ic_tools),
-    COMMANDS("Terminal", R.drawable.ic_commands),
-    HISTORY("History", R.drawable.ic_history),
-    GUIDE("Guide", R.drawable.ic_help_outline);
-
-    companion object {
-        val bottomNav = listOf(DEVICE, TOOLS, COMMANDS, HISTORY)
-    }
-}
+/** The command catalog's categories. Guided is on Home; Phone NFC and the vault have their own pages. */
+internal val catalogCategories = listOf(ToolCategory.HF, ToolCategory.LF, ToolCategory.SCRIPTS, ToolCategory.HARDWARE)
 
 enum class Theme { System, Light, Dark }
 enum class Picker { NONE, PERMISSION, OFF, UNAVAILABLE, PAIRED }
@@ -110,14 +101,24 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     )
         private set
     var themeStyle by mutableStateOf(
-        runCatching { ThemeStyle.valueOf(prefs.getString("theme_style", ThemeStyle.TERRACOTTA.name)!!) }
-            .getOrDefault(ThemeStyle.TERRACOTTA)
+        runCatching { ThemeStyle.valueOf(prefs.getString("theme_style", ThemeStyle.POCKET.name)!!) }
+            .getOrDefault(ThemeStyle.POCKET)
     )
         private set
     var fieldMode by mutableStateOf(prefs.getBoolean("field_mode", false))
         private set
-    var page by mutableStateOf(Page.DEVICE)
+    /** Open pages with the current one last. The start page is always first. */
+    private var stack by mutableStateOf(listOf(Page.start))
+    val page get() = stack.last()
+    private var hiddenPages by mutableStateOf(prefs.getStringSet("hidden", emptySet())!!.toSet())
+    /** Pages in the quick menu. */
+    val menu get() = Page.available.filter {
+        it.place == Place.Menu || (it.place == Place.OptionalMenu && it.name !in hiddenPages)
+    }
+    /** The 3D model greets people on Home until their first connection, or until they hide it. */
+    var showModel by mutableStateOf(prefs.getBoolean("model", true))
         private set
+    var notice by mutableStateOf<Notice?>(null)
     var test by mutableStateOf<TestKind?>(null)
         private set
     var result by mutableStateOf<Report?>(null)
@@ -214,7 +215,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         private set
 
     // Tools, Wallet, Scripts & Workspace Vault state
-    var toolCategory by mutableStateOf(ToolCategory.GUIDED)
+    var toolCategory by mutableStateOf(ToolCategory.HF)
     var toolSearch by mutableStateOf("")
     var showAllHardwareTools by mutableStateOf(false)
     var savedTags by mutableStateOf(walletStore.load())
@@ -273,13 +274,17 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             refreshResourcesState(force = true)
         }
         controller.onLastConnectionSaved = { kind, label, addr, port ->
-            viewModelScope.launch { saveLastConnection(kind, label, addr, port) }
+            viewModelScope.launch {
+                saveLastConnection(kind, label, addr, port)
+                // Someone who turned the 3D model back on in Settings keeps it.
+                if (!prefs.contains("model")) showModelOnHome(false)
+            }
         }
         controller.onDemoExited = {
             viewModelScope.launch {
                 examples = emptyList()
                 demoSavedTags = emptyList()
-                navigate(Page.DEVICE)
+                navigate(Page.start)
             }
         }
         refreshResourcesState(force = true)
@@ -341,25 +346,22 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun clearWorkflowTag() = controller.clearWorkflowTag()
 
+    /** Shows the scan card on Home and, with a reader connected, starts [scanCmd]. */
     fun startGuidedScan(scanCmd: String = "auto") {
-        page = Page.TOOLS
-        toolCategory = ToolCategory.GUIDED
-        toolSearch = ""
-        test = null
-        result = null
-        refreshResourcesState()
+        show(Page.HOME)
         if (connected) {
             runTerminalCommand(scanCmd, switchToTerminal = false)
         }
     }
 
-    fun openPhoneNfcSuite() {
-        page = Page.TOOLS
-        toolCategory = ToolCategory.PHONE_NFC
+    fun openPhoneNfcSuite() = show(Page.PHONE_NFC)
+
+    /** Opens the command catalog on one category. */
+    fun openCatalog(category: ToolCategory) {
+        if (!canOpen(Page.CATALOG)) return
+        toolCategory = category
         toolSearch = ""
-        test = null
-        result = null
-        refreshResourcesState()
+        show(Page.CATALOG)
     }
 
     /** Executes either a Proxmark CLI guided step or a standalone/dual-radio native Phone NFC step. */
@@ -479,9 +481,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val base = Pm3Resources.pm3Dir(getApplication())
         val rel = runCatching { file.relativeTo(base).path }.getOrDefault(file.name)
         setFieldMode(false)
-        page = Page.TOOLS
-        toolCategory = ToolCategory.VAULT
-        refreshResourcesState()
+        show(Page.VAULT)
         previewWorkspaceEntry(
             WorkspaceEntry(
                 name = file.name,
@@ -674,9 +674,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun loadSavedTagIntoWorkflow(saved: SavedTag) {
         controller.workflow = saved.toWorkflowContext(controller.workflow.capabilities)
-        page = Page.TOOLS
-        toolCategory = ToolCategory.GUIDED
-        toolSearch = ""
+        show(Page.HOME)
     }
 
     fun deleteSavedTag(id: String) {
@@ -723,15 +721,50 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putBoolean("field_mode", enabled).apply()
     }
 
+    fun showInMenu(page: Page, show: Boolean) {
+        hiddenPages = if (show) hiddenPages - page.name else hiddenPages + page.name
+        prefs.edit().putStringSet("hidden", hiddenPages).apply()
+    }
+
+    fun showModelOnHome(show: Boolean) {
+        showModel = show
+        prefs.edit().putBoolean("model", show).apply()
+    }
+
+    /** While a command runs, only the terminal where it can be followed and Settings can be opened. */
+    fun canOpen(page: Page) = progress == null || page == Page.COMMANDS || page == Page.SETTINGS
+
+    /** Opens a page from a menu, or returns to it if it's already open. Closes any diagnostic. */
     fun navigate(destination: Page) {
-        if (progress != null && destination != Page.COMMANDS) return
-        page = destination
+        if (canOpen(destination)) show(destination)
+    }
+
+    private fun show(destination: Page) {
+        stack = when (destination) {
+            in menu -> listOf(Page.start, destination).distinct()
+            in stack -> stack.take(stack.indexOf(destination) + 1)
+            else -> stack + destination
+        }
         test = null
         result = null
         dismissPicker()
-        if (destination == Page.TOOLS) {
+        when (destination) {
+            Page.VAULT -> {
+                toolCategory = ToolCategory.VAULT
+                toolSearch = ""
+            }
+            Page.CATALOG -> if (toolCategory !in catalogCategories) toolCategory = ToolCategory.HF
+            else -> {}
+        }
+        if (destination == Page.HOME || destination == Page.CATALOG || destination == Page.VAULT ||
+            destination == Page.PHONE_NFC) {
             refreshResourcesState()
         }
+    }
+
+    /** Closes the diagnostic if one is open, otherwise the current page. */
+    fun back() {
+        if (detail) navigate(page) else show(stack.getOrElse(stack.size - 2) { Page.start })
     }
 
     fun select(kind: TestKind) {
@@ -1016,11 +1049,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun runTerminalCommand(raw: String, switchToTerminal: Boolean = false) {
         val cmd = raw.trim()
         if (cmd.isEmpty() || busy) return
-        if (switchToTerminal) {
-            page = Page.COMMANDS
-            test = null
-            result = null
-        }
+        if (switchToTerminal) show(Page.COMMANDS)
         if (cmd.equals("clear", ignoreCase = true) || cmd.equals("cls", ignoreCase = true)) {
             controller.clearOutput()
             controller.setGuidedOutput("")
@@ -1130,9 +1159,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun flashFirmware(imagePaths: List<String>, unlockBootloader: Boolean, force: Boolean) {
         if (busy || imagePaths.isEmpty()) return
-        page = Page.COMMANDS
-        test = null
-        result = null
+        show(Page.COMMANDS)
         controller.flashFirmware(
             imagePaths = imagePaths,
             unlockBootloader = unlockBootloader,

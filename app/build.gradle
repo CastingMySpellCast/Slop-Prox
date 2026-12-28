@@ -168,6 +168,13 @@ android {
             all {
                 systemProperty 'pm3.host', pm3HostOut.asFile.absolutePath
                 systemProperty 'pm3.repository', rootProject.projectDir.absolutePath
+                // -Pscreens=build/screens saves a picture of every screen.
+                if (project.hasProperty('screens')) {
+                    def folder = rootProject.file(project.property('screens'))
+                    systemProperty 'pocket.screens', folder.path
+                    outputs.dir(folder)
+                    doFirst { folder.mkdirs() }
+                }
             }
         }
     }
