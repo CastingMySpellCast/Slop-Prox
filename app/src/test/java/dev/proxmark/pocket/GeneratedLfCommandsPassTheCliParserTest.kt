@@ -158,6 +158,20 @@ class GeneratedLfCommandsPassTheCliParserTest {
     }
 
     @Test
+    fun em4x05AndGen4MagicCommandsAreAccepted() {
+        val commands = listOf(
+            // Gen4 GTU/GDM full-dump write, added alongside the existing Gen1A cload/Gen2 restore paths.
+            "hf mf gload --1k -f nonexistent-dump.bin",
+            // The bare EM4305/4469/4205/4369 chip as its own family (TagFamily.EM4X05).
+            "lf em 4x05 info",
+            "lf em 4x05 dump",
+            "lf em 4x05 restore -f nonexistent-dump.bin",
+            "lf em 4x05 wipe"
+        )
+        for (command in commands) assertAcceptedByParser(command)
+    }
+
+    @Test
     fun aBadFlagIsActuallyCaught() {
         // Negative control: proves assertAcceptedByParser really distinguishes a rejected
         // command from a merely-blocked one, instead of passing vacuously.

@@ -14,12 +14,26 @@ package dev.proxmark.pocket.flow
 object CommandSafety {
     /**
      * Verbs that write, erase, reset or flash a card/device. Deliberately over-inclusive: a false
-     * "this needs confirmation" costs one tap, a false "this is safe" can brick hardware.
+     * "this needs confirmation" costs one tap, a false "this is safe" can brick hardware. Audited
+     * against every command in commands.json whose last path segment reads as a write/erase/
+     * flash/delete verb (`get`/`read`/`load`-into-device-RAM-only verbs like `eload`/`esetblk`/
+     * `trace load` deliberately excluded — they never touch the physical card/tag).
      */
     private val destructiveTokens = setOf(
-        "clone", "restore", "cload", "csetuid", "csetblk", "cgetblk", "cwipe", "gdmcfg", "gdmsetblk",
-        "gdmwipe", "wipe", "write", "wrbl", "wrbyte", "setbl", "setblk", "setuid", "setmod",
-        "flash", "erase", "format", "reset", "econfig", "unlock", "destroy", "upload"
+        // Magic-card families: Gen1a, Gen2/CUID, Gen3, Gen4 GTU, GDM.
+        "clone", "restore", "cload", "csetuid", "csetblk", "cwipe",
+        "gload", "gsetblk", "gchpwd",
+        "gdmsetblk", "gdmsetcfg", "gdmsethidblk", "gdmsetsig", "gdmsetuid", "gdmwipe",
+        "gen3blk", "gen3freeze", "gen3uid",
+        // Generic write/erase/reset/flash verbs shared by many `hf`/`lf`/`mem` families.
+        "wipe", "write", "wrbl", "wrbyte", "wrpg", "wrpwd", "setbl", "setblk", "setuid", "setmod",
+        "setkey", "setpin", "setconfig", "flash", "erase", "format", "formatall", "formatpicc",
+        "reset", "econfig", "unlock", "destroy", "upload", "upgrade", "bootloader", "remove", "delete",
+        // Compound (no-space) verbs that wouldn't otherwise match the generic tokens above.
+        "writeafi", "writedsfid", "writebinary", "writerecord", "writev2", "madwrite",
+        "ndefformat", "ndefwrite", "cformat", "cwrite", "awrite", "deleteapp", "deletefile",
+        "chfilesettings", "chkeysettings", "passprotectafi", "passprotecteas",
+        "slixprotectpage", "slixwritepwd", "pwd"
     )
 
     // `sim` is intentionally not here: it drives the antenna as a fake card but never touches
@@ -45,18 +59,32 @@ object CommandSafety {
     private val autoRunPrefixWords = setOf("data", "analyse")
     private val autoRunTailWords = setOf("info", "reader", "view", "dump", "detect", "demod")
 
+    // Commands that dispatch to arbitrary, unclassifiable sub-behaviour: never allow-listed no
+    // matter what their own arguments look like, even if one happens to spell a tail word.
+    private val autoRunDeniedFirstWords = setOf("script")
+
     private fun isAllowListedPart(part: String): Boolean {
         val trimmed = part.trim().lowercase()
-        if (autoRunPhrasePrefixes.any { trimmed == it || trimmed.startsWith("$it ") }) return true
         val tokens = tokensOf(part)
         if (tokens.isEmpty()) return false
+        if (tokens.first() in autoRunDeniedFirstWords) return false
+        if (autoRunPhrasePrefixes.any { trimmed == it || trimmed.startsWith("$it ") }) return true
         if (tokens.first() in autoRunPrefixWords) return true
-        return tokens.any { it in autoRunTailWords }
+        // Only the verb position counts — the command's own tokens up to (not past) its first
+        // flag — so a flag's argument value (a filename, a hex string, ...) can never masquerade
+        // as a safe verb just because it happens to spell "dump" or "info".
+        val verbTokens = tokens.takeWhile { !it.startsWith("-") }
+        if (verbTokens.isEmpty()) return false
+        return verbTokens.last() in autoRunTailWords
     }
 
     /**
-     * True only for a plain read-only command on the explicit allow-list — never for an unknown
-     * command, a custom/script command, or anything [isDestructive] already flags.
+     * True only for a plain read-only command on the explicit allow-list — never for a `script`
+     * invocation, or anything [isDestructive] already flags, however their own arguments happen
+     * to be spelled. Residual gap: an unrecognized non-`script` command made of ordinary words
+     * (not a real `hf`/`lf` family path) that simply ends in a tail word with no flags in front of
+     * it — e.g. a hand-typed automation-rule command — can still slip through this fallback; that
+     * costs a missing tap on an already-non-destructive command, never a write without one.
      */
     fun isAutoRunEligible(command: String): Boolean {
         if (command.isBlank()) return false

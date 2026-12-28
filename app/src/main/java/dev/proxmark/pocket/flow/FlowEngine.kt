@@ -32,11 +32,18 @@ import kotlinx.coroutines.launch
  * Every command this engine runs — whatever produced it — passes through [requestRun], which
  * re-checks [CommandSafety] itself rather than trusting a caller's flag; that is what makes the
  * "no chain continues into a write by itself" rule hold for custom automation-rule commands too.
+ *
+ * Not internally synchronized: [start], [choose], [confirm], [stop] and [acknowledge] are meant to
+ * be called from one thread (the UI/main thread, like a ViewModel). [scope] defaults to
+ * [Dispatchers.Main.immediate], so every mutation this class makes to its own state happens back
+ * on that same thread even though [FlowRunner.run] itself hops to [Dispatchers.IO] — only the
+ * actual blocking client call leaves the calling thread. A test can pass an unconfined/synchronous
+ * scope instead, as [FlowRunner]'s own doc notes.
  */
 class FlowEngine(
     private val runner: FlowRunner,
     private val ruleStore: AutomationRuleStore? = null,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 ) {
     private val _state = MutableStateFlow(FlowState())
     val state: StateFlow<FlowState> = _state.asStateFlow()
@@ -44,8 +51,12 @@ class FlowEngine(
     private var ctx: WorkflowContext = WorkflowContext()
     private var job: Job? = null
     private var currentTask: FlowTask? = null
-    private var savedCard: SavedTag? = null
     private var pendingWriteChoice: FlowChoice? = null
+    // The source card's UID/ID a `verify_*` read-back must match. Set once per run — from the
+    // saved card at [start] for Write/Emulate, or the first tag Copy sees, which is always the
+    // source since the blank isn't scanned until later in that chain — and never overwritten
+    // after, so a later re-identification of the blank can't quietly replace it.
+    private var verifyAgainstUid: String? = null
     private var blankConfirmedForThisWrite = false
     private var connected = true
     private var rules: List<AutomationRule> = ruleStore?.load().orEmpty()
@@ -59,13 +70,21 @@ class FlowEngine(
         rules = ruleStore?.load().orEmpty()
     }
 
+    /**
+     * A snapshot of the engine's current [WorkflowContext] (tag, dump/key files and all), for a
+     * `SAVE_CARD` rule choice: pass it to `SavedTag.fromWorkflow(engine.workflowSnapshot(), label)`
+     * to save exactly what's on the antenna right now to the Tag Wallet, then call [acknowledge].
+     */
+    fun workflowSnapshot(): WorkflowContext = ctx
+
     /** [savedCard] is required for WRITE and optional (HF dump-replay) for EMULATE; ignored otherwise. */
     fun start(task: FlowTask, savedCard: SavedTag? = null) {
         job?.cancel()
         this.currentTask = task
-        this.savedCard = savedCard
         this.pendingWriteChoice = null
         this.blankConfirmedForThisWrite = false
+        this.autoRunDepth = 0
+        this.verifyAgainstUid = savedCard?.uidOrId
         this.ctx = initialContext(task, savedCard)
         _state.value = FlowState(
             task = task,
@@ -279,10 +298,10 @@ class FlowEngine(
 
         val outcome = when (task) {
             FlowTask.SCAN -> scanOutcome()
-            FlowTask.COPY -> copyOutcome(lastChoiceId)
+            FlowTask.COPY -> copyOutcome(lastChoiceId, ok)
             FlowTask.UNLOCK -> unlockOutcome()
             FlowTask.WIPE -> wipeOutcome()
-            FlowTask.WRITE -> writeOutcome(lastChoiceId)
+            FlowTask.WRITE -> writeOutcome(lastChoiceId, ok)
             FlowTask.EMULATE -> emulateOutcome(lastChoiceId)
             FlowTask.SNIFF -> sniffOutcome(lastChoiceId)
         }
@@ -366,10 +385,8 @@ class FlowEngine(
     // --- Copy -------------------------------------------------------------------------------
     private val blankCheckIds = setOf("mf_step2_cload", "mf_step2_restore", "mf_step2_gload")
 
-    private fun copyOutcome(lastChoiceId: String): FlowOutcome {
-        if (lastChoiceId.startsWith("verify_")) {
-            return FlowOutcome.Done("Copy finished — read back and compared against the source.", success = true)
-        }
+    private fun copyOutcome(lastChoiceId: String, ok: Boolean): FlowOutcome {
+        if (lastChoiceId.startsWith("verify_")) return verifyOutcome(ok, "Copy")
         val tag = ctx.detectedTag ?: return noTagFoundOutcome(nextIdPrefix = "copy")
         clonabilityGap(tag)?.let { reason ->
             return FlowOutcome.Offer(
@@ -377,16 +394,39 @@ class FlowEngine(
                 nonCloneAlternatives(tag)
             )
         }
+        if (verifyAgainstUid == null) verifyAgainstUid = tag.uidOrId
         val steps = TagWorkflowEngine.suggestNextSteps(ctx, connected)
         if (steps.isEmpty()) return FlowOutcome.Done("Copy finished.", success = true)
         return FlowOutcome.Offer("What's next for ${tag.title}?", steps.map { it.toFlowChoice() })
+    }
+
+    /**
+     * The read-back after a write/clone step: fails outright if the read itself failed, otherwise
+     * compares the just-read UID/ID against [verifyAgainstUid] (the source card's, stashed when
+     * the verify choice was first offered) rather than claiming a match was never checked.
+     */
+    private fun verifyOutcome(ok: Boolean, taskLabel: String): FlowOutcome {
+        val expected = verifyAgainstUid
+        verifyAgainstUid = null
+        if (!ok) {
+            return FlowOutcome.Done("$taskLabel verify failed — the read-back command didn't complete. Re-check the card is on the antenna and try again.", success = false)
+        }
+        val actual = ctx.detectedTag?.uidOrId
+        if (expected == null || actual == null) {
+            return FlowOutcome.Done("$taskLabel finished, but the read-back didn't show a UID/ID to compare — check it manually.", success = false)
+        }
+        return if (actual.equals(expected, ignoreCase = true)) {
+            FlowOutcome.Done("$taskLabel finished — read back `$actual`, matching the source.", success = true)
+        } else {
+            FlowOutcome.Done("$taskLabel verify mismatch — read back `$actual`, expected `$expected`. The write may not have taken; try again.", success = false)
+        }
     }
 
     /** Null when [tag]'s family has a known clone/sim/restore path; otherwise why it doesn't. */
     private fun clonabilityGap(tag: DetectedTag): String? {
         if (tag.cloneCommand != null || tag.simCommand != null) return null
         return when (tag.family) {
-            TagFamily.MIFARE_CLASSIC, TagFamily.NTAG_ULTRALIGHT, TagFamily.T55XX, TagFamily.ICLASS, TagFamily.HID_PROX -> null
+            TagFamily.MIFARE_CLASSIC, TagFamily.NTAG_ULTRALIGHT, TagFamily.T55XX, TagFamily.EM4X05, TagFamily.ICLASS, TagFamily.HID_PROX -> null
             TagFamily.NEXWATCH -> "its raw ID is scrambled and can't be recovered from what the reader shows."
             TagFamily.DESFIRE -> "DESFire uses per-key AES/3DES authentication the client can't brute force; only a dump/probe is possible."
             else -> "this card doesn't have a known clone or simulate command yet."
@@ -416,7 +456,7 @@ class FlowEngine(
     }
 
     // --- Write (and the blank-identification sub-stage Copy's MIFARE clone steps feed into) --
-    private fun writeOutcome(lastChoiceId: String): FlowOutcome {
+    private fun writeOutcome(lastChoiceId: String, ok: Boolean): FlowOutcome {
         if (lastChoiceId == "write_scan_blank") {
             val tag = ctx.detectedTag ?: return noTagFoundOutcome(nextIdPrefix = "write")
             // Scanning the blank with `lastHfDump` still set drives TagWorkflowEngine's own
@@ -432,10 +472,12 @@ class FlowEngine(
             }
             return FlowOutcome.Offer("Blank identified as ${tag.title}.", steps.map { it.toFlowChoice() })
         }
-        if (lastChoiceId.startsWith("verify_")) {
-            return FlowOutcome.Done("Write finished — read back and compared against the saved card.", success = true)
-        }
-        return FlowOutcome.Offer("What's next?", TagWorkflowEngine.suggestNextSteps(ctx, connected).map { it.toFlowChoice() })
+        if (lastChoiceId.startsWith("verify_")) return verifyOutcome(ok, "Write")
+        // Normally already set from the saved card at `start`; this is only a safety net for a
+        // Write run that somehow started without one.
+        if (verifyAgainstUid == null) verifyAgainstUid = ctx.detectedTag?.uidOrId
+        val steps = TagWorkflowEngine.suggestNextSteps(ctx, connected)
+        return FlowOutcome.Offer("What's next?", steps.map { it.toFlowChoice() })
     }
 
     private fun manualWriteChoices(): List<FlowChoice> {

@@ -262,4 +262,71 @@ class FlowEngineTest {
         assertEquals("hf mf cload -f hf-mf-04112233-dump.bin", ready.command)
         assertTrue(ready.destructive)
     }
+
+    /** Drives WRITE up to (not through) the verify choice; caller then sets the read-back response and chooses it. */
+    private fun writeThroughToVerifyOffer(runner: FakeFlowRunner): FlowEngine {
+        val saved = SavedTag(
+            label = "Office Badge", family = TagFamily.MIFARE_CLASSIC, frequency = TagFrequency.HF_13_56,
+            title = "MIFARE Classic 1K", summaryBadge = "UID 04112233", uidOrId = "04112233",
+            dumpFile = "hf-mf-04112233-dump.bin", keyFile = "hf-mf-04112233-key.bin", mifareSizeFlag = "--1k"
+        )
+        runner.respond(
+            "hf mf info",
+            "[+] UID: AA BB CC DD\n[+] SAK: 08\n[+] MIFARE Classic 1K\n[+] Magic capabilities................ Gen 1a"
+        )
+        runner.respond("hf mf cload -f hf-mf-04112233-dump.bin", "[+] Uploading to card\n[+] Done!")
+        val engine = FlowEngine(runner, scope = unconfinedScope())
+        engine.start(FlowTask.WRITE, savedCard = saved)
+        engine.choose("mf_write_pending_gen1a") // destructive -> awaits confirmation
+        engine.confirm(true) // runs the cload
+        return engine
+    }
+
+    @Test fun writeVerifyMatchingUidReportsSuccess() {
+        val runner = FakeFlowRunner()
+        val engine = writeThroughToVerifyOffer(runner)
+        val phase = engine.state.value.phase as FlowPhase.AwaitingChoice
+        val verifyChoice = phase.choices.first { it.id.startsWith("verify_") }
+        // The write succeeded: the blank now reads back the source's own UID.
+        runner.respond("hf mf info", "[+] UID: 04 11 22 33\n[+] SAK: 08\n[+] MIFARE Classic 1K")
+
+        engine.choose(verifyChoice.id)
+
+        val finished = engine.state.value.phase
+        assertTrue(finished is FlowPhase.Finished)
+        assertTrue("a matching read-back must report success", (finished as FlowPhase.Finished).success)
+        assertTrue(finished.message.contains("04112233", ignoreCase = true))
+    }
+
+    @Test fun writeVerifyMismatchedUidReportsFailureInsteadOfClaimingSuccess() {
+        val runner = FakeFlowRunner()
+        val engine = writeThroughToVerifyOffer(runner)
+        val phase = engine.state.value.phase as FlowPhase.AwaitingChoice
+        val verifyChoice = phase.choices.first { it.id.startsWith("verify_") }
+        // The blank still reads back its OLD UID: the write didn't actually take.
+        runner.respond("hf mf info", "[+] UID: AA BB CC DD\n[+] SAK: 08\n[+] MIFARE Classic 1K")
+
+        engine.choose(verifyChoice.id)
+
+        val finished = engine.state.value.phase
+        assertTrue(finished is FlowPhase.Finished)
+        assertFalse("a mismatched read-back must never report success", (finished as FlowPhase.Finished).success)
+        assertTrue(finished.message.contains("mismatch", ignoreCase = true))
+    }
+
+    @Test fun writeVerifyReadFailureReportsFailureInsteadOfClaimingSuccess() {
+        val runner = FakeFlowRunner()
+        val engine = writeThroughToVerifyOffer(runner)
+        val phase = engine.state.value.phase as FlowPhase.AwaitingChoice
+        val verifyChoice = phase.choices.first { it.id.startsWith("verify_") }
+        // The read-back command itself fails outright (e.g. card lifted off the antenna).
+        runner.respond("hf mf info", "[+] No card found", status = 1)
+
+        engine.choose(verifyChoice.id)
+
+        val finished = engine.state.value.phase
+        assertTrue(finished is FlowPhase.Finished)
+        assertFalse("a failed read-back must never report success", (finished as FlowPhase.Finished).success)
+        assertTrue(finished.message.contains("failed", ignoreCase = true))
+    }
 }
