@@ -184,6 +184,11 @@ object VaultActions {
      * existing file). Null when an input is missing or invalid. Does file work: call off the main thread.
      */
     fun prepare(vault: VaultFile, action: VaultAction, values: Map<String, String>): String? {
+        // Choices go into the command as they are, so only the offered ones may.
+        val offered = action.inputs.filterIsInstance<ActionInput.Choice>().all { choice ->
+            values[choice.id].let { value -> value == null || choice.options.any { it.first == value } }
+        }
+        if (!offered) return null
         val directory = vault.file.absoluteFile.parentFile ?: return null
         return action.build(values) { name, bytes -> SafeFiles.writeNew(directory, name, bytes) }
     }

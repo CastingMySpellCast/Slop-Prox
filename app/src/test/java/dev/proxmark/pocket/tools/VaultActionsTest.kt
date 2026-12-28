@@ -270,6 +270,24 @@ class VaultActionsTest {
     }
 
     @Test
+    fun typedOrMadeUpValuesCannotAddACommand() {
+        val dump = file("hf-mf-04112233-dump.bin", classic(1024))
+        assertEquals(null, command(dump, "restore", mapOf("keys" to "x; hw reset")))
+        file("x; hw reset-key.bin", ByteArray(192))
+        val keys = actions(dump).single { it.id == "restore" }.inputs.filterIsInstance<ActionInput.Choice>().single()
+        assertTrue(keys.options.none { ';' in it.first })
+        val trace = file("session.trace", ByteArray(16))
+        assertEquals(null, command(trace, "list", mapOf("protocol" to "14a; hw reset")))
+        // A hex field takes hex of the right length or nothing is built.
+        val iclassKeys = file("iclass.dic", "AFA785A7DAB33378\n")
+        actions(iclassKeys).forEach { action ->
+            action.inputs.filterIsInstance<ActionInput.Hex>().forEach { input ->
+                assertEquals(null, command(iclassKeys, action.id, mapOf(input.id to "00; hw reset")))
+            }
+        }
+    }
+
+    @Test
     fun namesTheClientWouldSplitAreNeverSent() {
         val hostile = file("hf-mf-x; hw reset.bin", classic(1024))
         val vaultFile = vault.open(hostile).vaultFile
