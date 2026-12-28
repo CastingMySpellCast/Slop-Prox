@@ -8,7 +8,6 @@ import dev.proxmark.pocket.nativebridge.ProcessPm3Engine
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -55,10 +54,10 @@ class CommandBrowserStateTest {
             assertEquals("hf mf csetuid -u 01020304", state.line(form).line)
             assertTrue(state.notes("hf mf csetuid").any { it.runnable })
 
-            // neither takes -h: asking would end the client
+            // asking for help never runs the command, not even the one that ends the client
             state.loadHelp(session, "quit", demo = false)
-            state.loadHelp(session, "exit", demo = false)
-            assertFalse(state.helpLoaded("quit"))
+            assertTrue(state.helpLoaded("quit"))
+            assertTrue(session.isConnected())
             assertTrue(session.execute("hw ping") {}.ok)
         } finally {
             session.killClient()

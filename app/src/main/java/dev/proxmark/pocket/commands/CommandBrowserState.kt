@@ -131,8 +131,6 @@ class CommandBrowserState {
 
     /** Reads `<command> -h`, which the client answers without running anything. */
     suspend fun loadHelp(session: Pm3SessionManager, name: String, demo: Boolean) {
-        // these two ignore -h and would end the client
-        if (name == "quit" || name == "exit") return
         if (demo || name in help || !session.hasNativeEngine) return
         val output = run(session, "$name -h") ?: return
         val read = CommandFormParser.parseHelp(name, output) ?: return

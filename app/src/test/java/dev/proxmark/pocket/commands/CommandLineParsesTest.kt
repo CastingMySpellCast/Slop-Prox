@@ -61,7 +61,6 @@ class CommandLineParsesTest {
         val absent = mutableListOf<String>()
         var lines = 0
         for (name in catalog.commands.keys) {
-            if (name == "quit" || name == "exit") continue
             // as the browser does it: the client's own help is what the form is made of
             val read = CommandFormParser.parseHelp(name, run("$name -h"))
             if (read == null) {
