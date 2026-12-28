@@ -157,6 +157,7 @@ class SessionFirmwareTest {
         )
         val starting = SessionController(context, session)
         starting.startDemo()
+        assertTrue(starting.demo)
         starting.disconnect()
         gate.countDown()
         await("start up") { starting.resourcesReady }

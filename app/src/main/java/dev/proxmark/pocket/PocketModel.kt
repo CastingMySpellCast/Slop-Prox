@@ -260,6 +260,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var error: String?
         get() = controller.error
         set(value) { controller.error = value }
+    val connectError get() = controller.connectError
+    fun connectFailed(message: String) = controller.connectFailed(message)
 
     val hardwareConnected get() = controller.hardwareConnected
     val connected get() = controller.connected
@@ -1103,7 +1105,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val endpoint = try {
             NetworkEndpoint.parse(protocol, host, portText, path, bind)
         } catch (e: IllegalArgumentException) {
-            error = e.message
+            e.message?.let(::connectFailed)
             return
         }
         openEndpoint(endpoint)
@@ -1114,7 +1116,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         if (busy || connected) return
         val port = portText.trim().toIntOrNull()
         if (port == null || port !in 1..65535) {
-            error = "The port must be a number from 1 to 65535."
+            connectFailed("The port must be a number from 1 to 65535.")
             return
         }
         listenPort = port.toString()

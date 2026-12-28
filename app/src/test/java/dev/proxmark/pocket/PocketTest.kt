@@ -553,6 +553,17 @@ class PocketTest {
         ui.onNodeWithText("Connection ended").assertDoesNotExist()
     }
 
+    @Test fun aConnectionThatNeverOpenedIsNotSaidToHaveEnded() {
+        ui.runOnIdle { model.connectFailed("No reply from the reader.") }
+        ui.onNodeWithText("Couldn’t connect").assertIsDisplayed()
+        ui.onNodeWithText("Connection ended").assertDoesNotExist()
+        ui.onNodeWithText("Pairing guide").assertIsDisplayed()
+        tap("Close")
+        // a later loss is titled as one
+        ui.runOnIdle { model.error = "The reader connection closed." }
+        ui.onNodeWithText("Connection ended").assertIsDisplayed()
+    }
+
     @Test fun connectPickerOpensWithoutBluetoothPermissionSoUsbAndTcpStayAccessible() {
         tap("Connect device")
         ui.onNodeWithText("Connect Proxmark").assertIsDisplayed()
