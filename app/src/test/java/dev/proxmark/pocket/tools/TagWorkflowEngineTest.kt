@@ -203,9 +203,21 @@ class TagWorkflowEngineTest {
             [+] saved 216 bytes to binary file `iclass_mac_attack.bin`
         """.trimIndent()
         val afterSim = TagWorkflowEngine.ingest(WorkflowContext(), "hf iclass sim -t 2", simOutput)
-        assertEquals("iclass_mac_attack.bin", afterSim.lastDumpFile)
+        assertEquals("iclass_mac_attack.bin", afterSim.lastMacCapture)
         val steps = afterSim.nextSteps()
         assertTrue(steps.any { it.command == "hf iclass loclass -f iclass_mac_attack.bin" && it.isPrimary })
+    }
+
+    @Test fun aMacCaptureIsNotTheScannedCardsDump() {
+        val dumped = ingest(scanned(), "hf mf dump --1k", savedLine("/d/hf-mf-DEADBEEF-dump.bin"))
+        val after = ingest(dumped, "hf iclass sim -t 2", savedLine("/d/iclass_mac_attack.bin", 216))
+        assertEquals("/d/hf-mf-DEADBEEF-dump.bin", after.lastDumpFile)
+        assertEquals("/d/hf-mf-DEADBEEF-dump.bin", after.lastHfDump?.dumpFile)
+        val offered = after.nextSteps().filter { "iclass_mac_attack" in it.command }.map { it.command }
+        assertEquals(listOf("hf iclass loclass -f /d/iclass_mac_attack.bin"), offered)
+        // a run that saves nothing has nothing to offer
+        val again = ingest(after, "hf iclass sim -t 2", "[!] Button pressed")
+        assertTrue(again.nextSteps().none { "loclass -f" in it.command })
     }
 
     @Test fun scanningDifferentCardClearsOldDumpFiles() {

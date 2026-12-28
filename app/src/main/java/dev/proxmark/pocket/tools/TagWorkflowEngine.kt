@@ -52,8 +52,10 @@ object TagWorkflowEngine {
         // from the card shown here.
         val card = detected ?: current.detectedTag
         val (savedDump, savedKey) = TagParser.extractSavedArtifacts(clean, cmd)
-        val foundDump = savedDump?.takeIf { TagParser.mayBeFrom(it, card) }
+        val capture = savedDump?.takeIf { macCaptureRe.containsMatchIn(it) }
+        val foundDump = savedDump?.takeIf { capture == null && TagParser.mayBeFrom(it, card) }
         val foundKey = savedKey?.takeIf { TagParser.mayBeFrom(it, card) && VaultActions.mayBeKeyFile(it) }
+        if (cmd.startsWith("hf iclass sim")) next = next.copy(lastMacCapture = capture)
         if (foundDump != null) next = next.copy(lastDumpFile = foundDump)
         if (foundKey != null) next = next.copy(lastKeyFile = foundKey)
 
@@ -240,15 +242,14 @@ object TagWorkflowEngine {
         // `hf iclass sim -t 2` (not a plain sniff) is what actually produces the nr/mac pairs loclass wants,
         // saved as iclass_mac_attack.bin — see cmdhficlass.c's own "Try `hf iclass loclass -f ...`" hint;
         // later captures are iclass_mac_attack-001.bin and so on.
-        if (ctx.lastCommand?.trim()?.lowercase()?.startsWith("hf iclass sim") == true &&
-            ctx.lastDumpFile?.let { macCaptureRe.containsMatchIn(it) } == true
-        ) {
+        val capture = ctx.lastMacCapture
+        if (ctx.lastCommand?.trim()?.lowercase()?.startsWith("hf iclass sim") == true && capture != null) {
             steps += NextStepAction(
                 id = "iclass_loclass_followup",
                 stepBadge = "Follow-up · Attack",
                 title = "Run iCLASS Loclass",
                 subtitle = "Recover the iCLASS Elite/Legacy key from the captured reader MACs.",
-                command = "hf iclass loclass -f ${quoteArg(ctx.lastDumpFile)}",
+                command = "hf iclass loclass -f ${quoteArg(capture)}",
                 isPrimary = true
             )
         }

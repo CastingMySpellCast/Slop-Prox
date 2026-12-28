@@ -154,6 +154,8 @@ data class WorkflowContext(
     val lastHfDump: HfDumpArtifact? = null,
     val lastDumpFile: String? = null,
     val lastKeyFile: String? = null,
+    /** What `hf iclass sim -t 2` saved for loclass: a reader's MACs, which are not a card's dump. */
+    val lastMacCapture: String? = null,
     val lastTraceProtocol: String? = null,
     val hasRawLfSamples: Boolean = false,
     val lastWriteSucceeded: Boolean = false,
