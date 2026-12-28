@@ -8,6 +8,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TagWorkflowEngineTest {
+    @Test fun infoOnSeveralTagsNeverMixesThem() {
+        // the layout `hf 14a info` prints when two tags are in the field
+        val output = """
+            [+] Found 2 tags in the field
+            [=]   1 | 04A1B2C3D4E5F6       | 00  | ISO14443-A
+            [=]   2 | 04112233445566       | 20  | ISO14443-A
+
+            [=]   Tag 1 / 2  |  UID 04A1B2C3D4E5F6
+            [+]  UID: 04 A1 B2 C3 D4 E5 F6
+            [+] ATQA: 00 44
+            [+]  SAK: 00 [2]
+            [+]       NTAG 213
+
+            [=]   Tag 2 / 2  |  UID 04112233445566
+            [+]  UID: 04 11 22 33 44 55 66
+            [+] ATQA: 03 44
+            [+]  SAK: 20 [1]
+            [+]    MIFARE DESFire EV1
+        """.trimIndent()
+
+        val tag = TagWorkflowEngine.ingest(WorkflowContext(), "hf 14a info", output).detectedTag!!
+        assertEquals("04A1B2C3D4E5F6", tag.uidOrId)
+        assertEquals(TagFamily.NTAG_ULTRALIGHT, tag.family)
+    }
+
     @Test fun mifareClassicProgressesFromScanToAutopwnToCloneSteps() {
         val scanOutput = """
             [=] Checking for known tags...

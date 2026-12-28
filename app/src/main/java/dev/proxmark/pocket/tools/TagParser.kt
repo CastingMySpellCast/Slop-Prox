@@ -12,6 +12,7 @@ internal object TagParser {
     private val sakRe = Regex("""\bSAK\s*:\s*([0-9A-Fa-f]{2})""")
     private val csnRe = Regex("""\bCSN\s*(?::|\.{2,})\s*([0-9A-Fa-f]{2}(?:\s+[0-9A-Fa-f]{2}){7}|[0-9A-Fa-f]{16})""")
     private val idmRe = Regex("""\bIDm\s*(?::|\.{2,})\s*([0-9A-Fa-f]{2}(?:\s+[0-9A-Fa-f]{2}){7}|[0-9A-Fa-f]{16})""")
+    private val tagHeaderRe = Regex("""\bTag\s+\d+\s*/\s*\d+\s+\|\s+UID\b[^\n]*""")
     private val prngRe = Regex("""Prng\s+detection\s*[:.]+\s*(\w+)""", RegexOption.IGNORE_CASE)
 
     // LF patterns (matched against verbatim upstream RRG/Iceman PrintAndLogEx output)
@@ -133,7 +134,12 @@ internal object TagParser {
         return foundDump to foundKey
     }
 
-    fun parseTag(cleanText: String): DetectedTag? {
+    /** `hf 14a info` tests several tags one after another: describe one of them, never a mix. */
+    private fun firstTag(text: String): String =
+        text.split(tagHeaderRe).drop(1).firstOrNull { uidRe.containsMatchIn(it) } ?: text
+
+    fun parseTag(output: String): DetectedTag? {
+        val cleanText = firstTag(output)
         // 1. Check LF protocols first when explicitly present in output.
         em410xRe.find(cleanText)?.let { m ->
             val id = m.groupValues[1].uppercase()
