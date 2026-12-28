@@ -69,7 +69,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             gcc-arm-none-eabi libnewlib-arm-none-eabi ccache nasm \
-            libbz2-dev liblz4-dev zlib1g-dev pkg-config ninja-build bison tesseract-ocr
+            libbz2-dev liblz4-dev zlib1g-dev pkg-config ninja-build bison tesseract-ocr python3-pil
       - name: Install Android NDK and CMake
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
