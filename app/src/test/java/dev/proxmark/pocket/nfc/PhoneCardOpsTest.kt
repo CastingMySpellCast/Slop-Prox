@@ -441,6 +441,23 @@ class PhoneCardOpsTest {
     }
 
     @Test
+    fun figureSizedFilesFitAnNtag215AndATagsOwnLastPagesAreNotMissed() {
+        // 532 bytes: an NTAG215 without PWD and PACK. 572: all of it with a signature after.
+        for (size in listOf(532, 572)) {
+            val target = FakeType2Card(135, "0004040201001103")
+            val report = Type2Ops.write(target, Type2WritePlan(ByteArray(size) { it.toByte() }))
+            assertTrue("$size bytes: ${report.leftOut}", report.ok)
+            assertEquals((4..129).toList(), target.writes)
+        }
+        // 43 pages with no header, on an Ultralight C: past page 39 are its own lock and counter pages.
+        val ulc = Type2Ops.write(FakeType2Card(48, null, ultralightC = true), Type2WritePlan(ByteArray(43 * 4)))
+        assertTrue("${ulc.leftOut}", ulc.ok)
+        // A tag with less user memory than the file holds still misses the rest.
+        val small = Type2Ops.write(FakeType2Card(), Type2WritePlan(ByteArray(572)))
+        assertEquals((40..129).toList(), small.leftOut)
+    }
+
+    @Test
     fun aLostVersionReplyDoesNotPutUserDataOnAConfigurationPage() {
         for (lost in 1..2) {
             // An NTAG212: user pages end at 35, and configuration starts right after.

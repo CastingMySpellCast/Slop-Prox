@@ -58,11 +58,13 @@ data class MfuLayout(val pages: Int, val userLast: Int, val name: String) {
          * taken for a smaller tag. [noVersion] is a header that names no chip. Ultralight, Ultralight C
          * and NTAG203 have no version and no user memory past page 39, so such a file of up to 48 pages
          * is user data up to there, not a smaller part with configuration pages at its end. An
-         * Ultralight C dump made without its key has 44 of the 48 pages. Any other unlisted length is a
-         * partial read, and all of it was read from the user area.
+         * Ultralight C dump made without its key has 44 of the 48 pages. Files of 133 or 143 pages (532 and
+         * 572 bytes) are an NTAG215 without PWD and PACK, or with a signature after them. Any other unlisted
+         * length is a partial read, and all of it was read from the user area.
          */
         fun dumpUserLast(dumpPages: Int, versionPages: Int? = null, noVersion: Boolean = false): Int {
             versionPages?.let(::forPageCount)?.takeIf { dumpPages <= it.pages }?.let { return it.userLast }
+            if (dumpPages == 133 || dumpPages == 143) return 129
             if (noVersion && dumpPages <= 48) return minOf(39, dumpPages - 1)
             return forPageCount(dumpPages)?.userLast ?: if (dumpPages == 44) 39 else dumpPages - 1
         }

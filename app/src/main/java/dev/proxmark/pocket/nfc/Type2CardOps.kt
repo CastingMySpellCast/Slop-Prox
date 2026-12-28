@@ -145,7 +145,11 @@ object Type2Ops {
             val noVersion = plan.version?.all { it == 0.toByte() } == true
             val sourceUserLast = MfuLayout.dumpUserLast(dumpPages, sourcePages, noVersion)
             val range = MfuLayout.copyRange(dumpPages, targetUserLast, sourcePages, noVersion)
-            leftOut = (range.last + 1..minOf(sourceUserLast, dumpPages - 1)).filterNot(::unread)
+            // A length no chip has, in a file that names none, can be this tag's own layout with pages cut off or
+            // added. What lies past the user area of a tag at least that long are its lock and configuration pages.
+            val ownTail = !noVersion && (sourcePages ?: 0) == 0 && !MfuLayout.isKnownPageCount(dumpPages) &&
+                dumpPages <= (identity.layout?.pages ?: 0)
+            leftOut = if (ownTail) emptyList() else (range.last + 1..minOf(sourceUserLast, dumpPages - 1)).filterNot(::unread)
             if (leftOut.isNotEmpty()) {
                 notes += "The tag holds user pages up to $targetUserLast; " +
                     "pages ${leftOut.first()}..${leftOut.last()} of the dump were not written."
