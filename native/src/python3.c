@@ -28,12 +28,26 @@ static int script_argument(int argc, char **argv) {
         if (arg[0] != '-') {
             return i;
         }
-        // -c, -m and "-" leave no script file; -W and -X take a value
-        if (arg[1] == '\0' || strchr(arg, 'c') != NULL || strchr(arg, 'm') != NULL) {
-            return 0;
+        if (arg[1] == '\0') {
+            return 0; // "-": the program comes from stdin
         }
-        if (strcmp(arg, "-W") == 0 || strcmp(arg, "-X") == 0) {
-            i++;
+        if (arg[1] == '-') {
+            if (strcmp(arg, "--check-hash-based-pycs") == 0) {
+                i++;
+            }
+            continue;
+        }
+        // short options, possibly several in one, as in -Ic
+        for (const char *option = arg + 1; *option != '\0'; option++) {
+            if (*option == 'c' || *option == 'm') {
+                return 0; // no script file
+            }
+            if (*option == 'W' || *option == 'X') {
+                if (option[1] == '\0') {
+                    i++; // the value is the next argument
+                }
+                break; // or the rest of this one
+            }
         }
     }
     return 0;

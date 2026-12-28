@@ -320,7 +320,8 @@ def check_scripts(runtime, args):
 def check_python3(runtime, args):
     # a path of the desktop source tree, resolved to the installed tools
     (runtime.home / "bits.txt").write_text("a5a5")
-    code, output = execute(runtime, "pm3python", ["tools/rfidtest.py", "bits.txt", "a5"], args.timeout)
+    code, output = execute(runtime, "pm3python", ["-Wignore::DeprecationWarning", "tools/rfidtest.py", "bits.txt", "a5"],
+                           args.timeout)
     report(code == 0 and "Found" in output, "python3 runs tools/ scripts", f"exit code {code}\n{output}")
     code, output = execute(runtime, "pm3python", ["tools/pm3_edit_trace.py", "--help"], args.timeout)
     report(code == 0 and "trace" in output, "trace editor starts", f"exit code {code}\n{output}")

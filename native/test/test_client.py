@@ -57,12 +57,12 @@ class Connect(unittest.TestCase):
                             stderr=subprocess.PIPE, text=True)
         self.assertIn("listening", device.stderr.readline())
 
-    def client(self, app=True):
+    def client(self, app=True, arguments=()):
         env = {**os.environ, "HOME": self.home.name, "PM3_SHARE_DIR": str(BUILD / "share")}
         env.pop("PM3_APP_MARKERS", None)
         if app:
             env["PM3_APP_MARKERS"] = "1"
-        return self.start([str(BUILD / "proxmark3")], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        return self.start([str(BUILD / "proxmark3"), *arguments], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, env=env, cwd=self.home.name)
 
     def finish(self, process, commands=()):
@@ -101,6 +101,16 @@ class Connect(unittest.TestCase):
         output = self.finish(client, ["", "rem still-there"])
         self.assertIn("aborted", output)
         self.assertIn("remark: still-there", output)
+
+    def test_wait_on_the_command_line_gives_up_once(self):
+        client = self.client(arguments=["-p", f"tcp:127.0.0.1:{self.port}", "--wait"])
+        time.sleep(1)
+        client.stdin.write(b"\n")
+        client.stdin.flush()
+        # one <Enter> ends the client, it does not listen again
+        output = plain(client.communicate(timeout=10)[0].decode(errors="replace"))
+        self.assertEqual(output.count("aborted"), 1)
+        self.assertNotEqual(client.returncode, 0)
 
 
 if __name__ == "__main__":

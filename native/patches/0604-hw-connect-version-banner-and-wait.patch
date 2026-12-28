@@ -54,6 +54,20 @@ index 992fe9e..31d3aec 100644
      return PM3_SUCCESS;
  }
  
+diff --git a/client/src/proxmark3.c b/client/src/proxmark3.c
+index c501ebf..da88dbb 100644
+--- a/client/src/proxmark3.c
++++ b/client/src/proxmark3.c
+@@ -1845,7 +1845,8 @@ int main(int argc, char *argv[]) {
+ #endif
+         unsigned attempts = retry_ble_startup ? 3 : 1;
+         // BLE retries the connection and startup ping together.
+-        bool wait_for_port = waitCOMPort && !retry_ble_startup;
++        // a listening port waits in accept(), once: retrying would undo an <Enter>
++        bool wait_for_port = waitCOMPort && !retry_ble_startup && !g_conn.listen_for_incoming;
+         for (unsigned i = 0; i < attempts; i++) {
+             OpenProxmark(&g_session.current_device, port, wait_for_port, 20, false, speed);
+             if (g_session.pm3_present) {
 diff --git a/client/src/uart/uart_posix.c b/client/src/uart/uart_posix.c
 index 50cecc6..8ef1645 100644
 --- a/client/src/uart/uart_posix.c
