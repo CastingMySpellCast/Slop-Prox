@@ -986,6 +986,8 @@ class SessionController(
                 awaitPendingDisconnect()
                 val pm3Dir = dev.proxmark.pocket.nativebridge.Pm3Resources.pm3Dir(appContext)
                 val combinedOutput = StringBuilder()
+                // of the last command that printed a trace table, so no other output joins it
+                var traceOutput = ""
                 var lastSubCmd = subCommands.first()
                 var lastRes = Pm3Result(0, "")
 
@@ -1027,6 +1029,7 @@ class SessionController(
                     }
                     flushPendingOutput()
                     lastRes = res
+                    if ("Annotation" in res.output) traceOutput = res.output
                     if (res.output.isNotEmpty()) {
                         combinedOutput.append(res.output)
                         if (!res.output.endsWith("\n")) combinedOutput.append('\n')
@@ -1062,7 +1065,7 @@ class SessionController(
                     val fullOut = combinedOutput.toString()
                     val lowerLast = lastSubCmd.lowercase()
                     // whatever printed a trace table: `trace list`, `hf 14a list`, a script
-                    val table = withContext(Dispatchers.Default) { TraceTimelineParser.parseTable(fullOut) }
+                    val table = withContext(Dispatchers.Default) { TraceTimelineParser.parseTable(traceOutput) }
                     if (table.frames.isNotEmpty()) {
                         traceTable = table
                         showTraceTimeline = true

@@ -10,7 +10,6 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -198,9 +197,10 @@ class TraceTimelineTest {
             shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(10)
         }
-        assertNotNull(controller.traceTable)
         assertEquals("ISO14443A", controller.traceTable.protocol)
         assertTrue(controller.traceFrames.size >= 4)
+        // what `wiegand list` printed afterwards is not part of the last frame
+        assertEquals(emptyList<String>(), controller.traceFrames.last().notes)
         controller.shutdown()
     }
 }
