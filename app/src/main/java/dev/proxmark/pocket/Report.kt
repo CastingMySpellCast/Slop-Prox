@@ -18,6 +18,22 @@ enum class TestKind(val command: String, val title: String, val summary: String,
         "Read the installed firmware version, chip type and flash usage. This won’t update your device.")
 }
 
+/** Voltage ratings from the RRG client's `hw tune`, in millivolts. */
+enum class Rating(val label: String) {
+    OK("OK"), MARGINAL("Marginal"), UNUSABLE("Unusable");
+
+    companion object {
+        fun lf(peakMv: Int) = of(peakMv, 2_000, 10_000)
+        fun hf(mv: Int) = of(mv, 3_000, 5_000)
+
+        private fun of(mv: Int, unusableBelow: Int, marginalBelow: Int) = when {
+            mv < unusableBelow -> UNUSABLE
+            mv < marginalBelow -> MARGINAL
+            else -> OK
+        }
+    }
+}
+
 data class Report(
     val kind: TestKind,
     val device: String,
@@ -27,6 +43,11 @@ data class Report(
     val timestamp: Long = System.currentTimeMillis(),
     val demo: Boolean = false
 ) {
+    /** True when an antenna rated below OK. Reports saved before ratings existed return false. */
+    val lowVoltage get() = kind == TestKind.ANTENNA && lines.any { (key, value) ->
+        key.endsWith("rating") && value != Rating.OK.label
+    }
+
     fun date(): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
         .format(Date(timestamp))
 
@@ -56,7 +77,8 @@ data class Report(
             val os = version.lineSequence().find { it.trimStart().startsWith("os", ignoreCase = true) }
             val release = os?.let { Regex("""\bv?\d+\.\d+(?:\.\d+)?""").find(it)?.value }
             return Report(TestKind.FIRMWARE, device, release?.let { "Firmware $it" } ?: "Firmware details",
-                listOf("Chip ID" to "0x" + chip.toString(16).uppercase(), "Flash" to flash, "Build" to version),
+                listOf("Chip ID" to "0x" + chip.toString(16).uppercase().padStart(8, '0'), "Flash" to flash,
+                    "Build" to version),
                 demo = demo)
         }
 
@@ -73,7 +95,9 @@ data class Report(
                 "LF at 134 kHz" to volts(lf134),
                 "LF peak" to volts(peak),
                 "Resonance" to frequency,
-                "HF at 13.56 MHz" to volts(hf)
+                "LF rating" to Rating.lf(peak).label,
+                "HF at 13.56 MHz" to volts(hf),
+                "HF rating" to Rating.hf(hf).label
             ), curve, demo = demo)
         }
 

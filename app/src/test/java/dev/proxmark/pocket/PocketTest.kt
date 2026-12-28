@@ -85,6 +85,8 @@ class PocketTest {
     private fun open(label: String) { ui.onNodeWithText(label).performScrollTo().performClick() }
     private fun menu(page: Page) = ui.onNode(hasText(page.title) and hasClickAction())
     private val model get() = ViewModelProvider(ui.activity)[PocketModel::class.java]
+    /** Output is parsed off the main thread, so it shows a moment before its command has ended. */
+    private fun awaitCommandEnd() = ui.waitUntil(5000) { !model.busy }
 
     /** Connects an internal simulated reader session (test-only; no Demo buttons exist in user UI). */
     private fun connectSimulatedReader() {
@@ -259,6 +261,22 @@ class PocketTest {
         assertTrue(history.load().isEmpty())
     }
 
+    @Test fun antennaRatingsFollowTheDesktopClient() {
+        assertEquals(listOf(Rating.UNUSABLE, Rating.MARGINAL, Rating.MARGINAL, Rating.OK),
+            listOf(1_999, 2_000, 9_999, 10_000).map(Rating::lf))
+        assertEquals(listOf(Rating.UNUSABLE, Rating.MARGINAL, Rating.MARGINAL, Rating.OK),
+            listOf(2_999, 3_000, 4_999, 5_000).map(Rating::hf))
+        fun report(peak: Int, hf: Int) = Report.antenna("Reader", 0, 0, hf, peak, 0, List(256) { 0 }, false)
+        assertFalse(report(24_580, 18_420).lowVoltage)
+        val low = report(0, 18_420)
+        assertTrue(low.lowVoltage)
+        assertTrue(low.shareText().contains("LF rating  Unusable"))
+        ui.runOnIdle { model.view(low) }
+        ui.onNodeWithText("Voltage is low.", substring = true).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Unusable").assertExists()
+        screen("antenna-low")
+    }
+
     @Test fun interactiveTerminalRunsCommandsWithHistoryAndAutocomplete() {
         tap("Terminal")
         ui.onNodeWithText("pm3 terminal").assertIsDisplayed()
@@ -268,6 +286,7 @@ class PocketTest {
         ui.waitUntil(5000) {
             ui.onAllNodesWithText("Proxmark3 client unavailable", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
+        awaitCommandEnd()
 
         connectSimulatedReader()
         ui.onNodeWithText("Type any pm3 command (e.g. hf search, help)").performTextInput("wiegand list")
@@ -275,6 +294,7 @@ class PocketTest {
         ui.waitUntil(5000) {
             ui.onAllNodesWithText("H10301", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
+        awaitCommandEnd()
         // Recall command from history
         tap("↑ Prev")
         ui.onNodeWithText("wiegand list").assertExists()
@@ -301,6 +321,7 @@ class PocketTest {
         ui.waitUntil(5000) {
             ui.onAllNodesWithText("MIFARE Classic 1K").fetchSemanticsNodes().isNotEmpty()
         }
+        awaitCommandEnd()
         ui.onNodeWithText("Crack Keys & Dump Card").performScrollTo().assertIsDisplayed()
 
         // Step 1: Crack keys & dump card right inside Guided view
@@ -308,6 +329,7 @@ class PocketTest {
         ui.waitUntil(5000) {
             ui.onAllNodesWithText("Clone to Gen1A Magic Card").fetchSemanticsNodes().isNotEmpty()
         }
+        awaitCommandEnd()
         ui.onNodeWithText("Dump: hf-mf-04A1B2C3-dump.bin").performScrollTo().assertIsDisplayed()
 
         // Step 2: Destructive clone shows card-swap placement guidance before running
@@ -356,6 +378,7 @@ class PocketTest {
         ui.waitUntil(5000) {
             ui.onAllNodesWithText("hf mf autopwn", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
+        awaitCommandEnd()
 
         // Now hf-mf-04A1B2C3-dump.bin is captured; opening Magic Gen1A Load auto-prefills it and shows tap-to-pick chip
         tap("Tools")

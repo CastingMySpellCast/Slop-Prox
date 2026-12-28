@@ -238,8 +238,11 @@ object SmartKeyring {
     /** Looks up whether a card UID already has a saved dump (and optional keyfile) in `~/.proxmark3/`. */
     fun findExistingVaultCard(pm3Dir: File, uidCompact: String): KnownVaultCard? {
         val cleanUid = uidCompact.replace(" ", "").uppercase(Locale.US)
-        if (cleanUid.length < 8) return null
-        val files = pm3Dir.listFiles()?.filter { it.isFile && it.name.uppercase(Locale.US).contains(cleanUid) }
+        // a random ID names no card: a file saved under the same one may be any card's
+        if (cleanUid.length < 8 || TagParser.isRandomId(cleanUid)) return null
+        // the whole UID: a 4 byte one is also the start of 7 byte UIDs, which are other cards
+        val named = Regex("(?<![0-9A-F])${Regex.escape(cleanUid)}(?![0-9A-F])")
+        val files = pm3Dir.listFiles()?.filter { it.isFile && named.containsMatchIn(it.name.uppercase(Locale.US)) }
             ?: return null
         val kinds = files.associateWith { DumpType.identify(it).kind }
         val matchingDump = files
@@ -251,9 +254,11 @@ object SmartKeyring {
                     kinds[f] !in CardVault.NOT_CARD_MEMORY &&
                     !(kinds[f] == DumpKind.UNKNOWN && DumpType.isKeyFileName(f.name.lowercase(Locale.US)))
             }
-            // A complete dump before a partial one, then the client's binary form, then the newest.
+            // What was read before what was edited here, a complete dump before a partial one, then the
+            // client's binary form, then the newest.
             .sortedWith(
-                compareBy<File> { it.nameWithoutExtension.contains("partial", ignoreCase = true) }
+                compareBy<File> { it.nameWithoutExtension.contains("_edited", ignoreCase = true) }
+                    .thenBy { it.nameWithoutExtension.contains("partial", ignoreCase = true) }
                     .thenByDescending { it.extension.equals("bin", ignoreCase = true) }
                     .thenByDescending { it.lastModified() }
             )

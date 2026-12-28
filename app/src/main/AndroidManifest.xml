@@ -35,6 +35,7 @@
         android:name=".PocketApplication"
         android:label="Proxmark Pocket"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:enableOnBackInvokedCallback="true"
         android:theme="@style/Theme.Pocket"
