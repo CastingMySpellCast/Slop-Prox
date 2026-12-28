@@ -20,6 +20,7 @@ import dev.proxmark.pocket.firmware.ReaderTraits
 import dev.proxmark.pocket.nativebridge.ClientVariant
 import dev.proxmark.pocket.nativebridge.Pm3Capabilities
 import dev.proxmark.pocket.nativebridge.Pm3Event
+import dev.proxmark.pocket.nativebridge.Pm3Runtime
 import dev.proxmark.pocket.nativebridge.Pm3FlashRequest
 import dev.proxmark.pocket.nativebridge.Pm3Graph
 import dev.proxmark.pocket.nativebridge.FirmwareMismatch
@@ -28,12 +29,14 @@ import dev.proxmark.pocket.nativebridge.Pm3Observer
 import dev.proxmark.pocket.nativebridge.Pm3OneShot
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
+import dev.proxmark.pocket.plot.PictureGallery
+import dev.proxmark.pocket.plot.PlotSession
+import dev.proxmark.pocket.plot.SessionPlotClient
 import dev.proxmark.pocket.settings.ClientMessages
 import dev.proxmark.pocket.settings.ClientPreferences
 import dev.proxmark.pocket.settings.ClientStartOptions
 import dev.proxmark.pocket.settings.ClientStartOptionsStore
 import dev.proxmark.pocket.settings.PreferenceChange
-import dev.proxmark.pocket.transport.LocalAddresses
 import dev.proxmark.pocket.terminal.TerminalLine
 import dev.proxmark.pocket.terminal.TerminalLineBuffer
 import dev.proxmark.pocket.tools.DeviceCapabilities
@@ -42,6 +45,7 @@ import dev.proxmark.pocket.tools.WorkflowContext
 import dev.proxmark.pocket.transport.BleDeviceInfo
 import dev.proxmark.pocket.transport.BleScanner
 import dev.proxmark.pocket.transport.HardwareLink
+import dev.proxmark.pocket.transport.LocalAddresses
 import dev.proxmark.pocket.transport.NetworkEndpoint
 import dev.proxmark.pocket.transport.NetworkLossWatcher
 import dev.proxmark.pocket.transport.NetworkProtocol
@@ -68,7 +72,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 /** A picture the client opened, such as an e-passport face or an NDEF image. */
-data class Pm3Picture(val file: String, val title: String)
+data class Pm3Picture(val file: String, val title: String, val revision: Int = 0)
 
 /**
  * Process-scoped session & command execution controller owned by [PocketApplication].
@@ -81,7 +85,9 @@ data class Pm3Picture(val file: String, val title: String)
  */
 class SessionController(
     private val appContext: Context,
-    internal val session: Pm3SessionManager = Pm3SessionManager(appContext)
+    internal val session: Pm3SessionManager = Pm3SessionManager(appContext),
+    // where the session's client writes pictures
+    guiDir: File = Pm3Runtime(appContext).guiDir
 ) {
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal val radio = Radio(appContext)
@@ -181,8 +187,10 @@ class SessionController(
     var telemetry by mutableStateOf(ProxmarkHardwareTelemetry())
     /** The client's plot window, as far as it has been exported. */
     var plotGraph by mutableStateOf<Pm3Graph?>(null)
-    var pictures by mutableStateOf<List<Pm3Picture>>(emptyList())
-    var showPictures by mutableStateOf(false)
+    /** The picture window. */
+    internal val gallery = PictureGallery(guiDir)
+    /** The full plot window. */
+    internal val plot = PlotSession(scope, SessionPlotClient(this))
     var flashPercent by mutableStateOf<Int?>(null)
 
     /** The client's preferences as it last reported them, or null before [loadClientPreferences]. */
@@ -279,7 +287,16 @@ class SessionController(
         }
 
         override fun onClientExit(code: Int) {
-            scope.launch { handleClientExit() }
+            scope.launch {
+                // the client's windows went with it
+                if (!demo) {
+                    gallery.reset()
+                    if (plot.onClientExit()) {
+                        appendOutput("\u001B[33m[!] The client stopped, so pending plot changes were dropped.\u001B[0m\n")
+                    }
+                }
+                handleClientExit()
+            }
         }
     }
 
@@ -407,19 +424,16 @@ class SessionController(
             is Pm3Event.Plot -> when (event.action) {
                 "show" -> {
                     showWaveformPlot = true
+                    plot.onClientShow()
                     refreshPlot()
                 }
-                "hide" -> showWaveformPlot = false
+                "hide" -> {
+                    showWaveformPlot = false
+                    plot.onClientHide()
+                }
                 else -> refreshPlot()
             }
-            is Pm3Event.Picture -> when (event.action) {
-                "add" -> {
-                    pictures = pictures.filterNot { it.file == event.file } + Pm3Picture(event.file, event.title)
-                    showPictures = true
-                }
-                "clear" -> pictures = emptyList()
-                "hide" -> showPictures = false
-            }
+            is Pm3Event.Picture -> gallery.onEvent(event)
             is Pm3Event.Flash -> {
                 flashPercent = event.percent
                 if (flashing) progress = "Flashing firmware… ${event.percent}%"
@@ -442,6 +456,7 @@ class SessionController(
 
     private fun showGraph(graph: Pm3Graph) {
         plotGraph = graph
+        plot.onGraph(graph)
         val samples = graph.samples
         waveformSamples = if (samples.size <= WAVEFORM_MAX_SAMPLES) samples else samples.copyOf(WAVEFORM_MAX_SAMPLES)
         waveformDemodBits = graph.demod
@@ -985,6 +1000,9 @@ class SessionController(
         // it is about a real reader
         firmwareWarning = null
         demo = true
+        // the real reader's pictures do not belong in the demo
+        gallery.reset()
+        plot.reset()
         transport = TransportKind.DEMO
         latency = 32
         workflow = WorkflowContext(
@@ -1024,8 +1042,7 @@ class SessionController(
         if (firmwareWarning?.mismatch == FirmwareMismatch.SOURCE) firmwareWarning = null
         verifyAfterCommand = false
         idleTail = ""
-        pictures = emptyList()
-        showPictures = false
+        gallery.reset()
         flashPercent = null
         readerCapabilities = null
         hwVersionText = null
@@ -1068,6 +1085,8 @@ class SessionController(
             waveformSamples = IntArray(0)
             waveformDemodBits = ByteArray(0)
             showWaveformPlot = false
+            plotGraph = null
+            plot.reset()
             traceFrames = emptyList()
             showTraceTimeline = false
             onDemoExited?.invoke()

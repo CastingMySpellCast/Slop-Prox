@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import dev.proxmark.pocket.plot.PlotWindows
 import dev.proxmark.pocket.screens.CheckScreen
 import dev.proxmark.pocket.screens.cramped
 import dev.proxmark.pocket.screens.icon
@@ -55,7 +56,7 @@ fun PocketApp(app: AppScope) {
             onExitFieldMode = { model.setFieldMode(false) }
         )
     } else Shell(app, back)
-
+    PlotWindows(model)
     model.activePhoneNfcTask?.let { task ->
         dev.proxmark.pocket.nfc.PhoneNfcTaskSheet(
             task = task,
