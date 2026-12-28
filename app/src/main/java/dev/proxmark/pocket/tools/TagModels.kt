@@ -25,12 +25,35 @@ enum class TagFamily(val label: String) {
     PYRAMID("Pyramid"),
     VIKING("Viking"),
     FDXB("FDX-B"),
-    T55XX("T55xx Rewritable")
+    T55XX("T55xx Rewritable"),
+    // Additional LF credential families the client can clone/restore/simulate
+    // (tools/TagParser.kt detection formats verified against client/src/cmdlf*.c).
+    AVID("AVID"),
+    DESTRON("FECAVA Destron"),
+    ELECTRA("Electra"),
+    GALLAGHER("Gallagher"),
+    GPROXII("Guardall G-Prox II"),
+    ICT("ICT"),
+    IDTECK("Idteck"),
+    JABLOTRON("Jablotron"),
+    KERI("KERI"),
+    MOTOROLA("Motorola"),
+    NEDAP("Nedap"),
+    NEXWATCH("NexWatch"),
+    NORALSY("Noralsy"),
+    PAC("PAC/Stanley"),
+    PAXTON("Paxton Net2"),
+    PRESCO("Presco"),
+    SECURAKEY("Securakey"),
+    VISA2000("Visa2000"),
+    WATCHNET("WatchNET"),
+    TROVAN("Trovan")
 }
 
 enum class MagicCardType(val label: String) {
     GEN1A("Gen1A Magic"),
     GEN2_CUID("Gen2 / CUID Magic"),
+    GEN3("Gen3 / APDU Magic"),
     GEN4("Gen4 Ultimate Magic")
 }
 
@@ -102,7 +125,9 @@ data class WorkflowContext(
     val hasRawLfSamples: Boolean = false,
     val lastWriteSucceeded: Boolean = false,
     val lastCommand: String? = null,
-    val capabilities: DeviceCapabilities = DeviceCapabilities()
+    val capabilities: DeviceCapabilities = DeviceCapabilities(),
+    /** Password `lf t55xx chk` found for the T5577 currently on the antenna (8 hex digits), if any. */
+    val lastT55xxPassword: String? = null
 ) {
     fun nextSteps(connected: Boolean = true): List<NextStepAction> =
         TagWorkflowEngine.suggestNextSteps(this, connected)

@@ -28,7 +28,9 @@ object TagWorkflowEngine {
             cmd.startsWith("hf 15 sniff") -> next = next.copy(lastTraceProtocol = "15")
             cmd.startsWith("hf iclass sniff") -> next = next.copy(lastTraceProtocol = "iclass")
             cmd.startsWith("hf felica sniff") -> next = next.copy(lastTraceProtocol = "felica")
-            cmd.startsWith("lf sniff") -> next = next.copy(lastTraceProtocol = "raw")
+            // `lf sniff` records raw LF samples into the graph buffer, same as `lf read` — it has no
+            // `trace list -t <proto>` decoder of its own ("raw" is not a trace protocol name).
+            cmd.startsWith("lf sniff") -> next = next.copy(hasRawLfSamples = true)
             cmd.startsWith("lf read") -> next = next.copy(hasRawLfSamples = true)
         }
 
@@ -36,11 +38,19 @@ object TagWorkflowEngine {
         if (foundDump != null) next = next.copy(lastDumpFile = foundDump)
         if (foundKey != null) next = next.copy(lastKeyFile = foundKey)
 
+        // `lf t55xx chk`/`bruteforce` success line — remembered so a follow-up wipe/write can pass `-p`.
+        TagParser.extractT55xxPassword(clean)?.let { pwd -> next = next.copy(lastT55xxPassword = pwd) }
+
         if (TagParser.isWriteCommand(cmd) && clean.isNotBlank() && !TagParser.hasWriteError(clean)) {
             next = next.copy(lastWriteSucceeded = true)
         }
 
         val detected = TagParser.parseTag(clean)
+        // A freshly-read T5577 that reports as unlocked makes any remembered password stale
+        // (either it was just wiped clean, or this is a different, already-open chip).
+        if (detected != null && detected.family == TagFamily.T55XX && !detected.passwordLocked) {
+            next = next.copy(lastT55xxPassword = null)
+        }
         if (detected != null) {
             val lfCloneable = if (detected.cloneCommand != null && detected.frequency != TagFrequency.HF_13_56) {
                 detected
@@ -111,6 +121,26 @@ object TagWorkflowEngine {
         TagFamily.VIKING -> "lf viking reader"
         TagFamily.FDXB -> "lf fdxb reader"
         TagFamily.T55XX -> "lf t55xx detect"
+        TagFamily.AVID -> "lf avid reader"
+        TagFamily.DESTRON -> "lf destron reader"
+        TagFamily.ELECTRA -> "lf electra reader"
+        TagFamily.GALLAGHER -> "lf gallagher reader"
+        TagFamily.GPROXII -> "lf gproxii reader"
+        TagFamily.ICT -> "lf ict reader"
+        TagFamily.IDTECK -> "lf idteck reader"
+        TagFamily.JABLOTRON -> "lf jablotron reader"
+        TagFamily.KERI -> "lf keri reader"
+        TagFamily.MOTOROLA -> "lf motorola reader"
+        TagFamily.NEDAP -> "lf nedap reader"
+        TagFamily.NEXWATCH -> "lf nexwatch reader"
+        TagFamily.NORALSY -> "lf noralsy reader"
+        TagFamily.PAC -> "lf pac reader"
+        TagFamily.PAXTON -> "lf paxton reader"
+        TagFamily.PRESCO -> "lf presco reader"
+        TagFamily.SECURAKEY -> "lf securakey reader"
+        TagFamily.VISA2000 -> "lf visa2000 reader"
+        TagFamily.WATCHNET -> "lf watchnet reader"
+        TagFamily.TROVAN -> "lf trovan reader"
         else -> if (tag.frequency == TagFrequency.HF_13_56) "hf search" else "lf search"
     }
 
@@ -141,19 +171,27 @@ object TagWorkflowEngine {
                     subtitle = "Store the capture in ~/.proxmark3/ for offline inspection.",
                     command = "trace save -f capture_${proto}.trace"
                 )
-                if (proto == "iclass") {
-                    steps += NextStepAction(
-                        id = "iclass_loclass_followup",
-                        stepBadge = "Attack",
-                        title = "Run iCLASS Loclass",
-                        subtitle = "Recover iCLASS Elite/Legacy key from the captured MAC trace.",
-                        command = "hf iclass loclass"
-                    )
-                }
             }
         }
 
-        if (ctx.hasRawLfSamples && ctx.lastCommand?.lowercase()?.startsWith("lf read") == true) {
+        // `hf iclass sim -t 2` (not a plain sniff) is what actually produces the nr/mac pairs loclass wants,
+        // saved as iclass_mac_attack.bin — see cmdhficlass.c's own "Try `hf iclass loclass -f ...`" hint.
+        if (ctx.lastCommand?.trim()?.lowercase()?.startsWith("hf iclass sim") == true &&
+            ctx.lastDumpFile?.endsWith("iclass_mac_attack.bin", ignoreCase = true) == true
+        ) {
+            steps += NextStepAction(
+                id = "iclass_loclass_followup",
+                stepBadge = "Follow-up · Attack",
+                title = "Run iCLASS Loclass",
+                subtitle = "Recover the iCLASS Elite/Legacy key from the captured reader MACs.",
+                command = "hf iclass loclass -f ${quoteArg(ctx.lastDumpFile)}",
+                isPrimary = true
+            )
+        }
+
+        if (ctx.hasRawLfSamples &&
+            ctx.lastCommand?.lowercase()?.let { it.startsWith("lf read") || it.startsWith("lf sniff") } == true
+        ) {
             steps += NextStepAction(
                 id = "lf_raw_demod",
                 stepBadge = "Follow-up · Demod",
@@ -173,8 +211,8 @@ object TagWorkflowEngine {
                 id = "lf_search_offline",
                 stepBadge = "Identify",
                 title = "Search Captured Buffer",
-                subtitle = "Run LF protocol detectors across the captured samples.",
-                command = "lf search -u"
+                subtitle = "Run LF protocol detectors against the samples already in the graph buffer.",
+                command = "lf search -1"
             )
         }
 
@@ -216,7 +254,10 @@ object TagWorkflowEngine {
 
                 if (!hasDump && pendingHf != null) {
                     val safeDump = quoteArg(pendingHf.dumpFile)
-                    val keyArg = pendingHf.keyFile?.let { " -k ${quoteArg(it)}" } ?: ""
+                    // Without -k, `hf mf restore` looks for hf-mf-<--uid>-key.bin; pass the source card's own
+                    // UID so that lookup still finds the key file autopwn/csave saved under its standard name,
+                    // even when we never parsed the saved key filename ourselves (map-*.txt restore-without-key bug).
+                    val keyArg = pendingHf.keyFile?.let { " -k ${quoteArg(it)}" } ?: " --uid ${pendingHf.uidOrId}"
                     val srcSize = pendingHf.mifareSizeFlag ?: sizeFlag
                     if (tag.magicType == MagicCardType.GEN1A) {
                         steps += NextStepAction(
@@ -288,7 +329,7 @@ object TagWorkflowEngine {
                 } else {
                     val dump = ctx.lastDumpFile!!
                     val safeDump = quoteArg(dump)
-                    val keyArg = ctx.lastKeyFile?.let { " -k ${quoteArg(it)}" } ?: ""
+                    val keyArg = ctx.lastKeyFile?.let { " -k ${quoteArg(it)}" } ?: " --uid ${tag.uidOrId}"
                     steps += NextStepAction(
                         id = "mf_step2_cload",
                         stepBadge = "Step 2 · Clone (Gen1A)",
@@ -313,7 +354,8 @@ object TagWorkflowEngine {
                         stepBadge = "Emulate",
                         title = "Load & Simulate Dump on Proxmark",
                         subtitle = "Uploads `$dump` into emulator memory and emulates UID ${tag.uidOrId}.",
-                        command = "hf mf eload -f $safeDump; hf mf sim $sizeFlag -u ${tag.uidOrId}"
+                        // eload defaults to --1k if no size flag is given, silently truncating a 2k/4k dump.
+                        command = "hf mf eload $sizeFlag -f $safeDump; hf mf sim $sizeFlag -u ${tag.uidOrId}"
                     )
                     steps += NextStepAction(
                         id = "mf_step2_view",
@@ -444,10 +486,17 @@ object TagWorkflowEngine {
                     isPrimary = true
                 )
                 steps += NextStepAction(
+                    id = "iclass_loclass_capture",
+                    stepBadge = "Attack",
+                    title = "Capture Reader Keys (Loclass)",
+                    subtitle = "Emulate 9 CSNs so a real reader authenticates to this phone; recovers its elite/legacy key offline. Press Stop once it reports MACs obtained.",
+                    command = "hf iclass sim -t 2"
+                )
+                steps += NextStepAction(
                     id = "iclass_sniff",
                     stepBadge = "Capture",
-                    title = "Sniff Reader for Loclass",
-                    subtitle = "Capture authentication nonces between a reader and card (tap Stop when done).",
+                    title = "Sniff Reader/Tag Traffic",
+                    subtitle = "Record over-the-air frames for trace list/save. iCLASS sniff has no Stop key — end it from the device button or by disconnecting.",
                     command = "hf iclass sniff"
                 )
             }
@@ -512,24 +561,30 @@ object TagWorkflowEngine {
 
             TagFamily.T55XX -> {
                 if (tag.passwordLocked) {
+                    val knownPwd = ctx.lastT55xxPassword
                     steps += NextStepAction(
                         id = "t55_chk_pwd",
                         stepBadge = "Step 1 · Unlock",
-                        title = "Crack Default T55xx Passwords",
+                        title = if (knownPwd == null) "Crack Default T55xx Passwords" else "Re-crack Password",
                         subtitle = "This T5577 chip has password mode enabled. Try default passwords first.",
                         command = "lf t55xx chk -f t55xx_default_pwds",
                         placementPrompt = "Keep the locked T5577 tag on the LF (coil) antenna.",
-                        isPrimary = !ctx.lastWriteSucceeded
+                        isPrimary = !ctx.lastWriteSucceeded && knownPwd == null
                     )
-                    steps += NextStepAction(
-                        id = "t55_wipe_locked",
-                        stepBadge = "Reset",
-                        title = "Wipe / Reset T5577",
-                        subtitle = "Attempt factory reset of block 0 and memory blocks.",
-                        command = "lf t55xx wipe",
-                        placementPrompt = "Keep the T5577 tag on the LF (coil) antenna.",
-                        isDestructive = true
-                    )
+                    // `lf t55xx wipe` silently does nothing on a password-locked chip unless -p is given —
+                    // only offer it once chk has actually recovered the password.
+                    if (knownPwd != null) {
+                        steps += NextStepAction(
+                            id = "t55_wipe_locked",
+                            stepBadge = "Step 2 · Unlock",
+                            title = "Wipe / Reset T5577 (Password $knownPwd)",
+                            subtitle = "Clears the password and resets block 0 / memory blocks using the recovered password.",
+                            command = "lf t55xx wipe -p $knownPwd",
+                            placementPrompt = "Keep the locked T5577 tag on the LF (coil) antenna.",
+                            isPrimary = !ctx.lastWriteSucceeded,
+                            isDestructive = true
+                        )
+                    }
                 } else {
                     val pendingLf = ctx.lastCloneableLfTag
                     if (pendingLf?.cloneCommand != null) {
@@ -572,7 +627,25 @@ object TagWorkflowEngine {
             TagFamily.PARADOX,
             TagFamily.PYRAMID,
             TagFamily.VIKING,
-            TagFamily.FDXB -> {
+            TagFamily.FDXB,
+            TagFamily.AVID,
+            TagFamily.DESTRON,
+            TagFamily.ELECTRA,
+            TagFamily.GALLAGHER,
+            TagFamily.GPROXII,
+            TagFamily.ICT,
+            TagFamily.IDTECK,
+            TagFamily.JABLOTRON,
+            TagFamily.KERI,
+            TagFamily.MOTOROLA,
+            TagFamily.NEDAP,
+            TagFamily.NORALSY,
+            TagFamily.PAC,
+            TagFamily.PRESCO,
+            TagFamily.SECURAKEY,
+            TagFamily.VISA2000,
+            TagFamily.WATCHNET,
+            TagFamily.TROVAN -> {
                 tag.cloneCommand?.let { cloneCmd ->
                     steps += NextStepAction(
                         id = "lf_clone_${tag.family.name}",
@@ -609,6 +682,43 @@ object TagWorkflowEngine {
                     title = "Check Blank T5577 First",
                     subtitle = "Swap to your blank fob and verify it isn't password-locked before cloning.",
                     command = "lf t55xx detect"
+                )
+            }
+
+            // Paxton Net2 fobs are Hitag 2 (not T5577) — its own case keeps the placement wording honest.
+            TagFamily.PAXTON -> {
+                tag.cloneCommand?.let { cloneCmd ->
+                    steps += NextStepAction(
+                        id = "lf_clone_${tag.family.name}",
+                        stepBadge = "Step 1 · Clone to Blank",
+                        title = "Clone ${tag.title} to Hitag 2",
+                        subtitle = "Writes ${tag.summaryBadge} onto a rewritable Hitag 2 blank (not T5577).",
+                        command = cloneCmd,
+                        placementPrompt = "1. Remove the original Paxton fob.\n2. Place a blank Hitag 2 card/fob on the ${tag.frequency.antennaHint}.",
+                        isPrimary = !ctx.lastWriteSucceeded,
+                        isDestructive = true
+                    )
+                }
+                tag.simCommand?.let { simCmd ->
+                    steps += NextStepAction(
+                        id = "lf_sim_${tag.family.name}",
+                        stepBadge = "Emulate",
+                        title = "Simulate ${tag.title}",
+                        subtitle = "Broadcast ${tag.summaryBadge} from the Proxmark LF coil (tap Stop to end).",
+                        command = simCmd
+                    )
+                }
+            }
+
+            // NexWatch's reader-side output only exposes a scrambled subset of the raw frame, not enough
+            // to safely build a `clone --raw`/`sim --raw` command — identify only, no clone/sim offered.
+            TagFamily.NEXWATCH -> {
+                steps += NextStepAction(
+                    id = "lf_nexwatch_info",
+                    stepBadge = "Inspect",
+                    title = "NexWatch Detected",
+                    subtitle = "Raw ID is scrambled in the reader output; cloning this family isn't wired up yet. Re-run to confirm the read.",
+                    command = "lf nexwatch reader"
                 )
             }
         }
