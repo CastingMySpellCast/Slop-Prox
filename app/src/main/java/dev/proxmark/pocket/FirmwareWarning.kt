@@ -1,23 +1,17 @@
 package dev.proxmark.pocket
 
-import android.hardware.usb.UsbDevice
 import dev.proxmark.pocket.nativebridge.FirmwareMismatch
-import dev.proxmark.pocket.transport.BleDeviceInfo
 import dev.proxmark.pocket.transport.NetworkEndpoint
 import dev.proxmark.pocket.transport.TransportKind
 
 /**
- * The reader's firmware does not match this app's client. Everything needed to
- * flash it over the link it was found on is kept here, also after a connect
- * that failed because of it.
+ * The reader's firmware does not match this app's client. Kept also after a
+ * connect that failed because of it, to say which reader it was.
  */
 data class FirmwareWarning(
     val mismatch: FirmwareMismatch,
     val transport: TransportKind,
     val label: String,
-    val usbDevice: UsbDevice? = null,
-    val peer: Peer? = null,
-    val bleDevice: BleDeviceInfo? = null,
     val endpoint: NetworkEndpoint? = null
 ) {
     val message: String

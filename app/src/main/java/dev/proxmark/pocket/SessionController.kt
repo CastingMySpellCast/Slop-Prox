@@ -240,7 +240,6 @@ class SessionController(
     /** Set when the reader's firmware and this app's client do not match. */
     var firmwareWarning by mutableStateOf<FirmwareWarning?>(null)
         private set
-    private var bleDevice: BleDeviceInfo? = null
 
     fun dismissFirmwareWarning() {
         firmwareWarning = null
@@ -250,9 +249,6 @@ class SessionController(
         mismatch = mismatch,
         transport = transport,
         label = deviceName,
-        usbDevice = activeUsbDevice.takeIf { transport == TransportKind.USB_OTG },
-        peer = peer.takeIf { transport == TransportKind.BLUETOOTH_CLASSIC },
-        bleDevice = bleDevice.takeIf { transport == TransportKind.BLE },
         endpoint = networkEndpoint.takeIf { transport == TransportKind.WIFI_TCP }
     )
 
@@ -948,7 +944,6 @@ class SessionController(
         probeJob?.cancel()
         clearOutput()
         activeDeviceLabel = device.name
-        bleDevice = device
         transport = TransportKind.BLE
         firmwareWarning = null
         attemptedConnection = LastConnection(TransportKind.BLE, device.name, device.address)
@@ -1660,23 +1655,12 @@ class SessionController(
         tcpHost: String,
         tcpPort: Int,
         skipFpga: Boolean = false,
-        skipBwm: Boolean = false,
-        // flash the reader a firmware warning is about, over the link it was found on
-        over: FirmwareWarning? = null
+        skipBwm: Boolean = false
     ) {
         if (imagePaths.isEmpty()) return
         val request = Pm3FlashRequest("", imagePaths, unlockBootloader, force, skipFpga, skipBwm)
         val names = imagePaths.joinToString(", ") { File(it).name }
-        flash(over?.let(::warnedTarget) ?: FirmwareTarget.Current, tcpHost, tcpPort, names) { request }
-    }
-
-    // the reader a firmware warning is about, over the link it was found on
-    private fun warnedTarget(warning: FirmwareWarning): FirmwareTarget? = when {
-        warning.usbDevice != null -> FirmwareTarget.Usb(warning.usbDevice)
-        warning.peer != null -> FirmwareTarget.Bluetooth(warning.peer)
-        warning.bleDevice != null -> FirmwareTarget.Ble(warning.bleDevice.address, warning.bleDevice.name)
-        warning.endpoint != null -> FirmwareTarget.Tcp(warning.endpoint.host, warning.endpoint.port)
-        else -> null
+        flash(FirmwareTarget.Current, tcpHost, tcpPort, names) { request }
     }
 
     /**

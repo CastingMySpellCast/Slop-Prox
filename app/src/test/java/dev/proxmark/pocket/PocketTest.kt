@@ -654,7 +654,8 @@ class PocketTest {
         open("Connection problems")
         ui.onNodeWithText("If the connection check still fails", substring = true).assertExists()
         back()
-        ui.onNodeWithText("Pair a Blue Shark").assertIsDisplayed()
+        // the page comes back where it was left
+        ui.onNodeWithText("Pair a Blue Shark").performScrollTo().assertIsDisplayed()
         systemBack()
         ui.onNodeWithText("SCAN NFC").assertIsDisplayed()
         assertTrue(model.fieldMode)

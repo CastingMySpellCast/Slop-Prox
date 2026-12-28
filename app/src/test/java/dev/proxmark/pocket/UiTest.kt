@@ -7,10 +7,12 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.graphics.Bitmap
 import android.view.View
+import androidx.compose.runtime.MutableState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -24,6 +26,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.core.view.drawToBitmap
 import androidx.lifecycle.ViewModelProvider
+import dev.proxmark.pocket.nativebridge.FirmwareMismatch
 import dev.proxmark.pocket.screens.icon
 import dev.proxmark.pocket.transport.TransportKind
 import dev.proxmark.pocket.ui.darkColors
@@ -32,6 +35,7 @@ import dev.proxmark.pocket.ui.lightColors
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -110,6 +114,45 @@ class UiTest {
         // What doesn't fit is below, not squeezed away.
         ui.onNodeWithText("Structured Hardware Checks").performScrollTo().assertIsDisplayed()
         screen("terminal-wide-scrolled")
+    }
+
+    @Test fun aPageKeepsItsPlaceForBackAndTheQuickMenuOnly() {
+        // the quick menu's pages keep their place while switching between them
+        inMenu(Page.TOOLS).performClick()
+        ui.onNodeWithText("Phone NFC").performScrollTo()
+        ui.onNodeWithText("Search commands").assertIsNotDisplayed()
+        inMenu(Page.HOME).performClick()
+        inMenu(Page.TOOLS).performClick()
+        ui.onNodeWithText("Phone NFC").assertIsDisplayed()
+
+        // any other page starts at its top when it is opened again
+        ui.onNodeWithContentDescription("Settings").performClick()
+        ui.onNodeWithText("3D model on Home").performScrollTo()
+        ui.onNodeWithText("Interface mode").assertIsNotDisplayed()
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.onNodeWithContentDescription("Settings").performClick()
+        ui.onNodeWithText("Interface mode").assertIsDisplayed()
+    }
+
+    @Test fun aFirmwareMismatchOffersTheFirmwarePage() {
+        ui.runOnIdle {
+            // only a reader's answer sets the warning, so it is put in place here
+            @Suppress("UNCHECKED_CAST")
+            val warning = SessionController::class.java.getDeclaredField("firmwareWarning\$delegate")
+                .apply { isAccessible = true }
+                .get(model.controller) as MutableState<FirmwareWarning?>
+            warning.value = FirmwareWarning(FirmwareMismatch.PROTOCOL, TransportKind.USB_OTG, "Proxmark3")
+            model.error = "Could not connect"
+        }
+        ui.onNodeWithText("Update the firmware").assertIsDisplayed()
+        ui.onNodeWithText("Connection ended").assertDoesNotExist()
+        dialog("firmware-warning")
+        ui.onNodeWithText("Open Firmware").performClick()
+        ui.onAllNodesWithText(Page.FIRMWARE.heading)[0].assertIsDisplayed()
+        ui.runOnIdle {
+            assertNull(model.firmwareWarning)
+            assertNull(model.error)
+        }
     }
 
     @Test fun pagesAreRegisteredWithinTheRules() {

@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import dev.proxmark.pocket.nativebridge.FirmwareMismatch
 import dev.proxmark.pocket.plot.PlotWindows
 import dev.proxmark.pocket.screens.CheckScreen
 import dev.proxmark.pocket.screens.cramped
@@ -34,6 +35,9 @@ fun PocketApp(app: AppScope) {
     val page = model.page
     // above every early return, so that a page keeps its place while something covers it
     val pageStates = rememberSaveableStateHolder()
+    // Back and the quick menu return to where a page was left. Any other page starts at its top again.
+    val kept = model.openPages + model.menu
+    LaunchedEffect(kept) { (Page.entries - kept.toSet()).forEach { pageStates.removeState(it.name) } }
     // firmware/standalone options: a full-screen overlay until it gets its own Page route
     if (model.firmwareScreen) {
         FirmwareScreen(model, app.shareFile) { model.firmwareScreen = false }
@@ -94,7 +98,19 @@ fun PocketApp(app: AppScope) {
             model.cancel()
         }
     }
-    model.error?.let { message ->
+    val warning = model.firmwareWarning?.takeIf { !model.busy }
+    if (warning != null) {
+        // a refused reader also sets the error, which this dialog stands in for
+        val close = {
+            if (warning.mismatch == FirmwareMismatch.PROTOCOL) model.error = null
+            model.dismissFirmwareWarning()
+        }
+        Confirm("Update the firmware", warning.message, confirm = "Open Firmware", dismiss = "Later", onDismiss = close) {
+            close()
+            model.setFieldMode(false)
+            app.open(Page.FIRMWARE)
+        }
+    } else model.error?.let { message ->
         Confirm("Connection ended", message, confirm = "Pairing guide", dismiss = "Close",
             onDismiss = { model.error = null }) {
             model.error = null

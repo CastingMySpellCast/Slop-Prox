@@ -119,6 +119,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     /** Open pages with the current one last. The start page is always first. */
     private var stack by mutableStateOf(listOf(Page.start))
     val page get() = stack.last()
+    /** The current page and the ones Back returns to. */
+    val openPages: List<Page> get() = stack
     private var hiddenPages by mutableStateOf(prefs.getStringSet("hidden", emptySet())!!.toSet())
     /** Pages in the quick menu. */
     val menu get() = Page.available.filter {
@@ -1346,13 +1348,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     /** Why the reader in use cannot be flashed, or null. Ask before offering to flash. */
     fun flashRefusal(): String? = controller.flashRefusal()
 
-    /** [overWarnedLink] flashes the reader [firmwareWarning] is about. */
-    fun flashFirmware(
-        imagePaths: List<String>,
-        unlockBootloader: Boolean,
-        force: Boolean,
-        overWarnedLink: Boolean = false
-    ) {
+    fun flashFirmware(imagePaths: List<String>, unlockBootloader: Boolean, force: Boolean) {
         if (busy || imagePaths.isEmpty()) return
         show(Page.COMMANDS)
         controller.flashFirmware(
@@ -1360,8 +1356,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             unlockBootloader = unlockBootloader,
             force = force,
             tcpHost = tcpHost,
-            tcpPort = tcpPort.toIntOrNull() ?: 18888,
-            over = firmwareWarning?.takeIf { overWarnedLink }
+            tcpPort = tcpPort.toIntOrNull() ?: 18888
         )
     }
 

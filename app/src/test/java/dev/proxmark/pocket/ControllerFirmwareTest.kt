@@ -1,9 +1,6 @@
 package dev.proxmark.pocket
 
 import dev.proxmark.pocket.nativebridge.FirmwareMismatch
-import dev.proxmark.pocket.nativebridge.Pm3Engine
-import dev.proxmark.pocket.nativebridge.Pm3FlashRequest
-import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 import dev.proxmark.pocket.nativebridge.ProcessPm3Engine
 import dev.proxmark.pocket.transport.NetworkEndpoint
@@ -30,16 +27,6 @@ class ControllerFirmwareTest {
     private lateinit var root: File
     private lateinit var engine: ProcessPm3Engine
     private lateinit var controller: SessionController
-    @Volatile private var flashedPort: String? = null
-
-    // records where a flash would go instead of running the flasher
-    private inner class NoFlasher(real: ProcessPm3Engine) : Pm3Engine by real {
-        override fun flash(request: Pm3FlashRequest, onChunk: (String) -> Unit): Pm3Result {
-            flashedPort = request.port
-            return Pm3Result(0, "")
-        }
-    }
-
     @Before
     fun setUp() {
         root = Files.createTempDirectory("pm3-firmware-").toFile()
@@ -48,7 +35,7 @@ class ControllerFirmwareTest {
         val context = RuntimeEnvironment.getApplication()
         val session = Pm3SessionManager(
             context = context,
-            nativeEngine = NoFlasher(engine),
+            nativeEngine = engine,
             resourceExtractor = { launcher.homeDir.apply { mkdirs() } }
         )
         controller = SessionController(context, session)
@@ -86,7 +73,7 @@ class ControllerFirmwareTest {
     }
 
     @Test
-    fun aRefusedReaderCanStillBeFlashedOverTheSameLink() {
+    fun aRefusedReaderRaisesAWarningAboutIt() {
         FakeLink("tcp", "--caps-version", "9").use { link ->
             controller.connectNetwork(endpoint(link))
             awaitOnMain("the connect attempt") { !controller.connecting }
@@ -101,34 +88,6 @@ class ControllerFirmwareTest {
         }
         controller.dismissFirmwareWarning()
         assertNull(controller.firmwareWarning)
-    }
-
-    @Test
-    fun theWarningFlashesTheReaderItIsAbout() {
-        FakeLink("tcp", "--caps-version", "9").use { link ->
-            controller.connectNetwork(endpoint(link))
-            awaitOnMain("the connect attempt") { !controller.connecting }
-            val warning = controller.firmwareWarning
-            assertNotNull(warning)
-            for (over in listOf(warning, null)) {
-                flashedPort = null
-                controller.flashFirmware(
-                    imagePaths = listOf(File(root, "fullimage.elf").path),
-                    unlockBootloader = false,
-                    force = false,
-                    tcpHost = "10.9.9.9",
-                    tcpPort = 1,
-                    over = over
-                )
-                awaitOnMain("the flash") { !controller.flashing }
-                assertEquals(endpoint(link).portSpec, flashedPort)
-                if (over == null) break
-                // flashing settled the mismatch
-                assertNull(controller.firmwareWarning)
-                controller.connectNetwork(endpoint(link))
-                awaitOnMain("the second attempt") { !controller.connecting }
-            }
-        }
     }
 
     @Test
