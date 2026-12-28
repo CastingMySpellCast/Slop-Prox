@@ -735,6 +735,70 @@
    }
   },
   {
+   "id": "tesseract",
+   "name": "Tesseract OCR",
+   "version": "5.5.0",
+   "license": "Apache-2.0",
+   "part": "tools",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/c71d239df91726fc.txt"
+    }
+   ],
+   "source": "https://codeload.github.com/tesseract-ocr/tesseract/tar.gz/refs/tags/5.5.0",
+   "pins": {
+    "tesseract": {
+     "file": "tesseract-5.5.0.tar.gz",
+     "sha256": "f2fb34ca035b6d087a42875a35a7a5c4155fa9979c6132365b1e5a28ebc3fc11",
+     "url": "https://codeload.github.com/tesseract-ocr/tesseract/tar.gz/refs/tags/5.5.0"
+    }
+   }
+  },
+  {
+   "id": "leptonica",
+   "name": "Leptonica",
+   "version": "1.85.0",
+   "license": "BSD-2-Clause",
+   "part": "tools",
+   "texts": [
+    {
+     "title": "leptonica-license.txt",
+     "file": "texts/4d3065116f182e29.txt"
+    }
+   ],
+   "source": "https://github.com/DanBloomberg/leptonica/releases/download/1.85.0/leptonica-1.85.0.tar.gz",
+   "pins": {
+    "leptonica": {
+     "file": "leptonica-1.85.0.tar.gz",
+     "sha256": "3745ae3bf271a6801a2292eead83ac926e3a9bc1bf622e9cd4dd0f3786e17205",
+     "url": "https://github.com/DanBloomberg/leptonica/releases/download/1.85.0/leptonica-1.85.0.tar.gz"
+    }
+   }
+  },
+  {
+   "id": "tessdata-eng",
+   "name": "Tesseract English model (tessdata_fast)",
+   "version": "4.1.0",
+   "license": "Apache-2.0",
+   "part": "data",
+   "texts": [
+    {
+     "title": "LICENSE.APACHE",
+     "file": "texts/c1b9df1275e769f3.txt"
+    }
+   ],
+   "source": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata",
+   "note": "The model file comes without a license file; its repository is under the Apache License 2.0.",
+   "pins": {
+    "tessdata-eng": {
+     "file": "eng.traineddata",
+     "sha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+     "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata"
+    }
+   }
+  },
+  {
    "id": "cpython",
    "name": "CPython (Android build by Chaquopy)",
    "version": "3.11.17",
@@ -1160,6 +1224,21 @@
    ],
    "source": "https://android.googlesource.com/toolchain/llvm-project",
    "ndk": "28.2.13676358"
+  },
+  {
+   "id": "ndk-cpufeatures",
+   "name": "cpufeatures (Android NDK)",
+   "version": "28.2.13676358",
+   "license": "BSD-2-Clause",
+   "part": "tools",
+   "texts": [
+    {
+     "title": "cpu-features.c",
+     "file": "texts/4102cd5ae35cbdeb.txt"
+    }
+   ],
+   "source": "https://android.googlesource.com/platform/ndk",
+   "note": "Linked into Tesseract."
   },
   {
    "id": "libgcc",
