@@ -63,7 +63,7 @@ def prepare_source(out, log):
     for patch in patches:
         run(["git", "apply", "--whitespace=nowarn", "-v", patch], log, cwd=src, env=env)
     client = src / "client"
-    if "PM3_APP_MARKERS" not in (client / "src/pm3line.c").read_text():
+    if 'app_marker("prompt")' not in (client / "src/pm3line.c").read_text():
         raise SystemExit("patches were not applied")
     for script, data, target in [
         ("pm3_cmd_h2lua.awk", "../include/pm3_cmd.h", "lualibs/pm3_cmd.lua"),

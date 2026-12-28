@@ -425,7 +425,7 @@ class Builder:
             env = {"GIT_CEILING_DIRECTORIES": str(self.src.parent)}
             for patch in patches:
                 self.run(["git", "apply", "--whitespace=nowarn", "-v", patch], "source", cwd=self.src, env=env)
-            if "PM3_APP_MARKERS" not in (self.src / "client/src/pm3line.c").read_text():
+            if 'app_marker("prompt")' not in (self.src / "client/src/pm3line.c").read_text():
                 raise SystemExit("patches were not applied")
             # Lua libraries CMake declares but never builds
             client = self.src / "client"

@@ -673,4 +673,44 @@ class EngineReviewTest {
             process.destroyForcibly()
         }
     }
+
+    // "!pm3" and scripts start further clients on the same terminal
+    private fun withSecondClient(test: (ProcessPm3Engine, String, StringBuffer) -> Unit) {
+        val root = Files.createTempDirectory("pm3-review-").toFile()
+        val engine = ProcessPm3Engine(HostPm3Launcher(root))
+        val output = StringBuffer()
+        engine.observe(object : Pm3Observer {
+            override fun onIdleOutput(text: String) {
+                output.append(text)
+            }
+        })
+        try {
+            test(engine, File(System.getProperty("pm3.host") ?: "build/pm3-host", "proxmark3").absolutePath, output)
+        } finally {
+            engine.kill()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aSecondClientsStatusIsNotOurs() = withSecondClient { engine, second, _ ->
+        // its command fails, the shell line it is part of does not
+        val result = engine.execute("!$second -c 'data load -f missing' || true")
+        assertEquals(result.output, 0, result.status)
+    }
+
+    @Test
+    fun aSecondClientsPromptDoesNotEndOurCommand() = withSecondClient { engine, second, output ->
+        var result: Pm3Result? = null
+        val run = thread { result = engine.execute("!$second") { output.append(it) } }
+        eventually("our command") { engine.isBusy }
+        engine.sendInput("rem one")
+        engine.sendInput("rem two")
+        // it reads the second line only after showing its prompt again
+        eventually("the second client to run both") { output.lines().any { it.trimEnd().endsWith("two") } }
+        assertTrue("its prompt ended our command", engine.isBusy)
+        engine.sendInput("quit")
+        run.join(10_000)
+        assertEquals(0, result?.status)
+    }
 }
