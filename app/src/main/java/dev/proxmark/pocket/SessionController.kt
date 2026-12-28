@@ -11,6 +11,9 @@ import dev.proxmark.pocket.nativebridge.Pm3Graph
 import dev.proxmark.pocket.nativebridge.Pm3Observer
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
+import dev.proxmark.pocket.settings.ClientMessages
+import dev.proxmark.pocket.settings.ClientPreferences
+import dev.proxmark.pocket.settings.PreferenceChange
 import dev.proxmark.pocket.terminal.TerminalLine
 import dev.proxmark.pocket.terminal.TerminalLineBuffer
 import dev.proxmark.pocket.tools.DeviceCapabilities
@@ -159,6 +162,19 @@ class SessionController(
     var pictures by mutableStateOf<List<Pm3Picture>>(emptyList())
     var showPictures by mutableStateOf(false)
     var flashPercent by mutableStateOf<Int?>(null)
+
+    /** The client's preferences as it last reported them, or null before [loadClientPreferences]. */
+    var clientPreferences by mutableStateOf<ClientPreferences?>(null)
+        private set
+    /** What the client refused about the last change, or why preferences cannot be read. */
+    var preferencesError by mutableStateOf<String?>(null)
+        private set
+    /** A warning the client printed while taking the last change. */
+    var preferencesNotice by mutableStateOf<String?>(null)
+        private set
+    var preferencesBusy by mutableStateOf(false)
+        private set
+    private var preferencesJob: Job? = null
 
     // how to open the current Bluetooth or BLE link again, for flashing over it
     private var reopenLink: (() -> HardwareLink)? = null
@@ -921,6 +937,70 @@ class SessionController(
             liveTune = liveTune?.copy(active = false)
             onLog("Cancelled.")
         }
+    }
+
+    /** Reads the preferences with `prefs show --json` into [clientPreferences]. */
+    fun loadClientPreferences(): Job? = runPreferences(null)
+
+    /** Runs one `prefs set`, then reads the preferences back. */
+    fun applyPreference(change: PreferenceChange): Job? {
+        val command = try {
+            change.command()
+        } catch (e: IllegalArgumentException) {
+            preferencesError = e.message
+            preferencesNotice = null
+            return null
+        }
+        return runPreferences(command)
+    }
+
+    private fun runPreferences(command: String?): Job? {
+        val blocked = when {
+            demo -> "Client settings are not part of the demo. Leave the demo first."
+            !session.hasNativeEngine -> "This build does not include the Proxmark3 client."
+            flashing -> "Wait for the firmware flash to finish."
+            activeCommandLabel != null || connecting -> "Wait for the running command to finish, or stop it first."
+            else -> null
+        }
+        if (blocked != null) {
+            preferencesError = blocked
+            preferencesNotice = null
+            return null
+        }
+        val previous = preferencesJob
+        preferencesBusy = true
+        val job = scope.launch {
+            var problem: String? = null
+            var notice: String? = null
+            try {
+                previous?.join()
+                awaitPendingDisconnect()
+                if (command != null) {
+                    // `prefs` always reports success, only the output tells
+                    val result = session.execute(command) {}
+                    val messages = ClientMessages.of(result.output)
+                    problem = messages.errors.joinToString("\n").ifEmpty { null }
+                        ?: result.error.takeUnless { result.ok }
+                    notice = messages.warnings.joinToString("\n").ifEmpty { null }
+                }
+                val shown = session.execute("prefs show --json") {}
+                val parsed = ClientPreferences.parse(shown.output)
+                if (parsed != null) {
+                    clientPreferences = parsed
+                } else {
+                    problem = problem ?: shown.error ?: "The client did not report its preferences. Try again."
+                }
+            } catch (e: IOException) {
+                problem = e.message ?: "The client could not run."
+            } finally {
+                preferencesError = problem
+                preferencesNotice = notice
+                // a newer request keeps the flag up until it is done
+                if (preferencesJob === coroutineContext[Job]) preferencesBusy = false
+            }
+        }
+        preferencesJob = job
+        return job
     }
 
     /** Ends the client process so new start options apply; the next one starts offline. */

@@ -28,6 +28,7 @@ import dev.proxmark.pocket.tools.StructuredDump
 import dev.proxmark.pocket.tools.TagWalletStore
 import dev.proxmark.pocket.tools.TagWorkflowEngine
 import dev.proxmark.pocket.tools.ToolCatalog
+import dev.proxmark.pocket.settings.PreferenceChange
 import dev.proxmark.pocket.tools.ToolCategory
 import dev.proxmark.pocket.tools.WorkflowContext
 import dev.proxmark.pocket.transport.BleDeviceInfo
@@ -165,6 +166,12 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     val activeDeviceLabel get() = controller.activeDeviceLabel
     val transport get() = controller.transport
     val linkLabel get() = controller.linkLabel
+    val clientPreferences get() = controller.clientPreferences
+    val preferencesError get() = controller.preferencesError
+    val preferencesNotice get() = controller.preferencesNotice
+    val preferencesBusy get() = controller.preferencesBusy
+    fun loadClientPreferences() { controller.loadClientPreferences() }
+    fun applyPreference(change: PreferenceChange) { controller.applyPreference(change) }
     val isPm5 get() = controller.isPm5
     val clientVersion get() = controller.clientVersion
     val resourcesReady get() = controller.resourcesReady
