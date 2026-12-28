@@ -39,7 +39,9 @@ data class Type2WritePlan(
     val unknown: Set<Int> = emptySet(),
     val password: ByteArray? = null,
     /** Also write CFG0, CFG1, PWD and PACK where that cannot lock the tag. */
-    val includeConfigPages: Boolean = false
+    val includeConfigPages: Boolean = false,
+    /** The source's `GET_VERSION` reply, from the dump's header, where it has one. */
+    val version: ByteArray? = null
 )
 
 data class PageIssue(val page: Int, val reason: String)
@@ -52,9 +54,12 @@ data class Type2WriteReport(
     val notes: List<String>,
     val cardGone: Boolean = false,
     /** Set when nothing was attempted. */
-    val refusal: String? = null
+    val refusal: String? = null,
+    /** User pages the dump holds that this tag was not given, because its user area ends before them. */
+    val leftOut: List<Int> = emptyList()
 ) {
-    val ok: Boolean get() = refusal == null && !cardGone && failed.isEmpty() && written.isNotEmpty()
+    val ok: Boolean
+        get() = refusal == null && !cardGone && failed.isEmpty() && leftOut.isEmpty() && written.isNotEmpty()
 }
 
 /** What a phone read from a Type 2 tag: the leading pages it could read, plus the client's header. */
@@ -74,7 +79,9 @@ class Type2DumpResult(
 object Type2Ops {
 
     fun identify(card: RawCard): Type2Identity {
-        card.askFor(byteArrayOf(0x60), 8)?.let { version ->
+        // Asked twice: after one lost reply a newer part would pass for an older one with more user pages.
+        fun getVersion() = card.askFor(byteArrayOf(0x60), 8)
+        (getVersion() ?: getVersion())?.let { version ->
             val info = PhoneNfcProtocol.parseGetVersion(version)
             if (info != null) return Type2Identity(info.chipName, MfuLayout.forPageCount(info.totalPages), version.copyOf(8))
         }
@@ -87,6 +94,8 @@ object Type2Ops {
         fun readable(page: Int) = card.askFor(byteArrayOf(0x30, page.toByte()), 16) != null
         return when {
             !readable(0x26) -> layoutOf(16)
+            // NTAG203 has this page. A part that stops before it has 41 pages, with less room for the user.
+            !readable(0x29) -> layoutOf(41)
             !readable(0x2C) -> layoutOf(42)
             readable(0x30) -> layoutOf(45)
             else -> Type2Identity("Unidentified Type 2 tag", null, null)
@@ -112,6 +121,7 @@ object Type2Ops {
         val failed = ArrayList<PageIssue>()
         val skipped = ArrayList<PageIssue>()
         val notes = ArrayList<String>()
+        var leftOut = emptyList<Int>()
         var target = "Type 2 tag"
         var gone = false
         try {
@@ -125,17 +135,24 @@ object Type2Ops {
                         "check the password before trying again."
                 )
             }
-            val targetUserLast = identity.layout?.userLast ?: 15
-            val range = MfuLayout.copyRange(dumpPages, targetUserLast)
-            val dumpUserLast = MfuLayout.forPageCount(dumpPages)?.userLast ?: (dumpPages - 6)
-            if (dumpUserLast > range.last) {
-                notes += "The tag holds user pages up to $targetUserLast; pages ${range.last + 1}..$dumpUserLast of the dump were not written."
-            }
-            if (identity.layout == null) notes += "The tag was not identified, so only pages 4..15 were written."
-
             fun dumpPage(page: Int) = plan.dump.copyOfRange(page * PAGE, (page + 1) * PAGE)
             fun unread(page: Int) = (page * PAGE until (page + 1) * PAGE).any { it in plan.unknown }
             fun writePage(page: Int) = card.askToWrite(byteArrayOf(0xA2.toByte(), page.toByte()) + dumpPage(page), auth)
+
+            val targetUserLast = identity.layout?.userLast ?: 15
+            val sourcePages = plan.version?.let(PhoneNfcProtocol::parseGetVersion)?.totalPages
+            val sourceUserLast = MfuLayout.dumpUserLast(dumpPages, sourcePages)
+            val range = MfuLayout.copyRange(dumpPages, targetUserLast, sourcePages)
+            leftOut = (range.last + 1..minOf(sourceUserLast, dumpPages - 1)).filterNot(::unread)
+            if (leftOut.isNotEmpty()) {
+                notes += "The tag holds user pages up to $targetUserLast; " +
+                    "pages ${leftOut.first()}..${leftOut.last()} of the dump were not written."
+            }
+            if (identity.layout == null) notes += "The tag was not identified, so only pages 4..15 were written."
+            // A dump of part of a tag does not hold the rest of its user area.
+            for (page in dumpPages..minOf(sourceUserLast, targetUserLast)) {
+                skipped += PageIssue(page, "never read from the source")
+            }
 
             for (page in range) {
                 if (unread(page)) {
@@ -158,7 +175,7 @@ object Type2Ops {
         } catch (_: CardGone) {
             gone = true
         }
-        return Type2WriteReport(target, written, failed, skipped, notes, gone)
+        return Type2WriteReport(target, written, failed, skipped, notes, gone, leftOut = leftOut)
     }
 
     private fun writeConfig(

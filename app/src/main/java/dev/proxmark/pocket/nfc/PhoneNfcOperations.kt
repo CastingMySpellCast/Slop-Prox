@@ -83,7 +83,9 @@ sealed interface PhoneNfcTask {
         val passwordHex: String?,
         val includeConfigPages: Boolean,
         /** Byte offsets of [dumpBytes] that the source file marked as never read. */
-        val unknown: Set<Int> = emptySet()
+        val unknown: Set<Int> = emptySet(),
+        /** The source's `mfu_dump_t` header, when [dumpBytes] does not start with it; it names the source chip. */
+        val mfuHeader: ByteArray? = null
     ) : PhoneNfcTask {
         override val title = "Write NTAG / Ultralight"
         override val instruction = "Place a blank or unlocked NTAG / Ultralight tag steady against your phone’s NFC antenna."
@@ -500,11 +502,13 @@ object PhoneNfcOperations {
                 )
         }
         val header = DumpInterop.mfuHeaderLength(task.dumpBytes)
+        val mfuHeader = task.mfuHeader ?: task.dumpBytes.copyOf(header).takeIf { header > 0 }
         val plan = Type2WritePlan(
             dump = task.dumpBytes.copyOfRange(header, task.dumpBytes.size),
             unknown = task.unknown,
             password = password,
-            includeConfigPages = task.includeConfigPages
+            includeConfigPages = task.includeConfigPages,
+            version = mfuHeader?.copyOf(8)
         )
         val report = tech.use {
             card.open()
@@ -527,7 +531,11 @@ object PhoneNfcOperations {
                 report.refusal != null -> "Nothing written: ${report.refusal}"
                 report.cardGone -> "Tag moved mid-write (${report.written.size} pages written). Write again."
                 report.failed.isNotEmpty() -> "Wrote ${report.written.size} pages, ${report.failed.size} failed"
+                report.leftOut.isNotEmpty() ->
+                    "Wrote ${report.written.size} pages; the tag is too small for pages " +
+                        "${report.leftOut.first()}..${report.leftOut.last()}"
                 report.written.isEmpty() -> "Nothing written"
+                report.skipped.isNotEmpty() -> "Wrote ${report.written.size} pages, ${report.skipped.size} skipped"
                 else -> "Wrote ${report.written.size} pages"
             },
             logText = sb.toString(),

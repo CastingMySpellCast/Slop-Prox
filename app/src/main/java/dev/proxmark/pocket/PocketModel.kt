@@ -542,7 +542,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                             dumpBytes = bytes,
                             passwordHex = null,
                             includeConfigPages = false,
-                            unknown = document.unknown
+                            unknown = document.unknown,
+                            mfuHeader = document.mfuHeader
                         )
                     }
                 }

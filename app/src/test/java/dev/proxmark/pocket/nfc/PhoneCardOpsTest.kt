@@ -270,6 +270,7 @@ class PhoneCardOpsTest {
         assertEquals(48, Type2Ops.identify(FakeType2Card(48, null, ultralightC = true)).layout?.pages)
         assertEquals(16, Type2Ops.identify(FakeType2Card(16, null)).layout?.pages)
         assertEquals(42, Type2Ops.identify(FakeType2Card(42, null)).layout?.pages)
+        assertEquals(35, Type2Ops.identify(FakeType2Card(41, null)).layout?.userLast)
         assertEquals("NTAG212", PhoneNfcProtocol.parseGetVersion(hex("0004040101000E03"))!!.chipName)
         assertEquals(0, PhoneNfcProtocol.parseGetVersion(hex("0099040201000F03"))!!.totalPages)
     }
@@ -290,6 +291,54 @@ class PhoneCardOpsTest {
         val unread = FakeType2Card()
         Type2Ops.write(unread, Type2WritePlan(ntagDump(), unknown = setOf(10 * 4)))
         assertFalse(10 in unread.writes)
+    }
+
+    @Test
+    fun aCopyThatDoesNotFitOrIsNotWholeIsNotReportedAsAFullOne() {
+        // User pages 16..39 have nowhere to go on a 16-page tag.
+        val cut = Type2Ops.write(FakeType2Card(16, null), Type2WritePlan(ntagDump()))
+        assertEquals((16..39).toList(), cut.leftOut)
+        assertFalse(cut.ok)
+
+        // The same 45 pages under an NTAG215 header are the start of a longer tag, user memory throughout.
+        val longer = Type2Ops.write(FakeType2Card(), Type2WritePlan(ntagDump(), version = hex("0004040201001103")))
+        assertEquals((40..44).toList(), longer.leftOut)
+        assertFalse(longer.ok)
+
+        // A read that stopped at a protected page: all of it is written, and the rest is listed as not read.
+        val card = FakeType2Card()
+        val partial = Type2Ops.write(card, Type2WritePlan(ntagDump().copyOf(18 * 4), version = hex("0004040201000F03")))
+        assertEquals((4..17).toList(), card.writes)
+        assertEquals((18..39).toList(), partial.skipped.map { it.page })
+        assertTrue(partial.ok)
+    }
+
+    @Test
+    fun anUltralightCDumpMadeWithoutItsKeyIsCopiedUpToTheLastUserPage() {
+        val source = FakeType2Card(48, null, ultralightC = true)
+        for (page in 4 until 40) ByteArray(4) { page.toByte() }.copyInto(source.memory, page * 4)
+        val dump = Type2Ops.dump(source, null)
+        assertEquals(44, dump.pages.size / 4)
+        val target = FakeType2Card(48, null, ultralightC = true)
+        val report = Type2Ops.write(target, Type2WritePlan(dump.pages, version = dump.header.copyOf(8)))
+        assertTrue(report.failed.toString(), report.ok)
+        assertEquals((4..39).toList(), target.writes)
+        assertArrayEquals(source.page(39), target.page(39))
+    }
+
+    @Test
+    fun aLostVersionReplyDoesNotPutUserDataOnAConfigurationPage() {
+        for (lost in 1..2) {
+            // An NTAG212: user pages end at 35, and configuration starts right after.
+            val card = FakeType2Card(41, "0004040101000E03")
+            var unanswered = lost
+            val phone = object : RawCard by card {
+                override fun transceive(command: ByteArray): ByteArray? =
+                    if (command[0] == 0x60.toByte() && command.size == 1 && unanswered-- > 0) null else card.transceive(command)
+            }
+            Type2Ops.write(phone, Type2WritePlan(ntagDump()))
+            assertEquals("replies lost: $lost", (4..35).toList(), card.writes)
+        }
     }
 
     @Test

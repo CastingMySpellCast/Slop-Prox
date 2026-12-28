@@ -53,12 +53,18 @@ data class MfuLayout(val pages: Int, val userLast: Int, val name: String) {
         fun isKnownPageCount(pages: Int): Boolean = pages in known
 
         /**
-         * User pages of a dump that may be copied onto a tag with [target] pages: the overlap of both
-         * user areas. A dump of unknown size is treated as ending five pages before its end.
+         * Where the user area of a dump of [dumpPages] pages ends. The chip its header names, of
+         * [versionPages] pages, is believed when the dump fits in it, so a dump of part of a tag is not
+         * taken for a smaller tag. An Ultralight C dump made without its key has 44 of the 48 pages.
+         * Any other unlisted length is a partial read, and all of it was read from the user area.
          */
-        fun copyRange(dumpPages: Int, targetUserLast: Int): IntRange {
-            val dumpLast = forPageCount(dumpPages)?.userLast ?: (dumpPages - 6).coerceAtLeast(3)
-            return 4..minOf(dumpLast, targetUserLast, dumpPages - 1)
+        fun dumpUserLast(dumpPages: Int, versionPages: Int? = null): Int {
+            versionPages?.let(::forPageCount)?.takeIf { dumpPages <= it.pages }?.let { return it.userLast }
+            return forPageCount(dumpPages)?.userLast ?: if (dumpPages == 44) 39 else dumpPages - 1
         }
+
+        /** User pages of a dump that may be copied onto a tag: what it holds of both user areas. */
+        fun copyRange(dumpPages: Int, targetUserLast: Int, versionPages: Int? = null): IntRange =
+            4..minOf(dumpUserLast(dumpPages, versionPages), targetUserLast, dumpPages - 1)
     }
 }

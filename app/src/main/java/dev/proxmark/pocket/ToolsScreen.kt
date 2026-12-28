@@ -546,7 +546,7 @@ fun ColumnScope.ToolsScreen(
             },
             onSyncKeysToDictionary = { file -> model.syncKeysFromFileToDictionary(file) },
             busy = model.busy,
-            onWriteViaPhoneNfc = { name, bytes, structured, unknown ->
+            onWriteViaPhoneNfc = { name, bytes, structured, unknown, mfuHeader ->
                 model.closePreview()
                 model.activePhoneNfcTask = when (structured) {
                     is dev.proxmark.pocket.tools.StructuredDump.Mifare ->
@@ -564,7 +564,8 @@ fun ColumnScope.ToolsScreen(
                             dumpBytes = bytes,
                             passwordHex = null,
                             includeConfigPages = false,
-                            unknown = unknown
+                            unknown = unknown,
+                            mfuHeader = mfuHeader
                         )
                     else -> null
                 }

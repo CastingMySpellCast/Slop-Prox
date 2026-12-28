@@ -876,7 +876,8 @@ private fun NtagWriteConfigSheet(
                                 dumpBytes = chosen.document.bytes,
                                 passwordHex = pwd.trim().ifBlank { null },
                                 includeConfigPages = false,
-                                unknown = chosen.document.unknown
+                                unknown = chosen.document.unknown,
+                                mfuHeader = chosen.document.mfuHeader
                             )
                         )
                     },

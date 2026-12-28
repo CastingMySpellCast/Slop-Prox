@@ -56,8 +56,9 @@ internal fun WorkspaceInspectorSheet(
     onDelete: () -> Unit,
     onSaveModifiedDump: (suggestedName: String, bytes: ByteArray, cloneCommand: String?) -> File?,
     onSyncKeysToDictionary: (File) -> Int,
-    onWriteViaPhoneNfc: (name: String, bytes: ByteArray, structured: StructuredDump, unknown: Set<Int>) -> Unit =
-        { _, _, _, _ -> },
+    onWriteViaPhoneNfc: (
+        name: String, bytes: ByteArray, structured: StructuredDump, unknown: Set<Int>, mfuHeader: ByteArray?
+    ) -> Unit = { _, _, _, _, _ -> },
     busy: Boolean = false,
     onRunCommand: (String) -> Unit
 ) {
@@ -273,7 +274,9 @@ internal fun WorkspaceInspectorSheet(
                     }
                     if (structured is StructuredDump.Mifare || structured is StructuredDump.Ntag) {
                         AssistChip(
-                            onClick = { onWriteViaPhoneNfc(entry.name, document.bytes, structured, document.unknown) },
+                            onClick = {
+                                onWriteViaPhoneNfc(entry.name, document.bytes, structured, document.unknown, document.mfuHeader)
+                            },
                             label = { Text("Write via Phone NFC", fontSize = 11.sp) }
                         )
                     }
