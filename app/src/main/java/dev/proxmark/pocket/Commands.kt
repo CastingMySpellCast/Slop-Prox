@@ -293,6 +293,10 @@ fun Commands(
                 }
                 Spacer(Modifier.weight(1f))
                 TextButton(
+                    onClick = { model.showCommandBrowser = true },
+                    contentPadding = PaddingValues(horizontal = 6.dp)
+                ) { Text("Browse", fontSize = 12.sp, maxLines = 1) }
+                TextButton(
                     onClick = { showMacrosSheet = true },
                     enabled = !model.busy,
                     contentPadding = PaddingValues(horizontal = 6.dp)

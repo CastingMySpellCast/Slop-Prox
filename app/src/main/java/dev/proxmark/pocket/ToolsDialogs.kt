@@ -151,12 +151,13 @@ internal fun ToolParamDialog(
                 color = Color(0xFF1A1614),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                // no line means a value cannot be written on it; say which
                 Text(
-                    built,
+                    built.ifEmpty { tool.problems(values).joinToString("\n") },
                     Modifier.padding(10.dp),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
-                    color = Color(0xFF69DB7C)
+                    color = if (built.isEmpty()) Color(0xFFFF8787) else Color(0xFF69DB7C)
                 )
             }
             Spacer(Modifier.height(12.dp))
@@ -230,6 +231,7 @@ internal fun ToolParamDialog(
                                     ParamFileKind.DUMP -> "Tap to pick saved dump:"
                                     ParamFileKind.KEY -> "Tap to pick key file:"
                                     ParamFileKind.TRACE -> "Tap to pick saved trace:"
+                                    ParamFileKind.NR_MAC -> "Tap to pick the nr/mac file:"
                                     ParamFileKind.NONE -> ""
                                 }
                                 Text(
@@ -273,11 +275,12 @@ internal fun ToolParamDialog(
             ) {
                 OutlinedButton(
                     onClick = { onLoadInTerminal(built) },
+                    enabled = built.isNotEmpty(),
                     modifier = Modifier.weight(1f)
                 ) { Text("Edit in Terminal") }
                 Button(
                     onClick = { onRun(built) },
-                    enabled = !missingRequired,
+                    enabled = !missingRequired && built.isNotEmpty(),
                     modifier = Modifier.weight(1f)
                 ) { Text("Run") }
             }

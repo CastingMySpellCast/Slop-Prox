@@ -171,6 +171,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     /** The full-screen firmware and standalone page is open. */
     var firmwareScreen by mutableStateOf(false)
 
+    // the "All commands" browser
+    val commandBrowser = dev.proxmark.pocket.commands.CommandBrowserState()
+    var showCommandBrowser by mutableStateOf(false)
+
     // Diagnostics & Tag Wallet state
     var reports by mutableStateOf(history.load())
         private set
@@ -427,6 +431,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         ParamFileKind.KEY -> (listOfNotNull(workflow.lastKeyFile) + savedKeys).distinct()
         ParamFileKind.DICTIONARY -> dictionaries
         ParamFileKind.TRACE -> savedTraces
+        ParamFileKind.NR_MAC -> savedDumps.filter { it.startsWith("iclass_mac_attack") && it.endsWith(".bin") }
         ParamFileKind.NONE -> emptyList()
     }
 
@@ -1277,9 +1282,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
         val lowerBase = prefixWithoutLast.lowercase()
         val matchingTools = ToolCatalog.tools.filter { tool ->
-            val tc = tool.command.lowercase()
+            val tc = tool.name.lowercase()
             lowerBase == tc || lowerBase.startsWith("$tc ")
-        }.sortedByDescending { it.command.length }
+        }.sortedByDescending { it.name.length }
 
         val flags = LinkedHashSet<String>()
         matchingTools.firstOrNull()?.params?.forEach { param ->

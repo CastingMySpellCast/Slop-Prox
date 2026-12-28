@@ -74,6 +74,9 @@ fun PocketApp(app: AppScope) {
             connectUsb = app.connectUsb
         )
     }
+    if (model.showCommandBrowser) {
+        dev.proxmark.pocket.commands.CommandBrowserDialog(model) { model.showCommandBrowser = false }
+    }
     if (stopping && model.progress != null) {
         Confirm("Stop the command?",
             if (model.activeCommandLabel != null) "Sends a stop signal (Ctrl+C) to the running Iceman command."
