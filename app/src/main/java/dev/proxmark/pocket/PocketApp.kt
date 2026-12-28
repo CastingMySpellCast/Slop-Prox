@@ -29,6 +29,11 @@ import dev.proxmark.pocket.ui.*
 fun PocketApp(app: AppScope) {
     val model = app.model
     val page = model.page
+    // firmware/standalone options: a full-screen overlay until it gets its own Page route
+    if (model.firmwareScreen) {
+        FirmwareScreen(model, app.shareFile) { model.firmwareScreen = false }
+        return
+    }
     var stopping by remember(model.progress != null) { mutableStateOf(false) }
     // Back asks before leaving a running command: a diagnostic, the terminal, or a page that can't be opened
     // meanwhile (the command was started there). From a page that was only visited it just goes back.

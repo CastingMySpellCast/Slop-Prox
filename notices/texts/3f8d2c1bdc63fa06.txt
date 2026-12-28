@@ -1,0 +1,14 @@
+XZ for Java (org.tukaani:xz)
+https://tukaani.org/xz/java.html
+
+As declared in the licenses section of the artifact's own Maven POM
+(org.tukaani:xz, published by the project):
+
+    License: Public Domain
+    Comment: You can do whatever you want with this package.
+    Distribution: repo
+
+Author: Lasse Collin <lasse.collin@tukaani.org>
+Source: https://git.tukaani.org/?p=xz-java.git
+Contributors acknowledged by the project: Igor Pavlov (http://7-zip.org/),
+Brett Okken.

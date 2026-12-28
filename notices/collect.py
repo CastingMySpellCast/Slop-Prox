@@ -425,6 +425,14 @@ class Notices:
                 listing = "".join(f"{k}:{v}\n" for k, v in sorted(mine.items()))
                 self.add(ident, name, f"{len(mine)} libraries", "Apache-2.0", "app",
                          [("Libraries", listing)] + apache, source=source, maven=sorted(mine))
+        # not Apache-2.0 like the families above, so it is added on its own rather than folded
+        # into one of them; license per the artifact's own POM (<licenses>: "Public Domain").
+        xz_java = "org.tukaani:xz"
+        if xz_java in left:
+            version = left.pop(xz_java)
+            self.add("xz-java", "XZ for Java", version, "Public domain", "app",
+                      [("xz-java-LICENSE.txt", (NOTICES / "xz-java-LICENSE.txt").read_text())],
+                      source="https://tukaani.org/xz/java.html", maven=[xz_java])
         if left:
             raise SystemExit(f"add a family for these Gradle dependencies: {sorted(left)}")
 

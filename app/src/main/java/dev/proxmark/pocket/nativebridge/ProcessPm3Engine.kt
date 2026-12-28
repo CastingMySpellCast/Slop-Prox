@@ -5,6 +5,9 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** Starts the error of a connection that failed because the reader needs other firmware. */
+const val FIRMWARE_MISMATCH = "The reader's firmware does not match this app."
+
 /**
  * The real Iceman client, run as its own process. Everything the desktop client
  * does is available: commands, Lua, Python and cmd scripts, hardnested, the
@@ -87,7 +90,9 @@ class ProcessPm3Engine(
                     Pm3Result(
                         if (run.status != 0) run.status else -1,
                         output,
-                        connectProblem(output) ?: "Proxmark3 did not answer."
+                        // the client's own capabilities-mismatch line does not say what to do about it
+                        if (VERSION_MISMATCH in output) MISMATCH_HINT
+                        else connectProblem(output) ?: "Proxmark3 did not answer."
                     )
                 }
             }
@@ -296,6 +301,14 @@ class ProcessPm3Engine(
         }
     }
 
+    // reboot and memory dump runs can be stopped at any time, unlike a flash
+    override fun oneShot(operation: Pm3OneShot, port: String, wireless: Boolean, onChunk: (String) -> Unit): Pm3Result {
+        unavailable()?.let { return it }
+        close()
+        val extra = if (wireless) mapOf("PM3_WIRELESS_LINK" to "1") else emptyMap()
+        return runOnce(clientProgram(iCopyX), operation.arguments(port), extra, onChunk)
+    }
+
     // runs the client or a host tool with arguments of its own to completion
     private fun runOnce(
         name: String,
@@ -352,13 +365,16 @@ class ProcessPm3Engine(
         }
     }
 
-    private fun lastProblem(output: String): String? = output.lineSequence()
-        .map { ANSI.replace(it, "").trim() }
-        .filter { it.startsWith("[!!]") || it.startsWith("[!]") }
-        .lastOrNull()
-        ?.substringAfter(']')
-        ?.trim()
-        ?.takeIf { it.isNotEmpty() }
+    private fun lastProblem(output: String): String? {
+        val problems = output.lineSequence()
+            .map { ANSI.replace(it, "").trim() }
+            .filter { it.startsWith("[!!]") || it.startsWith("[!]") }
+            .map { it.substringAfter(']').trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
+        // the flasher and memory dump end with generic lines, the reason comes before them
+        return problems.lastOrNull { line -> GENERIC_ENDINGS.none(line::startsWith) } ?: problems.lastOrNull()
+    }
 
     // a failed `hw connect` ends by saying only that it failed; the reasons come before that
     private fun connectProblem(output: String): String? {
@@ -380,6 +396,9 @@ class ProcessPm3Engine(
         const val TAIL = 256
         const val ICOPYX_PLATFORM = "icopyx"
         val QUESTION = Regex("CTRL-C to cancel[.\\s]*$")
+        const val VERSION_MISMATCH = "with a version matching the client"
+        const val MISMATCH_HINT = "$FIRMWARE_MISMATCH Connect again after you flash the firmware bundled with the app."
+        val GENERIC_ENDINGS = listOf("Aborted on error", "The flashing procedure failed")
         val ANSI = Regex("\u001B\\[[0-9;]*[A-Za-z]|\r")
         val GENERIC_CONNECT_PROBLEMS = listOf("cannot communicate with the Proxmark3", "invalid serial port")
     }

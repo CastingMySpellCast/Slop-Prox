@@ -75,6 +75,9 @@ internal fun FirmwareFlashCard(
                 Spacer(Modifier.width(8.dp))
                 Text("Select .elf Firmware & Flash")
             }
+            OutlinedButton(onClick = { model.firmwareScreen = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("Firmware options & standalone modes")
+            }
         }
     }
 }

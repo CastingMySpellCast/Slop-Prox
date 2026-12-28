@@ -5,12 +5,27 @@ import android.hardware.usb.UsbDevice
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.proxmark.pocket.firmware.FirmwareBundle
+import dev.proxmark.pocket.firmware.FirmwareDiagnosis
+import dev.proxmark.pocket.firmware.FirmwarePlanner
+import dev.proxmark.pocket.firmware.FirmwarePreferences
+import dev.proxmark.pocket.firmware.FirmwareStatus
+import dev.proxmark.pocket.firmware.FirmwareTarget
+import dev.proxmark.pocket.firmware.FlashBackups
+import dev.proxmark.pocket.firmware.FlashJob
+import dev.proxmark.pocket.firmware.FlashSource
+import dev.proxmark.pocket.firmware.NextStep
+import dev.proxmark.pocket.firmware.PlatformAdvisor
+import dev.proxmark.pocket.firmware.ReaderTraits
+import dev.proxmark.pocket.nativebridge.ClientVariant
+import dev.proxmark.pocket.nativebridge.Pm3Capabilities
 import dev.proxmark.pocket.nativebridge.Pm3Event
 import dev.proxmark.pocket.nativebridge.Pm3FlashRequest
 import dev.proxmark.pocket.nativebridge.Pm3Graph
 import dev.proxmark.pocket.nativebridge.FirmwareMismatch
 import dev.proxmark.pocket.nativebridge.Pm3ConnectException
 import dev.proxmark.pocket.nativebridge.Pm3Observer
+import dev.proxmark.pocket.nativebridge.Pm3OneShot
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 import dev.proxmark.pocket.settings.ClientMessages
@@ -199,10 +214,7 @@ class SessionController(
         usbDevice = activeUsbDevice.takeIf { transport == TransportKind.USB_OTG },
         peer = peer.takeIf { transport == TransportKind.BLUETOOTH_CLASSIC },
         bleDevice = bleDevice.takeIf { transport == TransportKind.BLE },
-        endpoint = networkEndpoint.takeIf { transport == TransportKind.WIFI_TCP },
-        reopenLink = reopenLink.takeIf {
-            transport == TransportKind.BLUETOOTH_CLASSIC || transport == TransportKind.BLE
-        }
+        endpoint = networkEndpoint.takeIf { transport == TransportKind.WIFI_TCP }
     )
 
     /** [port] is the reader a typed `hw connect` went to. */
@@ -227,6 +239,15 @@ class SessionController(
     private val startOptionsStore = ClientStartOptionsStore(appContext)
     /** How the client is started, see [applyStartOptions]. */
     var startOptions by mutableStateOf(startOptionsStore.load())
+
+    /** The running or last flash, reboot or memory dump, for the firmware screen. */
+    val firmware = FirmwareStatus()
+    /** What the reader last reported, to choose firmware for it. */
+    var readerCapabilities by mutableStateOf<Pm3Capabilities?>(null)
+    var hwVersionText by mutableStateOf<String?>(null)
+
+    /** The wireless reader last tried, also when that failed, so it can still be flashed. */
+    var attemptedConnection by mutableStateOf<LastConnection?>(null)
         private set
 
     // how to open the current Bluetooth or BLE link again, for flashing over it
@@ -403,6 +424,7 @@ class SessionController(
                 flashPercent = event.percent
                 if (flashing) progress = "Flashing firmware… ${event.percent}%"
             }
+            is Pm3Event.Device -> readerCapabilities = event.capabilities
             else -> {}
         }
     }
@@ -619,6 +641,7 @@ class SessionController(
     /** Feeds any hardware command output (`hw version`, `hw status`, `hw tune`, Diagnostics checks) into live telemetry & capabilities. */
     fun ingestHardwareOutput(command: String, rawOutput: String) {
         if (rawOutput.isBlank()) return
+        if (command.trim().startsWith("hw ver")) hwVersionText = rawOutput
         telemetry = HardwareTelemetryParser.ingest(telemetry, rawOutput, command)
         workflow = TagWorkflowEngine.ingest(workflow, command, rawOutput)
         if (command.startsWith("hw ")) noteFirmware(rawOutput)
@@ -679,7 +702,7 @@ class SessionController(
     fun syncForegroundService() {
         val waiting = listening
         if (hardwareConnected || waiting != null || flashing || (activeCommandLabel != null && !demo)) {
-            val title = if (flashing) "Flashing Proxmark firmware"
+            val title = if (flashing) firmware.title ?: "Flashing Proxmark firmware"
             else "$deviceName ($linkLabel)"
             val detail = activeCommandLabel?.let { "Running: $it" }
                 ?: waiting?.let { "Waiting for a reader on port ${it.port}" }
@@ -735,6 +758,7 @@ class SessionController(
         activeDeviceLabel = device.name
         transport = TransportKind.BLUETOOTH_CLASSIC
         firmwareWarning = null
+        attemptedConnection = LastConnection(TransportKind.BLUETOOTH_CLASSIC, device.name, device.address)
         connecting = true
         launchAction(onLog) {
             awaitPendingDisconnect()
@@ -812,6 +836,7 @@ class SessionController(
         bleDevice = device
         transport = TransportKind.BLE
         firmwareWarning = null
+        attemptedConnection = LastConnection(TransportKind.BLE, device.name, device.address)
         connecting = true
         launchAction(onLog) {
             awaitPendingDisconnect()
@@ -853,6 +878,7 @@ class SessionController(
         activeDeviceLabel = endpoint.label
         transport = TransportKind.WIFI_TCP
         firmwareWarning = null
+        attemptedConnection = LastConnection(TransportKind.WIFI_TCP, endpoint.label, endpoint.host, endpoint.port)
         connecting = true
         launchAction(onLog) {
             awaitPendingDisconnect()
@@ -958,7 +984,9 @@ class SessionController(
 
     fun disconnect() {
         if (flashing || session.isFlashing) {
-            appendOutput("\u001B[33m[!] Firmware is being written. Wait for it to finish.\u001B[0m\n")
+            val reason = if (firmware.oneShot) "The reader is busy. Stop the running job first."
+            else "Firmware is being written. Wait for it to finish."
+            appendOutput("\u001B[33m[!] $reason\u001B[0m\n")
             return
         }
         // a client waiting in accept(), or looking for a reader that left, only stops when killed
@@ -975,6 +1003,8 @@ class SessionController(
         pictures = emptyList()
         showPictures = false
         flashPercent = null
+        readerCapabilities = null
+        hwVersionText = null
         probeJob?.cancel()
         probeJob = null
         task?.cancel()
@@ -1037,7 +1067,8 @@ class SessionController(
     /** Hard-resets a wedged transport or hung native command immediately without restarting the app. */
     fun forceReset(onLog: (String) -> Unit = {}) {
         if (flashing) {
-            appendOutput("\n\u001B[33m[!] Force reset is disabled while firmware is being written.\u001B[0m\n")
+            if (firmware.oneShot) cancel(onLog)
+            else appendOutput("\n\u001B[33m[!] Force reset is disabled while firmware is being written.\u001B[0m\n")
             return
         }
         appendOutput("\n\u001B[31m[!] Force reset requested — tearing down transport and resetting command state.\u001B[0m\n")
@@ -1049,9 +1080,14 @@ class SessionController(
     fun cancel(onLog: (String) -> Unit = {}) {
         probeJob?.cancel()
         if (flashing) {
-            // only stops the flasher while it asks before writing
+            // only stops the flasher while it asks before writing; reboot and dump runs stop any time
+            val stops = firmware.oneShot || firmware.waitingForEnter
+            if (stops) firmwareStopped = true
             session.cancel()
-            appendOutput("\n\u001B[33m[!] Stopping is ignored while firmware is being written.\u001B[0m\n")
+            appendFirmware(
+                if (stops) "\n\u001B[33m[^C] Stopping…\u001B[0m\n"
+                else "\n\u001B[33m[!] Stopping is ignored while firmware is being written.\u001B[0m\n"
+            )
             return
         }
         if (activeCommandLabel != null && !connecting && !cancelRequested) {
@@ -1453,7 +1489,7 @@ class SessionController(
                     runCatching { UsbSerialFinder.open(appContext, reader.device) }.getOrNull()?.let { return it }
                 } else if (onRequestUsbPermission != null && requestedDeviceIds.add(reader.device.deviceId)) {
                     scope.launch {
-                        appendOutput("\u001B[33m[flash] Bootloader USB detected (${reader.vidPid}) — approve USB permission prompt to continue…\u001B[0m\n")
+                        appendFirmware("\u001B[33m[flash] Bootloader USB detected (${reader.vidPid}) — approve USB permission prompt to continue…\u001B[0m\n")
                         onRequestUsbPermission?.invoke(reader.device)
                     }
                 }
@@ -1474,85 +1510,315 @@ class SessionController(
         // flash the reader a firmware warning is about, over the link it was found on
         over: FirmwareWarning? = null
     ) {
-        if (busy || imagePaths.isEmpty()) return
-        probeJob?.cancel()
+        if (imagePaths.isEmpty()) return
+        val request = Pm3FlashRequest("", imagePaths, unlockBootloader, force, skipFpga, skipBwm)
         val names = imagePaths.joinToString(", ") { File(it).name }
-        appendOutput("\u001B[1;33m[flash]\u001B[0m Flashing $names…\n")
-        progress = "Flashing firmware…"
+        flash(over?.let(::warnedTarget) ?: FirmwareTarget.Current, tcpHost, tcpPort, names) { request }
+    }
+
+    // the reader a firmware warning is about, over the link it was found on
+    private fun warnedTarget(warning: FirmwareWarning): FirmwareTarget? = when {
+        warning.usbDevice != null -> FirmwareTarget.Usb(warning.usbDevice)
+        warning.peer != null -> FirmwareTarget.Bluetooth(warning.peer)
+        warning.bleDevice != null -> FirmwareTarget.Ble(warning.bleDevice.address, warning.bleDevice.name)
+        warning.endpoint != null -> FirmwareTarget.Tcp(warning.endpoint.host, warning.endpoint.port)
+        else -> null
+    }
+
+    /**
+     * Flashes what the user confirmed. Bundled images are unpacked off the main thread;
+     * their platform is remembered and written by the client built for it.
+     */
+    fun flashFirmware(job: FlashJob) {
+        if (busy) return
+        val names = when (val source = job.source) {
+            is FlashSource.Bundled -> source.parts.images.joinToString(", ") { it.file }
+            is FlashSource.Standalone -> "${source.mode}.elf"
+            is FlashSource.Files -> source.images.joinToString(", ") { it.file.name }
+        }
+        job.platform?.let { FirmwarePreferences.setLastPlatform(appContext, it) }
+        val options = job.options
+        flash(job.target, job.tcpHost, job.tcpPort, names, job) {
+            val bundle = if (job.source is FlashSource.Files) null else FirmwareBundle.load(appContext)
+            val files = FirmwarePlanner.unpack(job.source, bundle, FirmwareBundle.unpackDirectory(appContext))
+            // bundled images go by their own platform, not the general setting; see ProcessPm3Engine.flash
+            Pm3FlashRequest(
+                "", files.map { it.absolutePath }, options.unlockBootloader, options.force,
+                options.skipFpga, options.skipBwm, platform = job.platform
+            )
+        }
+    }
+
+    /**
+     * Flashes through [target]. [request] runs first, off the main thread, so bundled
+     * images can be unpacked there.
+     */
+    fun flash(
+        target: FirmwareTarget,
+        tcpHost: String,
+        tcpPort: Int,
+        names: String,
+        job: FlashJob? = null,
+        request: suspend () -> Pm3FlashRequest
+    ) {
+        val title = "Flashing Proxmark firmware"
+        readerJob(title, "pm3_flash", "Flashing $names…", false, target, tcpHost, tcpPort, job) { route, output ->
+            val prepared = withContext(Dispatchers.IO) { request() }
+            val result = when (route) {
+                ReaderRoute.Demo -> session.flashOverTcp("demo", 18888, prepared, output)
+                is ReaderRoute.Usb -> {
+                    val requestedIds = mutableSetOf<Int>()
+                    session.closeAsync()
+                    session.flashOverUsb(
+                        { attempt -> openBootloaderUsbLink(route.device, attempt, requestedIds) },
+                        prepared,
+                        output
+                    )
+                }
+                is ReaderRoute.Wireless -> {
+                    requireWirelessFlashing(target)
+                    session.closeAsync()
+                    session.flashWireless({ _ -> runCatching { route.open() }.getOrNull() }, prepared, output)
+                }
+                is ReaderRoute.Tcp -> {
+                    requireWirelessFlashing(target)
+                    session.flashOverTcp(route.host, route.port, prepared, output)
+                }
+            }
+            if (result.ok) {
+                // this flash may be exactly what the warning (if any) was about
+                firmwareWarning = null
+                val next = listOfNotNull(
+                    NextStep.CONNECT,
+                    NextStep.START_STANDALONE.takeIf { job?.source is FlashSource.Standalone }
+                )
+                FirmwareStatus.Outcome(true, "Firmware flash finished. Reconnect to resume.", next = next)
+            } else {
+                failedJob(result, "Flash failed")
+            }
+        }
+    }
+
+    /** `--reboot-to-bootloader` or `--dumpmem` through [target]. */
+    fun runOneShot(operation: Pm3OneShot, target: FirmwareTarget, tcpHost: String, tcpPort: Int) {
+        val (title, label, intro) = when (operation) {
+            Pm3OneShot.RebootToBootloader ->
+                Triple("Rebooting Proxmark to bootloader", "pm3_reboot", "Rebooting into the bootloader…")
+            is Pm3OneShot.DumpMemory ->
+                Triple("Backing up Proxmark flash", "pm3_dumpmem", "Reading ${operation.length} bytes of memory…")
+        }
+        readerJob(title, label, intro, true, target, tcpHost, tcpPort, operation = operation) { route, output ->
+            if (operation is Pm3OneShot.DumpMemory) {
+                withContext(Dispatchers.IO) { File(operation.file).parentFile?.mkdirs() }
+            }
+            val result = when (route) {
+                ReaderRoute.Demo -> session.oneShotOverTcp("demo", 18888, operation, output)
+                is ReaderRoute.Usb -> {
+                    val requestedIds = mutableSetOf<Int>()
+                    session.closeAsync()
+                    session.oneShotOverBridge(
+                        { attempt -> openBootloaderUsbLink(route.device, attempt, requestedIds) },
+                        operation,
+                        false,
+                        output
+                    )
+                }
+                is ReaderRoute.Wireless -> {
+                    session.closeAsync()
+                    session.oneShotOverBridge({ _ -> runCatching { route.open() }.getOrNull() }, operation, true, output)
+                }
+                is ReaderRoute.Tcp -> session.oneShotOverTcp(route.host, route.port, operation, output)
+            }
+            when {
+                !result.ok -> failedJob(result, "$title failed")
+                operation is Pm3OneShot.DumpMemory -> {
+                    onResourcesChanged?.invoke()
+                    val saved = FlashBackups.saved(result.output)
+                    if (saved == null) {
+                        FirmwareStatus.Outcome(false, "The reader's memory was not saved.", next = listOf(NextStep.RETRY))
+                    } else {
+                        FirmwareStatus.Outcome(
+                            true, "Saved ${saved.second} bytes to ${saved.first.name}.", saved.first,
+                            listOf(NextStep.SHARE_BACKUP)
+                        )
+                    }
+                }
+                else -> FirmwareStatus.Outcome(
+                    true, "The reader is in its bootloader. Flash it, or replug it to start the firmware.",
+                    next = listOf(NextStep.FLASH)
+                )
+            }
+        }
+    }
+
+    // the client's own messages say why, and what to do about it
+    private fun failedJob(result: Pm3Result, fallback: String): FirmwareStatus.Outcome {
+        val advice = FirmwareDiagnosis.explain(result.output)
+        return FirmwareStatus.Outcome(
+            false, advice?.message ?: result.error ?: fallback, next = advice?.next ?: listOf(NextStep.RETRY)
+        )
+    }
+
+    /** Whether the client flashes and talks to an iCopy-X by default; see [setICopyX]. */
+    val iCopyX: Boolean get() = session.iCopyX
+
+    /** Switches the general client build. Takes effect on the next launch, killing the current one if it differs. */
+    fun setICopyX(enabled: Boolean) {
+        scope.launch { session.setICopyX(enabled) }
+    }
+
+    /** What is known about the connected reader, for choosing and checking firmware. */
+    val readerTraits: ReaderTraits
+        get() = PlatformAdvisor.traits(
+            connected = hardwareConnected,
+            isPm5 = isPm5,
+            capabilities = readerCapabilities,
+            hwVersion = hwVersionText,
+            bluetoothClassic = transport == TransportKind.BLUETOOTH_CLASSIC
+        )
+
+    /** Stops the client so the next one is started afresh, after another one was selected. */
+    fun restartClient() {
+        if (busy) return
+        if (connected) disconnect()
+        val previous = disconnectJob
+        disconnectJob = scope.launch {
+            previous?.join()
+            runCatching {
+                session.killClient()
+                if (!connected && !connecting) {
+                    session.openOffline()
+                    clientVersion = session.clientVersion()
+                }
+            }
+        }
+    }
+
+    /** How a firmware job reaches the reader. */
+    private sealed interface ReaderRoute {
+        data object Demo : ReaderRoute
+        class Usb(val device: UsbDevice) : ReaderRoute
+        class Wireless(val open: () -> HardwareLink) : ReaderRoute
+        class Tcp(val host: String, val port: Int) : ReaderRoute
+    }
+
+    @Throws(IOException::class)
+    private fun readerRoute(target: FirmwareTarget, tcpHost: String, tcpPort: Int): ReaderRoute {
+        if (demo) return ReaderRoute.Demo
+        val route = when (target) {
+            FirmwareTarget.Current -> {
+                val wireless = reopenLink?.takeIf {
+                    transport == TransportKind.BLUETOOTH_CLASSIC || transport == TransportKind.BLE
+                }
+                // a reader that failed to connect, or waits in the bootloader, can still be flashed
+                val usb = activeUsbDevice
+                    ?: if (hardwareConnected) null else {
+                        UsbSerialFinder.connectedDevices(appContext).firstOrNull { it.isKnownProxmark }?.device
+                    }
+                // a refused TCP reader: the failed attempt's own disconnect() already reset
+                // transport to OFFLINE, so only attemptedConnection still names it
+                val refusedTcp = attemptedConnection
+                    ?.takeIf { transport != TransportKind.WIFI_TCP && it.kind == TransportKind.WIFI_TCP }
+                when {
+                    usb != null -> ReaderRoute.Usb(usb)
+                    wireless != null -> ReaderRoute.Wireless(wireless)
+                    transport == TransportKind.WIFI_TCP -> ReaderRoute.Tcp(tcpHost, tcpPort)
+                    refusedTcp != null -> ReaderRoute.Tcp(refusedTcp.address, refusedTcp.port)
+                    else -> throw IOException("Plug the reader in by USB, or connect it first.")
+                }
+            }
+            is FirmwareTarget.Usb -> ReaderRoute.Usb(target.device)
+            is FirmwareTarget.Bluetooth -> ReaderRoute.Wireless { runBlocking { radio.openClassicLink(target.peer) } }
+            is FirmwareTarget.Ble -> ReaderRoute.Wireless { BleScanner.connect(appContext, target.address, target.name) }
+            is FirmwareTarget.Tcp -> {
+                if (target.host.isBlank() || target.port !in 1..65535) {
+                    throw IOException("Enter a valid host and TCP port (1–65535).")
+                }
+                ReaderRoute.Tcp(target.host, target.port)
+            }
+        }
+        if (route is ReaderRoute.Usb && !UsbSerialFinder.hasPermission(appContext, route.device)) {
+            onRequestUsbPermission?.invoke(route.device)
+            throw IOException("Allow USB access, then try again.")
+        }
+        return route
+    }
+
+    // the flasher refuses other readers only after they rebooted into their bootloader
+    private fun requireWirelessFlashing(target: FirmwareTarget) {
+        if (target == FirmwareTarget.Current && hardwareConnected && !isPm5) {
+            throw IOException(
+                "Only a Proxmark5 with its wireless module can be flashed over Bluetooth or the network. " +
+                    "Plug the reader in by USB."
+            )
+        }
+    }
+
+    private var firmwareStopped = false
+
+    private fun appendFirmware(text: String) {
+        appendOutput(text)
+        firmware.append(text)
+    }
+
+    // one flash, reboot or dump run: the link belongs to it until it is done
+    private fun readerJob(
+        title: String,
+        label: String,
+        intro: String,
+        oneShot: Boolean,
+        target: FirmwareTarget,
+        tcpHost: String,
+        tcpPort: Int,
+        job: FlashJob? = null,
+        operation: Pm3OneShot? = null,
+        run: suspend (ReaderRoute, (String) -> Unit) -> FirmwareStatus.Outcome
+    ) {
+        if (busy) return
+        probeJob?.cancel()
+        firmware.start(title, oneShot, job, operation)
+        firmwareStopped = false
+        appendFirmware("\u001B[1;33m[flash]\u001B[0m $intro\n")
+        progress = if (oneShot) "$title…" else "Flashing firmware…"
         flashPercent = null
-        activeCommandLabel = "pm3_flash"
+        activeCommandLabel = label
         cancelRequested = false
         flashing = true
         syncForegroundService()
-        val requestedIds = mutableSetOf<Int>()
-        val request = Pm3FlashRequest(
-            port = "",
-            images = imagePaths,
-            unlockBootloader = unlockBootloader,
-            force = force,
-            skipFpga = skipFpga,
-            skipBwm = skipBwm
-        )
-        val output: (String) -> Unit = { enqueueStreamChunk(it) }
+        val output: (String) -> Unit = { chunk ->
+            enqueueStreamChunk(chunk)
+            scope.launch { firmware.append(chunk) }
+        }
         task = scope.launch {
             var finished = false
+            var outcome = FirmwareStatus.Outcome(false, "$title was interrupted.", next = listOf(NextStep.RETRY))
             try {
                 awaitPendingDisconnect()
-                // a reader that failed to connect, or waits in the bootloader, can still be flashed
-                val plugged = if (hardwareConnected || demo) null else {
-                    UsbSerialFinder.connectedDevices(appContext).firstOrNull { it.isKnownProxmark }?.device
-                }
-                // without one, the reader that was refused for its firmware is the one meant
-                val target = over ?: firmwareWarning?.takeIf { !hardwareConnected && !demo && plugged == null }
-                val wireless = if (target != null) target.reopenLink else reopenLink?.takeIf {
-                    transport == TransportKind.BLUETOOTH_CLASSIC || transport == TransportKind.BLE
-                }
-                val usb = if (target != null) target.usbDevice else activeUsbDevice ?: plugged
-                val network = if (target != null) target.endpoint else {
-                    networkEndpoint.takeIf { transport == TransportKind.WIFI_TCP }
-                }
-                val res = when {
-                    demo -> session.flashOverTcp("demo", 18888, request, output)
-                    usb != null -> {
-                        if (!UsbSerialFinder.hasPermission(appContext, usb)) {
-                            onRequestUsbPermission?.invoke(usb)
-                            throw IOException("Allow USB access, then flash again.")
-                        }
-                        session.closeAsync()
-                        session.flashOverUsb(
-                            { attempt -> openBootloaderUsbLink(usb, attempt, requestedIds) },
-                            request,
-                            output
-                        )
-                    }
-                    wireless != null -> {
-                        session.closeAsync()
-                        session.flashWireless(
-                            { _ -> runCatching { wireless() }.getOrNull() },
-                            request,
-                            output
-                        )
-                    }
-                    network != null -> session.flashOverNetwork(network.portSpec, request, output)
-                    // a reader that connected to the phone has no address to flash it at
-                    listenLink || target != null -> throw IOException("Connect the reader by USB to flash it.")
-                    transport == TransportKind.WIFI_TCP -> session.flashOverTcp(tcpHost, tcpPort, request, output)
-                    else -> throw IOException("Plug the reader in by USB, or connect it first.")
-                }
+                outcome = run(readerRoute(target, tcpHost, tcpPort), output)
                 finished = true
-                flushPendingOutput()
-                if (res.ok) {
-                    firmwareWarning = null
-                    appendOutput("\u001B[32m[+] Firmware flash finished. Reconnect to resume.\u001B[0m\n")
-                } else {
-                    appendOutput("\u001B[31m[-] ${res.error ?: "Flash failed"}\u001B[0m\n")
+                // stopped on request: not a fault of the reader or the cable
+                if (firmwareStopped && !outcome.ok) {
+                    outcome = if (oneShot) {
+                        FirmwareStatus.Outcome(false, "Stopped before it finished.", next = listOf(NextStep.RETRY))
+                    } else {
+                        FirmwareStatus.Outcome(
+                            false, "Stopped before anything was written. The reader waits in its bootloader: flash it, or replug it.",
+                            next = listOf(NextStep.FLASH)
+                        )
+                    }
                 }
-            } catch (e: IOException) {
-                flushPendingOutput()
-                appendOutput("\u001B[31m[-] ${e.message ?: "Flash failed"}\u001B[0m\n")
-                error = e.message
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                outcome = FirmwareStatus.Outcome(false, e.message ?: "$title failed", next = listOf(NextStep.RETRY))
+                error = outcome.message
             } finally {
                 flushPendingOutput()
+                appendFirmware(
+                    if (outcome.ok) "\u001B[32m[+] ${outcome.message}\u001B[0m\n"
+                    else "\u001B[31m[-] ${outcome.message}\u001B[0m\n"
+                )
+                firmware.finish(outcome)
                 flashing = false
                 progress = null
                 flashPercent = null

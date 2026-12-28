@@ -89,7 +89,7 @@ class Pm3Runtime(
     override val commandsFile = File(base, "commands.json")
 
     private val standardClient = File(nativeDir, "libpm3.so")
-    private val iCopyXClient = File(nativeDir, "libpm3icopyx.so")
+    private val iCopyXClient = File(nativeDir, ClientVariant.ICOPYX_LIBRARY)
     private val pty = File(nativeDir, "libpm3pty.so")
     private val settings by lazy { context.getSharedPreferences("pm3-engine", Context.MODE_PRIVATE) }
 
@@ -210,6 +210,8 @@ class Pm3Runtime(
 
     override fun startTool(name: String, args: List<String>, columns: Int, extra: Map<String, String>): Process {
         val program = when (name) {
+            // the caller resolves iCopy-X (general setting or a flash request's own platform)
+            // to one of these two names before it gets here; neither re-reads the setting.
             "proxmark3" -> standardClient
             Pm3Launcher.ICOPYX_CLIENT -> iCopyXClient.takeIf { it.isFile }
                 ?: throw IOException("This build has no iCopy-X client.")

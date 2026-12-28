@@ -1855,6 +1855,23 @@
    ]
   },
   {
+   "id": "xz-java",
+   "name": "XZ for Java",
+   "version": "1.9",
+   "license": "Public domain",
+   "part": "app",
+   "texts": [
+    {
+     "title": "xz-java-LICENSE.txt",
+     "file": "texts/3f8d2c1bdc63fa06.txt"
+    }
+   ],
+   "source": "https://tukaani.org/xz/java.html",
+   "maven": [
+    "org.tukaani:xz"
+   ]
+  },
+  {
    "id": "three",
    "name": "three.js",
    "version": "r174",

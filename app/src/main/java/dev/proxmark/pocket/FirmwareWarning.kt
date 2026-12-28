@@ -3,7 +3,6 @@ package dev.proxmark.pocket
 import android.hardware.usb.UsbDevice
 import dev.proxmark.pocket.nativebridge.FirmwareMismatch
 import dev.proxmark.pocket.transport.BleDeviceInfo
-import dev.proxmark.pocket.transport.HardwareLink
 import dev.proxmark.pocket.transport.NetworkEndpoint
 import dev.proxmark.pocket.transport.TransportKind
 
@@ -19,9 +18,7 @@ data class FirmwareWarning(
     val usbDevice: UsbDevice? = null,
     val peer: Peer? = null,
     val bleDevice: BleDeviceInfo? = null,
-    val endpoint: NetworkEndpoint? = null,
-    /** Opens the Bluetooth or BLE link again. */
-    internal val reopenLink: (() -> HardwareLink)? = null
+    val endpoint: NetworkEndpoint? = null
 ) {
     val message: String
         get() = when (mismatch) {
