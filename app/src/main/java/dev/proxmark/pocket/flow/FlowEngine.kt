@@ -6,6 +6,7 @@ import dev.proxmark.pocket.tools.MagicCardType
 import dev.proxmark.pocket.tools.SavedTag
 import dev.proxmark.pocket.tools.TagFamily
 import dev.proxmark.pocket.tools.TagFrequency
+import dev.proxmark.pocket.tools.TagParser
 import dev.proxmark.pocket.tools.TagWorkflowEngine
 import dev.proxmark.pocket.tools.WorkflowContext
 import dev.proxmark.pocket.terminal.AnsiParser
@@ -57,6 +58,10 @@ class FlowEngine(
     // source since the blank isn't scanned until later in that chain — and never overwritten
     // after, so a later re-identification of the blank can't quietly replace it.
     private var verifyAgainstUid: String? = null
+    // Whether the command that just ran was itself a write/clone verb that did not succeed, for
+    // RuleCondition.WRITE_FAILED. Read by offeredRuleChoices()/runEligibleRules() right after
+    // being set in executeAndAdvance(), so it always reflects only the step just completed.
+    private var writeJustFailed = false
     private var blankConfirmedForThisWrite = false
     private var connected = true
     private var rules: List<AutomationRule> = ruleStore?.load().orEmpty()
@@ -85,6 +90,7 @@ class FlowEngine(
         this.blankConfirmedForThisWrite = false
         this.autoRunDepth = 0
         this.verifyAgainstUid = savedCard?.uidOrId
+        this.writeJustFailed = false
         this.ctx = initialContext(task, savedCard)
         _state.value = FlowState(
             task = task,
@@ -169,6 +175,9 @@ class FlowEngine(
         appendTrail(TrailEntry(choice.id, choice.title, choice.command, status, summarize(clean, result.ok)))
 
         val task = currentTask ?: return
+        // Only a command that is itself a write/clone verb and did not succeed counts as a failed
+        // write for RuleCondition.WRITE_FAILED — a failed *read* step must not trip it.
+        writeJustFailed = !result.ok && TagParser.isWriteCommand(choice.command)
         advance(task, lastChoiceId = choice.id, cleanOutput = clean, ok = result.ok)
     }
 
@@ -659,7 +668,7 @@ class FlowEngine(
     private fun runEligibleRules(): Boolean {
         if (autoRunDepth >= 3) return false // guards against a rule whose own effect re-triggers itself
         val firing = rules.firstNotNullOfOrNull { rule ->
-            if (!AutomationEngine.matches(rule, ctx, ctx.lastWriteSucceeded, false)) return@firstNotNullOfOrNull null
+            if (!AutomationEngine.matches(rule, ctx, ctx.lastWriteSucceeded, writeJustFailed)) return@firstNotNullOfOrNull null
             val command = AutomationEngine.commandFor(rule, ctx) ?: return@firstNotNullOfOrNull null
             if (!AutomationEngine.mayAutoRun(rule, command)) return@firstNotNullOfOrNull null
             rule to command
@@ -677,7 +686,7 @@ class FlowEngine(
     private fun offeredRuleChoices(): List<FlowChoice> {
         autoRunDepth = 0
         return rules.mapNotNull { rule ->
-            if (!AutomationEngine.matches(rule, ctx, ctx.lastWriteSucceeded, false)) return@mapNotNull null
+            if (!AutomationEngine.matches(rule, ctx, ctx.lastWriteSucceeded, writeJustFailed)) return@mapNotNull null
             val command = AutomationEngine.commandFor(rule, ctx)
             if (rule.action != RuleAction.SAVE_CARD && command == null) return@mapNotNull null
             if (command != null && AutomationEngine.mayAutoRun(rule, command)) return@mapNotNull null // already handled automatically

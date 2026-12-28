@@ -314,6 +314,44 @@ class FlowEngineTest {
         assertTrue(finished.message.contains("mismatch", ignoreCase = true))
     }
 
+    @Test fun writeFailedRuleFiresWhenTheWriteCommandItselfFails() {
+        // Regression test: FlowEngine always passed writeJustFailed = false into
+        // AutomationEngine.matches, so a WRITE_FAILED rule could never fire no matter what.
+        val rulesFile = tempRulesFile()
+        val store = AutomationRuleStore(rulesFile)
+        store.save(
+            listOf(
+                AutomationRule(
+                    label = "Notify me when a write fails", condition = RuleCondition.WRITE_FAILED,
+                    action = RuleAction.COMMAND, command = "hf mf info", autoRun = false
+                )
+            )
+        )
+        val saved = SavedTag(
+            label = "Office Badge", family = TagFamily.MIFARE_CLASSIC, frequency = TagFrequency.HF_13_56,
+            title = "MIFARE Classic 1K", summaryBadge = "UID 04112233", uidOrId = "04112233",
+            dumpFile = "hf-mf-04112233-dump.bin", keyFile = "hf-mf-04112233-key.bin", mifareSizeFlag = "--1k"
+        )
+        val runner = FakeFlowRunner().apply {
+            respond(
+                "hf mf info",
+                "[+] UID: AA BB CC DD\n[+] SAK: 08\n[+] MIFARE Classic 1K\n[+] Magic capabilities................ Gen 1a"
+            )
+            // The write itself fails outright (e.g. the card was lifted mid-write).
+            respond("hf mf cload -f hf-mf-04112233-dump.bin", "[+] Error writing block 0", status = 1)
+        }
+        val engine = FlowEngine(runner, ruleStore = store, scope = unconfinedScope())
+        engine.start(FlowTask.WRITE, savedCard = saved)
+        engine.choose("mf_write_pending_gen1a")
+
+        engine.confirm(true) // runs the (failing) cload
+
+        val phase = engine.state.value.phase
+        assertTrue(phase is FlowPhase.AwaitingChoice)
+        val ruleChoice = (phase as FlowPhase.AwaitingChoice).choices.firstOrNull { it.id.startsWith("rule_") }
+        assertNotNull("a WRITE_FAILED rule must fire once the write command itself fails", ruleChoice)
+    }
+
     @Test fun writeVerifyReadFailureReportsFailureInsteadOfClaimingSuccess() {
         val runner = FakeFlowRunner()
         val engine = writeThroughToVerifyOffer(runner)
