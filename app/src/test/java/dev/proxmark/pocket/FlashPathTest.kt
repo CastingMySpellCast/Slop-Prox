@@ -312,7 +312,7 @@ class FlashPathTest {
         assertNull(manager.wirelessFlashBlock)
         val result = flashWireless(request(pm5Image("fullimage")))
 
-        assertTrue(text(), result.ok)
+        assertTrue(text() + "\nstatus=${result.status} error=${result.error}", result.ok)
         assertFlashed(reader.flash(), pm5Image("fullimage"))
         assertTrue(reader.named("ota_end").isNotEmpty())
         assertOneCommandPerWrite()
@@ -350,6 +350,19 @@ class FlashPathTest {
             connect(overWifi = true)
             assertRefused(flashOverWifi(image), "Only a Proxmark5")
         }
+    }
+
+    @Test
+    fun wirelessBuildsAreRecognisedWithoutTheLogTag() {
+        pm5()
+        connect()
+        // some builds store the log tag compressed; the failure reason stays readable
+        fun image(name: String, text: String) = File(launcher.shareDir, name).apply { writeText(text) }.path
+        fun refusal(path: String) = manager.flashRefusal(Pm3FlashRequest("", listOf(path), wireless = true))
+
+        assertNull(refusal(image("reason.elf", "network not found, BWM is 2.4 GHz only")))
+        assertNull(refusal(image("tag.elf", "[bwm-wifi] join timed out")))
+        assertNotNull(refusal(image("neither.elf", "[bwm-wi\u0001jo]")))
     }
 
     @Test
