@@ -1,99 +1,10 @@
 32-bit ARM: print EMV and PIV numbers in full, and refuse integer options that overflow
 
-diff --git a/client/src/emv/tlv.h b/client/src/emv/tlv.h
---- a/client/src/emv/tlv.h
-+++ b/client/src/emv/tlv.h
-@@ -87,7 +87,7 @@
- 
- bool tlv_get_uint8(const struct tlv *etlv, uint8_t *value);
- bool tlv_get_int(const struct tlv *etlv, int *value);
--unsigned long tlv_value_numeric(const struct tlv *tlv, unsigned start, unsigned end);
-+uint64_t tlv_value_numeric(const struct tlv *tlv, unsigned start, unsigned end);
- 
- bool tlvdb_get_uint8(const struct tlvdb *tlvRoot, tlv_tag_t tag, uint8_t *value);
- 
-
-diff --git a/client/src/emv/tlv.c b/client/src/emv/tlv.c
---- a/client/src/emv/tlv.c
-+++ b/client/src/emv/tlv.c
-@@ -605,8 +605,8 @@
- }
- 
- // BCD digits [start, end) of the value, counted in nibbles
--unsigned long tlv_value_numeric(const struct tlv *tlv, unsigned start, unsigned end) {
--    unsigned long ret = 0;
-+uint64_t tlv_value_numeric(const struct tlv *tlv, unsigned start, unsigned end) {
-+    uint64_t ret = 0;
-     int i;
- 
-     if (end > tlv->len * 2)
-
-diff --git a/client/src/emv/emv_tags.c b/client/src/emv/emv_tags.c
---- a/client/src/emv/emv_tags.c
-+++ b/client/src/emv/emv_tags.c
-@@ -532,7 +532,7 @@
- 
- static void emv_tag_dump_numeric(const struct tlv *tlv, const struct emv_tag *tag, int level) {
-     PrintAndLogEx(INFO, "%*s" NOLF, (level * 4), " ");
--    PrintAndLogEx(NORMAL, "    Numeric value " _YELLOW_("%lu"), tlv_value_numeric(tlv, 0, tlv->len * 2));
-+    PrintAndLogEx(NORMAL, "    Numeric value " _YELLOW_("%" PRIu64), tlv_value_numeric(tlv, 0, tlv->len * 2));
- }
- 
- static void emv_tag_dump_yymmdd(const struct tlv *tlv, const struct emv_tag *tag, int level) {
-@@ -541,7 +541,7 @@
-         return;
-     }
-     PrintAndLogEx(INFO, "%*s" NOLF, (level * 4), " ");
--    PrintAndLogEx(NORMAL, "    Date: " _YELLOW_("20%02lu.%lu.%lu"),
-+    PrintAndLogEx(NORMAL, "    Date: " _YELLOW_("20%02" PRIu64 ".%" PRIu64 ".%" PRIu64),
-                   tlv_value_numeric(tlv, 0, 2),
-                   tlv_value_numeric(tlv, 2, 4),
-                   tlv_value_numeric(tlv, 4, 6)
-
-diff --git a/client/src/cmdpiv.c b/client/src/cmdpiv.c
---- a/client/src/cmdpiv.c
-+++ b/client/src/cmdpiv.c
-@@ -280,7 +280,7 @@
-                       tlv->value[6], tlv->value[7]
-                      );
-     } else {
--        PrintAndLogEx(NORMAL, " " _YELLOW_("%04lu.%02lu.%02lu"),
-+        PrintAndLogEx(NORMAL, " " _YELLOW_("%04" PRIu64 ".%02" PRIu64 ".%02" PRIu64),
-                       tlv_value_numeric(tlv, 0, 4),
-                       tlv_value_numeric(tlv, 4, 6),
-                       tlv_value_numeric(tlv, 6, 8)
-@@ -335,7 +335,7 @@
- 
-     while (left) {
-         struct tlv sub_tlv;
--        unsigned long v = 0;
-+        uint64_t v = 0;
-         if (!tlv_parse_tl(&buf, &left, &sub_tlv)) {
-             PrintAndLogEx(INFO, "%*sInvalid Tag-Len", (level * 4), " ");
-             continue;
-@@ -351,7 +351,7 @@
-             for (int i = 0; i < sub_tlv.len; i++) {
-                 v = (v << 8) + sub_tlv.value[i];
-             }
--            PrintAndLogEx(NORMAL, _YELLOW_("%lu") " bytes (" _YELLOW_("%lx") ")", v, v);
-+            PrintAndLogEx(NORMAL, _YELLOW_("%" PRIu64) " bytes (" _YELLOW_("%" PRIx64) ")", v, v);
-         } else {
-             // Number is to big. Just print hex value
-             PrintAndLogEx(NORMAL, _YELLOW_("0x%s"), sprint_hex_inrow(sub_tlv.value, sub_tlv.len));
-@@ -450,7 +450,7 @@
-             PrintAndLogEx(NORMAL, " '" _YELLOW_("%s")"'", sprint_hex_inrow(tlv->value, tlv->len));
-             break;
-         case PIV_TAG_NUMERIC:
--            PrintAndLogEx(NORMAL, " " _YELLOW_("%lu"), tlv_value_numeric(tlv, 0, tlv->len * 2));
-+            PrintAndLogEx(NORMAL, " " _YELLOW_("%" PRIu64), tlv_value_numeric(tlv, 0, tlv->len * 2));
-             break;
-         case PIV_TAG_YYYYMMDD:
-             piv_tag_dump_yyyymmdd(tlv, tag, level);
-
 diff --git a/client/deps/cliparser/argtable3.c b/client/deps/cliparser/argtable3.c
+index 6ac5656..c218005 100644
 --- a/client/deps/cliparser/argtable3.c
 +++ b/client/deps/cliparser/argtable3.c
-@@ -1945,11 +1945,11 @@
+@@ -1945,11 +1945,11 @@ static void arg_int_resetfn(struct arg_int *parent) {
  /* eg: to parse oct str="+0o12324", specify X='O' and base=8.       */
  /* eg: to parse bin str="-0B01010", specify X='B' and base=2.       */
  /* Failure of conversion is indicated by result where *endptr==str. */
@@ -107,7 +18,7 @@ diff --git a/client/deps/cliparser/argtable3.c b/client/deps/cliparser/argtable3
      int s = 1;                    /* sign is +1 or -1 */
      const char *ptr = str;        /* ptr to current position in str */
  
-@@ -1989,7 +1989,7 @@
+@@ -1989,7 +1989,7 @@ static long int strtol0X(const char *str,
      /* printf("4) %s\n",ptr); */
  
      /* attempt conversion on remainder of string using strtol() */
@@ -116,7 +27,7 @@ diff --git a/client/deps/cliparser/argtable3.c b/client/deps/cliparser/argtable3
      if (*endptr == ptr) {
          /* conversion failed */
          *endptr = str;
-@@ -2043,7 +2043,7 @@
+@@ -2043,7 +2043,7 @@ static int arg_int_scanfn(struct arg_int *parent, const char *argval) {
          /* leave parent arguiment value unaltered but still count the argument. */
          parent->count++;
      } else {
@@ -125,7 +36,7 @@ diff --git a/client/deps/cliparser/argtable3.c b/client/deps/cliparser/argtable3
          const char *end;
  
          /* attempt to extract hex integer (eg: +0x123) from argval into val conversion */
-@@ -2056,7 +2056,7 @@
+@@ -2056,7 +2056,7 @@ static int arg_int_scanfn(struct arg_int *parent, const char *argval) {
                  val = strtol0X(argval, &end, 'B', 2);
                  if (end == argval) {
                      /* binary failed, attempt decimal conversion with no prefix (eg 1234) */
@@ -134,3 +45,93 @@ diff --git a/client/deps/cliparser/argtable3.c b/client/deps/cliparser/argtable3
                      if (end == argval) {
                          /* all supported number formats failed */
                          return EBADINT;
+diff --git a/client/src/cmdpiv.c b/client/src/cmdpiv.c
+index 96e864e..85866e2 100644
+--- a/client/src/cmdpiv.c
++++ b/client/src/cmdpiv.c
+@@ -305,7 +305,7 @@ static void piv_tag_dump_yyyymmdd(const struct tlv *tlv, const struct piv_tag *t
+                       tlv->value[6], tlv->value[7]
+                      );
+     } else {
+-        PrintAndLogEx(NORMAL, " " _YELLOW_("%04lu-%02lu-%02lu"),
++        PrintAndLogEx(NORMAL, " " _YELLOW_("%04" PRIu64 "-%02" PRIu64 "-%02" PRIu64),
+                       tlv_value_numeric(tlv, 0, 4),
+                       tlv_value_numeric(tlv, 4, 6),
+                       tlv_value_numeric(tlv, 6, 8)
+@@ -345,7 +345,7 @@ static void piv_tag_dump_int_array(const struct tlv *tlv, const struct piv_tag *
+     PrintAndLogEx(NORMAL, "");
+     while (left) {
+         struct tlv sub_tlv;
+-        unsigned long v = 0;
++        uint64_t v = 0;
+         if (tlv_parse_tl(&buf, &left, &sub_tlv) == false || sub_tlv.len > left) {
+             PrintAndLogEx(INFO, "%*s" _RED_("Invalid Tag-Len"), (level * 4), " ");
+             return;
+@@ -361,7 +361,7 @@ static void piv_tag_dump_int_array(const struct tlv *tlv, const struct piv_tag *
+             for (int i = 0; i < sub_tlv.len; i++) {
+                 v = (v << 8) + sub_tlv.value[i];
+             }
+-            PrintAndLogEx(NORMAL, _YELLOW_("%lu") " bytes", v);
++            PrintAndLogEx(NORMAL, _YELLOW_("%" PRIu64) " bytes", v);
+         } else {
+             // Number is to big. Just print hex value
+             PrintAndLogEx(NORMAL, _YELLOW_("0x%s"), sprint_hex_inrow(sub_tlv.value, sub_tlv.len));
+@@ -456,7 +456,7 @@ static void piv_tag_dump(const struct tlv *tlv, tlv_tag_t parent, int level) {
+             PrintAndLogEx(NORMAL, " '" _YELLOW_("%s")"'", sprint_hex_inrow(tlv->value, tlv->len));
+             break;
+         case PIV_TAG_NUMERIC:
+-            PrintAndLogEx(NORMAL, " " _YELLOW_("%lu"), tlv_value_numeric(tlv, 0, tlv->len * 2));
++            PrintAndLogEx(NORMAL, " " _YELLOW_("%" PRIu64), tlv_value_numeric(tlv, 0, tlv->len * 2));
+             break;
+         case PIV_TAG_YYYYMMDD:
+             piv_tag_dump_yyyymmdd(tlv, tag, level);
+diff --git a/client/src/emv/emv_tags.c b/client/src/emv/emv_tags.c
+index fe70e53..f313135 100644
+--- a/client/src/emv/emv_tags.c
++++ b/client/src/emv/emv_tags.c
+@@ -532,7 +532,7 @@ static void emv_tag_dump_string(const struct tlv *tlv, const struct emv_tag *tag
+ 
+ static void emv_tag_dump_numeric(const struct tlv *tlv, const struct emv_tag *tag, int level) {
+     PrintAndLogEx(INFO, "%*s" NOLF, (level * 4), " ");
+-    PrintAndLogEx(NORMAL, "    Numeric value " _YELLOW_("%lu"), tlv_value_numeric(tlv, 0, tlv->len * 2));
++    PrintAndLogEx(NORMAL, "    Numeric value " _YELLOW_("%" PRIu64), tlv_value_numeric(tlv, 0, tlv->len * 2));
+ }
+ 
+ static void emv_tag_dump_yymmdd(const struct tlv *tlv, const struct emv_tag *tag, int level) {
+@@ -541,7 +541,7 @@ static void emv_tag_dump_yymmdd(const struct tlv *tlv, const struct emv_tag *tag
+         return;
+     }
+     PrintAndLogEx(INFO, "%*s" NOLF, (level * 4), " ");
+-    PrintAndLogEx(NORMAL, "    Date: " _YELLOW_("20%02lu.%lu.%lu"),
++    PrintAndLogEx(NORMAL, "    Date: " _YELLOW_("20%02" PRIu64 ".%" PRIu64 ".%" PRIu64),
+                   tlv_value_numeric(tlv, 0, 2),
+                   tlv_value_numeric(tlv, 2, 4),
+                   tlv_value_numeric(tlv, 4, 6)
+diff --git a/client/src/emv/tlv.c b/client/src/emv/tlv.c
+index 8923e4c..f8c3ca0 100644
+--- a/client/src/emv/tlv.c
++++ b/client/src/emv/tlv.c
+@@ -605,8 +605,8 @@ bool tlv_get_int(const struct tlv *etlv, int *value) {
+ }
+ 
+ // BCD digits [start, end) of the value, counted in nibbles
+-unsigned long tlv_value_numeric(const struct tlv *tlv, unsigned start, unsigned end) {
+-    unsigned long ret = 0;
++uint64_t tlv_value_numeric(const struct tlv *tlv, unsigned start, unsigned end) {
++    uint64_t ret = 0;
+     int i;
+ 
+     if (end > tlv->len * 2)
+diff --git a/client/src/emv/tlv.h b/client/src/emv/tlv.h
+index e08ddaf..94773fc 100644
+--- a/client/src/emv/tlv.h
++++ b/client/src/emv/tlv.h
+@@ -87,7 +87,7 @@ bool tlv_equal(const struct tlv *a, const struct tlv *b);
+ 
+ bool tlv_get_uint8(const struct tlv *etlv, uint8_t *value);
+ bool tlv_get_int(const struct tlv *etlv, int *value);
+-unsigned long tlv_value_numeric(const struct tlv *tlv, unsigned start, unsigned end);
++uint64_t tlv_value_numeric(const struct tlv *tlv, unsigned start, unsigned end);
+ 
+ bool tlvdb_get_uint8(const struct tlvdb *tlvRoot, tlv_tag_t tag, uint8_t *value);
+ 

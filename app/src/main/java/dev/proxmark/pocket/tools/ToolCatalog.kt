@@ -367,6 +367,16 @@ object ToolCatalog {
             ToolCategory.HF, "ISO / iCLASS / Smart"
         ),
         ProxTool(
+            "piv_info", "PIV Card Info", "piv info",
+            "Show who issued a PIV card and whether it is genuine. No PIN is sent",
+            ToolCategory.HF, "ISO / iCLASS / Smart"
+        ),
+        ProxTool(
+            "piv_dump", "PIV Dump", "piv dump",
+            "Save a PIV card's readable data and certificates to files",
+            ToolCategory.HF, "ISO / iCLASS / Smart"
+        ),
+        ProxTool(
             "hf_fido_info", "FIDO / U2F Info", "hf fido info",
             "Inspect contactless FIDO / WebAuthn security key",
             ToolCategory.HF, "ISO / iCLASS / Smart"
