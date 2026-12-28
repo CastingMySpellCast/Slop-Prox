@@ -725,7 +725,9 @@ class Builder:
         shutil.rmtree(tree, ignore_errors=True)
         shutil.copytree(self.src, tree, symlinks=True,
                         ignore=shutil.ignore_patterns("client", "doc", "traces"))
-        make = ["make", f"-j{make_jobs}", "-C", tree, *spec["args"]]
+        # the copy has no client directory and nothing to clean, which make does
+        # when a platform change involves the iCopy-X
+        make = ["make", f"-j{make_jobs}", "-C", tree, "PLATFORM_CHANGED=false", *spec["args"]]
         env = dict(self.version_env)
         name = f"firmware-{key}"
         self.run([*make, "bootrom", "fullimage"], name, env=env)
