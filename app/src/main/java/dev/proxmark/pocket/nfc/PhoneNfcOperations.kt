@@ -60,7 +60,9 @@ sealed interface PhoneNfcTask {
         val dumpBytes: ByteArray,
         val writeBlock0Cuid: Boolean,
         val writeTrailers: Boolean,
-        val dictName: String?
+        val dictName: String?,
+        /** Byte offsets of [dumpBytes] that the source file marked as never read. */
+        val unknown: Set<Int> = emptySet()
     ) : PhoneNfcTask {
         override val title = if (writeBlock0Cuid) "Clone MIFARE → Gen2/CUID" else "Write MIFARE Dump"
         override val instruction = if (writeBlock0Cuid) {
@@ -79,7 +81,9 @@ sealed interface PhoneNfcTask {
         val sourceName: String,
         val dumpBytes: ByteArray,
         val passwordHex: String?,
-        val includeConfigPages: Boolean
+        val includeConfigPages: Boolean,
+        /** Byte offsets of [dumpBytes] that the source file marked as never read. */
+        val unknown: Set<Int> = emptySet()
     ) : PhoneNfcTask {
         override val title = "Write NTAG / Ultralight"
         override val instruction = "Place a blank or unlocked NTAG / Ultralight tag steady against your phone’s NFC antenna."

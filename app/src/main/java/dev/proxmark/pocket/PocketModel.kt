@@ -242,9 +242,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var workspaceEntries by mutableStateOf<List<WorkspaceEntry>>(emptyList())
         private set
     var previewFile by mutableStateOf<WorkspaceEntry?>(null)
+        private set
     /** A vault message for the user: a rename on import, a refused name, a failed write. */
     var vaultNotice by mutableStateOf<String?>(null)
-        private set
     var previewContent by mutableStateOf("")
         private set
     var previewBytes by mutableStateOf<ByteArray?>(null)
