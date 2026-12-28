@@ -239,10 +239,11 @@ private fun ColumnScope.BlePickerBody(
             color = colorScheme.surfaceContainerLowest
         ) {
             Text(
-                "No BLE readers discovered yet. Wake your Proxmark5 BWM and make sure Bluetooth is enabled.",
+                model.bleError
+                    ?: "No BLE readers discovered yet. Wake your Proxmark5 BWM and make sure Bluetooth is enabled.",
                 Modifier.padding(16.dp),
                 style = typography.bodyMedium,
-                color = colorScheme.onSurfaceVariant
+                color = if (model.bleError != null) colorScheme.error else colorScheme.onSurfaceVariant
             )
         }
     } else {

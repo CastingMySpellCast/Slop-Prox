@@ -1,8 +1,12 @@
 package dev.proxmark.pocket
 
+import android.Manifest
 import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothManager
+import android.bluetooth.le.ScanCallback
 import android.content.Intent
 import android.hardware.usb.UsbDevice
+import android.os.Looper
 import dev.proxmark.pocket.transport.BleWriteGate
 import dev.proxmark.pocket.transport.TransportKind
 import dev.proxmark.pocket.transport.UsbReaderDevice
@@ -19,6 +23,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
 
@@ -65,6 +70,34 @@ class ConnectionFixesTest {
         assertFalse(isReplayedAttach(recreated = false, intentFlags = 0))
         assertTrue(isReplayedAttach(recreated = true, intentFlags = 0))
         assertTrue(isReplayedAttach(recreated = false, Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY))
+    }
+
+    @Test
+    fun aBleScanThatFailsStopsTheSpinnerAndSaysWhy() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN)
+        val adapter = app.getSystemService(BluetoothManager::class.java).adapter
+        shadowOf(adapter).setEnabled(true)
+        val scanner = shadowOf(adapter.bluetoothLeScanner)
+        val model = PocketModel(app)
+
+        model.startBleScanning()
+        val first = scanner.scanCallbacks.single()
+        model.startBleScanning()
+        // a report about the scan that was restarted changes nothing
+        first.onScanFailed(ScanCallback.SCAN_FAILED_INTERNAL_ERROR)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(model.bleScanning)
+        assertNull(model.bleError)
+
+        scanner.scanCallbacks.single().onScanFailed(ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(model.bleScanning)
+        assertTrue(model.bleError.orEmpty(), "Wait half a minute" in model.bleError.orEmpty())
+
+        model.startBleScanning()
+        assertNull(model.bleError)
+        model.stopBleScanning()
     }
 
     @Test

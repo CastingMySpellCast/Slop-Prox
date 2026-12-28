@@ -160,6 +160,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         private set
     var bleScanning by mutableStateOf(false)
         private set
+    /** Why the last scan could not run. */
+    var bleError by mutableStateOf<String?>(null)
+        private set
+    private var bleScan = 0
     var tcpHost by mutableStateOf(prefs.getString("tcp_host", "192.168.4.1") ?: "192.168.4.1")
     var tcpPort by mutableStateOf(prefs.getString("tcp_port", "18888") ?: "18888")
     var networkProtocol by mutableStateOf(
@@ -970,7 +974,15 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         if (!controller.radio.available() || !controller.radio.enabled() || !bleScanPermitted()) return
         bleDevices = emptyList()
         bleScanning = true
-        stopBleScan = BleScanner.scan(getApplication()) { list ->
+        val scan = bleScan
+        stopBleScan = BleScanner.scan(getApplication(), onFailed = { message ->
+            viewModelScope.launch {
+                // not for a scan that has been stopped or restarted since
+                if (scan != bleScan) return@launch
+                stopBleScanning()
+                bleError = message
+            }
+        }) { list ->
             viewModelScope.launch {
                 bleDevices = list
             }
@@ -981,6 +993,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         stopBleScan?.invoke()
         stopBleScan = null
         bleScanning = false
+        bleError = null
+        bleScan++
     }
 
     fun dismissPicker() {

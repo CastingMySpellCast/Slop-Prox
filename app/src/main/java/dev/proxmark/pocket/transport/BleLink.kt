@@ -180,15 +180,31 @@ internal class BleWriteGate(
 object BleScanner {
     private val likelyBleProxmark = Regex("pm5|pm3|proxmark|bwm|rdv|rfid", RegexOption.IGNORE_CASE)
 
+    /** [onFailed] gets a message to show when the scan cannot run. Returns the way to stop it. */
     fun scan(
         context: Context,
+        onFailed: (String) -> Unit,
         onFound: (List<BleDeviceInfo>) -> Unit
     ): () -> Unit {
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
-        val scanner = adapter?.bluetoothLeScanner ?: return {}
+        val scanner = adapter?.bluetoothLeScanner ?: run {
+            onFailed("Bluetooth is not ready to scan. Check that it is on, then Rescan.")
+            return {}
+        }
         val found = LinkedHashMap<String, BleDeviceInfo>()
 
         val callback = object : ScanCallback() {
+            override fun onScanFailed(errorCode: Int) {
+                onFailed(
+                    // Android allows only a few scan starts in half a minute
+                    if (errorCode == SCAN_FAILED_SCANNING_TOO_FREQUENTLY) {
+                        "Android is limiting Bluetooth scans. Wait half a minute, then Rescan."
+                    } else {
+                        "Bluetooth could not scan (error $errorCode). Turn Bluetooth off and on, then Rescan."
+                    }
+                )
+            }
+
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val dev = result.device ?: return
                 val rawName = result.scanRecord?.deviceName ?: dev.name
@@ -209,7 +225,9 @@ object BleScanner {
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
-        runCatching { scanner.startScan(null, settings, callback) }
+        runCatching { scanner.startScan(null, settings, callback) }.onFailure {
+            onFailed("Bluetooth could not scan. Check that it is on and Nearby devices is allowed, then Rescan.")
+        }
         return { runCatching { scanner.stopScan(callback) } }
     }
 
