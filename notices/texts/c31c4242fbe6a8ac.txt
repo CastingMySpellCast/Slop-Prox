@@ -1,0 +1,3 @@
+Upstream ships this file without a license or source for it. Redistribution terms have not been established.
+
+From https://github.com/RfidResearchGroup/proxmark3/tree/fe95ebdc1b126afa840c80afb4f64f610aa3725a/client/resources

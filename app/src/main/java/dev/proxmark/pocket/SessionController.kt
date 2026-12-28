@@ -748,6 +748,8 @@ class SessionController(
         probeJob?.cancel()
         probeJob = null
         task?.cancel()
+        // what a crashed client or a lost link printed last is still waiting
+        flushPendingOutput()
         execGeneration++
         clearPendingOutput()
         session.abortBridgeNonBlocking()
@@ -946,6 +948,8 @@ class SessionController(
                             rawSub.replace(dev.proxmark.pocket.tools.SmartKeyring.SMART_DICT_NAME, "mfc_default_keys")
                         }
                     } else rawSub
+                    // Stop may have been tapped while the keyring was built
+                    if (execGeneration != gen || cancelRequested) break
 
                     lastSubCmd = sub
                     if (subCommands.size > 1) {
@@ -1075,13 +1079,16 @@ class SessionController(
                 }
             } finally {
                 flushPendingOutput()
-                if (isTuneCmd) {
-                    liveTune = liveTune?.copy(active = false)
+                // after a disconnect these belong to whatever was started next
+                if (execGeneration == gen) {
+                    if (isTuneCmd) {
+                        liveTune = liveTune?.copy(active = false)
+                    }
+                    autopwnStage = null
+                    progress = null
+                    activeCommandLabel = null
+                    cancelRequested = false
                 }
-                autopwnStage = null
-                progress = null
-                activeCommandLabel = null
-                cancelRequested = false
                 syncForegroundService()
             }
         }

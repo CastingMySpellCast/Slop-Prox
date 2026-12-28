@@ -1,0 +1,6 @@
+/*
+ * GOWIN FPGA JTAG software implementation
+ *
+ * @Author DXL
+ * MIT license
+ */

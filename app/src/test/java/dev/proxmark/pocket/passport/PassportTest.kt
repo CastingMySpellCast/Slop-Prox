@@ -1,0 +1,229 @@
+package dev.proxmark.pocket.passport
+
+import dev.proxmark.pocket.HostPm3Launcher
+import dev.proxmark.pocket.nativebridge.Pm3Result
+import dev.proxmark.pocket.nativebridge.ProcessPm3Engine
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.Dispatchers
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class PassportTest {
+    private lateinit var root: File
+    private lateinit var launcher: HostPm3Launcher
+
+    @Before fun setUp() {
+        root = Files.createTempDirectory("passport-test-").toFile()
+        launcher = HostPm3Launcher(root)
+    }
+
+    @After fun tearDown() {
+        root.deleteRecursively()
+    }
+
+    private fun client() {
+        assumeTrue(launcher.unavailableReason, launcher.unavailableReason == null)
+        launcher.prepare()
+    }
+
+    /** Every file below the client's home and workspace that holds [needle]. */
+    private fun filesHolding(needle: String, vararg except: File): List<File> = launcher.homeDir.walkTopDown()
+        .filter { file -> file.isFile && except.none { file.path.startsWith(it.path) } }
+        .filter { needle in it.readText(Charsets.ISO_8859_1) }.toList()
+
+    @Test fun specimenMrzAndItsCheckDigits() {
+        val mrz = requireNotNull(Mrz.parse(listOf(SyntheticPassport.LINE1, SyntheticPassport.LINE2)))
+        assertEquals("TD3", mrz.kind)
+        assertEquals("ERIKSSON", mrz.surname)
+        assertEquals("ANNA MARIA", mrz.givenNames)
+        assertEquals("L898902C3", mrz.documentNumber.value)
+        assertTrue(mrz.failedChecks.isEmpty())
+        assertEquals("12 AUG 1974", mrz.birthText)
+        assertEquals("15 APR 2012", mrz.expiryText)
+        assertTrue(mrz.expired(20260101))
+        assertFalse(mrz.expired(20120101))
+        val wrong = SyntheticPassport.LINE2.replaceRange(13, 19, "750812")
+        assertEquals(listOf("date of birth", "composite"), Mrz.parse(listOf(SyntheticPassport.LINE1, wrong))!!.failedChecks)
+        val card = requireNotNull(
+            Mrz.parse(listOf("I<UTOD231458907<<<<<<<<<<<<<<<", "7408122F1204159UTO<<<<<<<<<<<6", "ERIKSSON<<ANNA<MARIA<<<<<<<<<<"))
+        )
+        assertEquals("TD1" to "D23145890", card.kind to card.documentNumber.value)
+        assertTrue(card.failedChecks.isEmpty())
+        assertEquals("Mrz(TD3)", mrz.toString())
+    }
+
+    @Test fun ocrTextIsRepairedByFieldAndAcceptedOnlyWithValidCheckDigits() {
+        val noisy = "PASSPORT\nP<UT0ERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<\n" + SyntheticPassport.LINE2.replace("7408122", "74O8I22")
+        val read = MrzText.read(noisy)
+        assertEquals("L898902C3", read.mrz?.documentNumber?.value)
+        assertFalse(read.line2Only)
+        assertTrue(MrzText.read(SyntheticPassport.LINE2).line2Only)
+        assertNull(MrzText.read(SyntheticPassport.LINE2.replace("L898902C3", "L898902C4")).mrz)
+        assertNull(MrzText.read("nothing here").mrz)
+    }
+
+    @Test fun onlyCompleteWellFormedKeysReachACommand() {
+        val key = PassportKey("L898902C3", "740812", "120415")
+        assertNull(key.problem())
+        assertEquals("-n L898902C3 -d 740812 -e 120415", key.arguments())
+        assertEquals("--can 123456 --pace", PassportKey(can = "123456", mode = AuthMode.PACE).arguments())
+        assertEquals("-m ${SyntheticPassport.LINE2} --bac", PassportKey(line2 = SyntheticPassport.LINE2, mode = AuthMode.BAC).arguments())
+        assertNotNull(PassportKey("L898902C3", "740812").problem())
+        assertNotNull(PassportKey("L898902C3", "741332", "120415").problem())
+        assertNotNull(PassportKey("A; hw reset", "740812", "120415").problem())
+        assertNotNull(PassportKey(can = "123456", documentNumber = "X").problem())
+        assertNotNull(PassportKey(can = "123456", mode = AuthMode.BAC).problem())
+        assertFalse(key.toString().contains("L898"))
+        assertEquals("hf emrtd dump -n <redacted> -d <redacted> -e <redacted> --dir /x", redact("hf emrtd dump -n A1 -d 740812 -e 120415 --dir /x"))
+    }
+
+    @Test fun clientMessagesBecomeAdvice() {
+        assertEquals("BAC authentication failed", PassportErrors.classify(listOf("[-] Did you supply the correct MRZ info?"))?.title)
+        // a PACE attempt that BAC then made up for is no failure
+        assertNull(PassportErrors.classify(listOf("PACE: authentication failed", "[+] Basic Access Control successful")))
+        assertEquals("No passport in the field", PassportErrors.classify(listOf("Couldn't select the MRTD application"))?.title)
+    }
+
+    @Test fun syntheticDumpDecodes() {
+        val record = PassportRecord.load(SyntheticPassport.write(File(root, "dump")))
+        assertEquals("ERIKSSON", record.mrz?.surname)
+        assertEquals("Utopia", countryName(record.mrz!!.issuingState))
+        assertEquals("STOCKHOLM SWEDEN", record.placeOfBirth)
+        assertEquals("STORGATAN 12, 11122 STOCKHOLM", record.personal["address"])
+        assertEquals("19740812-1234" to "DG11", record.personalNumber to record.personalNumberSource)
+        assertEquals("01 APR 2020", record.dateOfIssue)
+        assertEquals("UTOPIA PASSPORT AGENCY", record.issuingAuthority)
+        assertEquals("01.07", record.ldsVersion)
+        assertEquals(listOf(1, 2, 3, 11, 12, 14), record.presentDgs)
+        assertEquals(FileState.PROTECTED, record.file("EF_DG3")?.state)
+        assertEquals("PACE ECDH, Generic Mapping, AES-CMAC-128 · BrainpoolP256r1 · v2", record.protocols.first())
+        assertTrue(record.sod.available)
+        assertEquals("SHA-256", record.sod.hashAlgorithm)
+        assertEquals("sha256_rsa", record.sod.signatureAlgorithm)
+        assertEquals("5A17C0DE", record.sod.signerSerial)
+        assertTrue(record.sod.signerSubject, "Utopia Document Signer 01" in record.sod.signerSubject)
+        assertEquals(listOf(1, 2, 11, 12, 14), record.sod.hashes.map { it.dg })
+        assertTrue(record.sod.hashes.all { it.status == SodHash.MATCH })
+    }
+
+    @Test fun alteredAndTruncatedFilesAreReported() {
+        val files = SyntheticPassport.files().toMutableMap()
+        files["EF_DG11"] = files.getValue("EF_DG11").also { it[it.size - 1] = 'S'.code.toByte() }.copyOf()
+        val dir = SyntheticPassport.write(File(root, "dump"), files)
+        assertEquals(listOf(11), PassportRecord.load(dir).sod.hashes.filter { it.status == SodHash.MISMATCH }.map { it.dg })
+        // no length, however wrong, may crash the reader
+        for ((name, data) in files) {
+            for (size in intArrayOf(1, 2, 3, 5, data.size / 3, data.size - 1)) {
+                File(dir, "$name.bin").writeBytes(data.copyOf(minOf(size, data.size)))
+                PassportRecord.load(dir)
+            }
+            File(dir, "$name.bin").writeBytes(data)
+        }
+        assertTrue(PassportRecord.load(File(root, "nothing")).isEmpty)
+    }
+
+    @Test fun storeListsAndDeletesDumpsOfTheWorkspace() {
+        val user = File(root, "user").apply { mkdirs() }
+        val store = PassportStore(user)
+        val own = SyntheticPassport.write(store.newDump())
+        SyntheticPassport.write(user)
+        File(user, "hf-mf-dump.bin").writeText("kept")
+        assertEquals(listOf(own, user), store.dumps())
+        store.delete(user)
+        assertTrue(File(user, "hf-mf-dump.bin").isFile)
+        assertEquals(listOf(own), store.dumps())
+        store.delete(own)
+        assertFalse(own.exists())
+        store.discardIfEmpty(store.newDump())
+        assertTrue(store.root.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test fun theClientReportsAndDecodesTheJpeg2000Portrait() {
+        client()
+        val dir = SyntheticPassport.write(File(launcher.userDir, "passports/test"))
+        val (record, report) = openDump(launcher, dir, File(root, "scratch"))
+        assertTrue(report, "UTOPIA PASSPORT AGENCY" in report)
+        val portrait = requireNotNull(record.images[2]) { "${record.warnings} $report" }
+        assertEquals("EF_DG2-picture.bmp", portrait.name)
+        assertEquals("BM", portrait.readBytes().copyOf(2).decodeToString())
+        assertFalse(File(root, "scratch").exists())
+        // nothing of the holder may end up in the client's logs or elsewhere
+        assertEquals(emptyList<File>(), filesHolding("ERIKSSON", dir))
+    }
+
+    @Test fun privateCommandsLeaveNoTrace() {
+        client()
+        val dir = SyntheticPassport.write(File(launcher.userDir, "passports/test"))
+        val engine = ProcessPm3Engine(launcher)
+        try {
+            engine.execute("rem marker-before")
+            val output = engine.execute("@private hf emrtd info --dir ${dir.absolutePath}").output
+            assertTrue(output, "ERIKSSON" in output)
+            engine.execute("rem marker-after")
+        } finally {
+            engine.kill()
+        }
+        // the session is logged as usual, without the private command and what it printed
+        assertTrue(filesHolding("marker-before").isNotEmpty())
+        assertTrue(filesHolding("marker-after").isNotEmpty())
+        assertEquals(emptyList<File>(), filesHolding("ERIKSSON", dir))
+        assertEquals(emptyList<File>(), filesHolding("hf emrtd info", dir))
+    }
+
+    private fun controller(unavailable: String? = null, execute: (String) -> Pm3Result) = PassportController(
+        launcher, File(root, "scratch"), object : PassportReaderLink {
+            override fun unavailable() = unavailable
+            override suspend fun execute(command: String, onChunk: (String) -> Unit) = execute(command).also { onChunk(it.output) }
+            override fun cancel() {}
+        }, Dispatchers.Unconfined
+    )
+
+    @Test fun aReadDumpsIntoTheWorkspaceWithoutKeepingTheKey() {
+        client()
+        var sent = ""
+        val passport = controller { command ->
+            sent = command
+            SyntheticPassport.write(File(command.substringAfter("--dir ")))
+            Pm3Result(0, "[+] Basic Access Control successful\n[+] Read EF_COM, len 24\n")
+        }
+        passport.key = PassportKey("L898902C3", "740812", "120415")
+        passport.read()
+        assertNull(passport.error?.title)
+        assertTrue(sent, sent.startsWith("@private hf emrtd dump -n L898902C3 -d 740812 -e 120415 --dir "))
+        val record = requireNotNull(passport.record)
+        assertEquals("ERIKSSON", record.mrz?.surname)
+        assertTrue(record.directory.path.startsWith(File(launcher.userDir, "passports").path))
+        assertArrayEquals(SyntheticPassport.files()["EF_DG1"], File(record.directory, "EF_DG1.bin").readBytes())
+        assertFalse("740812" in File(record.directory, "pm3.log").readText())
+        passport.delete(record.directory)
+        assertFalse(record.directory.exists())
+        assertNull(passport.record)
+    }
+
+    @Test fun aFailedReadExplainsItselfAndLeavesNoFolder() {
+        client()
+        val passport = controller { Pm3Result(1, "[-] Can't select card\n") }
+        passport.key = PassportKey(can = "123456")
+        passport.read()
+        assertEquals("No passport in the field", passport.error?.title)
+        assertTrue(passport.store.root.listFiles().orEmpty().isEmpty())
+        val without = controller("Connect a Proxmark3 to read a passport.") { error("must not run") }
+        without.key = passport.key
+        without.read()
+        assertNull(without.working)
+    }
+}
