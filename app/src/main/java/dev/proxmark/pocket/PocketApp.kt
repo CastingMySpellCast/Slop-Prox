@@ -27,8 +27,12 @@ fun PocketApp(app: AppScope) {
     val model = app.model
     val page = model.page
     var stopping by remember(model.progress != null) { mutableStateOf(false) }
-    // Settings can be visited while a command runs, so leaving it doesn't ask to stop the command.
-    val back = { if (model.progress != null && page != Page.SETTINGS) stopping = true else model.back() }
+    // Back asks before leaving a running command: a diagnostic, or a page that shows one as it goes.
+    // Everywhere else it just goes back, so no page can trap anyone.
+    val back = {
+        if (model.progress != null && (model.test != null || !model.detail && page.follows)) stopping = true
+        else model.back()
+    }
 
     // Field Mode's one-handed cockpit stands in for the pages, but not for a diagnostic, Settings or the model.
     if (model.fieldMode && !model.detail && page != Page.SETTINGS && page != Page.VIEWER && page != Page.KIT) {
@@ -90,7 +94,8 @@ private fun Shell(app: AppScope, back: () -> Unit) {
     val nested = model.detail || page !in model.menu
     val wide = LocalConfiguration.current.screenWidthDp >= 600
     val cramped = cramped()
-    BackHandler(nested || page != Page.start) { back() }
+    // On the start page too while a command runs, where Back would otherwise leave the app without asking.
+    BackHandler(nested || page != Page.start || model.progress != null) { back() }
 
     Surface(color = colorScheme.surface) {
         Row {

@@ -731,8 +731,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putBoolean("model", show).apply()
     }
 
-    /** While a command runs, only the terminal where it can be followed and Settings can be opened. */
-    fun canOpen(page: Page) = progress == null || page == Page.COMMANDS || page == Page.SETTINGS
+    /** While a command runs, only the pages marked [Page.whileBusy] can be opened. */
+    fun canOpen(page: Page) = progress == null || page.whileBusy
 
     /** Opens a page from a menu, or returns to it if it's already open. Closes any diagnostic. */
     fun navigate(destination: Page) {
@@ -764,7 +764,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     /** Closes the diagnostic if one is open, otherwise the current page. */
     fun back() {
-        if (detail) navigate(page) else show(stack.getOrElse(stack.size - 2) { Page.start })
+        show(if (detail) page else stack.getOrElse(stack.size - 2) { Page.start })
     }
 
     fun select(kind: TestKind) {

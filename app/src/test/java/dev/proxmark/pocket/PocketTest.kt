@@ -28,7 +28,9 @@ import androidx.compose.ui.test.performTextInput
 import androidx.core.view.allViews
 import androidx.core.view.drawToBitmap
 import androidx.lifecycle.ViewModelProvider
+import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nfc.PocketHceEngine
+import dev.proxmark.pocket.transport.TransportKind
 import java.io.DataInputStream
 import java.io.File
 import java.util.UUID
@@ -86,6 +88,20 @@ class PocketTest {
         }
         ui.waitForIdle()
     }
+
+    /** A reader on the line over USB, as the session reports it. */
+    private fun connectUsbReader() = ui.runOnIdle {
+        model.controller.activeDeviceLabel = "PM3_RDV4.0"
+        model.controller.transport = TransportKind.USB_OTG
+    }
+
+    /** A command that is still running, as the session reports it. */
+    private fun keepBusy(command: String = "hf mf autopwn") = ui.runOnIdle {
+        model.controller.progress = "Running $command…"
+        model.controller.activeCommandLabel = command
+    }
+
+    private fun systemBack() = ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
 
     private fun screen(name: String) {
         val path = System.getProperty("pocket.screens") ?: return
@@ -575,6 +591,43 @@ class PocketTest {
         assertFalse(model.fieldMode)
         ui.onNodeWithText("Demo mode").assertIsDisplayed()
         ui.onNodeWithText("Crack Keys & Dump Card").assertExists()
+    }
+
+    @Test fun backWhileACommandRunsAsksOnlyWhereItIsFollowed() {
+        connectUsbReader()
+        keepBusy()
+        // On Home, the phone's Back asks instead of leaving the app.
+        systemBack()
+        ui.onNodeWithText("Stop the command?").assertIsDisplayed()
+        tap("Keep running")
+        assertFalse(ui.activity.isFinishing)
+
+        // Phone NFC and saved files don't use the reader. Back returns to the command without asking.
+        open("NFC Suite")
+        assertEquals(Page.PHONE_NFC, model.page)
+        back()
+        ui.onNodeWithText("Stop the command?").assertDoesNotExist()
+        assertEquals(Page.HOME, model.page)
+        ui.runOnIdle {
+            val folder = Pm3Resources.pm3Dir(ui.activity).apply { mkdirs() }
+            model.openVaultFile(File(folder, "card.bin").apply { writeBytes(ByteArray(64)) })
+        }
+        assertEquals(Page.VAULT, model.page)
+        ui.runOnIdle { model.closePreview() }
+        systemBack()
+        ui.onNodeWithText("Stop the command?").assertDoesNotExist()
+        assertEquals(Page.HOME, model.page)
+
+        // The terminal follows the command, so leaving it asks. Settings doesn't.
+        tap("Terminal")
+        systemBack()
+        ui.onNodeWithText("Stop the command?").assertIsDisplayed()
+        tap("Keep running")
+        ui.onNodeWithContentDescription("Settings").performClick()
+        back()
+        ui.onNodeWithText("Stop the command?").assertDoesNotExist()
+        assertEquals(Page.COMMANDS, model.page)
+        assertEquals("hf mf autopwn", model.activeCommandLabel)
     }
 
     @Test fun disconnectedPhoneNfcScanSurfacesExecutableStepsAndToolsSearchWorks() {

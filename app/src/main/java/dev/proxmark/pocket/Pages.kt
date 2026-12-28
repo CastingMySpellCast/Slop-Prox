@@ -32,6 +32,9 @@ sealed interface Place {
  * @param scrolls false gives the content the whole area, for pages that scroll themselves
  * @param debug true leaves the page out of release builds
  * @param status true shows the reader connection in the top bar
+ * @param whileBusy true lets the page be opened while a command runs. Keep it to where the command is
+ *   followed, Settings and pages that work without the reader
+ * @param follows true where a running command is shown as it goes, so leaving with Back asks to stop it
  * @param actions extra icon buttons in the top bar
  */
 enum class Page(
@@ -43,21 +46,25 @@ enum class Page(
     val scrolls: Boolean = true,
     val debug: Boolean = false,
     val status: Boolean = true,
+    val whileBusy: Boolean = false,
+    val follows: Boolean = false,
     val actions: @Composable (AppScope) -> Unit = {},
     val content: @Composable ColumnScope.(AppScope) -> Unit = {}
 ) {
     // The quick menu.
-    HOME("Home", R.drawable.ic_home, Place.Menu, heading = "Proxmark Pocket", status = false,
+    HOME("Home", R.drawable.ic_home, Place.Menu, heading = "Proxmark Pocket", status = false, follows = true,
         content = { HomeScreen(it) }),
     CARDS("Cards", R.drawable.ic_badge, Place.Menu, content = { CardsScreen(it) }),
     TOOLS("Tools", R.drawable.ic_build, Place.Menu, content = { ToolsHomeScreen(it) }),
-    COMMANDS("Terminal", R.drawable.ic_commands, Place.Menu, scrolls = false, content = { TerminalScreen(it) }),
+    COMMANDS("Terminal", R.drawable.ic_commands, Place.Menu, scrolls = false, whileBusy = true, follows = true,
+        content = { TerminalScreen(it) }),
     GUIDE("Guide", R.drawable.ic_help_outline, Place.OptionalMenu, "Pairing steps and help", status = false,
         content = { GuideScreen(it) }),
 
     // Cards: what has been read and kept on this phone.
     VAULT("Dumps and keys", R.drawable.ic_folder, Place.Under(CARDS, "Saved on this phone"),
-        "Open, edit, compare and write dumps and key files", scrolls = false, content = { VaultScreen(it) }),
+        "Open, edit, compare and write dumps and key files", scrolls = false, whileBusy = true,
+        content = { VaultScreen(it) }),
     HISTORY("History", R.drawable.ic_history, Place.Under(CARDS, "Saved on this phone"),
         "Connection, antenna and firmware reports", actions = { HistoryActions(it) },
         content = { HistoryScreen(it) }),
@@ -66,18 +73,20 @@ enum class Page(
     CATALOG("Commands and scripts", R.drawable.ic_search, Place.Linked, scrolls = false,
         content = { CatalogScreen(it) }),
     READER("Reader bench", R.drawable.ic_developer_board, Place.Under(TOOLS, "Reader"),
-        "Antenna meters, RF shortcuts and reader details", status = false, content = { ReaderScreen(it) }),
+        "Antenna meters, RF shortcuts and reader details", status = false, follows = true,
+        content = { ReaderScreen(it) }),
     FIRMWARE("Firmware", R.drawable.ic_memory, Place.Under(TOOLS, "Reader"), "Flash bootloader and firmware images",
         content = { FirmwarePage(it) }),
     PHONE_NFC("Phone NFC", R.drawable.ic_nfc, Place.Under(TOOLS, "This phone"),
-        "Read, clone and emulate tags without a Proxmark", content = { PhoneNfcScreen(it) }),
+        "Read, clone and emulate tags without a Proxmark", whileBusy = true, content = { PhoneNfcScreen(it) }),
 
     HELP_COMMANDS("Hardware commands", R.drawable.ic_commands, Place.Under(GUIDE, "Help"), "What Ping, Tune and Version do",
         status = false, content = { CommandsHelp() }),
     HELP_CONNECTION("Connection problems", R.drawable.ic_bluetooth_disabled, Place.Under(GUIDE, "Help"),
         "If the reader won’t respond", status = false, content = { ConnectionHelp() }),
 
-    SETTINGS("Settings", R.drawable.ic_settings, Place.Linked, status = false, content = { SettingsScreen(it) }),
+    SETTINGS("Settings", R.drawable.ic_settings, Place.Linked, status = false, whileBusy = true,
+        content = { SettingsScreen(it) }),
     VIEWER("3D model", R.drawable.ic_view3d, Place.Under(SETTINGS), "Explore the reader and its parts",
         heading = "Proxmark3 RDV4", scrolls = false, status = false, content = { ViewerScreen() }),
     KIT("UI kit", R.drawable.ic_grid_view, Place.Under(SETTINGS), "Components, colors and icons", debug = true,
