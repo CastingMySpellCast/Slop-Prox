@@ -4,6 +4,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -96,5 +98,13 @@ class DocsPositionTest {
         ui.waitForIdle()
         assertNotNull("nothing was said", ShadowToast.getTextOfLatestToast())
         assertEquals(read, top("Go nowhere"), 1f)
+    }
+
+    @Test fun documentHeadingsAreMarkedAsHeadings() {
+        openSearchResult()
+        for (title in listOf("Café")) {
+            ui.onNodeWithTag("docs_page").performScrollToNode(hasText(title))
+            ui.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertExists()
+        }
     }
 }

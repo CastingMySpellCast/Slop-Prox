@@ -32,6 +32,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -256,7 +258,7 @@ private fun Block(block: MdBlock, library: DocLibrary, path: String, open: (Stri
     when (block) {
         is MdBlock.Heading -> Text(
             annotated(block.text, open),
-            Modifier.padding(top = if (block.level <= 2) 12.dp else 6.dp),
+            Modifier.padding(top = if (block.level <= 2) 12.dp else 6.dp).semantics { heading() },
             style = when (block.level) {
                 1 -> typography.headlineSmall
                 2 -> typography.titleLarge
