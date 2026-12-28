@@ -109,6 +109,20 @@ class ConsoleInputTest {
         controller.shutdown()
     }
 
+    @Test
+    fun aCommandTypedWhileTheAppStartsIsNotCutOffByTheStart() {
+        script("bulk", "print('Press enter to program card 1')\nio.read()\nprint('programmed')\n")
+        val controller = controller()
+        controller.executeCommand("script run bulk")
+        // long enough for the command to be running before the start-up gets its turn
+        Thread.sleep(2_000)
+        controller.awaitUntil("asked") { inputPrompt != null }
+        assertTrue(controller.sendInput(""))
+        controller.awaitUntil("finished") { activeCommandLabel == null }
+        assertTrue(controller.output, "programmed" in controller.output)
+        controller.shutdown()
+    }
+
     private fun answers(tail: String, command: String = "script run x") =
         InputPrompts.detect(tail, command)?.answers?.map { it.label to it.send }
 

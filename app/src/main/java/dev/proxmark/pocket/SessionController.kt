@@ -71,6 +71,7 @@ class SessionController(
     private var task: Job? = null
     private var probeJob: Job? = null
     private var disconnectJob: Job? = null
+    private var startupJob: Job? = null
     private var execGeneration: Long = 0L
     internal var legacyRadioConnected = false
 
@@ -195,7 +196,7 @@ class SessionController(
         Pm3ForegroundService.onStopRequested = {
             scope.launch { cancel() }
         }
-        scope.launch {
+        startupJob = scope.launch {
             try {
                 session.ensureReady { count ->
                     scope.launch {
@@ -607,6 +608,8 @@ class SessionController(
     }
 
     internal suspend fun awaitPendingDisconnect() {
+        // the offline start closes the client first, which would stop a command already running
+        startupJob?.join()
         disconnectJob?.join()
         disconnectJob = null
     }
