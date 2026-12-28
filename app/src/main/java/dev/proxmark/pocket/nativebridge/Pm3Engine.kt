@@ -50,6 +50,9 @@ interface Pm3Engine {
     fun ensureInitialized(homeDir: File, onProgress: ((Int) -> Unit)?) = ensureInitialized(homeDir)
     fun observe(observer: Pm3Observer?) {}
     fun open(port: String?, onChunk: (String) -> Unit = {}): Pm3Result
+    /** Waits for a reader to connect to [port] on this phone. Only [kill] ends the wait. */
+    fun listen(port: String, onChunk: (String) -> Unit = {}): Pm3Result =
+        Pm3Result(-1, "", "This build cannot wait for a reader to connect.")
     fun close()
     fun isConnected(): Boolean
     fun isPm5(): Boolean

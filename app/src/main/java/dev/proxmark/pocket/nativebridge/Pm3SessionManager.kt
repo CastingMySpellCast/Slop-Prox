@@ -123,6 +123,23 @@ class Pm3SessionManager(
             result
         }
 
+    /** Waits for a reader to connect to this phone over TCP. [killClient] ends the wait. */
+    suspend fun listen(port: Int, onChunk: (String) -> Unit): Pm3Result = withContext(Dispatchers.IO) {
+        ensureReady()
+        checkNotFlashing()
+        closeInternal()
+        usingDemo = false
+        if (port !in 1..65535) throw IOException("The port must be a number from 1 to 65535.")
+        // every IPv4 address of the phone, whichever network the reader is on
+        val result = engine.listen("tcp:0.0.0.0:$port", onChunk)
+        if (!result.ok) {
+            closeInternal()
+            throw Pm3ConnectException(result.error ?: "No reader connected.", result.output)
+        }
+        activeTransport = TransportKind.WIFI_TCP
+        result
+    }
+
     suspend fun openOffline(onChunk: (String) -> Unit = {}): Pm3Result = withContext(Dispatchers.IO) {
         ensureReady()
         checkNotFlashing()

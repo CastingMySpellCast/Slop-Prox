@@ -146,6 +146,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         private set
     var networkPath by mutableStateOf(prefs.getString("net_path", "") ?: "")
     var networkBind by mutableStateOf(prefs.getString("net_bind", "") ?: "")
+    /** Where [listenForReader] waits for the reader. */
+    var listenPort by mutableStateOf(prefs.getString("listen_port", "18888") ?: "18888")
     // kept here so a rotation while Android asks for permission does not forget the reader
     internal var pendingUsbReader: UsbReaderDevice? = null
     var lastConnection by mutableStateOf(loadLastConnection())
@@ -175,6 +177,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun applyPreference(change: PreferenceChange) { controller.applyPreference(change) }
     val startOptions get() = controller.startOptions
     val firmwareWarning get() = controller.firmwareWarning
+    val listening get() = controller.listening
     fun dismissFirmwareWarning() { controller.dismissFirmwareWarning() }
 
     /** Restarts the client with [options] and reconnects the reader that was in use. */
@@ -929,8 +932,12 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 }
                 connectBle(BleDeviceInfo(last.label, last.address, 0))
             }
-            TransportKind.WIFI_TCP -> NetworkEndpoint.fromSaved(last.address, last.port)?.let { openEndpoint(it) }
-                ?: showDevices(PickerTab.TCP)
+            TransportKind.WIFI_TCP -> if (last.address.startsWith(SessionController.LISTEN_PREFIX)) {
+                listenForReader(last.port.toString())
+            } else {
+                NetworkEndpoint.fromSaved(last.address, last.port)?.let { openEndpoint(it) }
+                    ?: showDevices(PickerTab.TCP)
+            }
             else -> showDevices(last.toPickerTab())
         }
     }
@@ -972,6 +979,24 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
         openEndpoint(endpoint)
     }
+
+    /** Listens for a reader on [portText], which is remembered. */
+    fun listenForReader(portText: String = listenPort) {
+        if (busy || connected) return
+        val port = portText.trim().toIntOrNull()
+        if (port == null || port !in 1..65535) {
+            error = "The port must be a number from 1 to 65535."
+            return
+        }
+        listenPort = port.toString()
+        prefs.edit().putString("listen_port", listenPort).apply()
+        dismissPicker()
+        controller.listenForReader(port, ::log)
+    }
+
+    fun cancelListen() { controller.cancelListen() }
+
+    fun refreshListenAddresses() { controller.refreshListenAddresses() }
 
     private fun openEndpoint(endpoint: NetworkEndpoint) {
         if (busy || connected) return

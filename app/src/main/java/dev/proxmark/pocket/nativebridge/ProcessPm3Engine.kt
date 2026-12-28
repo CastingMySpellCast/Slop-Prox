@@ -79,6 +79,38 @@ class ProcessPm3Engine(
         }
     }
 
+    override fun listen(port: String, onChunk: (String) -> Unit): Pm3Result {
+        unavailable()?.let { return it }
+        val collector = StreamingUtf8Collector(onChunk)
+        val sink: (ByteArray) -> Unit = { collector.onOutputBytes(it, it.size) }
+        return try {
+            client.ensureStarted(sink)
+            if (client.isBusy) stopRunningCommand()
+            // no time limit, the reader connects when it connects
+            val run = client.execute("hw connect --wait -p $port", sink)
+            val output = collector.finish()
+            when {
+                client.connected -> {
+                    hadLink = true
+                    Pm3Result(0, output)
+                }
+                "invalid option \"--wait\"" in ANSI.replace(output, "") -> Pm3Result(
+                    -1,
+                    output,
+                    "This version of the client cannot wait for a reader. Connect to the reader's address instead."
+                )
+                else -> Pm3Result(
+                    if (run.status != 0) run.status else -1,
+                    output,
+                    connectProblem(output.substringAfter("hw connect --wait -p ", output))
+                        ?: "No reader connected."
+                )
+            }
+        } catch (e: IOException) {
+            Pm3Result(-1, collector.finish(), e.message ?: "The client could not start.")
+        }
+    }
+
     override fun close() {
         if (!client.isRunning) return
         if (client.isBusy && !stopRunningCommand()) return
