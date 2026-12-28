@@ -58,8 +58,8 @@ High
 - [x] `tools/TagParser.kt:89` a restore that skipped a read-only sector is reported as a full clone.
 - [x] `PocketModel.kt:571,649` save, export and import silently overwrite files, including the original dump.
 - [x] `passport/PassportController.kt:104` Cancel does not stop a passport read.
-- [ ] Hardening: missing length checks in upstream card parsing (`mifare/desfirecore.c`, `nfc/ndef.c`).
-      Fix as patches numbered 0951-0969. Passport parsing, hex output and pictures are done (0951).
+- [x] Hardening: missing length checks in upstream card parsing. Done: passport parsing, hex output and pictures
+      (0951), DESFire replies (0952) and NDEF records (0953). Number any further ones 0954-0969.
 - [x] `pm3` and `pm3-clone` run from inside the app cannot reach the reader (`PM3_PORT` is never set).
 - [x] `pm3-clone` can report success when a Classic clone does not match (Android's `cmp` has no `-n`).
 

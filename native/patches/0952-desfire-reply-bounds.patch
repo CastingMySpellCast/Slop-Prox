@@ -1,0 +1,518 @@
+Bound DESFire replies to the caller's buffer, and the list of applications and writes to their arrays
+
+diff --git a/client/src/cmdhfgallagher.c b/client/src/cmdhfgallagher.c
+--- a/client/src/cmdhfgallagher.c
++++ b/client/src/cmdhfgallagher.c
+@@ -248,6 +248,7 @@
+     uint8_t aid_buf[DESFIRE_BUFFER_SIZE] = {0};
+     size_t aid_buf_len = 0;
+ 
++    DesfireSetReplySize(sizeof(aid_buf));
+     res = DesfireGetAIDList(ctx, aid_buf, &aid_buf_len);
+     if (res != PM3_SUCCESS) {
+         PM3_RET_ERR(0, "Failed retrieving AID list");
+@@ -337,6 +338,7 @@
+     uint8_t buf[16] = {0};
+     size_t read_len = 0;
+     DesfireSetCommMode(ctx, DCMEncrypted);
++    DesfireSetReplySize(sizeof(buf));
+     res = DesfireReadFile(ctx, 0, 0, 16, buf, &read_len);
+     PM3_RET_IF_ERR_WITH_MSG(res, "Failed reading file 0 in AID %06X", aid);
+ 
+@@ -517,6 +519,7 @@
+     // Read up to 3 files with 6x 6-byte entries each
+     for (uint8_t i = 0; i < 3; i++) {
+         size_t read_len;
++        DesfireSetReplySize(36);
+         res = DesfireReadFile(ctx, i, 0, 36, &dest_buf[i * 36], &read_len);
+         if (res != PM3_SUCCESS && res != PM3_EAPDU_FAIL) {
+             PM3_RET_ERR(res, "Failed reading file %d in Card Application Directory (AID %06X)", i, DESFIRE_CAD_AID);
+diff --git a/client/src/cmdhfmfdes.c b/client/src/cmdhfmfdes.c
+--- a/client/src/cmdhfmfdes.c
++++ b/client/src/cmdhfmfdes.c
+@@ -1140,8 +1140,9 @@
+ 
+     PICCInfo_t PICCInfo = {0};
+ 
+-    uint8_t aidbuf[250] = {0};
++    uint8_t aidbuf[DESFIRE_AID_LIST_SIZE] = {0};
+     size_t aidbuflen = 0;
++    DesfireSetReplySize(sizeof(aidbuf));
+     DesfireReadAIDList(&dctx, &PICCInfo, aidbuf, &aidbuflen);
+ 
+     if (aidbuflen > 2) {
+@@ -2012,8 +2013,9 @@
+     memset(app_ids, 0x00, 3);
+     app_ids_len = 3;
+ 
+-    uint8_t aidbuf[250] = {0};
++    uint8_t aidbuf[DESFIRE_AID_LIST_SIZE] = {0};
+     size_t aidbuflen = 0;
++    DesfireSetReplySize(sizeof(aidbuf));
+     res = DesfireGetAIDList(&dctx, aidbuf, &aidbuflen);
+     if (res == PM3_SUCCESS) {
+ 
+@@ -3521,6 +3523,7 @@
+     size_t xresplen = 0;
+     uint8_t respcode = 0xFF;
+ 
++    DesfireSetReplySize(sizeof(xresp));
+     int res = DesfireExchangeEx(false, dctx, MFDES_GET_DELEGATE_INFO, data, sizeof(data), &respcode, xresp, &xresplen, true, 0);
+     if (res != PM3_SUCCESS) {
+         if (res == PM3_EAPDU_FAIL && respcode == 0xFF && xresplen == 0) {
+@@ -5697,9 +5700,10 @@
+         return res;
+     }
+ 
+-    uint8_t buf[APDU_RES_LEN] = {0};
++    uint8_t buf[DESFIRE_AID_LIST_SIZE] = {0};
+     size_t buflen = 0;
+ 
++    DesfireSetReplySize(sizeof(buf));
+     res = DesfireGetAIDList(&dctx, buf, &buflen);
+     if (res != PM3_SUCCESS) {
+         PrintAndLogEx(ERR, "Desfire GetAIDList command " _RED_("error") ". Result: %d", res);
+@@ -5769,10 +5773,11 @@
+         return res;
+     }
+ 
+-    uint8_t buf[APDU_RES_LEN] = {0};
++    uint8_t buf[DESFIRE_DF_LIST_SIZE + 1] = {0};
+     size_t buflen = 0;
+ 
+     // result bytes: 3, 2, 1-16. total record size = 24
++    DesfireSetReplySize(DESFIRE_DF_LIST_SIZE);
+     res = DesfireGetDFList(&dctx, buf, &buflen);
+     if (res != PM3_SUCCESS) {
+         PrintAndLogEx(ERR, "Desfire GetDFList command " _RED_("error") ". Result: %d", res);
+@@ -7700,6 +7705,7 @@
+     int res;
+ 
+     if (filetype == RFTData) {
++        DesfireSetReplySize(sizeof(resp));
+         res = DesfireISOReadBinary(dctx, !select_current_file, (select_current_file) ? 0x00 : fnum, offset, length, resp, &resplen);
+         if (res != PM3_SUCCESS) {
+             PrintAndLogEx(ERR, "Desfire ISOReadBinary command " _RED_("error") ". Result: %d", res);
+@@ -7723,6 +7729,7 @@
+ 
+     if (filetype == RFTRecord) {
+         size_t reclen = 0;
++        DesfireSetReplySize(sizeof(resp));
+         res = DesfireISOReadRecords(dctx, offset, false, (select_current_file) ? 0x00 : fnum, 0, resp, &resplen);
+         if (res != PM3_SUCCESS) {
+             PrintAndLogEx(ERR, "Desfire ISOReadRecords (one record) command " _RED_("error") ". Result: %d", res);
+@@ -7735,6 +7742,7 @@
+             PrintAndLogEx(INFO, "Record length %zu", reclen);
+ 
+         if (length != 1) {
++            DesfireSetReplySize(sizeof(resp));
+             res = DesfireISOReadRecords(dctx, offset, true, (select_current_file) ? 0x00 : fnum, 0, resp, &resplen);
+             if (res != PM3_SUCCESS) {
+                 PrintAndLogEx(ERR, "Desfire ISOReadRecords (one record) command " _RED_("error") ". Result: %d", res);
+@@ -7868,6 +7876,7 @@
+     size_t resplen = 0;
+ 
+     if (filetype == RFTData) {
++        DesfireSetReplySize(DESFIRE_BUFFER_SIZE);
+         res = DesfireReadFile(dctx, fnum, offset, length, resp, &resplen);
+         if (res != PM3_SUCCESS) {
+             PrintAndLogEx(ERR, "Desfire ReadFile command " _RED_("error") ". Result: %d", res);
+@@ -7899,6 +7908,7 @@
+     if (filetype == RFTRecord) {
+         resplen = 0;
+         if (reclen == 0) {
++            DesfireSetReplySize(DESFIRE_BUFFER_SIZE);
+             res = DesfireReadRecords(dctx, fnum, offset, 1, resp, &resplen);
+             if (res != PM3_SUCCESS) {
+                 PrintAndLogEx(ERR, "Desfire ReadRecords (len=1) command " _RED_("error") ". Result: %d", res);
+@@ -7914,6 +7924,7 @@
+ 
+         // if we got one record via the DesfireReadRecords before -- we not need to get it 2nd time
+         if (length != 1 || resplen == 0) {
++            DesfireSetReplySize(DESFIRE_BUFFER_SIZE);
+             res = DesfireReadRecords(dctx, fnum, offset, length, resp, &resplen);
+             if (res != PM3_SUCCESS) {
+                 PrintAndLogEx(ERR, "Desfire ReadRecords command " _RED_("error") ". Result: %d", res);
+@@ -7942,6 +7953,7 @@
+     }
+ 
+     if (filetype == RFTMAC) {
++        DesfireSetReplySize(DESFIRE_BUFFER_SIZE);
+         res = DesfireReadFile(dctx, fnum, 0, 0, resp, &resplen);
+         if (res != PM3_SUCCESS) {
+             PrintAndLogEx(ERR, "Desfire ReadFile command " _RED_("error") ". Result: %d", res);
+@@ -8874,6 +8886,7 @@
+     if (filetype == RFTRecord) {
+ 
+         size_t reclen = fs->recordSize;
++        DesfireSetReplySize(DESFIRE_BUFFER_SIZE);
+         res = DesfireReadRecords(dctx, f->num, 0, 0, resp, &resplen);
+         if (res != PM3_SUCCESS) {
+             free(resp);
+@@ -8891,6 +8904,7 @@
+             length = maxdatafilelength;
+         }
+ 
++        DesfireSetReplySize(DESFIRE_BUFFER_SIZE);
+         res = DesfireReadFile(dctx, f->num, 0, length, resp, &resplen);
+         if (res != PM3_SUCCESS) {
+             free(resp);
+@@ -11037,6 +11051,7 @@
+     }
+ 
+     *cert_buf_len = 0;
++    DesfireSetReplySize(DESFIRE_BUFFER_SIZE);
+     res = DesfireReadFile(&dctx, fid, 0, 0, cert_buf, cert_buf_len);
+     return res;
+ }
+diff --git a/client/src/mifare/desfirecore.c b/client/src/mifare/desfirecore.c
+--- a/client/src/mifare/desfirecore.c
++++ b/client/src/mifare/desfirecore.c
+@@ -450,6 +450,45 @@
+ // know when a card dies on one.
+ static uint8_t s_desfire_logical_cmd = 0;
+ 
++// a whole chained reply, with room for what the decoders append while checking it
++#define DESFIRE_MAX_REPLY   (DESFIRE_BUFFER_SIZE - 32)
++#define DESFIRE_MAX_FRAMES  4096
++
++static size_t s_reply_size = 0;
++
++void DesfireSetReplySize(size_t size) {
++    s_reply_size = size;
++}
++
++// what the caller's buffer holds, for one exchange
++static size_t DesfireTakeReplySize(void) {
++    size_t size = s_reply_size ? s_reply_size : DESFIRE_REPLY_SIZE;
++    s_reply_size = 0;
++    return size;
++}
++
++static bool DesfireReplyFits(size_t len, size_t size) {
++    if (len > size) {
++        PrintAndLogEx(ERR, "The card sent %zu bytes, more than the %zu expected", len, size);
++        return false;
++    }
++    return true;
++}
++
++// whether one more frame of a chained reply fits: a card can ask for more for ever
++static bool DesfireFrameFits(size_t pos, size_t len, size_t block, size_t blocksize, size_t frames) {
++    bool fits = frames < DESFIRE_MAX_FRAMES;
++    if (blocksize) {
++        fits = fits && len < blocksize && (block + 1) * blocksize <= DESFIRE_MAX_REPLY;
++    } else {
++        fits = fits && pos + len <= DESFIRE_MAX_REPLY;
++    }
++    if (fits == false) {
++        PrintAndLogEx(ERR, "The card's reply is longer than a real one. Stopped.");
++    }
++    return fits;
++}
++
+ static void DesfireReportUnrecoverable(uint8_t cmd, uint8_t respcode) {
+ 
+     if (respcode != MFDES_E_PICC_INTEGRITY &&
+@@ -644,9 +683,14 @@
+     uint32_t i = 1;
+ 
+     uint8_t rcode = 0xff;
+-    uint8_t cdata[1024]  = {0};
++    uint8_t cdata[2048]  = {0};
+     uint32_t cdatalen = 0;
+     cdata[0] = cmd;
++    if (datalen >= sizeof(cdata)) {
++        PrintAndLogEx(ERR, "Too much data for one command");
++        free(buf);
++        return PM3_EINVARG;
++    }
+     memcpy(&cdata[1], data, datalen);
+     cdatalen = datalen + 1;
+ 
+@@ -701,6 +745,11 @@
+     }
+ 
+     // rx
++    size_t frames = 0;
++    if (DesfireFrameFits(pos, buflen, 0, splitbysize, frames) == false) {
++        free(buf);
++        return PM3_EOVFLOW;
++    }
+     if (resp) {
+         if (splitbysize) {
+             resp[0] = buflen;
+@@ -745,6 +794,11 @@
+             *respcode = rcode;
+         }
+ 
++        if (DesfireFrameFits(pos, buflen, i, splitbysize, ++frames) == false) {
++            free(buf);
++            return PM3_EOVFLOW;
++        }
++
+         if (resp != NULL) {
+             if (splitbysize) {
+                 resp[i * splitbysize] = buflen;
+@@ -847,6 +901,11 @@
+         *respcode = sw & 0xFF;
+     }
+ 
++    size_t frames = 0;
++    if (DesfireFrameFits(pos, buflen, 0, splitbysize, frames) == false) {
++        free(buf);
++        return PM3_EOVFLOW;
++    }
+     if (resp) {
+         if (splitbysize) {
+             resp[0] = buflen;
+@@ -893,6 +952,11 @@
+             *respcode = sw & 0xFF;
+         }
+ 
++        if (DesfireFrameFits(pos, buflen, i, splitbysize, ++frames) == false) {
++            free(buf);
++            return PM3_EOVFLOW;
++        }
++
+         if (resp != NULL) {
+             if (splitbysize) {
+                 resp[i * splitbysize] = buflen;
+@@ -920,20 +984,33 @@
+ }
+ 
+ static int DesfireExchangeISO(bool activate_field, DesfireContext_t *ctx, sAPDU_t apdu, uint16_t le, uint8_t *resp, size_t *resplen, uint16_t *sw) {
++    size_t replysize = DesfireTakeReplySize();
+     uint8_t *data  = calloc(DESFIRE_BUFFER_SIZE, 1);
+-    if (data == NULL) {
++    uint8_t *reply = calloc(DESFIRE_BUFFER_SIZE, 1);
++    if (data == NULL || reply == NULL) {
+         PrintAndLogEx(WARNING, "Failed to allocate memory");
++        free(data);
++        free(reply);
+         return PM3_EMALLOC;
+     }
+ 
+     uint32_t datalen = 0;
+-    int res = DESFIRESendApduEx(activate_field, apdu, le, data, DESFIRE_BUFFER_SIZE, &datalen, sw);
++    int res = DESFIRESendApduEx(activate_field, apdu, le, data, DESFIRE_MAX_REPLY, &datalen, sw);
+ 
+     if (res == PM3_SUCCESS) {
+-        DesfireSecureChannelDecode(ctx, data, datalen, 0, resp, resplen);
++        size_t replylen = 0;
++        DesfireSecureChannelDecode(ctx, data, datalen, 0, reply, &replylen);
++        if (DesfireReplyFits(replylen, replysize)) {
++            memcpy(resp, reply, replylen);
++            *resplen = replylen;
++        } else {
++            *resplen = 0;
++            res = PM3_EOVFLOW;
++        }
+     }
+ 
+     free(data);
++    free(reply);
+     return res;
+ }
+ 
+@@ -975,18 +1052,23 @@
+ static int DesfireExchangeExSplit(bool activate_field, DesfireContext_t *ctx, uint8_t cmd, uint8_t *data, size_t datalen, uint8_t *respcode,
+                                   uint8_t *resp, size_t *resplen, bool enable_chaining, size_t splitbysize, size_t firsttxdatalen) {
+     int res = PM3_SUCCESS;
++    size_t replysize = DesfireTakeReplySize();
+ 
+     if (PrintChannelModeWarning(cmd, ctx->secureChannel, ctx->cmdSet, ctx->commMode) == false) {
+         DesfirePrintContext(ctx);
+     }
+ 
+     uint8_t *databuf = calloc(DESFIRE_BUFFER_SIZE, 1);
+-    if (databuf == NULL) {
++    uint8_t *reply = calloc(DESFIRE_BUFFER_SIZE, 1);
++    if (databuf == NULL || reply == NULL) {
+         PrintAndLogEx(WARNING, "Failed to allocate memory");
++        free(databuf);
++        free(reply);
+         return PM3_EMALLOC;
+     }
+ 
+     size_t databuflen = 0;
++    size_t replylen = 0;
+ 
+     s_desfire_logical_cmd = cmd;
+ 
+@@ -1007,17 +1089,30 @@
+                 DesfireJoinBlockToBytes(databuf, databuflen, splitbysize, sdata, &sdatalen);
+ 
+                 //PrintAndLogEx(INFO, "block : %s", sprint_hex(sdata, sdatalen));
+-                DesfireSecureChannelDecode(ctx, sdata, sdatalen, *respcode, resp, resplen);
++                DesfireSecureChannelDecode(ctx, sdata, sdatalen, *respcode, reply, &replylen);
+ 
+-                DesfireSplitBytesToBlock(databuf, &databuflen, splitbysize, resp, *resplen);
+-                memcpy(resp, databuf, databuflen * splitbysize);
+-                *resplen = databuflen;
++                DesfireSplitBytesToBlock(databuf, &databuflen, splitbysize, reply, replylen);
++                if (DesfireReplyFits(databuflen * splitbysize, replysize)) {
++                    memcpy(resp, databuf, databuflen * splitbysize);
++                    *resplen = databuflen;
++                } else {
++                    *resplen = 0;
++                    res = PM3_EOVFLOW;
++                }
+             } else {
+-                DesfireSecureChannelDecode(ctx, databuf, databuflen, *respcode, resp, resplen);
++                DesfireSecureChannelDecode(ctx, databuf, databuflen, *respcode, reply, &replylen);
++                if (DesfireReplyFits(replylen, replysize)) {
++                    memcpy(resp, reply, replylen);
++                    *resplen = replylen;
++                } else {
++                    *resplen = 0;
++                    res = PM3_EOVFLOW;
++                }
+             }
+             break;
+         case DCCISO:
+             free(databuf);
++            free(reply);
+             return PM3_EAPDU_FAIL;
+             break;
+     }
+@@ -1032,6 +1127,7 @@
+     s_desfire_logical_cmd = 0;
+ 
+     free(databuf);
++    free(reply);
+     return res;
+ }
+ 
+@@ -2140,9 +2236,10 @@
+ }
+ 
+ int DesfireFillAppList(DesfireContext_t *dctx, PICCInfo_t *PICCInfo, AppListS appList, bool deepmode, bool readFiles, bool fillAppSettings) {
+-    uint8_t buf[250] = {0};
++    uint8_t buf[DESFIRE_DF_LIST_SIZE + 1] = {0};
+     size_t buflen = 0;
+ 
++    DesfireSetReplySize(DESFIRE_AID_LIST_SIZE);
+     int res = DesfireReadAIDList(dctx, PICCInfo, buf, &buflen);
+ 
+     // the card refused the list, the PICC level may still be readable
+@@ -2159,8 +2256,12 @@
+         return PM3_ESOFT;
+     }
+ 
+-    for (int i = 0; i < buflen; i += 3)
+-        appList[i / 3].appNum = DesfireAIDByteToUint(&buf[i]);
++    if (PICCInfo->appCount > DESFIRE_MAX_APP_COUNT) {
++        PrintAndLogEx(WARNING, "The card has %zu applications, showing the first %d", PICCInfo->appCount, DESFIRE_MAX_APP_COUNT);
++        PICCInfo->appCount = DESFIRE_MAX_APP_COUNT;
++    }
++    for (int i = 0; i < PICCInfo->appCount; i++)
++        appList[i].appNum = DesfireAIDByteToUint(&buf[i * 3]);
+ 
+     // GetDFNames must never be sent inside an authenticated session.  Measured on
+     // three DESFire EV1 8K cards: with a session open, the card answers the first
+@@ -2205,6 +2306,7 @@
+     }
+ 
+     // result bytes: 3, 2, 1-16. total record size = 24
++    DesfireSetReplySize(DESFIRE_DF_LIST_SIZE);
+     res = DesfireGetDFList(dctx, buf, &buflen);
+     if (res != PM3_SUCCESS) {
+         // an error ends the authentication on the PICC as well, so our side is
+@@ -2734,7 +2836,11 @@
+ }
+ 
+ int DesfireWriteFile(DesfireContext_t *dctx, uint8_t fnum, uint32_t offset, uint32_t len, uint8_t *data) {
+-    uint8_t xdata[1024] = {0};
++    uint8_t xdata[1024 + 7] = {0};
++    if (len > 1024) {
++        PrintAndLogEx(ERR, "At most 1024 bytes can be written at a time");
++        return PM3_EINVARG;
++    }
+     xdata[0] = fnum;
+     Uint3byteToMemLe(&xdata[1], offset);
+     Uint3byteToMemLe(&xdata[4], len);
+@@ -2771,7 +2877,11 @@
+ }
+ 
+ int DesfireWriteRecord(DesfireContext_t *dctx, uint8_t fnum, uint32_t offset, uint32_t len, uint8_t *data) {
+-    uint8_t xdata[1024] = {0};
++    uint8_t xdata[1024 + 7] = {0};
++    if (len > 1024) {
++        PrintAndLogEx(ERR, "At most 1024 bytes can be written at a time");
++        return PM3_EINVARG;
++    }
+     xdata[0] = fnum;
+     Uint3byteToMemLe(&xdata[1], offset);
+     Uint3byteToMemLe(&xdata[4], len);
+@@ -2781,7 +2891,11 @@
+ }
+ 
+ int DesfireUpdateRecord(DesfireContext_t *dctx, uint8_t fnum, uint32_t recnum, uint32_t offset, uint32_t len, uint8_t *data) {
+-    uint8_t xdata[1024] = {0};
++    uint8_t xdata[1024 + 10] = {0};
++    if (len > 1024) {
++        PrintAndLogEx(ERR, "At most 1024 bytes can be written at a time");
++        return PM3_EINVARG;
++    }
+     xdata[0] = fnum;
+     Uint3byteToMemLe(&xdata[1], recnum);
+     Uint3byteToMemLe(&xdata[4], offset);
+@@ -3507,6 +3621,7 @@
+ 
+ int DesfireISOGetChallenge(DesfireContext_t *dctx, DesfireCryptoAlgorithm keytype, uint8_t *resp, size_t *resplen) {
+     uint16_t sw = 0;
++    DesfireSetReplySize(DesfireGetRndLenForKey(keytype));
+     int res = DesfireExchangeISO(false, dctx, (sAPDU_t) {0x00, ISO7816_GET_CHALLENGE, 0x00, 0x00, 0x00, NULL}, DesfireGetRndLenForKey(keytype), resp, resplen, &sw);
+     if (res == PM3_SUCCESS && sw != ISO7816_OK)
+         return PM3_ESOFT;
+@@ -3535,6 +3650,7 @@
+     uint8_t p2 = ((app_level) ? 0x80 : 0x00) | keynum;
+ 
+     uint16_t sw = 0;
++    DesfireSetReplySize(keylen * 2);
+     int res = DesfireExchangeISO(false, dctx, (sAPDU_t) {0x00, ISO7816_INTERNAL_AUTHENTICATION, p1, p2, keylen, data}, keylen * 2, resp, resplen, &sw);
+     if (res == PM3_SUCCESS && sw != ISO7816_OK)
+         return PM3_ESOFT;
+@@ -3569,6 +3685,11 @@
+         p1 = (offset >> 8) & 0x7f;
+     uint8_t p2 = offset & 0xff;
+ 
++    if (datalen > 255) {
++        PrintAndLogEx(ERR, "ISO mode writes at most 255 bytes at a time");
++        return PM3_EINVARG;
++    }
++
+     uint8_t resp[250] = {0};
+     size_t resplen = 0;
+ 
+@@ -3600,6 +3721,11 @@
+ int DesfireISOAppendRecord(DesfireContext_t *dctx, uint8_t fileid, uint8_t *data, size_t datalen) {
+     uint8_t p2 = ((fileid & 0x1f) << 3);
+ 
++    if (datalen > 255) {
++        PrintAndLogEx(ERR, "ISO mode writes at most 255 bytes at a time");
++        return PM3_EINVARG;
++    }
++
+     uint8_t resp[250] = {0};
+     size_t resplen = 0;
+ 
+diff --git a/client/src/mifare/desfirecore.h b/client/src/mifare/desfirecore.h
+--- a/client/src/mifare/desfirecore.h
++++ b/client/src/mifare/desfirecore.h
+@@ -233,6 +233,14 @@
+ 
+ void DesfirePrintContext(DesfireContext_t *ctx);
+ 
++// A card can answer with more than a command asks for, and can chain for ever.
++// A reply may take this much of the caller's buffer, unless the caller says
++// with DesfireSetReplySize() before a call that its buffer holds more or less.
++#define DESFIRE_REPLY_SIZE      250
++#define DESFIRE_AID_LIST_SIZE   (256 * 3)
++#define DESFIRE_DF_LIST_SIZE    (64 * 24)
++void DesfireSetReplySize(size_t size);
++
+ int DesfireExchange(DesfireContext_t *ctx, uint8_t cmd, uint8_t *data, size_t datalen, uint8_t *respcode, uint8_t *resp, size_t *resplen);
+ int DesfireExchangeEx(bool activate_field, DesfireContext_t *ctx, uint8_t cmd, uint8_t *data, size_t datalen, uint8_t *respcode, uint8_t *resp, size_t *resplen, bool enable_chaining, size_t splitbysize);
+ 

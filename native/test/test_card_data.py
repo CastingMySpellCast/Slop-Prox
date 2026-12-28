@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Lengths that come from a card or a file, fed to the patched client.
 
-A simulated passport chip, crafted passport dumps and crafted JPEG2000 images.
+A simulated passport chip, crafted passport dumps, crafted JPEG2000 images, a
+DESFire card that answers more than a real one and crafted NDEF records.
 
     python3 native/host.py
     python3 native/test/test_card_data.py [--build app/build/pm3-host]
 """
 
 import argparse
+import itertools
 import os
 import socket
 import struct
@@ -96,6 +98,38 @@ class Chip(core.Card):
         return b"\x6d\x00"
 
 
+class DesfireChip(core.Card):
+    """A DESFire that answers each command with the frames it was given, asking to
+    be asked for more (0xAF) while there are any."""
+    uid = bytes.fromhex("04112233445566")
+    atqa = (0x44, 0x03)
+    sak = 0x20
+
+    def __init__(self, replies):
+        self.replies = {0x5A: [b""], **replies}  # SelectApplication
+        self.queue, self.held = iter(()), None
+
+    def frame(self, command):
+        """(status, payload) for a native command byte."""
+        if command != 0xAF:
+            self.queue = iter(self.replies.get(command, ()))
+            self.held = next(self.queue, None)
+        if self.held is None:
+            return 0x1C, b""  # illegal command
+        payload, self.held = self.held, next(self.queue, None)
+        return (0x00 if self.held is None else 0xAF), payload
+
+    def apdu(self, command):
+        """Native command wrapped in an ISO 7816 APDU."""
+        status, payload = self.frame(command[1])
+        return payload + bytes([0x91, status])
+
+    def block(self, data):
+        """Native command in an ISO 14443-4 block: PCB, CID, command."""
+        status, payload = self.frame(data[2])
+        return data[:2] + bytes([status]) + payload
+
+
 def serve_chip(chip):
     """The simulator with the chip on its antenna, on a free port."""
     number = core.C["CMD_HF_ISO14443A_READER"]
@@ -103,11 +137,17 @@ def serve_chip(chip):
 
     def apdu_or_reader(dev, packet):
         flags, _, _, length, _ = packet.unpack("<IIIHH")
-        if isinstance(dev.hf, Chip) and flags & 4:  # ISO14A_APDU
-            answer = dev.hf.apdu(packet.data[16:16 + length]) + b"\x00\x00"  # CRC
-            dev.reply(number, struct.pack("<HBB", len(answer), 0, 0) + answer)
-        else:
+        data = packet.data[16:16 + length]
+        answer = None
+        if isinstance(dev.hf, (Chip, DesfireChip)) and flags & 4:  # ISO14A_APDU
+            answer = dev.hf.apdu(data)
+        elif isinstance(dev.hf, DesfireChip) and flags & 8 and not flags & 1:  # a block, ISO14A_RAW
+            answer = dev.hf.block(data)
+        if answer is None:
             reader(dev, packet)
+        else:
+            answer += b"\x00\x00"  # CRC
+            dev.reply(number, struct.pack("<HBB", len(answer), 0, 0) + answer)
 
     core.HANDLERS[number] = apdu_or_reader
     server = socket.socket()
@@ -417,6 +457,118 @@ class Jpeg2000(Base):
                 self.assertEqual(pictures, [], output)
                 self.assertIn("Could not show the picture", output)
                 self.assertLess(peak, 300, f"{len(image)} bytes made the client use {peak:.0f} MiB")
+
+
+class Desfire(Base):
+    """`hf mfdes` against a card whose replies are too long for the buffers."""
+
+    def mfdes(self, command, replies):
+        server = serve_chip(DesfireChip(replies))
+        self.addCleanup(server.close)
+        code, output, _ = self.client("-p", f"tcp:127.0.0.1:{server.getsockname()[1]}",
+                                      "-c", f"hf mfdes {command} --no-auth")
+        self.assertSurvived(code, output)
+        return output
+
+    @staticmethod
+    def aids(count):
+        ids = b"".join((0x100000 + i).to_bytes(3, "little") for i in range(count))
+        return [ids[i:i + 57] for i in range(0, len(ids), 57)]
+
+    @staticmethod
+    def names(count):
+        return [(0x100000 + i).to_bytes(3, "little") + bytes([i, 0x3F]) + f"app.{i:02}".encode()
+                for i in range(count)]
+
+    def test_a_small_card_is_listed(self):
+        for command_set in ("niso", "native"):
+            with self.subTest(command_set=command_set):
+                output = self.mfdes(f"getaids --ccset {command_set}", {0x6A: self.aids(3)})
+                self.assertIn("3 found", output)
+                self.assertIn("100002", output)
+
+    def test_a_reply_that_never_ends(self):
+        for command_set in ("niso", "native"):
+            with self.subTest(command_set=command_set):
+                endless = itertools.repeat(self.aids(19)[0])
+                output = self.mfdes(f"getaids --ccset {command_set}", {0x6A: endless})
+                self.assertIn("longer than a real one", output)
+
+    def test_more_applications_than_the_list_holds(self):
+        output = self.mfdes("getaids", {0x6A: self.aids(300)})
+        self.assertIn("more than the 768 expected", output)
+
+    def test_applications_beyond_what_the_overview_keeps(self):
+        output = self.mfdes("lsapp", {0x6A: self.aids(80), 0x6D: self.names(1)})
+        self.assertIn("showing the first 64", output)
+
+    def test_more_df_names_than_the_old_buffer_held(self):
+        output = self.mfdes("getappnames", {0x6D: self.names(20)})
+        self.assertIn("app.19", output)
+
+    def test_a_df_name_frame_longer_than_its_slot(self):
+        output = self.mfdes("getappnames", {0x6D: [self.names(1)[0], bytes(48)]})
+        self.assertIn("longer than a real one", output)
+
+
+def record(kind, payload, tnf=1, flags=0xD0):
+    """An NDEF record, by default a whole message with a short payload length."""
+    return bytes([flags | tnf, len(kind), len(payload)]) + kind + payload
+
+
+class Ndef(Base):
+    """`nfc decode` of records whose lengths claim more than they hold."""
+
+    def decode(self, message):
+        code, output, _ = self.client("-c", f"nfc decode -d {message.hex()}")
+        self.assertSurvived(code, output)
+        return output
+
+    def test_a_version_2_signature_is_shown(self):
+        signature = bytes([0x20, 0x0B, 0x02, 0x00, 0x40]) + bytes(range(64)) + b"\x00"
+        output = self.decode(record(b"Sig", signature))
+        self.assertIn("ECDSA-256", output)
+        self.assertNotIn("cut short", output)
+
+    def test_signature_records_that_are_cut_short(self):
+        for payload in (b"\x01", b"\x01\x0b", b"\x01\x0b\xff\xff", b"\x01\x0b\x00\x00",
+                        b"\x01\x8b\x00\x00\xff\xff", b"\x01\x0b\x00\x00\x01\xff\xff",
+                        b"\x01\x0b\x00\x00\x80\xff\xff", b"\x20", b"\x20\x0b\x02",
+                        b"\x20\x0b\x02\xff\xff", b"\x20\x8b\x02\xff\xff",
+                        b"\x20\x0b\x02\x00\x00", b"\x20\x0b\x02\x00\x00\x01\x00\xff\xff",
+                        b"\x20\x0b\x02\x00\x00\x80\xff\xff"):
+            with self.subTest(payload=payload.hex()):
+                self.assertIn("cut short", self.decode(record(b"Sig", payload)))
+
+    def test_payload_lengths_that_wrap(self):
+        for length in (0xFFFFFFFF, 0x80000000, 0xFFFFFFF9):
+            with self.subTest(length=length):
+                # not the last record, so nothing checks that the lengths add up
+                message = b"\x81\x01" + length.to_bytes(4, "big") + b"Xabc"
+                self.assertNotIn("Record", self.decode(message))
+
+    def test_text_shorter_than_its_language_code(self):
+        self.decode(record(b"T", b"\x3fe"))
+
+    def test_device_information_cut_short(self):
+        for payload in (b"\x00", b"\x00\xc8acme", b"\x00\x01a\x01\x01b\x02\x01c\x03\x10tiny"):
+            with self.subTest(payload=payload.hex()):
+                self.assertIn("cut short", self.decode(record(b"Di", payload)))
+
+    def test_device_information_whole(self):
+        payload = b"\x00\x04acme\x01\x02m1\x02\x01u\x03\x10" + bytes(range(16)) + b"\x04\x011"
+        output = self.decode(record(b"Di", payload))
+        for part in ("acme", "m1", "00010203-0405-0607-0809-0A0B0C0D0E0F"):
+            self.assertIn(part, output)
+
+    def test_smart_poster_without_a_last_record(self):
+        output = self.decode(record(b"Sp", record(b"U", b"\x00a", flags=0x90)))
+        self.assertIn("uri", output)
+
+    def test_vcard_with_a_photo_at_the_end(self):
+        card = b"BEGIN:VCARD\nPHOTO;TYPE=JPEG;ENCODING=b:QUJD"
+        output = self.decode(record(b"text/vcard", card, tnf=2))
+        self.assertIn("BEGIN:VCARD", output)
 
 
 if __name__ == "__main__":
