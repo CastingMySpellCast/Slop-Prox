@@ -2,8 +2,6 @@ package dev.proxmark.pocket.passport
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -46,6 +44,7 @@ import dev.proxmark.pocket.PocketModel
 import dev.proxmark.pocket.R
 import dev.proxmark.pocket.Symbol
 import dev.proxmark.pocket.startChooser
+import dev.proxmark.pocket.nativebridge.Pm3Launcher
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3Runtime
 import java.io.File
@@ -90,6 +89,7 @@ internal fun PassportContent(controller: PassportController, onClose: () -> Unit
     val back = {
         when {
             controller.reading -> controller.cancel()
+            controller.importing -> controller.cancelImport()
             record != null -> controller.close()
             else -> onClose()
         }
@@ -160,18 +160,13 @@ private fun Entry(controller: PassportController, delete: (File) -> Unit) {
     val idle = controller.working == null
     val photo = remember { File(context.cacheDir, "passport/camera/photo.jpg") }
     val scratch = remember { File(context.cacheDir, "passport") }
-    fun recognise(file: File) = controller.scan { launcher -> recognisePhoto(file, scratch) { tesseract(launcher, it) } }
+    val recognise = { launcher: Pm3Launcher, file: File -> recognisePhoto(file, scratch) { tesseract(launcher, it) } }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
-        if (taken) recognise(photo) else photo.delete()
+        if (taken) controller.scanPhoto(photo, recognise) else photo.delete()
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
-            runCatching {
-                photo.parentFile?.mkdirs()
-                context.contentResolver.openInputStream(uri)!!.use { input -> photo.outputStream().use { input.copyTo(it) } }
-                recognise(photo)
-            }.onFailure { controller.scanNote = "The picture could not be opened." }
-        }
+        val resolver = context.applicationContext.contentResolver
+        if (uri != null) controller.importPhoto({ resolver.openInputStream(uri) }, recognise)
     }
     val dates = KeyboardOptions(keyboardType = KeyboardType.Number)
     val letters = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii)
@@ -295,14 +290,13 @@ private fun Document(controller: PassportController, record: PassportRecord) {
 private val OK_GREEN = Color(0xFF2E7D32)
 private val WARN_AMBER = Color(0xFFB26A00)
 
-private fun picture(file: File?): Bitmap? = file?.let { runCatching { BitmapFactory.decodeFile(it.path) }.getOrNull() }
-
 @Composable
 private fun DataPage(record: PassportRecord) {
     for (warning in record.warnings) Text(warning, color = colorScheme.error, style = typography.bodySmall)
     val mrz = record.mrz
-    val portrait = remember(record) { picture(record.images[2]) }
-    val signature = remember(record) { picture(record.images[7]) }
+    val portraitPicture = rememberPicture(record.images[2], 112.dp, 144.dp)
+    val portrait = portraitPicture?.bitmap
+    val signature = rememberPicture(record.images[7], 112.dp, 56.dp)?.bitmap
     Surface(
         shape = RoundedCornerShape(18.dp), color = colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, colorScheme.outlineVariant)
@@ -322,7 +316,9 @@ private fun DataPage(record: PassportRecord) {
                     if (portrait != null) {
                         Image(portrait.asImageBitmap(), "Portrait", frame, contentScale = ContentScale.Fit)
                     } else {
-                        Box(frame, contentAlignment = Alignment.Center) { Text("No portrait", style = typography.bodySmall) }
+                        Box(frame, contentAlignment = Alignment.Center) {
+                            Text(if (portraitPicture == null) "Loading…" else "No portrait", style = typography.bodySmall)
+                        }
                     }
                     if (signature != null) {
                         Image(signature.asImageBitmap(), "Signature", Modifier.fillMaxWidth().heightIn(max = 56.dp), contentScale = ContentScale.Fit)
@@ -518,18 +514,6 @@ private fun Security(record: PassportRecord) {
     )
 }
 
-private fun hex(data: ByteArray, limit: Int = 1024): String = buildString {
-    for (start in 0 until minOf(data.size, limit) step 8) {
-        append("%04X  ".format(start))
-        val row = data.copyOfRange(start, minOf(start + 8, data.size))
-        for (i in 0 until 8) append(if (i < row.size) "%02X ".format(row[i].toInt() and 0xFF) else "   ")
-        append(' ')
-        for (b in row) append(if (b.toInt() in 32..126) b.toInt().toChar() else '.')
-        append('\n')
-    }
-    if (data.size > limit) append("… ${data.size} bytes in all")
-}.trimEnd()
-
 @Composable
 private fun Files(record: PassportRecord) {
     val context = LocalContext.current
@@ -554,9 +538,9 @@ private fun Files(record: PassportRecord) {
         val file = entry.file
         if (selected == entry.name && file != null && file.isFile) {
             val dg = entry.name.removePrefix("EF_DG").toIntOrNull()
-            val image = remember(file) { picture(dg?.let { record.images[it] }) }
+            val image = rememberPicture(dg?.let { record.images[it] }, 560.dp, 240.dp)?.bitmap
             if (image != null) Image(image.asImageBitmap(), entry.note, Modifier.fillMaxWidth().height(240.dp), contentScale = ContentScale.Fit)
-            val dump = remember(file) { hex(file.readBytes()) }
+            val dump = rememberHexPreview(file)
             Box(Modifier.horizontalScroll(rememberScrollState())) {
                 Text(dump, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp, softWrap = false)
             }

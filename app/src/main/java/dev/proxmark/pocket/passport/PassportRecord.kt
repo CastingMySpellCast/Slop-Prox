@@ -1,6 +1,7 @@
 package dev.proxmark.pocket.passport
 
 import java.io.File
+import java.io.IOException
 import java.security.KeyFactory
 import java.security.interfaces.ECPublicKey
 import java.security.interfaces.RSAPublicKey
@@ -46,8 +47,33 @@ private val TAG_TO_DG = mapOf(
     0x69 to 9, 0x6A to 10, 0x6B to 11, 0x6C to 12, 0x6D to 13, 0x6E to 14, 0x6F to 15, 0x70 to 16
 )
 
+private val BIN_SUFFIXES = listOf(".bin", ".BIN", ".Bin", "")
+
 internal fun dumpFile(directory: File, name: String): File? =
-    listOf(".bin", ".BIN", ".Bin", "").map { File(directory, name + it) }.firstOrNull { it.isFile }
+    BIN_SUFFIXES.map { File(directory, name + it) }.firstOrNull { it.isFile }
+
+private const val DATA_NAMES = "(?:EF_(?:COM|DG(?:1[0-6]|[1-9])|SOD|CardAccess|CardSecurity))"
+
+/*
+ * Everything a read leaves in its folder: the data files under each suffix that
+ * dumpFile reads, the pictures and signature object `hf emrtd` writes beside
+ * them, its -001 copies, and the pictures the viewer decodes itself.
+ */
+private val RECORD_FILE = Regex(
+    "(?:$DATA_NAMES|FrontOfDocument|BackOfDocument|ProofOfCitizenship)(?:-\\d+)?\\.(?:bin|BIN|Bin|jpg|jp2|jpc|p7b|bmp)" +
+        "|$DATA_NAMES(?:-\\d+)?|EF_DG\\d+-picture\\.\\w+"
+)
+
+/**
+ * The files of the record in [directory], the one inventory that both the list
+ * and deletion go by. [log] is the read log, ours only in a folder of our own.
+ */
+internal fun recordFiles(directory: File, log: Boolean = false): List<File> {
+    val entries = directory.listFiles() ?: if (directory.isDirectory) throw IOException("The folder cannot be read.") else return emptyList()
+    return entries.filter { it.isFile && (RECORD_FILE.matches(it.name) || log && it.name == READ_LOG) }.sortedBy { it.name }
+}
+
+internal const val READ_LOG = "pm3.log"
 
 /** True for a folder that holds at least one file of a dump. */
 internal fun holdsDump(directory: File): Boolean = DUMP_FILES.any { dumpFile(directory, it.first) != null }
