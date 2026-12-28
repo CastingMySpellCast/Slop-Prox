@@ -54,12 +54,16 @@ internal fun FirmwareFlashCard(
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = unlockBootloader, onCheckedChange = onUnlockChanged)
-                Text("Unlock bootloader (-b)", style = typography.bodySmall)
-                Spacer(Modifier.width(12.dp))
-                Checkbox(checked = forceFlash, onCheckedChange = onForceChanged)
-                Text("Force", style = typography.bodySmall)
+            // Each box stays with its label; the second pair moves down when there isn't room.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = unlockBootloader, onCheckedChange = onUnlockChanged)
+                    Text("Unlock bootloader (-b)", style = typography.bodySmall)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = forceFlash, onCheckedChange = onForceChanged)
+                    Text("Force", style = typography.bodySmall)
+                }
             }
             Spacer(Modifier.height(6.dp))
             Button(

@@ -73,8 +73,9 @@ fun SettingsScreen(app: AppScope) {
 /** The palettes from PocketThemes.kt, two to a row, each with its colors. */
 @Composable
 private fun Themes(model: PocketModel) {
+    val columns = if (cramped()) 1 else 2
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ThemeStyle.entries.chunked(2).forEach { row ->
+        ThemeStyle.entries.chunked(columns).forEach { row ->
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { style ->
                     val chosen = model.themeStyle == style
@@ -101,7 +102,7 @@ private fun Themes(model: PocketModel) {
                         }
                     }
                 }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
+                if (row.size < columns) Spacer(Modifier.weight(1f))
             }
         }
     }

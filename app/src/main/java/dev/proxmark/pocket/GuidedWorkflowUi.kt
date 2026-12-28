@@ -32,6 +32,7 @@ import dev.proxmark.pocket.tools.DetectedTag
 import dev.proxmark.pocket.tools.NextStepAction
 import dev.proxmark.pocket.tools.SavedTag
 import dev.proxmark.pocket.tools.TagFamily
+import dev.proxmark.pocket.screens.cramped
 
 @Composable
 internal fun GuidedWorkflowSection(
@@ -124,9 +125,10 @@ internal fun GuidedWorkflowSection(
                 )
             }
             Spacer(Modifier.height(6.dp))
-            Row(
+            FlowRow(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                maxItemsInEachRow = if (cramped()) 2 else 4
             ) {
                 FilledTonalButton(
                     onClick = { model.runTerminalCommand("hf search", switchToTerminal = false) },

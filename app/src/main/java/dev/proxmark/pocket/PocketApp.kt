@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import dev.proxmark.pocket.screens.CheckScreen
+import dev.proxmark.pocket.screens.cramped
 import dev.proxmark.pocket.screens.signal
 import dev.proxmark.pocket.ui.*
 
@@ -88,6 +89,7 @@ private fun Shell(app: AppScope, back: () -> Unit) {
     val check = model.test ?: model.result?.kind
     val nested = model.detail || page !in model.menu
     val wide = LocalConfiguration.current.screenWidthDp >= 600
+    val cramped = cramped()
     BackHandler(nested || page != Page.start) { back() }
 
     Surface(color = colorScheme.surface) {
@@ -108,7 +110,7 @@ private fun Shell(app: AppScope, back: () -> Unit) {
                                     IconButton(onClick = { app.share(report) }) { Symbol(R.drawable.ic_share, "Share report") }
                                 }
                             } else {
-                                if (page.status) ConnectionChip(app)
+                                if (page.status) ConnectionChip(app, cramped)
                                 if (!nested) TextButton(onClick = { model.setFieldMode(true) }) { Text("Field") }
                                 page.actions(app)
                                 if (!nested) IconButton(onClick = { app.open(Page.SETTINGS) }) {
@@ -140,16 +142,21 @@ private fun Shell(app: AppScope, back: () -> Unit) {
     }
 }
 
-/** The reader link, on pages that use it. Tapping it connects. */
+/** The reader link, on pages that use it. Tapping it connects. An icon where words would squeeze the title. */
 @Composable
-private fun ConnectionChip(app: AppScope) {
+private fun ConnectionChip(app: AppScope, cramped: Boolean) {
     val model = app.model
-    Surface(onClick = { if (!model.connected) app.connect() }, shape = Corner.chip, color = colorScheme.surfaceContainer) {
-        Status(model.signal, when {
-            model.connected -> model.transport.shortLabel
-            model.connecting -> "…"
-            else -> "Connect"
-        }, Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+    val connect = { if (!model.connected) app.connect() }
+    val label = when {
+        model.connected -> model.transport.shortLabel
+        model.connecting -> "Connecting"
+        else -> "Connect"
+    }
+    if (cramped) IconButton(onClick = connect) {
+        Symbol(if (model.connected) R.drawable.ic_bluetooth_connected else R.drawable.ic_link,
+            label, tint = if (model.connected) colorScheme.tertiary else colorScheme.onSurfaceVariant)
+    } else Surface(onClick = connect, shape = Corner.chip, color = colorScheme.surfaceContainer) {
+        Status(model.signal, label, Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
     }
 }
 

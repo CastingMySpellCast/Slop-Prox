@@ -2,6 +2,8 @@ package dev.proxmark.pocket.screens
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import dev.proxmark.pocket.AppScope
 import dev.proxmark.pocket.PocketModel
 import dev.proxmark.pocket.ui.Action
@@ -16,6 +18,10 @@ val PocketModel.signal get() = when {
     connected -> Signal.On
     else -> Signal.Off
 }
+
+/** A narrow phone or large text, where two things side by side get squeezed. */
+@Composable
+fun cramped() = LocalConfiguration.current.screenWidthDp < 360 * LocalDensity.current.fontScale.coerceAtMost(1.3f)
 
 @Composable
 fun ConnectActions(app: AppScope) {

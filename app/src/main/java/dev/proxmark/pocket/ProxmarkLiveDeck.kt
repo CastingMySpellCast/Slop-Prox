@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.proxmark.pocket.transport.TransportKind
+import dev.proxmark.pocket.screens.cramped
 
 /**
  * Live RF Instrument Deck rendered on the Device screen whenever a real Proxmark3 / Proxmark5
@@ -135,10 +136,12 @@ internal fun ProxmarkLiveDeck(
                 tel.fpgaMode?.let { HwChip("FPGA: $it", active = true) }
             }
 
+            val stacked = cramped()
             CappedTextScale {
-            Row(
+            FlowRow(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                maxItemsInEachRow = if (stacked) 1 else 2
             ) {
                 Button(
                     onClick = { model.setFieldMode(true) },
@@ -262,55 +265,54 @@ internal fun ProxmarkLiveDeck(
         style = typography.titleMedium,
         fontWeight = FontWeight.SemiBold
     )
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            BenchActionTile(
-                title = "Auto Scan",
-                subtitle = "Dual HF + LF",
-                badge = "AUTO",
-                modifier = Modifier.weight(1f),
-                enabled = !model.busy
-            ) { model.startGuidedScan("auto") }
-            BenchActionTile(
-                title = "MIFARE Crack",
-                subtitle = "Autopwn / Hardnested",
-                badge = "HF",
-                modifier = Modifier.weight(1f),
-                enabled = !model.busy
-            ) { model.runTerminalCommand("hf mf autopwn", switchToTerminal = true) }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            BenchActionTile(
-                title = "LF 125 kHz",
-                subtitle = "EM / HID / T5577",
-                badge = "LF",
-                modifier = Modifier.weight(1f),
-                enabled = !model.busy
-            ) { model.startGuidedScan("lf search") }
-            BenchActionTile(
-                title = "RF Sniff",
-                subtitle = "14A Trace Capture",
-                badge = "SNIFF",
-                modifier = Modifier.weight(1f),
-                enabled = !model.busy
-            ) { model.runTerminalCommand("hf 14a sniff", switchToTerminal = true) }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            BenchActionTile(
-                title = "Oscilloscope",
-                subtitle = "LF Graph + Demod",
-                badge = "SCOPE",
-                modifier = Modifier.weight(1f),
-                enabled = !model.busy
-            ) { model.runTerminalCommand("lf read", switchToTerminal = true) }
-            BenchActionTile(
-                title = "pm3> Console",
-                subtitle = "Full Iceman CLI",
-                badge = "CLI",
-                modifier = Modifier.weight(1f),
-                enabled = true
-            ) { model.navigate(Page.COMMANDS) }
-        }
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        maxItemsInEachRow = if (cramped()) 1 else 2
+    ) {
+        BenchActionTile(
+            title = "Auto Scan",
+            subtitle = "Dual HF + LF",
+            badge = "AUTO",
+            modifier = Modifier.weight(1f),
+            enabled = !model.busy
+        ) { model.startGuidedScan("auto") }
+        BenchActionTile(
+            title = "MIFARE Crack",
+            subtitle = "Autopwn / Hardnested",
+            badge = "HF",
+            modifier = Modifier.weight(1f),
+            enabled = !model.busy
+        ) { model.runTerminalCommand("hf mf autopwn", switchToTerminal = true) }
+        BenchActionTile(
+            title = "LF 125 kHz",
+            subtitle = "EM / HID / T5577",
+            badge = "LF",
+            modifier = Modifier.weight(1f),
+            enabled = !model.busy
+        ) { model.startGuidedScan("lf search") }
+        BenchActionTile(
+            title = "RF Sniff",
+            subtitle = "14A Trace Capture",
+            badge = "SNIFF",
+            modifier = Modifier.weight(1f),
+            enabled = !model.busy
+        ) { model.runTerminalCommand("hf 14a sniff", switchToTerminal = true) }
+        BenchActionTile(
+            title = "Oscilloscope",
+            subtitle = "LF Graph + Demod",
+            badge = "SCOPE",
+            modifier = Modifier.weight(1f),
+            enabled = !model.busy
+        ) { model.runTerminalCommand("lf read", switchToTerminal = true) }
+        BenchActionTile(
+            title = "pm3> Console",
+            subtitle = "Full Iceman CLI",
+            badge = "CLI",
+            modifier = Modifier.weight(1f),
+            enabled = true
+        ) { model.navigate(Page.COMMANDS) }
     }
 }
 

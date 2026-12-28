@@ -69,8 +69,9 @@ private fun Connection(app: AppScope) {
         Signal.Busy -> Status(Signal.Busy, "Connecting…", detail = "Waiting for a reply")
         Signal.On -> Status(Signal.On, "Connected",
             detail = listOfNotNull(model.transport.shortLabel, model.latency?.let { "$it ms" }).joinToString(" · "))
-        Signal.Off -> Status(Signal.Off, "Disconnected", detail = model.clientVersion)
+        Signal.Off -> Status(Signal.Off, "Disconnected")
     }
+    if (model.signal == Signal.Off) Note("RDV4 · PM3 Easy · Proxmark5 · ${model.clientVersion}")
     Spacer(Modifier.height(16.dp))
     when (model.signal) {
         Signal.Demo -> Action("Exit demo", quiet = true, onClick = model::disconnect)
@@ -92,15 +93,13 @@ private fun Disconnected(app: AppScope) {
         Spacer(Modifier.height(Space.gap))
         Action("Reconnect ${last.label}", quiet = true) { model.reconnectLast(app.requestBluetoothPermission) }
     }
-    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+    FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
         TextButton(onClick = { app.connectTab(PickerTab.USB) }) { Text("USB OTG") }
         TextButton(onClick = { app.connectTab(PickerTab.BLE) }) { Text("BLE") }
         TextButton(onClick = { app.connectTab(PickerTab.TCP) }) { Text("Wi-Fi") }
     }
-    Spacer(Modifier.height(Space.gap))
     Text("Phone NFC Standalone", style = typography.titleMedium)
-    Note("Read, dump, clone Gen2/NTAG, write NDEF and emulate without a reader.")
-    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+    FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
         TextButton(onClick = { model.activePhoneNfcTask = PhoneNfcTask.Identify }) { Text("Scan ID") }
         TextButton(onClick = { model.activePhoneNfcTask = PhoneNfcTask.DumpMifareClassic(null) }) { Text("Dump MFC") }
         TextButton(onClick = { model.activePhoneNfcTask = PhoneNfcTask.DumpNtagUltralight(null) }) { Text("Dump NTAG") }
