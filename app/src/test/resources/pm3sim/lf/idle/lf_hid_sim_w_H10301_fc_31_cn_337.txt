@@ -1,0 +1,9 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[33m=[0m] Simulating HID tag
+[[32m+[0m] [H10301  ] HID H10301 26-bit                FC: [32m31[0m  CN: [32m337[0m  parity ( [32mok[0m )
+[[32m+[0m] [ind26   ] Indala 26-bit                    FC: [32m496[0m  CN: [32m337[0m  parity ( [32mok[0m )
+[[32m+[0m] [Tecom26 ] Tecom 26-bit                     FC: [32m31[0m  CN: [32m337[0m  parity ( [32mok[0m )
+[[33m=[0m] found [33m3[0m matching [33m26-bit[0m formats
+
+
+[[33m=[0m] Press [32mpm3 button[0m or [32m<Enter>[0m to abort simulation
+[[33m=[0m] Done!

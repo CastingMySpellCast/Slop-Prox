@@ -1,0 +1,9 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> 
+[[33m=[0m] Note: False Positives [33mARE[0m possible
+[[33m=[0m] 
+[[33m=[0m] [36mChecking for known tags...[0m
+[[33m=[0m] 
+[[31m-[0m] [31mNo known 125/134 kHz tags found![0m
+[[33m=[0m] Searching for auth LF and special cases...
+[[32m+[0m] Chipset... [32mT55xx[0m
+[[33m?[0m] Hint: Try `[33mlf t55xx[0m` commands

@@ -1,0 +1,12 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[32m+[0m] IO raw bits:
+[[32m+[0m]  0000000001111000010110010110000000110000010110011100110110101111 
+
+[[33m=[0m] Preparing to clone ioProx to [33mT55x7[0m with Version: [32m1[0m FC: [32m101 (0x65)[0m CN: [32m1337[0m
+[[32m+[0m] Blk | Data 
+[[32m+[0m] ----+------------
+[[32m+[0m]  00 | 00147040
+[[32m+[0m]  01 | 00785960
+[[32m+[0m]  02 | 3059CDAF
+[[32m+[0m] Data written and verified
+[[32m+[0m] Done!
+[[33m?[0m] Hint: Try [33m`lf io reader`[0m to verify

@@ -5,6 +5,9 @@ package dev.proxmark.pocket.tools
  * for LF credentials, HF tags, hardware capability flags, and saved dump/key artifacts.
  */
 internal object TagParser {
+    /** [DetectedTag.uidOrId] after a `lf t55xx detect` that could not read anything. */
+    const val T55XX_UNREAD = "T55XX-UNREAD"
+
     // HF patterns (supports both colon `UID:` and upstream dot-padded `UID.......` / `PUPI.....` / `CSN...` / `IDm....`)
     private val uidRe = Regex("""\bUID\s*(?::|\.{2,})\s*([0-9A-Fa-f]{2}(?:[\s:][0-9A-Fa-f]{2}){2,9}|[0-9A-Fa-f]{8,20})""")
     private val pupiRe = Regex("""\bPUPI\s*(?::|\.{2,})\s*([0-9A-Fa-f]{2}(?:[\s:][0-9A-Fa-f]{2}){3}|[0-9A-Fa-f]{8})""")
@@ -12,7 +15,10 @@ internal object TagParser {
     private val sakRe = Regex("""\bSAK\s*:\s*([0-9A-Fa-f]{2})""")
     private val csnRe = Regex("""\bCSN\s*(?::|\.{2,})\s*([0-9A-Fa-f]{2}(?:\s+[0-9A-Fa-f]{2}){7}|[0-9A-Fa-f]{16})""")
     private val idmRe = Regex("""\bIDm\s*(?::|\.{2,})\s*([0-9A-Fa-f]{2}(?:\s+[0-9A-Fa-f]{2}){7}|[0-9A-Fa-f]{16})""")
-    private val prngRe = Regex("""Prng\s+detection\s*[:.]+\s*(\w+)""", RegexOption.IGNORE_CASE)
+    // `hf mf info`'s own line is `Prng............... weak` (cmdhfmf.c), with no
+    // "detection" word; keep that word optional for the older lua-script phrasing
+    // ("PRNG detection : WEAK nonce detected") some scripts still print under -d.
+    private val prngRe = Regex("""Prng\s*(?:detection\s*)?[:.]+\s*(\w+)""", RegexOption.IGNORE_CASE)
 
     // LF patterns (matched against verbatim upstream RRG/Iceman PrintAndLogEx output)
     private val em410xRe = Regex("""EM\s*410x(?:\s+XL)?\s+ID\s*:?\s*([0-9A-Fa-f]{8,22})""", RegexOption.IGNORE_CASE)
@@ -34,14 +40,21 @@ internal object TagParser {
         RegexOption.IGNORE_CASE
     )
     private val vikingRe = Regex("""Viking(?:\s*-\s*Card|\s+ID\s*[:=]?)\s*([0-9A-Fa-f]{8})""", RegexOption.IGNORE_CASE)
-    private val fdxbAnimalIdRe = Regex("""Animal\s+ID\s*[:=]\s*(\d+)\s*-\s*(\d+)""", RegexOption.IGNORE_CASE)
-    private val fdxbCountryRe = Regex("""Country\s*Code\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
-    private val fdxbNationalRe = Regex("""National\s*Code\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
+    // upstream lf fdxb prints dot leaders: `Animal code......... 999 000000112233`
+    private val fdxbAnimalIdRe = Regex("""Animal\s+(?:ID\s*[:=]|code\.{2,})\s*(\d+)(?:\s*-\s*|[ \t]+)(\d+)""", RegexOption.IGNORE_CASE)
+    private val fdxbCountryRe = Regex("""Country\s*Code\s*(?:[:=]|\.{2,})\s*(\d+)""", RegexOption.IGNORE_CASE)
+    private val fdxbNationalRe = Regex("""National\s*(?:ID\s+)?Code\s*(?:[:=]|\.{2,})\s*(\d+)""", RegexOption.IGNORE_CASE)
     private val fdxbInlineRe = Regex("""FDX-B[^\n]*?(?:Country|CC)\s*[:=]\s*(\d+)[^\n]*?(?:ID|National)\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
     private val t55xxChipRe = Regex("""Chip\s+type\s*[.:]+\s*(Q5/T5555|T55x7|T5555|Q5)""", RegexOption.IGNORE_CASE)
     private val t55xxModRe = Regex("""Modulation\s*[.:]+\s*([A-Za-z0-9/_ -]+)""", RegexOption.IGNORE_CASE)
     private val t55xxRateRe = Regex("""Bit\s+rate\s*[.:]+\s*([^\n]+)""", RegexOption.IGNORE_CASE)
     private val t55xxPwdRe = Regex("""Password\s+(?:set|mode)\s*[.:]+\s*(Yes|No)""", RegexOption.IGNORE_CASE)
+    // cmdlft55xx.c prints this with inconsistent spacing across commands/versions:
+    // "found valid password [ 51243648 ]" / "... password : [ ... ]" / "... password: [ ... ]"
+    private val t55xxFoundPwdRe = Regex("""found\s+valid\s+password\s*:?\s*\[\s*([0-9A-Fa-f]{8})\s*\]""", RegexOption.IGNORE_CASE)
+    // printed by `lf t55xx detect` when no downlink mode/modulation combination reads the tag,
+    // which is what a password-protected T5577 looks like before it is unlocked
+    private val t55xxUndetectedRe = Regex("""Could\s+not\s+detect\s+modulation\s+automatically""", RegexOption.IGNORE_CASE)
 
     // Hardware capability patterns (upstream cmdhw.c hw version / hw status)
     private val extFlashRe = Regex(
@@ -336,19 +349,41 @@ internal object TagParser {
             val mod = t55xxModRe.find(cleanText)?.groupValues?.getOrNull(1)?.trim() ?: "Unknown"
             val rate = t55xxRateRe.find(cleanText)?.groupValues?.getOrNull(1)?.trim() ?: "Unknown"
             val locked = t55xxPwdRe.find(cleanText)?.groupValues?.getOrNull(1).equals("Yes", ignoreCase = true)
+            val foundPwd = t55xxFoundPwdRe.find(cleanText)?.groupValues?.getOrNull(1)?.uppercase()
             return DetectedTag(
                 family = TagFamily.T55XX,
                 frequency = TagFrequency.LF_125,
                 title = "$chip Rewritable Blank",
                 summaryBadge = if (locked) "Password Locked · $mod" else "Writable · $mod",
                 uidOrId = chip,
-                fields = listOf(
-                    "Chip" to chip,
-                    "Modulation" to mod,
-                    "Bit Rate" to rate,
-                    "Password" to if (locked) "Enabled (locked)" else "None"
-                ),
-                passwordLocked = locked
+                fields = buildList {
+                    add("Chip" to chip)
+                    add("Modulation" to mod)
+                    add("Bit Rate" to rate)
+                    add("Password" to if (locked) "Enabled (locked)" else "None")
+                    foundPwd?.let { add("Found Password" to it) }
+                },
+                passwordLocked = locked,
+                t55xxPassword = foundPwd
+            )
+        }
+
+        // `lf t55xx detect` read nothing. A password protected T5577 looks like that until it is
+        // unlocked, and so do an empty antenna and other tags: offer the password check, claim nothing.
+        if (t55xxUndetectedRe.containsMatchIn(cleanText)) {
+            val foundPwd = t55xxFoundPwdRe.find(cleanText)?.groupValues?.getOrNull(1)?.uppercase()
+            return DetectedTag(
+                family = TagFamily.T55XX,
+                frequency = TagFrequency.LF_125,
+                title = "T55xx Not Read",
+                summaryBadge = "No tag in place, or password locked",
+                uidOrId = T55XX_UNREAD,
+                fields = buildList {
+                    add("Status" to "No modulation found: password locked, out of place, or not a T55xx")
+                    foundPwd?.let { add("Found Password" to it) }
+                },
+                passwordLocked = true,
+                t55xxPassword = foundPwd
             )
         }
 

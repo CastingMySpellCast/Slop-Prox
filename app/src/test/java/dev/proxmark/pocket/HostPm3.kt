@@ -61,8 +61,7 @@ class HostPm3Launcher(root: File) : Pm3Launcher {
 }
 
 /** native/test/fake_pm3.py, a reader that answers over TCP. */
-class FakeReader : AutoCloseable {
-    val port: Int = ServerSocket(0).use { it.localPort }
+class FakeReader(val port: Int = ServerSocket(0).use { it.localPort }) : AutoCloseable {
     private val process: Process
     private val log = StringBuffer()
 

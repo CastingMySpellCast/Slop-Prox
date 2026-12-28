@@ -1,0 +1,3 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[33m=[0m] Press [32m<Enter>[0m to exit
+[33m[\][0m Received [33m100000[0m / [33m100000[0m bytes  ([33m100[0m%)[33m[|][0m Received [33m100000[0m / [33m100000[0m bytes  ([33m100[0m%)
+[[32m+[0m] Got [33m100000[0m samples

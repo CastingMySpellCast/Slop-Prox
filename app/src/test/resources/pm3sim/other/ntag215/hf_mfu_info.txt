@@ -1,0 +1,65 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> 
+[[33m=[0m] --- [36mTag Information[0m --------------------------
+[[32m+[0m]       TYPE: [33mNTAG 215 504bytes (NT2H1511G0DU)[0m
+[[32m+[0m]        UID: [32m04 A1 B2 C3 D4 E5 F6 [0m
+[[32m+[0m]     UID[0]: 04, NXP Semiconductors Germany
+[[32m+[0m]       BCC0: 9F ( [32mok[0m )
+[[32m+[0m]       BCC1: 04 ( [32mok[0m )
+[[32m+[0m]   Internal: 48 ( [32mdefault[0m )
+[[32m+[0m]       Lock: 00 00  - 0000000000000000
+[[32m+[0m]        OTP: [33mE1 10 3E 00 [0m - 11100001000100000011111000000000
+
+[[33m=[0m] --- [36mNDEF Message[0m
+[[32m+[0m] Capability Container: [33mE1103E00[0m
+[[32m+[0m]   E1: NDEF Magic Number
+[[32m+[0m]   10: version 1.0 supported by tag
+[[32m+[0m]   3E: Physical Memory Size: 496 bytes
+[[32m+[0m]   3E: NDEF Memory Size: 496 bytes
+[[32m+[0m]   00: Read access granted without any security
+[[32m+[0m]   00: Write access granted without any security
+
+[[33m=[0m] --- [36mTag Silicon Information[0m
+[[33m=[0m]        Wafer Counter: 33340056 ( 0x1FCBA98 )
+[[33m=[0m]    Wafer Coordinates: x 673, y 434 (0x2A1, 0x1B2)
+[[33m=[0m]            Test Site: 3
+
+[[33m=[0m] --- [36mTag Counter[0m
+[[33m=[0m]        [02]: 00 00 00 
+
+[[33m=[0m] --- [36mTag Signature[0m
+[[33m=[0m]              TAG IC Signature: 0102030405060708090A0B0C0D0E0F10
+[[33m=[0m]                              : 1112131415161718191A1B1C1D1E1F20
+[[32m+[0m]        Signature verification: [31mfailed[0m
+
+[[33m=[0m] --- [36mTag Version[0m
+[[33m=[0m]        Raw bytes: [33m0004040201001103[0m
+[[33m=[0m]      Reported as: NTAG 215 ( NT2H1511G0DUx )
+[[33m=[0m]        Vendor ID: 04, NXP Semiconductors Germany
+[[33m=[0m]     Product type: NTAG
+[[33m=[0m]  Product subtype: 02, 50pF
+[[33m=[0m]    Major version: 01
+[[33m=[0m]    Minor version: 00
+[[33m=[0m]             Size: 11, (512 - 256 bytes)
+[[33m=[0m]    Protocol type: 03, ISO14443-3 Compliant
+
+[[33m=[0m] --- [36mTag Configuration[0m
+[[33m=[0m]   cfg0 [131/0x83]: [33m040000FF[0m
+[[33m=[0m]                     - strong modulation mode enabled
+[[33m=[0m]                     - pages don't need authentication
+[[33m=[0m]   cfg1 [132/0x84]: [33m00050000[0m
+[[33m=[0m]                     - [32mUnlimited password attempts[0m
+[[33m=[0m]                     - NFC counter disabled
+[[33m=[0m]                     - NFC counter not protected
+[[33m=[0m]                     - user configuration writeable
+[[33m=[0m]                     - write access is protected with password
+[[33m=[0m]                     - 05, Virtual Card Type Identifier is default
+[[33m=[0m]   PWD  [133/0x85]: 00000000 ( cannot be read )
+[[33m=[0m]   PACK [134/0x86]: 0000     ( cannot be read )
+[[33m=[0m]   RFU  [134/0x86]:     0000 ( cannot be read )
+
+[[32m+[0m] --- [36mKnown EV1/NTAG passwords[0m
+[[32m+[0m] Password... [32mFFFFFFFF[0m  pack... [32m0000[0m
+[[33m=[0m] 
+[[33m=[0m] --- [36mFingerprint[0m
+[[33m=[0m] n/a
+

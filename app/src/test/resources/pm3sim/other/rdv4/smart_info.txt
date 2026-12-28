@@ -1,0 +1,41 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[33m=[0m] --- [36mSmartcard Information[0m ---------
+[[33m=[0m] ISO7816-3 ATR... 3B 8F 80 01 80 4F 0C A0 00 00 03 06 03 00 01 00 00 00 00 6A 
+[[33m=[0m] Fingerprint..... NXP/Philips MIFARE Classic 1K (as per PCSC std part3)
+[[33m=[0m] http://www.nxp.com/#/pip/pip=[pfp=41863]|pp=[t=pfp,i=41863]
+[[33m=[0m] Oyster card - Transport for London (first-gen)
+[[33m=[0m] https://en.wikipedia.org/wiki/Oyster_card
+[[33m=[0m] ACOS5/1k Mirfare
+[[33m=[0m] vivotech ViVOcard Contactless Test Card
+[[33m=[0m] Bangkok BTS Sky SmartPass
+[[33m=[0m] Mifare Classic 1K (block 0 re-writeable)
+[[33m=[0m] Electric vehicle charging card of the German Telekom, acting as EMSP GetCharge
+[[33m=[0m] Electric vehicle charging card of the EMSP Stadtwerke Muenchen (SWM), ladenetz.de, Germany
+[[33m=[0m] Electric vehicle charging card of the EMSP EinfachStromLaden of Maingau-Energie, Germany
+[[33m=[0m] Scouter carsharing customer card in Germany
+[[33m=[0m] https://scouter.de/
+[[33m=[0m] DKV Euro Service +charge (Transport)
+[[33m=[0m] https://www.dkv-mobility.com/en/fuelling/fuel-card/dkv-card-charge/
+[[33m=[0m] Andante (Transport)
+[[33m=[0m] Kazakhstan 'Onay' transport card (Transport)
+[[33m=[0m] https://onay.kz
+[[33m=[0m] Warsaw City Card (Transport)
+[[33m=[0m] https://www.wtp.waw.pl/en/warsaw-city-card/
+[[33m=[0m] Medellin Civica Card (Transport)
+[[33m=[0m] https://civica.metrodemedellin.gov.co/
+[[33m=[0m] fluo 67 Billet sans contact (Rechargeable) (Transport)
+[[33m=[0m] https://www.ctbr67.fr/tarifs/billettique-fluo-grandest-67/billet-sans-contact/
+
+[[33m=[0m] ATR
+[[33m=[0m]     - TD1 (First offered transmission protocol, presence of TA2..TD2) [ 0x80 ] Protocol [32mT0[0m
+[[33m=[0m]     - TD2 (A supported protocol or more global parameters, presence of TA3..TD3) [ 0x01 ] Protocol [32mT1[0m
+[[33m=[0m]     Historical bytes ( 15 )
+[[33m=[0m]     00: 80 4F 0C A0 00 00 03 06 03 00 01 00 00 00 00    | .O.............
+
+[[33m=[0m] D/F (TA1)
+[[33m=[0m] Using default values...
+[[33m=[0m] 	- Di 1
+[[33m=[0m] 	- Fi 372
+[[33m=[0m] 	- F  5.0 MHz
+[[33m=[0m] 	- Cycles/ETU 372
+[[33m=[0m] 	- 10752.7 bits/sec at 4 MHz
+[[33m=[0m] 	- 13440.9 bits/sec at Fmax (5.0MHz)

@@ -1,0 +1,4 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[33m=[0m] Measuring LF antenna at [33m125.00[0m kHz
+[[33m=[0m] Press [32mpm3 button[0m or [32m<Enter>[0m to exit
+[[33m=[0m] 0 mV /  0 V / 71 Vmax   [[33m=[0m] 21300 mV / 21 V / 21 Vmax   [[33m=[0m] 21358 mV / 21 V / 21 Vmax   [[33m=[0m] 21401 mV / 21 V / 21 Vmax   [[33m=[0m] 21420 mV / 21 V / 21 Vmax   [[33m=[0m] 21409 mV / 21 V / 21 Vmax   [2K
+[[33m=[0m] Done!

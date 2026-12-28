@@ -1,0 +1,13 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[33m=[0m] Using scan mode
+
+[[33m=[0m] --- [36mTag Information[0m ---------------------------
+[[32m+[0m] UID....... [32mE0 07 00 00 12 34 56 78[0m
+[[32m+[0m] TYPE MATCH [33mTexas Instrument; Tag-it HF-I Plus Inlay; 64x32bit[0m
+[[32m+[0m] SYSINFO... 00 0F 78 56 34 12 00 00 07 E0 00 00 3F 03 8B 
+[[32m+[0m] DSFID..... 0x00
+[[32m+[0m] AFI....... 0x00
+[[32m+[0m] IC ref.... 0x8B
+[[32m+[0m] Tag memory layout (vendor dependent)
+[[32m+[0m]     [33m4[0m ( or [33m3[0m ) bytes/blocks x [33m64[0m blocks
+[[32m+[0m]     [33m256[0m total bytes
+

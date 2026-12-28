@@ -19,6 +19,8 @@ import subprocess
 import tarfile
 from pathlib import Path
 
+from build import doc_files
+
 ROOT = Path(__file__).resolve().parent.parent
 SUBMODULE = ROOT / "third_party" / "proxmark3"
 NATIVE = ROOT / "native"
@@ -99,6 +101,9 @@ def main():
         if not folder.is_dir():
             folder = src / name
         shutil.copytree(folder, share / name, symlinks=True)
+    for name, path in doc_files(src):
+        (share / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, share / name)
     shutil.copy2(src / "doc/commands.json", out / "commands.json")
     print(out)
 

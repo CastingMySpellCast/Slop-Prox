@@ -1,0 +1,31 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[32m+[0m] loaded [32m1[0m user keys
+[[32m+[0m] loaded [32m64[0m hardcoded keys
+[[33m=[0m] Start check for keys...
+[[33m=[0m] .................................
+[[33m=[0m] Time in checkkeys [33m0.0s[0m
+
+[[33m=[0m] Testing to read key B...
+
+[[32m+[0m] -----+-----+--------------+---+--------------+----
+[[32m+[0m]  Sec | Blk | key A        |res| key B        |res
+[[32m+[0m] -----+-----+--------------+---+--------------+----
+[[32m+[0m]  [33m000[0m | 003 | [32mFFFFFFFFFFFF[0m | [32;1m1[0m | [32mFFFFFFFFFFFF[0m | [32;1m1[0m 
+[[32m+[0m]  [33m001[0m | 007 | [32mFFFFFFFFFFFF[0m | [32;1m1[0m | [32mFFFFFFFFFFFF[0m | [32;1m1[0m 
+[[32m+[0m]  [33m002[0m | 011 | [32mFFFFFFFFFFFF[0m | [32;1m1[0m | [32mFFFFFFFFFFFF[0m | [32;1m1[0m 
+[[32m+[0m]  [33m003[0m | 015 | [32mFFFFFFFFFFFF[0m | [32;1m1[0m | [32mFFFFFFFFFFFF[0m | [32;1m1[0m 
+[[32m+[0m]  [33m004[0m | 019 | [32mFFFFFFFFFFFF[0m | [32;1m1[0m | [32mFFFFFFFFFFFF[0m | [32;1m1[0m 
+[[32m+[0m]  [33m005[0m | 023 | [32mFFFFFFFFFFFF[0m | [32;1m1[0m | [32mFFFFFFFFFFFF[0m | [32;1m1[0m 
+[[32m+[0m]  [33m006[0m | 027 | [32mFFFFFFFFFFFF[0m | [32;1m1[0m | [32mFFFFFFFFFFFF[0m | [32;1m1[0m 
+[[32m+[0m]  [33m007[0m | 031 | [32mFFFFFFFFFFFF[0m | [32;1m1[0m | [32mFFFFFFFFFFFF[0m | [32;1m1[0m 
+[[32m+[0m]  [33m008[0m | 035 | [32mFFFFFFFFFFFF[0m | [32;1m1[0m | [32mFFFFFFFFFFFF[0m | [32;1m1[0m 
+[[32m+[0m]  [33m009[0m | 039 | [32mFFFFFFFFFFFF[0m | [32;1m1[0m | [32mFFFFFFFFFFFF[0m | [32;1m1[0m 
+[[32m+[0m]  [33m010[0m | 043 | [32mFFFFFFFFFFFF[0m | [32;1m1[0m | [32mFFFFFFFFFFFF[0m | [32;1m1[0m 
+[[32m+[0m]  [33m011[0m | 047 | [32mFFFFFFFFFFFF[0m | [32;1m1[0m | [32mFFFFFFFFFFFF[0m | [32;1m1[0m 
+[[32m+[0m]  [33m012[0m | 051 | [32mFFFFFFFFFFFF[0m | [32;1m1[0m | [32mFFFFFFFFFFFF[0m | [32;1m1[0m 
+[[32m+[0m]  [33m013[0m | 055 | [32mFFFFFFFFFFFF[0m | [32;1m1[0m | [32mFFFFFFFFFFFF[0m | [32;1m1[0m 
+[[32m+[0m]  [33m014[0m | 059 | [32mFFFFFFFFFFFF[0m | [32;1m1[0m | [32mFFFFFFFFFFFF[0m | [32;1m1[0m 
+[[32m+[0m]  [33m015[0m | 063 | [32mFFFFFFFFFFFF[0m | [32;1m1[0m | [32mFFFFFFFFFFFF[0m | [32;1m1[0m 
+[[32m+[0m] -----+-----+--------------+---+--------------+----
+[[32m+[0m] ( [31m0[0m:Failed / [32m1[0m:Success )
+
+

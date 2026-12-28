@@ -102,10 +102,12 @@ internal class StreamingUtf8Collector(
         .onUnmappableCharacter(CodingErrorAction.REPLACE)
     private var pending = ByteArray(0)
     private val buffer = StringBuilder()
+    private var finished = false
 
+    // a killed client's reader thread can still deliver after the result was taken
     @Synchronized
     override fun onOutputBytes(data: ByteArray, length: Int) {
-        if (length <= 0) return
+        if (finished || length <= 0) return
         val combined = if (pending.isEmpty()) {
             ByteBuffer.wrap(data, 0, length)
         } else {
@@ -131,6 +133,8 @@ internal class StreamingUtf8Collector(
 
     @Synchronized
     fun finish(): String {
+        if (finished) return buffer.toString()
+        finished = true
         val tail = ByteBuffer.wrap(pending)
         pending = ByteArray(0)
         val chars = CharBuffer.allocate(tail.remaining() + 4)
