@@ -43,6 +43,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.proxmark.pocket.PocketModel
+import dev.proxmark.pocket.LocalPocketExtras
 import dev.proxmark.pocket.R
 import dev.proxmark.pocket.Symbol
 import dev.proxmark.pocket.startChooser
@@ -292,8 +293,8 @@ private fun Document(controller: PassportController, record: PassportRecord) {
     }
 }
 
-private val OK_GREEN = Color(0xFF2E7D32)
-private val WARN_AMBER = Color(0xFFB26A00)
+private val okColor: Color @Composable get() = LocalPocketExtras.current.success
+private val warnColor: Color @Composable get() = LocalPocketExtras.current.warning
 
 private fun picture(file: File?): Bitmap? = file?.let { runCatching { BitmapFactory.decodeFile(it.path) }.getOrNull() }
 
@@ -366,7 +367,7 @@ private fun DataPage(record: PassportRecord) {
         val failed = mrz.failedChecks
         Text(
             if (failed.isEmpty()) "All MRZ check digits are valid." else "Check digits failed: ${failed.joinToString()}.",
-            color = if (failed.isEmpty()) OK_GREEN else colorScheme.error, style = typography.bodySmall
+            color = if (failed.isEmpty()) okColor else colorScheme.error, style = typography.bodySmall
         )
     }
     val mismatches = record.sod.hashes.count { it.status == SodHash.MISMATCH }
@@ -390,7 +391,7 @@ private fun Field(label: String, value: String, check: Boolean? = null, modifier
             if (check != null) {
                 Text(
                     if (check) "  ✓" else "  ✗ check digit", fontSize = 12.sp,
-                    color = if (check) OK_GREEN else colorScheme.error
+                    color = if (check) okColor else colorScheme.error
                 )
             }
         }
@@ -473,11 +474,11 @@ private fun Security(record: PassportRecord) {
     val mismatches = sod.hashes.count { it.status == SodHash.MISMATCH }
     val checked = sod.hashes.count { it.status != SodHash.NOT_CHECKED }
     val (headline, color) = when {
-        !sod.available -> sod.message to WARN_AMBER
+        !sod.available -> sod.message to warnColor
         mismatches > 0 -> "$mismatches data group hash MISMATCH - contents do not match the signature" to colorScheme.error
-        sod.hashes.isEmpty() -> "EF_SOD carries no data group hash table." to WARN_AMBER
-        checked < sod.hashes.size -> "$checked of ${sod.hashes.size} data groups hash-matched" to WARN_AMBER
-        else -> "All ${sod.hashes.size} data groups hash-matched" to OK_GREEN
+        sod.hashes.isEmpty() -> "EF_SOD carries no data group hash table." to warnColor
+        checked < sod.hashes.size -> "$checked of ${sod.hashes.size} data groups hash-matched" to warnColor
+        else -> "All ${sod.hashes.size} data groups hash-matched" to okColor
     }
     Text(headline, style = typography.titleMedium, color = color)
     for (hash in sod.hashes) {
@@ -486,9 +487,9 @@ private fun Security(record: PassportRecord) {
             Text(
                 hash.status, Modifier.width(96.dp),
                 color = when (hash.status) {
-                    SodHash.MATCH -> OK_GREEN
+                    SodHash.MATCH -> okColor
                     SodHash.MISMATCH -> colorScheme.error
-                    else -> WARN_AMBER
+                    else -> warnColor
                 }
             )
             Text(hash.expected, Modifier.weight(1f), fontFamily = FontFamily.Monospace, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -545,7 +546,7 @@ private fun Files(record: PassportRecord) {
                     Text(
                         if (entry.state == FileState.PRESENT) "${entry.file?.length() ?: 0} B" else entry.state.label,
                         style = typography.labelMedium,
-                        color = if (entry.state == FileState.PRESENT) OK_GREEN else WARN_AMBER
+                        color = if (entry.state == FileState.PRESENT) okColor else warnColor
                     )
                 }
                 Text(entry.note, style = typography.bodySmall, color = colorScheme.onSurfaceVariant)
