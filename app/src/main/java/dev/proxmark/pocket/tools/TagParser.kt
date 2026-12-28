@@ -1228,6 +1228,12 @@ internal object TagParser {
     )
     // the fm11rf08s_recovery script
     private val dataDumpedRe = Regex("""Data has been dumped to\s+`([^`\n]+)`""", RegexOption.IGNORE_CASE)
+    // the fm11rf08s_full script names the file, writes it, then says whether that worked. Nothing from
+    // hf_mf_tnp3_dump is listed here: it saves the blocks decrypted, which is not what a card holds.
+    private val cardDataDumpedRe = Regex(
+        """Dump card data to file\.\.\.[ \t]+([^\n]{1,1024}?\.bin)[ \t]*\n""" +
+            """(?:[^\n]*Bad data exists[^\n]*\n)?[^\n]*Save file operations \( ok \)"""
+    )
     // fileutils.c: "Found keys have been dumped to `hf-mf-UID-key.bin`", after `chk` and `autopwn`
     private val keysDumpedRe = Regex("""Found keys have been dumped to\s+`([^`\n]+\.bin)`""", RegexOption.IGNORE_CASE)
     // fileutils.c: the key file a dump or check was given
@@ -1269,7 +1275,8 @@ internal object TagParser {
         val loaded = if (isWriteCommand(lowerCmd)) emptyList() else paths(keysLoadedRe).map { it.second }.toList()
 
         val dumps = if (lowerCmd.split(';').all { notACardCommandRe.containsMatchIn(it.trim()) }) emptyList() else {
-            (saved.asSequence().map { it.range.first to it.groupValues[2] } + paths(savedJsonRe) + paths(dataDumpedRe))
+            (saved.asSequence().map { it.range.first to it.groupValues[2] } +
+                paths(savedJsonRe) + paths(dataDumpedRe) + paths(cardDataDumpedRe))
                 .sortedBy { it.first }
                 .map { it.second }
                 .filter { it.substringAfterLast('.').lowercase() in dumpExtensions }

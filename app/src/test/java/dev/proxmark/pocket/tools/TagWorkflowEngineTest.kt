@@ -555,6 +555,27 @@ class TagWorkflowEngineTest {
         assertNull(TagParser.extractSavedArtifacts(named, "script run mine").first)
     }
 
+    @Test fun theDumpOfTheFullRecoveryScriptIsTheCardsDump() {
+        // fm11rf08s_full.py, its colours gone: 18 sectors
+        val folder = temp.newFolder("full")
+        val dump = File(folder, "hf-mf-DEADBEEF-dump18.bin").apply { writeBytes(ByteArray(1152) { (it % 251).toByte() }) }
+        fun output(path: String, result: String = "Save file operations ( ok )") =
+            "[=] \n[=] Dump card data to file... $path\n" +
+                "[=] Bad data exists, and has been saved as 0xFF\n[+]  $result\n"
+        val saved = ingest(scanned(), "script run fm11rf08s_full", output(dump.absolutePath))
+        assertEquals(dump.absolutePath, saved.lastDumpFile)
+        assertEquals(dump.absolutePath, saved.lastHfDump?.dumpFile)
+        assertTrue(saved.nextSteps().any { it.id == "mf_step2_view" })
+        assertTrue(saved.nextSteps().any { it.id == "mf_step2_restore" })
+        // one that was not written, or names another card
+        val failed = "Save file operations: [Errno 28] No space left on device ( fail )"
+        assertNull(ingest(scanned(), "script run fm11rf08s_full", output("/d/x/hf-mf-DEADBEEF-dump18.bin", failed)).lastDumpFile)
+        assertNull(ingest(scanned(), "script run fm11rf08s_full", output("/d/hf-mf-11223344-dump18.bin")).lastDumpFile)
+        // decrypted blocks are not a copy to write to a card
+        val decrypted = "Wrote a BIN dump to:  toydump_2026-12-28_101010-DEADBEEF.bin\n"
+        assertNull(ingest(scanned(), "script run hf_mf_tnp3_dump", decrypted).lastDumpFile)
+    }
+
     @Test fun chainedCommandsStillSayWhichCardWasRead() {
         val after = ingest(WorkflowContext(), "hf mf info; hf mf sim --1k", fixture("hf/mf-info-mfc1k"))
         assertEquals("DEADBEEF", after.detectedTag?.uidOrId)
