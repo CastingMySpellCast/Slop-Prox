@@ -43,11 +43,11 @@ object InputPrompts {
      */
     fun readsTypedLines(command: String, userDir: File, shareDir: File): Boolean {
         val name = scriptName(command) ?: return false
-        return listOf(Triple("luascripts", ".lua", luaRead), Triple("pyscripts", ".py", pythonRead)).any { (dir, suffix, read) ->
+        return listOf(Triple("luascripts", ".lua", ::luaReads), Triple("pyscripts", ".py", ::pythonReads)).any { (dir, suffix, reads) ->
             val file = if (name.endsWith(suffix, ignoreCase = true)) name else name + suffix
             listOf(File(userDir, file), File(userDir, "$dir/$file"), File(shareDir, "$dir/$file"))
                 .plus(listOfNotNull(File(file).takeIf { it.isAbsolute }))
-                .any { it.isFile && it.length() < MAX_SCRIPT && read.containsMatchIn(it.readText()) }
+                .any { it.isFile && it.length() < MAX_SCRIPT && reads(it.readText()) }
         }
     }
 
@@ -98,8 +98,17 @@ object InputPrompts {
 
     private const val MAX_SCRIPT = 1_000_000L
     private val scriptRun = Regex("""^sc(?:r(?:i(?:pt?)?)?)?\s+r(?:un?)?\s+(\S+)""")
-    // utils.confirm wants a y or n, so only the script's own reads count
+    // utils.input takes Enter for its default, as lf_em4100_bulk's "yes, program it".
+    // utils.confirm wants a y or n, and where a script asks that first it also takes
+    // an Enter that came too early.
+    private fun luaReads(source: String): Boolean =
+        luaRead.containsMatchIn(source) || luaInput.containsMatchIn(source) && !luaConfirm.containsMatchIn(source)
+
+    private fun pythonReads(source: String): Boolean = pythonRead.containsMatchIn(source)
+
     private val luaRead = Regex("""\bio\.read\s*\(""")
+    private val luaInput = Regex("""\butils\.input\s*\(""")
+    private val luaConfirm = Regex("""\butils\.confirm\s*\(""")
     private val pythonRead = Regex("""(?<![\w.])input\s*\(""")
     private val escapes = Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]|\u001B\\][^\u0007\u001B]*(?:\u0007|\u001B\\\\)")
     private val yesNo = Regex("""\[y/n]|\(y/n\)|\(y or n\)|y\(es\)/n\(o\)""")

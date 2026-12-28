@@ -184,6 +184,8 @@ class ConsoleInputTest {
         assertTrue(reads("script run lf_hid_bulkclone -x 1"))
         assertTrue(reads("scr r lf_t55xx_fix.lua"))
         assertTrue(reads("script run paxton_net"))
+        // its question takes Enter as "yes, program the next card"
+        assertTrue(reads("script run lf_em4100_bulk"))
         // these are stopped with Enter, as their own text says
         assertFalse(reads("script run hf_mf_keycheck"))
         assertFalse(reads("script run hf_14a_simapdu"))
