@@ -274,7 +274,15 @@ internal fun WorkspaceInspectorSheet(
                 val outExt = if (ext == "eml") "eml" else "bin"
                 val suggestedName = "${entry.file.nameWithoutExtension}_edited.$outExt"
                 val cloneCmdTemplate: String? = when (structured) {
-                    is StructuredDump.Mifare -> "hf mf cload -f $suggestedName"
+                    is StructuredDump.Mifare -> {
+                        val size = when (structured.totalBytes) {
+                            320 -> "--mini "
+                            2048 -> "--2k "
+                            4096 -> "--4k "
+                            else -> ""
+                        }
+                        "hf mf cload $size-f $suggestedName"
+                    }
                     is StructuredDump.Ntag -> "hf mfu restore -f $suggestedName"
                     is StructuredDump.T55xx -> "lf t55xx restore -f $suggestedName"
                     else -> null

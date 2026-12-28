@@ -97,6 +97,23 @@ class TagWorkflowEngineTest {
         assertTrue(step2.any { it.command.startsWith("hf mf view -f ") })
     }
 
+    @Test fun largerClassicCardsNameTheirSizeWhenLoadingADump() {
+        val scan = """
+            [+] UID: 04 A1 B2 C3
+            [+] ATQA: 00 02
+            [+] SAK: 18 [2]
+            [+] Valid ISO 14443-A tag found: MIFARE Classic 4K
+        """.trimIndent()
+        val autopwn = "[+] Saved 4096 bytes to binary file `hf-mf-04A1B2C3-dump.bin`"
+        val context = TagWorkflowEngine.ingest(
+            TagWorkflowEngine.ingest(WorkflowContext(), "auto", scan), "hf mf autopwn --4k", autopwn
+        )
+
+        val commands = context.nextSteps().map { it.command }
+        assertTrue("hf mf cload --4k -f hf-mf-04A1B2C3-dump.bin" in commands)
+        assertTrue("hf mf eload --4k -f hf-mf-04A1B2C3-dump.bin; hf mf sim --4k -u 04A1B2C3" in commands)
+    }
+
     @Test fun em410xScanRemembersCredentialWhenCheckingT5577Blank() {
         val emOutput = """
             [+] EM 410x ID: 0F0368568B

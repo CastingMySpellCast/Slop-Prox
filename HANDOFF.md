@@ -68,7 +68,7 @@ Medium
 - [ ] `Pm3ForegroundService.kt:93` no `onTimeout()`: a long Wi-Fi or offline session crashes on Android 15.
 - [ ] `nativebridge/ProcessPm3Engine.kt:163` pressing Enter early answers the outdated-bootloader question.
 - [ ] `transport/BleLink.kt:507` failed Bluetooth LE writes count as delivered.
-- [ ] `tools/TagWorkflowEngine.kt:297` 2K and 4K clone and simulate lack the size option and always fail.
+- [x] `tools/TagWorkflowEngine.kt:297` 2K and 4K clone and simulate lack the size option and always fail.
 
 `native/test/audit-findings.md` on `claude/iceman-parity-tests` lists smaller client issues.
 
