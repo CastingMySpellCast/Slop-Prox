@@ -407,6 +407,9 @@ for card in [None, "mfc1k"]:
           "hf xerox info", "hf xerox reader", "hf 15 info", "hf 15 reader", "hf vas reader", "hf protectimus info",
           "hf mfp info", "hf ntag424 info", "hf iclass info", "hf iclass reader")
 
+# -- the one card here which only talks ---------------------------------------
+cases("thinfilm", None, "hf thinfilm info")
+
 # -- MIFARE Classic -----------------------------------------------------------
 cases("mfc1k", None,
       "hf mf info", "hf mf info -v", "hf mf info -n -v", "hf mf info --blk 4 -k FFFFFFFFFFFF",

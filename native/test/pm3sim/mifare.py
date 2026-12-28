@@ -198,12 +198,17 @@ def _iso14a_exchange(dev, cmd):
     return b""
 
 
+def _classic(dev):
+    """The card on the antenna if it is a MIFARE Classic; to these commands anything else is none."""
+    return dev.hf if isinstance(dev.hf, Mifare1a) else None
+
+
 # -- key check / read / write -------------------------------------------------
 
 @on("CMD_HF_MIFARE_CHKKEYS")
 def chkkeys(dev, pkt):
     """keytype, blockno, cleartrace, rfu, keycnt, then keycnt*6 bytes of keys."""
-    card_ = dev.hf
+    card_ = _classic(dev)
     keytype, blockno, _clear, _rfu, keycnt = pkt.data[0], pkt.data[1], pkt.data[2], pkt.data[3], pkt.data[4]
     keys = pkt.data[5:5 + keycnt * 6]
     if card_ is None:
@@ -225,7 +230,7 @@ def chkkeys_fast(dev, pkt):
     keyA[6], keyB[6]), then an 8-byte bitmask of found key A's (bit 2n) and key
     B's (bit 2n+1) for sectors 0..63, a 2-byte extension for sectors 64..79, and
     a strategy-1 marker byte."""
-    card_ = dev.hf
+    card_ = _classic(dev)
     sectorcnt, first_chunk, last_chunk, strategy, use_flash, key_count = pkt.data[0:6]
     singlesector = struct.unpack_from("<H", pkt.data, 6)[0]
     keys = pkt.data[13:13 + key_count * 6]  # header is 6 + u16 + skip_sectors[5] = 13 bytes
@@ -267,7 +272,7 @@ def chkkeys_fast(dev, pkt):
 def readbl(dev, pkt):
     blockno, keytype = pkt.data[0], pkt.data[1]
     key = pkt.data[2:8]
-    card_ = dev.hf
+    card_ = _classic(dev)
     if card_ is not None and card_.key_matches(blockno, keytype, key) and blockno < card_.blocks:
         dev.reply("CMD_HF_MIFARE_READBL", card_.read_block(blockno))
     else:
@@ -278,7 +283,7 @@ def readbl(dev, pkt):
 def readsc(dev, pkt):
     sectorno, keytype = pkt.data[0], pkt.data[1]
     key = pkt.data[2:8]
-    card_ = dev.hf
+    card_ = _classic(dev)
     first = _first_block(sectorno)
     count = _blocks_in_sector(sectorno)
     if card_ is not None and card_.key_matches(first, keytype, key):
@@ -293,7 +298,7 @@ def writebl_ex(dev, pkt):
     key = pkt.data[2:8]
     auth_cmd, write_cmd, block_no = pkt.data[1], pkt.data[8], pkt.data[9]
     data = pkt.data[10:10 + MFBLOCK]
-    card_ = dev.hf
+    card_ = _classic(dev)
     keytype = 0 if (auth_cmd & 0xFF) == MIFARE_AUTH_KEYA else 1
     if card_ is not None and card_.key_matches(block_no, keytype, key) and block_no < card_.blocks:
         if block_no != card_.trailer_of(block_no) or True:  # trailer rewrite allowed, like the firmware
@@ -311,7 +316,7 @@ def dump(dev, pkt):
     sectorcnt, retries = pkt.data[0], pkt.data[1]
     keya = pkt.data[2:2 + 40 * 6]
     keyb = pkt.data[2 + 40 * 6:2 + 80 * 6]
-    card_ = dev.hf
+    card_ = _classic(dev)
     block_status = bytearray(256)
     sector_status = bytearray(40)
     if card_ is None:
@@ -377,7 +382,7 @@ def eml_load(dev, pkt):
     into emulator memory (the real firmware reads it off the card with the
     given key; here the simulator already holds both)."""
     sectorcnt, keytype = pkt.data[0], pkt.data[1]
-    card_ = dev.hf
+    card_ = _classic(dev)
     loaded = bytearray(32)
     denied = bytearray(32)
     if card_ is None:
@@ -409,7 +414,7 @@ def simulate(dev, pkt):
 
 @on("CMD_HF_MIFARE_CIDENT")
 def cident(dev, pkt):
-    card_ = dev.hf
+    card_ = _classic(dev)
     flag = 0x0001 if (card_ is not None and card_.gen1a) else 0x0000  # MAGIC_FLAG_GEN_1A
     dev.reply(pkt.cmd, struct.pack("<H", flag))
 
@@ -418,7 +423,7 @@ def cident(dev, pkt):
 def csetbl(dev, pkt):
     params, blockno = pkt.data[0], pkt.data[1]
     data = pkt.data[2:2 + MFBLOCK]
-    card_ = dev.hf
+    card_ = _classic(dev)
     if card_ is None or not card_.gen1a or blockno >= card_.blocks:
         dev.reply(pkt.cmd, status="PM3_EUNDEF", reason=5)
         return
@@ -433,7 +438,7 @@ def csetbl(dev, pkt):
 @on("CMD_HF_MIFARE_CGETBL")
 def cgetbl(dev, pkt):
     params, blockno = pkt.data[0], pkt.data[1]
-    card_ = dev.hf
+    card_ = _classic(dev)
     if card_ is None or not card_.gen1a or blockno >= card_.blocks:
         dev.reply(pkt.cmd, status="PM3_EUNDEF")
         return
@@ -444,7 +449,7 @@ def cgetbl(dev, pkt):
 
 @on("CMD_HF_MIFARE_STATIC_NONCE")
 def static_nonce(dev, pkt):
-    card_ = dev.hf
+    card_ = _classic(dev)
     NONCE_FAIL, NONCE_NORMAL, NONCE_STATIC = 0, 2, 3
     if card_ is None:
         dev.reply(pkt.cmd, bytes([NONCE_FAIL]), status="PM3_ESOFT")

@@ -75,8 +75,11 @@ def prepare(args):
             wrapper(directory / name, f'{run} lib{name}.so "$@"')
 
     script = (tree / "tools/pm3_tests.sh").read_text()
-    script = script.replace("PYTHON=python3\n", f"PYTHON={phone.SHARED}/bin/python3\n")
-    script = script.replace("then break; fi", "then FAILED=1; fi")
+    for old, new in [("PYTHON=python3\n", f"PYTHON={phone.SHARED}/bin/python3\n"),
+                     ("then break; fi", "then FAILED=1; fi")]:
+        if old not in script:
+            raise SystemExit(f"tools/pm3_tests.sh no longer has {old!r}")
+        script = script.replace(old, new)
     # this one compiles firmware code, and a phone has no C compiler
     script = re.sub(r'(?m)^( *)if ! CheckExecute "PM5 RTC tick test".*$',
                     r'\1echo "PM5 RTC tick test skipped: it needs a C compiler"', script)
@@ -96,20 +99,26 @@ def main():
     device = phone.Phone(args.abi, args.out)  # builds the root once, before the wrappers need it
     tree, env = prepare(args)
     device.share_directory()
-    failed = []
+    failed, ignored = [], []
     for section in args.sections:
         command = ["bash", "tools/pm3_tests_android.sh", section] + (["--long"] if args.long else [])
         process = subprocess.Popen(command, cwd=tree, env={**os.environ, **env}, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, text=True, errors="replace")
+        before = len(failed)
         for line in process.stdout:
             sys.stdout.write(line)
             sys.stdout.flush()
             if "\u274c" in line:
                 failed.append(f"{section}: {line.split('[')[0].strip()}")
-        process.wait()
-    print(f"\n{len(failed)} failed")
-    for name in failed:
-        print("  " + name)
+            elif "IGNORED" in line:
+                ignored.append(f"{section}: {line.split('[')[0].strip()}")
+        # failed tests leave the status at 0 (see prepare), so any other means the script did not run
+        if process.wait() and len(failed) == before:
+            failed.append(f"{section}: the test script exited with status {process.returncode}")
+    for title, names in [("ignored", ignored), ("failed", failed)]:
+        print(f"\n{len(names)} {title}")
+        for name in names:
+            print("  " + name)
     raise SystemExit(1 if failed else 0)
 
 

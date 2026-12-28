@@ -1,12 +1,31 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The protocols `hf search` probes that no simulated card speaks ("no tag" at once),
 and a few device commands the other families need acknowledged."""
-from .core import on
+from .core import Card, card, on
+
+
+class Thinfilm(Card):
+    """An NFC Barcode tag, which only talks: manufacturer, format (4: https://), URL, 0xFE, CRC."""
+
+    def __init__(self):
+        body = bytes([0xB7, 0x04]) + b"proxmark.com" + b"\xfe\x00"
+        crc = 0x6363                                    # CRC_A, high byte first on this tag
+        for byte in body[:14]:
+            byte ^= crc & 0xFF
+            byte = (byte ^ (byte << 4)) & 0xFF
+            crc = (crc >> 8) ^ (byte << 8) ^ (byte << 3) ^ (byte >> 4)
+        self.data = body[:14] + crc.to_bytes(2, "big")
+
+
+card("thinfilm")(Thinfilm)
 
 
 @on("CMD_HF_THINFILM_READ")
 def thinfilm(dev, pkt):
-    dev.reply(pkt.cmd, status="PM3_ENODATA")
+    if isinstance(dev.hf, Thinfilm):
+        dev.reply(pkt.cmd, dev.hf.data)
+    else:
+        dev.reply(pkt.cmd, status="PM3_ENODATA")
 
 
 @on("CMD_HF_LEGIC_INFO")

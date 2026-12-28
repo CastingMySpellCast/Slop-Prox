@@ -1,7 +1,22 @@
-# Parity audit findings, not yet fixed
+# Parity audit findings
 
 Each was checked by a second automated pass, not by hand. Paths under $SCRATCH no longer exist.
-NoticesTest (R14) is already fixed by the merge of claude/iceman-full-parity.
+The findings below are as written at the time; this is where they stand now.
+
+| Finding | Now |
+|---|---|
+| BIONIC-1 to 7 | Fixed: patches 0954-0959, `-ffp-contract=off` in build.py |
+| BIONIC-10, F3, R1, R2, R3, R12, R13, R14, SBX-1 | Fixed: patches 0605, 0957, 0305-0309, 0606, 0610; build.py |
+| SBX-2 | Fixed: patch 0977, and pm3pty clears the signal mask |
+| BIONIC-8, F2 | Fixed: a Thinfilm card in pm3sim; the MIFARE commands ignore other cards |
+| R4, R5, R6 (most), R7, R8, R10, R11 | Fixed in cases.py, differential.py, upstream.py |
+| R6 (rest) | Open: `script run ... -h` cases; the waveshare/goodisplay image cases; a zero `hf 15` dump stops at its tag size |
+| R9 | Partly: protectimus is run. preferences.json, tmp, gui and share directories are still not compared |
+| R15 | Open: no list of expected differences |
+| BIONIC-9, SBX-7 | Open: need a newer Android image or a device |
+
+differential.py, online.py and upstream.py need an Android system image from dl.google.com. They
+were not run after these changes; the changed cases were checked with the desktop client only.
 
 ## BIONIC-1 (bug): hf thinfilm info / hf search lose the decoded NFC URL on Android 8.x (tag bytes used as printf format)
 

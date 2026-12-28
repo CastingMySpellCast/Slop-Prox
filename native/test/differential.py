@@ -27,6 +27,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -97,7 +98,7 @@ class Sides:
                 files[name] = hashlib.sha256(data).hexdigest()[:12]
         return self.normalise(side, number, output), files, status
 
-    def normalise(self, side, number, output):
+    def normalise(self, side, number, output, started=None):
         output = ANSI.sub("", output)
         for old, new in [
             (str(BASE / "run" / side / str(number)), "$CWD"),
@@ -107,11 +108,30 @@ class Sides:
             ("libpm3.so", "proxmark3"),
         ]:
             output = output.replace(old, new)
-        output = re.sub(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\dZ?", "$TIME", output)
+        output = mask_now(output, started if started is not None else time.time())
         output = re.sub(r"log_\d{8,14}\.txt", "log_$DATE.txt", output)
         # everything before the first prompt is the start up banner
         start = output.find("pm3 --> ")
         return (output[start:] if start >= 0 else output).rstrip()
+
+
+def mask_now(output, started):
+    """Replaces the times that are the clock's.  Dates decoded from card data stay, to be compared."""
+    def one(match):
+        try:
+            stamp = time.mktime(time.strptime(match[0][:19].replace("T", " "), "%Y-%m-%d %H:%M:%S"))
+        except (ValueError, OverflowError):
+            return match[0]
+        # a day either way covers a client that prints UTC or another zone
+        return "$TIME" if abs(stamp - started) < 86400 else match[0]
+
+    return re.sub(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\dZ?", one, output)
+
+
+def verdict(a, b):
+    """Whether the two sides' (output, files, status) count as the same."""
+    # a command both sides never finished has compared nothing
+    return a == b and a[0] != "TIMEOUT"
 
 
 def first_difference(a, b, context=3, limit=30):
@@ -143,9 +163,11 @@ def main():
         number, commands = item
         a = sides.run("desktop", number, commands, args.timeout)
         b = sides.run("android", number, commands, args.timeout)
-        if a == b:
+        if verdict(a, b):
             return None
         parts = [f"=== {number}: {' ; '.join(commands)}"]
+        if a == b:
+            parts.append("timeout on both sides")
         if a[2] != b[2]:
             parts.append(f"exit status: desktop {a[2]}, android {b[2]}")
         if a[1] != b[1]:

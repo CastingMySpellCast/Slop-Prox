@@ -14,6 +14,7 @@ import argparse
 import itertools
 import os
 import re
+import signal
 import socket
 import struct
 import subprocess
@@ -663,6 +664,15 @@ print('packed ' .. packed:gsub('.', function(c) return string.format('%02x', c:b
         output = self.run_commands("!grep SigIgn /proc/self/status")
         ignored = int(re.search(r"SigIgn:\s*([0-9a-f]+)", output).group(1), 16)
         self.assertFalse(ignored & (1 << (13 - 1)), "SIGPIPE is ignored in the child")
+
+    @unittest.skipUnless(os.path.exists("/proc/self/status"), "needs /proc")
+    def test_the_terminal_launcher_unblocks_signals(self):
+        def block():
+            signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGPIPE, signal.SIGQUIT, signal.SIGUSR1])
+
+        done = subprocess.run([str(BUILD / "pm3pty"), "-n", "--", "/bin/grep", "SigBlk", "/proc/self/status"],
+                              capture_output=True, text=True, timeout=30, preexec_fn=block, stdin=subprocess.DEVNULL)
+        self.assertEqual(int(re.search(r"SigBlk:\s*([0-9a-f]+)", done.stdout).group(1), 16), 0, done.stdout)
 
 
 if __name__ == "__main__":

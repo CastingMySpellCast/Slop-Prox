@@ -92,6 +92,11 @@ static void child_main(const char *slave_name, int keep, char **argv) {
     signal(SIGTERM, SIG_DFL);
     signal(SIGHUP, SIG_DFL);
     signal(SIGPIPE, SIG_DFL);
+    // an Android app's threads block SIGPIPE, SIGQUIT and SIGUSR1, and exec keeps
+    // the mask: a pipeline in a `!` command would then never end by SIGPIPE
+    sigset_t none;
+    sigemptyset(&none);
+    sigprocmask(SIG_SETMASK, &none, NULL);
     execv(argv[0], argv);
     fprintf(stderr, "pm3pty: cannot run %s: %s\n", argv[0], strerror(errno));
     _exit(127);

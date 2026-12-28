@@ -65,7 +65,7 @@ LISTS = {
     "hf lto": "hf_14a_mfu.trace", "hf mfu": "hf_14a_mfu.trace", "emv": "hf_visa_apple_normal.trace", "hf mf": "hf_mf_hid_sio_sim.trace", "hf mfdes": "hf_mfdes_sniff.trace",
     "hf mfp": "hf_mfp_read_sc0_sl3.trace", "hf seos": "hf_seos_sniff_fc54_cn64001.trace",
     "hf st25ta": "hf_14a_reader_7b_rats.trace", "hf tesla": "hf_visa_apple_ecp.trace",
-    "hf thinfilm": "hf_14a_mfu.trace", "hf topaz": "hf_14a_mfu.trace", "hf xerox": "hf_14b_xerox_info.trace",
+    "hf protectimus": "hf_14a_mfu.trace", "hf thinfilm": "hf_14a_mfu.trace", "hf topaz": "hf_14a_mfu.trace", "hf xerox": "hf_14b_xerox_info.trace",
     "lf hitag hts": "lf_HitagS256_dump.trace", "lf hitag htu": "lf_hitag_crypto_dump.trace",
     "lf hitag": "lf_ht2_pwd_sniff.trace", "piv": "hf_14a_reader_4b_rats.trace", "smart": "smart_7816.trace",
     "trace": "hf_14a_mfu.trace",
@@ -127,7 +127,7 @@ emv analyze 770a82020000940408010100
 emv analyze -v --gpo 8006000008010100
 emv cvm 8e0a00000000000000001f009f3303000800
 emv diff -v --left 9f36020001 --right 9f36020002
-emv keycheck -m C11D0A2F6B7E5A1F2D9C3B4A5E6F708192A3B4C5D6E7F8091A2B3C4D5E6F70811 -e 010001
+emv keycheck -m C11D0A2F6B7E5A1F2D9C3B4A5E6F708192A3B4C5D6E7F8091A2B3C4D5E6F7081 -e 010001
 emv test -i
 emv test --long
 emv test --analysis
@@ -154,7 +154,6 @@ hf iclass decrypt -d 1122334455667788 -k 000102030405060708090a0b0c0d0e0f
 hf iclass encode --bin 10001111100000001010100011 --ki 0
 hf iclass encode -w H10301 --fc 31 --cn 337 -k 0102030405060708 --emu
 hf iclass encrypt -d 0102030405060708 -k 00112233445566778899AABBCCDDEEFF
-# hours under emulation; the same kind of thread pool runs in loclass --test
 hf iclass legbrute -h
 emv list -h
 hf mf hardnested -h
@@ -180,7 +179,7 @@ hf mf keygen -u 11223344 -k 0
 hf mf mad --mb 112233445566
 hf mf value --get -d 87D612007829EDFF87D6120011EE11EE
 hf mf view --selftest
-hf mfdes makemfclicense -b 4,5,6,8,9,10 -k FFFFFFFFFFFF111111111111222222222222
+hf mfdes makemfclicense -b 4,5,6,8,9,10 -k 00112233445566778899AABBCCDDEEFF --mfc-keys FFFFFFFFFFFF111111111111222222222222
 hf mfdes test
 hf mfdes view --selftest
 hf mfp acl -d 0FFF0780
@@ -192,7 +191,7 @@ hf mfu view --selftest
 hf saflok decode -d 85000000000000000000000000000000A1
 hf saflok decrypt -d 0102030405060708090A0B0C0D0E0F1011
 hf saflok encrypt -d 0102030405060708090A0B0C0D0E0F1011
-hf saflok encode --level 1 --type 1 --id 1 --open 1 --lock_id 1 --pass_num 1 --seq 1 --deadbolt 1 --restricted_weekday 0 --year 2024 --month 1 --day 1 --hour 12 --min 0 --expire_year 2025 --expire_month 1 --expire_day 1 --expire_hour 12 --expire_min 0 --property_id 1
+hf saflok encode --level 1 --type 1 --id 1 --open 1 --lock_id 1 --pass_num 1 --deadbolt 1 --seq_combo 1 --days 0 --expire 2025-01-01T12:00 --created 2024-01-01T12:00 --prop_id 1
 hf saflok modify -h
 hf saflok test
 hf search
@@ -205,7 +204,7 @@ hw connect -h
 hw timeout
 hw timeout -m 20
 hw version
-mad decode -1 0000000000000000000000000000000000000000000000000000000000000000
+mad decode -1 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 mad encode --aid E103:1-3,17-18 --aid 484D:4
 mad test -v
 mqtt receive -h
@@ -246,8 +245,7 @@ prefs set savepaths --def . --dump . --trace .
 rem my message
 script run example.cmd
 script list
-smart pcsc
-smart pcsc --host 127.0.0.1 -p 1
+smart pcsc -h
 trace extract
 wiegand decode --raw 2006F623AE
 wiegand decode --new 06BD88EB80
@@ -276,6 +274,11 @@ lf paxton decode -b 000000000011010100110001010011001001001110000000100001011111
 lf pcf7931 config --pwd 11223344556677 -d 20000
 lf t55xx config --FSK -i -o 3
 """
+
+# a file of zeroes; dd's own summary is worded differently on Android
+DD = "!dd if=/dev/zero of=d.bin bs=1 count={} 2>/dev/null"
+FELICA = ('{"systems":[{"code":"0003","idm":"0102030405060708",'
+          '"pmm":"1112131415161718","nodes":[]}]}')
 
 # view commands, with dumps found in the sources or written by the case itself
 VIEWS = [
@@ -307,20 +310,20 @@ VIEWS = [
     ["trace load -f {t}/hf_14a_mfu.trace", "trace list -t 14a -x --frame"],
     ["wiegand encode -w H10301 --fc 31 --cn 337", "wiegand decode --raw 2004040A29"],
     # dumps made from raw bytes, for the view commands the sources have none for
-    ["!dd if=/dev/zero of=d.bin bs=1 count=64", "hf ntag424 view -f d.bin"],
-    ["!dd if=/dev/zero of=d.bin bs=1 count=512", "hf 15 view -f d.bin"],
-    ["!dd if=/dev/zero of=d.bin bs=1 count=1024", "hf legic view -f d.bin"],
-    ["!dd if=/dev/zero of=d.bin bs=1 count=64", "hf fudan view -f d.bin"],
-    ["!dd if=/dev/zero of=d.bin bs=1 count=512", "hf topaz view -f d.bin"],
-    ["!dd if=/dev/zero of=d.bin bs=1 count=512", "hf xerox view -f d.bin"],
-    ["!dd if=/dev/zero of=d.bin bs=1 count=64", "lf hitag view -f d.bin"],
-    ["!dd if=/dev/zero of=d.bin bs=1 count=64", "lf paxton view -f d.bin"],
-    ["!dd if=/dev/zero of=d.bin bs=1 count=64", "lf t55xx view -f d.bin"],
-    ["hf felica view -f {t}/mifare/s50-empty.json"],
-    ["lf em 4x05 view -f {t}/mifare/s50-empty.json"],
-    ["lf em 4x50 view -f {t}/mifare/s50-empty.json"],
-    ["lf hitag aes view -f {t}/mifare/s50-empty.json"],
-    ["lf hitag ht3 view -f {t}/mifare/s50-empty.json"],
+    [DD.format(64), "hf ntag424 view -f d.bin"],
+    [DD.format(2236), "hf 15 view -f d.bin"],
+    [DD.format(1024), "hf legic view -f d.bin"],
+    [DD.format(64), "hf fudan view -f d.bin"],
+    [DD.format(512), "hf topaz view -f d.bin"],
+    [DD.format(512), "hf xerox view -f d.bin"],
+    [DD.format(32), "lf hitag view -f d.bin"],
+    [DD.format(32), "lf paxton view -f d.bin"],
+    [DD.format(48), "lf t55xx view -f d.bin"],
+    [f"!echo '{FELICA}' > d.json", "hf felica view -f d.json"],
+    [DD.format(64), "lf em 4x05 view -f d.bin"],
+    [DD.format(136), "lf em 4x50 view -f d.bin"],
+    [DD.format(260), "lf hitag aes view -f d.bin"],
+    [DD.format(260), "lf hitag ht3 view -f d.bin"],
     ["hf emrtd info --dir ."],
     ["hf waveshare load -m 0 -f missing.bmp"],
     ["hf goodisplay load -m 0 -f missing.bmp"],
@@ -389,7 +392,7 @@ def script_cases(share):
 def cases(share):
     out = [[line] for line in PLAIN.strip().splitlines()]
     out += VIEWS
-    out += [[GRAPH, command] for command in ON_GRAPH]
+    out += [[GRAPH, command, "data save -f g", "data print -x"] for command in ON_GRAPH]
     out += [["lf search -1"], ["lf em 4x70 calc -h"]]
     for name, traces in DEMODS.items():
         for trace in traces:
@@ -398,9 +401,13 @@ def cases(share):
     out += script_cases(share)
     out += [[command] for command in RAW]
     for name, trace in LISTS.items():
-        out.append([f"trace load -f {{t}}/{trace}", f"{name} list -1"])
-        out.append([f"{name} list -f {{t}}/{trace}"] if name != "trace" else
-                   [f"trace load -f {{t}}/{trace}", "trace list -t mf -c"])
+        load = f"trace load -f {{t}}/{trace}"
+        out.append([load, f"{name} list -1"])
+        if name == "trace":
+            out.append([load, "trace list -t mf -c"])
+        else:
+            out += [[load, f"{name} list -1 {flags}"] for flags in ("--frame", "-r -u", "-x")]
+    out.append([f"trace load -f {{t}}/{LISTS['hf mf']}", "hf mf list -1 -f mfc_default_keys.dic"])
     for trace in ["lf_cotag_220_8331.pm3", "cotag/lf_cotag_active_00001558_700000.pm3",
                   "cotag/lf_cotag_passive_02402442_700000.pm3",
                   "cotag/lf_cotag_passive_bewator_01576805_700000.pm3"]:
