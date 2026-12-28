@@ -1,0 +1,38 @@
+Android: Lua's io.tmpfile() in TMPDIR
+
+diff --git a/client/deps/liblua/liolib.c b/client/deps/liblua/liolib.c
+index 4a508fa..f3a5283 100644
+--- a/client/deps/liblua/liolib.c
++++ b/client/deps/liblua/liolib.c
+@@ -16,6 +16,10 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#if defined(__ANDROID__)
++#include <stdlib.h>
++#include <unistd.h>
++#endif
+ 
+ #include "lua.h"
+ 
+@@ -303,7 +307,20 @@ static int io_popen(lua_State *L) {
+ static int io_tmpfile(lua_State *L) {
+     LStream *p = newfile(L);
+     errno = 0;
++#if defined(__ANDROID__)
++    // older bionic puts tmpfile() where an app cannot write
++    p->f = NULL;
++    char name[512];
++    const char *tmpdir = getenv("TMPDIR");
++    snprintf(name, sizeof(name), "%s/lua_XXXXXX", tmpdir ? tmpdir : ".");
++    int fd = mkstemp(name);
++    if (fd != -1) {
++        unlink(name);
++        p->f = fdopen(fd, "w+b");
++    }
++#else
+     p->f = tmpfile();
++#endif
+     return (p->f == NULL) ? luaL_fileresult(L, 0, NULL) : 1;
+ }
+ 

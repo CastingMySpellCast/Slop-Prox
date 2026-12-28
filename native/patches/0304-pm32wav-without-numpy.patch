@@ -1,0 +1,20 @@
+tools: pm3_pm32wav only needs the standard library, the app has no NumPy
+
+diff --git a/tools/pm3_pm32wav.py b/tools/pm3_pm32wav.py
+index 75c94dc..315dc88 100755
+--- a/tools/pm3_pm32wav.py
++++ b/tools/pm3_pm32wav.py
+@@ -5,12 +5,11 @@ sampleRate = 16000.0 # hertz, so we're scaling the 125kHz to 16kHz
+ default_repeat = 10
+ 
+ import sys
+-import numpy as np
+ import wave
+ import struct
+ 
+ with open(sys.argv[1]) as pm3:
+-  data = np.fromfile(pm3, dtype=int, sep="\n")
++  data = [int(x) for x in pm3.read().split()]
+ 
+ if len(sys.argv) > 2:
+   repeat = int(sys.argv[2], 10)

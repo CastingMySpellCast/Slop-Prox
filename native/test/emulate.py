@@ -88,12 +88,17 @@ def sysroot(abi, cache):
     return root
 
 
+def link(path, target):
+    """A relative link, so that it also resolves inside phone.py's root."""
+    path.symlink_to(os.path.relpath(target, path.parent))
+
+
 class Runtime:
     """The app's run time directory layout, made from the build output."""
 
-    def __init__(self, abi, out, work, root):
+    def __init__(self, abi, out, work, root, lib=None):
         self.abi = abi
-        self.lib = out / "jniLibs" / abi
+        self.lib = lib or out / "jniLibs" / abi
         assets = out / "assets/pm3"
         self.work = work
         self.sysroot = root
@@ -120,26 +125,32 @@ class Runtime:
             for tool in self.lib.glob("lib*.so"):
                 name = tool.name[3:-3]
                 if not name.startswith(("python", "crypto_python", "ssl_python", "sqlite3_python", "pm3")):
-                    (self.bin / name).symlink_to(tool)
+                    link(self.bin / name, tool)
             for name in ["pm3", "proxmark3", "dir"]:
-                (self.bin / name).symlink_to(self.lib / "libpm3pty.so")
+                link(self.bin / name, self.lib / "libpm3pty.so")
+            for name in ["python3", "python"]:
+                link(self.bin / name, self.lib / "libpm3py.so")
             client = self.home / "proxmark3/client"
             client.mkdir(parents=True)
             for name in ["dictionaries", "resources"]:
-                (client / name).symlink_to(self.share / name)
+                link(client / name, self.share / name)
             stamp.write_text(key)
+
+    def inside(self, path):
+        """The path as the emulated program sees it."""
+        return str(path)
 
     def environment(self):
         return {
-            "HOME": str(self.home),
-            "PM3_SHARE_DIR": str(self.share),
-            "PYTHONHOME": str(self.python),
-            "LD_LIBRARY_PATH": str(self.lib),
-            "TMPDIR": str(self.tmp),
-            "PATH": f"{self.bin}:/system/bin",
-            "PM3_GUI_DIR": str(self.gui),
+            "HOME": self.inside(self.home),
+            "PM3_SHARE_DIR": self.inside(self.share),
+            "PYTHONHOME": self.inside(self.python),
+            "LD_LIBRARY_PATH": self.inside(self.lib),
+            "TMPDIR": self.inside(self.tmp),
+            "PATH": f"{self.inside(self.bin)}:/system/bin",
+            "PM3_GUI_DIR": self.inside(self.gui),
             "PM3_APP_MARKERS": "1",
-            "PM3_CLIENT": str(self.lib / "libpm3.so"),
+            "PM3_CLIENT": self.inside(self.lib / "libpm3.so"),
             # the bundled OpenSSL has no legacy provider, this stops the warning about it
             "CRYPTOGRAPHY_OPENSSL_NO_LEGACY": "1",
         }

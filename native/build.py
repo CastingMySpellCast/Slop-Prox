@@ -10,7 +10,8 @@
 The Iceman sources are the third_party/proxmark3 submodule with
 native/patches applied to a copy.
 
-Needs: the Android SDK with NDK 28.2.13676358 and CMake, make, git, awk, Rust
+Needs: the Android SDK with NDK 28.2.13676358 and CMake, make, git, awk, bison, a
+host C compiler, Rust
 with the Android targets (for the Python `cryptography` module) and, for
 firmware, arm-none-eabi-gcc with newlib.  Downloads are pinned by SHA-256 and
 kept in --cache.
@@ -84,10 +85,18 @@ PINS = {
     "py-armeabi-v7a": _chaquopy("armeabi-v7a", "7516b90fcb8a5a2df70e5f9899aab7e63fa43efa0455c3ba7b846ae54d70ee2c"),
     "py-x86_64": _chaquopy("x86_64", "a479a9c74ca9e900f30b6089ffd23a10d74fe7a9f427d967bceddf8f3fe206f1"),
     "py-stdlib": _chaquopy("stdlib-pyc", "5b853d5631b8f482f4f181af3d7b8162c17f440da5eafc5e1f64b23faf53f773"),
+    # for the shell helpers of the tools directory, Android has neither
+    "bash": ("bash-5.2.21.tar.xz", "ec21ab4efd6bd7a6e2802fbda622b81bfc43a8095d721234d4bf075797683014",
+             ["https://archive.ubuntu.com/ubuntu/pool/main/b/bash/bash_5.2.21.orig.tar.xz",
+              "https://ftp.gnu.org/gnu/bash/bash-5.2.21.tar.gz"]),
+    "awk": ("onetrueawk-20240728.tar.gz", "2d479817f95d5997fc4348ecebb1d8a1b25c81cebedb46ca4f59434247e08543",
+            ["https://codeload.github.com/onetrueawk/awk/tar.gz/refs/tags/20240728"]),
     "cffi": _pypi("9e/ef/008a1939e372c06329a3fce4279c02f328488f3526744906eeec3da7ad5f/cffi-2.1.1.tar.gz",
                   "dd31f52ea1086513bb9df30f8fcee9b8918323ae067a3d5b78bc826a000712be"),
     "cryptography": _pypi("e5/a7/3c9b78fd33e9c264b88fb9233dba784eb3516c892386b404f93e4cb5c68b/cryptography-51.0.1.tar.gz",
                           "1f763c5bcb70bd3edcf94ba085ea576de3e1f8ca77703b7c06838a67762d7483"),
+    "pyaes": _pypi("44/66/2c17bae31c906613795711fc78045c285048168919ace2220daa372c7d72/pyaes-1.6.1.tar.gz",
+                   "02c1b1405c38d3c370b085fb952dd8bea3fadcee6411ad99f312cc129c536d8f"),
     "bitarray": _pypi("59/ce/15d484298062a4e190d09099e261c56a09ad7fcbba4835c240ac29e4f523/bitarray-3.13.0.tar.gz",
                       "b022a531f1010e01f9d7336760243429684f05e2499d5c4c2ce29edb08f30e53"),
     "pycryptodomex": _pypi("f3/c2/f5855412372e47d635599a97c00cfcf9fc40accac9436a11bf9ded19f859/pycryptodomex-3.24.2.tar.gz",
@@ -102,6 +111,17 @@ WHEELS = {
                       "f5482eaeb653c6c7677f64e2b44f3d9a0a4b4f9d36dd0fb4b8b02839716ebf03"),
     "ansicolors": _pypi("53/18/a56e2fe47b259bb52201093a3a9d4a32014f9d85071ad07e9d60600890ca/ansicolors-1.1.8-py2.py3-none-any.whl",
                         "00d2dde5a675579325902536738dd27e4fac1fd68f773fe36c21044eb559e187"),
+    # for the helper scripts of the tools directory (tools/requirements.txt)
+    "bitstring": _pypi("59/bc/bbc41ad3546f23855a2c21dc6afcd8b148ccec2e51a5af145199abfa4b9e/bitstring-4.1.2-py3-none-any.whl",
+                       "bc0dbdb282099d5c6fbf995cd7261449ddeb7bbf042996e503471a35eb2efaa3"),
+    "sslcrypto": _pypi("1a/16/eceaf52870133a95e20948bf37fada551d7b1f555b96362d63bb826796bc/sslcrypto-5.3-py3-none-any.whl",
+                       "c26787052d361d89fb5f6362624e068f86692c41218624d601939b8a42a19f05"),
+    "base58": _pypi("09/b2/21ac9591f055acc145afead895edeb73bbd69d95cf366fc5c2233f2434cb/base58-1.0.3-py3-none-any.whl",
+                    "6aa0553e477478993588303c54659d15e3c17ae062508c854a8b752d07c716bd"),
+    "pexpect": _pypi("39/7b/88dbb785881c28a102619d46423cb853b46dbccc70d3ac362d99773a78ce/pexpect-4.8.0-py2.py3-none-any.whl",
+                     "0b48a55dcb3c05f3329815901ea4fc1537514d6ba867a152b581d69ae3710937"),
+    "ptyprocess": _pypi("22/a6/858897256d0deac81a172289110f31629fc4cee19b6f01283303e18c8db3/ptyprocess-0.7.0-py2.py3-none-any.whl",
+                        "4b41f3967fce3af57cc7e94b888626c18bf37a083e3651ca8feeb66d492fef35"),
     "requests": _pypi("a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl",
                       "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0"),
     "urllib3": _pypi("2a/6c/4df62db7d535c9b55abf7dfc92f86f15234eb82f7f45ce9ffc2be9f70743/urllib3-2.8.1-py3-none-any.whl",
@@ -144,6 +164,10 @@ def _tools():
         for name in names:
             out[name] = ([f"tools/hitag2crack/{directory}/{name}.c"] + _HT2, ["tools/hitag2crack/common"], [])
     return out
+
+
+# built by shell_programs(); found by name like the tools
+SHELL_PROGRAMS = ["awk", "bash"]
 
 
 # firmware builds; "standalone" ones also get an image for every standalone mode
@@ -479,7 +503,9 @@ class Builder:
                       "-DSKIPJANSSONSYSTEM=1", "-DSKIPWHEREAMISYSTEM=1",
                       f"-DBZIP2_INCLUDE_DIR={prefix}/include", f"-DBZIP2_LIBRARY_RELEASE={prefix}/lib/libbz2.a",
                       f"-DLZ4_INCLUDE_DIRS={prefix}/include", f"-DLZ4_LIBRARIES={prefix}/lib/liblz4.a",
-                      "-DCMAKE_C_FLAGS=-Wno-error=unused-but-set-variable",
+                      # char is signed as on x86 desktops, the client relies on it in places
+                      "-DCMAKE_C_FLAGS=-fsigned-char -Wno-error=unused-but-set-variable",
+                      "-DCMAKE_CXX_FLAGS=-fsigned-char",
                       "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-z,max-page-size=16384"],
                      f"{abi}-client-{variant}", env=env)
             self.run([self.cmake, "--build", build, "--parallel", str(self.jobs), "--target", "proxmark3"],
@@ -489,9 +515,23 @@ class Builder:
                 if re.search(rf"{feature}:\s*.*(not found|disabled|skipped)", summary, re.I):
                     raise SystemExit(f"client built without {feature}, see the {abi}-client-{variant} log")
 
-        return self.step(f"{abi}-client-{variant}", [self.source_key, deps_key, platform], [binary], compile_client)
+        return self.step(f"{abi}-client-{variant}", [self.source_key, deps_key, platform, "signed-char"],
+                         [binary], compile_client)
 
     # ---------------------------------------------------------- launcher, tools
+
+    def python_program(self, abi, deps_key):
+        """`python3` for the phone, a few lines around the bundled libpython."""
+        binary = self.work / abi / "pm3py"
+        source = NATIVE / "src/pm3py.c"
+        python = self.work / abi / "python"
+
+        def compile_program():
+            self.run([self.cc(abi), "-O2", "-Wall", "-Wextra", "-Werror", "-fPIE", "-pie",
+                      "-Wl,-z,max-page-size=16384", f"-I{python}/include/python{PYTHON_TAG}", source,
+                      f"-L{python}/jniLibs/{abi}", f"-lpython{PYTHON_TAG}", "-o", binary], f"{abi}-pm3py")
+
+        return self.step(f"{abi}-pm3py", [sha256_file(source), deps_key], [binary], compile_program)
 
     def launcher(self, abi):
         binary = self.work / abi / "pm3pty"
@@ -513,7 +553,7 @@ class Builder:
             out.mkdir(parents=True)
             for name, (sources, includes, libraries) in tools.items():
                 cxx = any(s.endswith(".cpp") for s in sources)
-                flags = ["-O3", "-D_GNU_SOURCE", "-fPIE", "-pie", "-Wl,-z,max-page-size=16384"]
+                flags = ["-O3", "-D_GNU_SOURCE", "-fsigned-char", "-fPIE", "-pie", "-Wl,-z,max-page-size=16384"]
                 for directory in ["include", "common", "common/mbedtls", "tools/mfc/card_only",
                                   "tools/mfc/card_reader", "tools/mfd_aes_brute", *includes]:
                     flags.append(f"-I{self.src / directory}")
@@ -537,8 +577,45 @@ class Builder:
                 for obj in objects:
                     obj.unlink()
 
-        inputs = [self.source_key, deps_key, {k: v for k, v in tools.items()}]
+        inputs = [self.source_key, deps_key, {k: v for k, v in tools.items()}, "signed-char"]
         return self.step(f"{abi}-tools", inputs, [out / n for n in tools], compile_tools)
+
+    def shell_programs(self, abi):
+        """bash and awk, which the desktop has and the tools directory's scripts use."""
+        out = self.work / abi / "shell"
+        sources = self.work / "deps"
+
+        def compile_programs():
+            shutil.rmtree(out, ignore_errors=True)
+            out.mkdir(parents=True)
+
+            awk = self.unpack("awk", sources / f"awk-{abi}")
+            host = os.environ.get("HOSTCC", "cc")
+            self.run(["bison", "-d", "-o", "awkgram.tab.c", "awkgram.y"], f"{abi}-shell", cwd=awk)
+            self.run([host, "-O2", "maketab.c", "-o", "maketab"], f"{abi}-shell", cwd=awk)
+            table = subprocess.check_output([str(awk / "maketab"), "awkgram.tab.h"], cwd=awk)
+            (awk / "proctab.c").write_bytes(table)
+            files = ["awkgram.tab.c", "b.c", "lex.c", "lib.c", "main.c", "parse.c", "proctab.c", "run.c", "tran.c"]
+            self.run([self.cc(abi), "-O2", "-fPIE", "-pie", "-Wl,-z,max-page-size=16384", "-I.", *files,
+                      "-lm", "-o", out / "awk"], f"{abi}-shell", cwd=awk)
+
+            bash = self.unpack("bash", sources / f"bash-{abi}")
+            build = self.work / abi / "build/bash"
+            shutil.rmtree(build, ignore_errors=True)
+            build.mkdir(parents=True)
+            # written for older compilers
+            quiet = "-O2 -std=gnu89 -w"
+            env = {"CC": str(self.cc(abi)), "AR": str(self.tc / "llvm-ar"), "RANLIB": str(self.tc / "llvm-ranlib"),
+                   "CC_FOR_BUILD": host, "CFLAGS_FOR_BUILD": quiet,
+                   "CFLAGS": f"{quiet} -Wno-implicit-function-declaration -Wno-int-conversion",
+                   "LDFLAGS": "-Wl,-z,max-page-size=16384"}
+            self.run([bash / "configure", f"--host={ABIS[abi]['host']}", "--without-bash-malloc", "--disable-nls"],
+                     f"{abi}-shell", cwd=build, env=env)
+            self.run(["make", f"-j{self.jobs}"], f"{abi}-shell", cwd=build, env=env)
+            shutil.copy2(build / "bash", out / "bash")
+
+        return self.step(f"{abi}-shell", [PINS["bash"][1], PINS["awk"][1]],
+                         [out / n for n in SHELL_PROGRAMS], compile_programs)
 
     # ----------------------------------------------------------- Python modules
 
@@ -631,6 +708,9 @@ class Builder:
                 self.extension(abi, [dome / f for f in files], out.with_name(out.name + ".abi3.so"),
                                includes=[dome / i for i in includes], defines=extra, flags=cflags)
 
+            pyaes = self.unpack("pyaes", sources / f"pyaes-{abi}")
+            shutil.copytree(pyaes / "pyaes", site / "pyaes")
+
             shutil.copy2(NATIVE / "python/pyaudio.py", site / "pyaudio.py")
 
         inputs = [deps_key, [p[1] for p in PINS.values()], [p[1] for p in WHEELS.values()],
@@ -680,9 +760,12 @@ class Builder:
             "libpm3.so": self.work / abi / "client-rdv4/proxmark3",
             "libpm3icopyx.so": self.work / abi / "client-icopyx/proxmark3",
             "libpm3pty.so": self.work / abi / "pm3pty",
+            "libpm3py.so": self.work / abi / "pm3py",
         }
         for name in _tools():
             binaries[f"lib{name}.so"] = self.work / abi / "tools" / name
+        for name in SHELL_PROGRAMS:
+            binaries[f"lib{name}.so"] = self.work / abi / "shell" / name
         libraries = ["libpython3.11.so", "libpython3.so", "libcrypto_python.so", "libssl_python.so",
                      "libsqlite3_python.so"]
 
@@ -837,7 +920,10 @@ class Builder:
         manifest = {
             "upstream": self.commit,
             "version": self.version,
-            "tools": sorted(_tools()),
+            # OUT/jniLibs/<abi>/lib<name>.so, to be found on PATH as <name>
+            "tools": sorted([*_tools(), *SHELL_PROGRAMS]),
+            # other names for PATH -> the file that runs under them
+            "programs": {"python3": "libpm3py.so", "python": "libpm3py.so"},
             "files": files,
         }
         manifest_path.write_text(json.dumps(manifest, indent=1, sort_keys=True))
@@ -854,6 +940,8 @@ class Builder:
                 self.client(abi, "icopyx", deps),
                 self.launcher(abi),
                 self.tools(abi, deps),
+                self.python_program(abi, deps),
+                self.shell_programs(abi),
             ]
             python_keys[abi] = self.modules(abi, deps)
             self.jni_libs(abi, [*keys, deps])
