@@ -11,10 +11,14 @@ there.  Here the root holds only what a phone has: /system from the Android
 image and the app's own files.  Child processes are emulated too, through
 binfmt_misc.
 
+The mounts live in a private mount namespace, so they end with the process and
+never show up on the host (deleting the build directory stays safe).
+
 Needs root on Linux, plus what emulate.py needs.
 """
 
 import argparse
+import ctypes
 import os
 import shutil
 import subprocess
@@ -27,10 +31,18 @@ import emulate  # noqa: E402
 UID = 10123  # an app's user id
 APP = "data/data/dev.proxmark.pocket"
 # a directory the host and the phone see under the same name, for tests
-SHARED = Path("/data/pm3test")
+# (set PM3_TEST_SHARED to run two test suites side by side)
+SHARED = Path(os.environ.get("PM3_TEST_SHARED") or "/data/pm3test")
 BINFMT = Path("/proc/sys/fs/binfmt_misc")
 # e_machine of the ABI's ELF files
 ELF = {"arm64-v8a": (2, 0xB7), "x86_64": None, "armeabi-v7a": (1, 0x28)}
+
+
+def private_mounts():
+    """Mounts made from here on are seen by this process and its children only."""
+    if ctypes.CDLL(None, use_errno=True).unshare(0x00020000):  # CLONE_NEWNS
+        raise OSError(ctypes.get_errno(), "unshare(CLONE_NEWNS) failed")
+    subprocess.run(["mount", "--make-rprivate", "/"], check=True)
 
 
 def mounted(path):
@@ -72,6 +84,7 @@ class Phone(emulate.Runtime):
             raise SystemExit("phone.py needs root for chroot, use emulate.py instead")
         out = Path(out).resolve()
         self.root = Path(root or out / "phone" / abi).resolve()
+        private_mounts()
         register_binfmt(abi)
         if not (self.root / "system/bin/sh").exists():
             image = emulate.sysroot(abi, cache)
