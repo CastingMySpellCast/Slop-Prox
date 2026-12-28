@@ -49,6 +49,17 @@ fun PocketApp(
         ViewerScreen { viewing = false }
         return
     }
+    var reference by rememberSaveable { mutableStateOf<String?>(null) }
+    when (reference) {
+        "docs" -> {
+            dev.proxmark.pocket.docs.DocsScreen { reference = null }
+            return
+        }
+        "passport" -> {
+            dev.proxmark.pocket.passport.PassportScreen(model) { reference = null }
+            return
+        }
+    }
     var settings by rememberSaveable { mutableStateOf(false) }
     var clearing by remember(model.demo, model.page) { mutableStateOf(false) }
     var stopping by remember(model.progress != null) { mutableStateOf(false) }
@@ -229,7 +240,10 @@ fun PocketApp(
                                     explore = { viewing = true }
                                 )
                                 model.page == Page.HISTORY -> HistoryScreen(model)
-                                else -> Guide(bluetooth)
+                                else -> {
+                                    ReferenceLinks({ reference = "docs" }, { reference = "passport" })
+                                    Guide(bluetooth)
+                                }
                             }
                         }
                     }
