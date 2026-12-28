@@ -4,7 +4,7 @@ import dev.proxmark.pocket.terminal.AnsiParser
 
 /**
  * Live execution stage HUD parsed from streaming `hf mf autopwn`, `hardnested`,
- * `staticnested`, `darkside`, `fchk`, and `hf iclass loclass` console output.
+ * `staticnested`, `darkside`, `fchk`, `chk`, and `hf iclass loclass` console output.
  */
 data class AutopwnStageState(
     val active: Boolean = false,
@@ -14,14 +14,34 @@ data class AutopwnStageState(
     val cpuCores: Int = Runtime.getRuntime().availableProcessors().coerceAtLeast(1),
     val simdLabel: String? = null,
     val keysRecovered: Int = 0,
-    val startedAtMs: Long = 0L
+    val startedAtMs: Long = 0L,
+    /** The highest stage reached so far; see [AutopwnHudParser.ingest]. */
+    internal val rank: Int = 0
 )
 
 object AutopwnHudParser {
     private val simdCoreRe = Regex("""using\s+(\d+)\s+threads\s+and\s+([A-Za-z0-9_-]+)\s+SIMD""", RegexOption.IGNORE_CASE)
-    private val foundKeyCountRe = Regex("""found\s+(\d+)\s*/\s*(\d+)\s+keys""", RegexOption.IGNORE_CASE)
+    // autopwn's own end-of-attack summary when it gives up with some keys already recovered, e.g.
+    // "Keeping the 31 keys recovered so far" (cmdhfmf.c); there is no real "found N / M keys" line
+    // anywhere in the client -- the per-key lines below are its only other count-bearing output.
+    private val keepingKeysRe = Regex("""keeping\s+the\s+(\d+)\s+keys?\s+recovered""", RegexOption.IGNORE_CASE)
     private val foundSingleKeyRe = Regex("""found\s+(?:valid\s+)?key\s*\[""", RegexOption.IGNORE_CASE)
-    private val dumpSectorRe = Regex("""(?:dumping|reading)\s+sector\s+(\d+)""", RegexOption.IGNORE_CASE)
+    // the real per-block read progress while dumping a card, e.g. "Sector...  3 block... 12 ( ok )"
+    // (cmdhfmf.c); loose enough to survive the column padding the client varies by sector number.
+    private val sectorProgressRe = Regex("""sector\.\.\.\s*(\d+)""", RegexOption.IGNORE_CASE)
+    // the client's own announcement on entering a sub-attack, e.g. "--- Enter hardnested key
+    // recovery mode ---" or "--- Enter dictionary recovery mode ---" (cmdhfmf.c). A word that
+    // merely appears elsewhere -- the final key table's legend ("N:Nested", "H:Hardnested") or a
+    // found-key annotation ("used for nested / hardnested attack") -- never matches this, so it
+    // cannot move the stage on its own.
+    private val enterModeRe = Regex("""enter\s+([a-z ]+?)\s+(?:key\s+)?recovery mode""", RegexOption.IGNORE_CASE)
+
+    // every attack this HUD can show, from the first key check to the final dump; once a later
+    // one is reached nothing that matches an earlier one -- a legend, a summary, a retry notice
+    // naming the sub-attack it gave up on -- can move the stage back.
+    private const val RANK_CHECK = 1
+    private const val RANK_ATTACK = 2
+    private const val RANK_DUMPING = 3
 
     fun shouldTrack(command: String): Boolean {
         val c = command.trim().lowercase()
@@ -59,8 +79,13 @@ object AutopwnHudParser {
     fun ingest(current: AutopwnStageState, rawChunk: String): AutopwnStageState {
         val clean = AnsiParser.stripAnsi(rawChunk)
         if (clean.isBlank()) return current
+        // the run is dumping the card or already done: a legend, a final summary line or a
+        // retry notice printed from here on must never move the stage back.
+        if (current.rank >= RANK_DUMPING) return ingestKeyCounts(current, clean)
 
         var next = current
+        // reached only with next.rank < RANK_DUMPING (the early return above), so this never
+        // follows a later stage either
         simdCoreRe.find(clean)?.let { m ->
             val threads = m.groupValues[1].toIntOrNull() ?: next.cpuCores
             val simd = m.groupValues[2].uppercase()
@@ -68,73 +93,92 @@ object AutopwnHudParser {
                 cpuCores = threads,
                 simdLabel = simd,
                 stageLabel = "Hardnested ($threads cores · $simd)",
-                detail = "Bitsliced Crypto1 state-space reduction running on phone CPU"
+                detail = "Bitsliced Crypto1 state-space reduction running on phone CPU",
+                rank = RANK_ATTACK
             )
         }
 
         val lower = clean.lowercase()
-        when {
-            lower.contains("fast check") || lower.contains("fchk") || lower.contains("loaded ") && lower.contains("keys from") -> {
-                next = next.copy(
-                    stageLabel = "Stage 1 · Fast Key Check",
-                    detail = "Testing personal + Vault + default dictionary keys"
+
+        enterModeRe.find(lower)?.groupValues?.get(1)?.trim()?.let { mode ->
+            // checked in this order since "static nested" and "hardnested" also contain "nested"
+            val (rank, label, detail) = when {
+                "dictionary" in mode -> Triple(
+                    RANK_CHECK, "Stage 1 · Fast Key Check", "Testing personal + Vault + default dictionary keys"
                 )
-            }
-            lower.contains("darkside") -> {
-                next = next.copy(
-                    stageLabel = "Stage 2 · Darkside Attack",
-                    detail = "Recovering first sector key via NACK parity oracle"
+                "darkside" in mode -> Triple(
+                    RANK_ATTACK, "Stage 2 · Darkside Attack", "Recovering a sector key via the NACK parity oracle"
                 )
-            }
-            lower.contains("staticnested") || lower.contains("static encrypted") -> {
-                next = next.copy(
-                    stageLabel = "Stage 2 · StaticNested",
-                    detail = "Exploiting static nonce PRNG on phone CPU"
+                "static nested" in mode -> Triple(
+                    RANK_ATTACK, "Stage 2 · StaticNested", "Exploiting a static nonce PRNG on the phone CPU"
                 )
-            }
-            lower.contains("running nested") || lower.contains("nested attack") -> {
-                next = next.copy(
-                    stageLabel = "Stage 2 · Nested Attack",
-                    detail = "Recovering remaining sector keys from weak PRNG"
+                "hardnested" in mode -> Triple(
+                    RANK_ATTACK, "Stage 2 · Hardnested (${next.cpuCores} cores)",
+                    "Collecting encrypted nonces & solving on the phone CPU"
                 )
-            }
-            lower.contains("hardnested") && next.simdLabel == null -> {
-                next = next.copy(
-                    stageLabel = "Stage 2 · Hardnested",
-                    detail = "Collecting encrypted nonces & solving on ${next.cpuCores} phone cores"
+                "nested" in mode -> Triple(
+                    RANK_ATTACK, "Stage 2 · Nested Attack", "Recovering remaining sector keys from a weak PRNG"
                 )
+                else -> null
+            } ?: Triple(-1, "", "")
+            if (rank >= RANK_CHECK && rank >= next.rank) {
+                next = next.copy(stageLabel = label, detail = detail, rank = rank)
             }
-            lower.contains("dumping") || lower.contains("reading card") || lower.contains("saved ") && lower.contains("dump") -> {
-                val sec = dumpSectorRe.find(clean)?.groupValues?.getOrNull(1)
+        }
+
+        // a standalone `hf mf fchk` / `hf mf chk` (not via autopwn) prints its own banner
+        if (next.rank < RANK_CHECK &&
+            (lower.contains("running strategy") || lower.contains("start check for keys"))
+        ) {
+            next = next.copy(
+                stageLabel = "Stage 1 · Fast Key Check",
+                detail = "Testing personal + Vault + default dictionary keys",
+                rank = RANK_CHECK
+            )
+        }
+
+        if (lower.contains("dumping card content") || lower.contains("downloading card content")) {
+            next = next.copy(stageLabel = "Stage 3 · Dumping Memory", detail = "Saving full binary dump & keys to Vault", rank = RANK_DUMPING)
+        } else {
+            sectorProgressRe.find(clean)?.groupValues?.getOrNull(1)?.let { sec ->
                 next = next.copy(
                     stageLabel = "Stage 3 · Dumping Memory",
-                    detail = if (sec != null) "Reading sector $sec into Vault" else "Saving full binary dump & keys to Vault"
-                )
-            }
-            lower.contains("loclass") -> {
-                next = next.copy(
-                    stageLabel = "iCLASS Loclass (${next.cpuCores} cores)",
-                    detail = "Recovering Elite/Legacy key from captured MAC trace"
+                    detail = "Reading sector $sec into Vault",
+                    rank = RANK_DUMPING
                 )
             }
         }
 
-        foundKeyCountRe.findAll(clean).lastOrNull()?.let { m ->
-            val found = m.groupValues[1].toIntOrNull()
-            val total = m.groupValues[2].toIntOrNull()
-            if (found != null) {
-                next = next.copy(
-                    keysRecovered = maxOf(next.keysRecovered, found),
-                    detail = if (total != null) "Recovered $found / $total sector keys" else next.detail
-                )
-            }
-        } ?: run {
-            val hits = foundSingleKeyRe.findAll(clean).count()
-            if (hits > 0) {
-                next = next.copy(keysRecovered = next.keysRecovered + hits)
-            }
+        // the real banner when the offline bruteforce actually starts (elite_crack.c:
+        // bruteforceDump: "bruteforce using %zu threads"); the literal word "loclass" in that
+        // file's own output only ever appears on failure ("loclass key recovery( fail )"), too
+        // late to announce the stage.
+        if (lower.contains("bruteforce using") && next.rank < RANK_ATTACK) {
+            next = next.copy(
+                stageLabel = "iCLASS Loclass (${next.cpuCores} cores)",
+                detail = "Recovering an Elite/Legacy key from the captured MAC trace",
+                rank = RANK_ATTACK
+            )
         }
 
+        return ingestKeyCounts(next, clean)
+    }
+
+    private fun ingestKeyCounts(current: AutopwnStageState, clean: String): AutopwnStageState {
+        var next = current
+        // each key as the client reports it, live
+        val hits = foundSingleKeyRe.findAll(clean).count()
+        if (hits > 0) {
+            next = next.copy(keysRecovered = next.keysRecovered + hits)
+        }
+        // the end-of-attack summary when it stops with a partial set; a ceiling, not an addition,
+        // since the per-key lines above already counted most or all of the same keys
+        keepingKeysRe.find(clean)?.groupValues?.get(1)?.toIntOrNull()?.let { kept ->
+            next = next.copy(
+                keysRecovered = maxOf(next.keysRecovered, kept),
+                detail = "Recovered $kept sector key" + (if (kept == 1) "" else "s")
+            )
+        }
         return next
     }
 }

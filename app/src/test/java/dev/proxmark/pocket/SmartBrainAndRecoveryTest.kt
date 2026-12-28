@@ -208,7 +208,8 @@ class SmartBrainAndRecoveryTest {
         assertTrue(state.active)
         assertEquals("Smart Autopwn", state.commandTitle)
 
-        state = AutopwnHudParser.ingest(state, "[+] loaded 1420 keys from dictionary file `pocket_smart_keys.dic`")
+        // the client's own banner on entering each sub-stage (cmdhfmf.c); see mf-autopwn-partial.txt
+        state = AutopwnHudParser.ingest(state, "[=] --- Enter dictionary recovery mode -----------------------------")
         assertTrue(state.stageLabel.contains("Fast Key Check"))
 
         state = AutopwnHudParser.ingest(state, "[=] Start using 8 threads and NEON SIMD core")
@@ -216,13 +217,44 @@ class SmartBrainAndRecoveryTest {
         assertEquals("NEON", state.simdLabel)
         assertTrue(state.stageLabel.contains("Hardnested (8 cores · NEON)"))
 
-        state = AutopwnHudParser.ingest(state, "[+] found 24 / 32 keys")
+        // the end-of-attack summary when it keeps a partial set (cmdhfmf.c, attack_failed: label)
+        state = AutopwnHudParser.ingest(state, "[=] Keeping the 24 keys recovered so far")
         assertEquals(24, state.keysRecovered)
-        assertTrue(state.detail.contains("24 / 32"))
+        assertTrue(state.detail.contains("24 sector key"))
 
-        state = AutopwnHudParser.ingest(state, "[+] dumping sector 12...")
+        // the real per-block read progress while dumping (cmdhfmf.c: "Sector... %2d block...%2d")
+        state = AutopwnHudParser.ingest(state, "[+] Sector...  12 block... 51 ( ok )")
         assertTrue(state.stageLabel.contains("Dumping Memory"))
         assertTrue(state.detail.contains("sector 12"))
+
+        // the key table's own legend, and a found-key note naming the next attack, print after
+        // dumping starts (mf-autopwn-partial.txt); neither may move the stage back
+        state = AutopwnHudParser.ingest(state, "[=] --  D:Dictionary / S:darkSide / U:User / R:Reused / N:Nested  --")
+        state = AutopwnHudParser.ingest(state, "[=] --  H:Hardnested / C:statiCnested / A:keyA                    --")
+        state = AutopwnHudParser.ingest(
+            state,
+            "[+] Target sector   0 key type A -- found valid key [ FFFFFFFFFFFF ] (used for nested / hardnested attack)"
+        )
+        assertTrue(state.stageLabel.contains("Dumping Memory"))
+
+        state = AutopwnHudParser.ingest(state, "[=] Dumping card content to emulator memory (Cmd Error: 04 can occur)")
+        assertTrue(state.stageLabel.contains("Dumping Memory"))
+    }
+
+    @Test fun autopwnHudParserTracksLoclassFromItsOwnStartBanner() {
+        // elite_crack.c, bruteforceDump: the literal word "loclass" in its own output only ever
+        // appears on failure ("loclass key recovery( fail )"), too late to announce the stage;
+        // "bruteforce using N threads" is what actually marks it starting.
+        var state = AutopwnHudParser.initial("hf iclass loclass -f iclass_mac_attack.bin", nowMs = 1000L)
+        assertEquals("iCLASS Loclass", state.commandTitle)
+
+        state = AutopwnHudParser.ingest(state, "[+] bruteforce using 4 threads")
+        assertTrue(state.stageLabel.contains("iCLASS Loclass"))
+
+        // a later failure naming "loclass" must not be mistaken for a fresh start
+        val beforeFailure = state
+        state = AutopwnHudParser.ingest(state, "[!!] loclass key recovery( fail )")
+        assertEquals(beforeFailure.stageLabel, state.stageLabel)
     }
 
     @Test fun partialMfcDumpStateAndFastKeyBCandidatesSupportFastZeroZombieResume() {
