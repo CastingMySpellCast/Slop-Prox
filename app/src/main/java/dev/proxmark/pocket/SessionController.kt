@@ -805,7 +805,7 @@ class SessionController(
         if (hardwareConnected || waiting != null || flashing || (activeCommandLabel != null && !demo)) {
             val title = if (flashing) firmware.title ?: "Flashing Proxmark firmware"
             else "$deviceName ($linkLabel)"
-            val detail = activeCommandLabel?.let { "Running: $it" }
+            val detail = activeCommandLabel?.let { if (cancelRequested) "Stopping: $it" else "Running: $it" }
                 ?: waiting?.let { "Waiting for a reader on port ${it.port}" }
                 ?: progress
                 ?: "Connected — tap to open"
@@ -821,7 +821,8 @@ class SessionController(
                 detail = detail,
                 // the phone must stay awake to answer the reader, and Stop ends the wait
                 busy = activeCommandLabel != null || waiting != null || flashing,
-                preferConnectedDevice = preferConnectedDevice
+                preferConnectedDevice = preferConnectedDevice,
+                stoppable = waiting != null || flashing || activeCommandLabel != null && !cancelRequested
             )
         } else {
             Pm3ForegroundService.stop(appContext)
@@ -1219,7 +1220,9 @@ class SessionController(
             stopHolder()
             return
         }
-        if (activeCommandLabel != null && !connecting && !cancelRequested) {
+        if (activeCommandLabel != null && !connecting) {
+            // a second Stop must not go on to drop the link, that is what Force Reset is for
+            if (cancelRequested) return
             cancelRequested = true
             val unanswered = session.enterAnswers()
             session.cancel()
@@ -1238,8 +1241,9 @@ class SessionController(
                 cancelRequested = false
                 autopwnStage = null
                 liveTune = liveTune?.copy(active = false)
-                syncForegroundService()
             }
+            // the notification says it is stopping and no longer offers Stop
+            syncForegroundService()
             return
         }
         if (progress == null || !demo) {
@@ -1303,6 +1307,8 @@ class SessionController(
         stop(false)
         session.cancel()
         appendNotice("\n\u001B[33m[^C] Stop requested… (tap Force Reset if the reader is stuck)\u001B[0m\n")
+        // the notification says it is stopping and no longer offers Stop
+        syncForegroundService()
     }
 
     /** Reads the preferences with `prefs show --json` into [clientPreferences]. */

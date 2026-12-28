@@ -90,7 +90,14 @@ fun PocketApp(app: AppScope) {
         dev.proxmark.pocket.commands.CommandBrowserDialog(model) { model.showCommandBrowser = false }
     }
     if (stopping && model.progress != null) {
-        Confirm("Stop the command?",
+        // already told to stop: only a force reset is left
+        if (model.cancelRequested) {
+            Confirm("Still stopping", "Force Reset ends the command by closing the connection to the reader.",
+                confirm = "Force Reset", dismiss = "Keep waiting", danger = true, onDismiss = { stopping = false }) {
+                stopping = false
+                model.forceDisconnect()
+            }
+        } else Confirm("Stop the command?",
             if (model.activeCommandLabel != null) "Sends a stop signal (Ctrl+C) to the running Iceman command."
             else "Stopping closes the connection. A measurement in progress may finish on the reader.",
             confirm = "Stop", dismiss = "Keep running", danger = true, onDismiss = { stopping = false }) {

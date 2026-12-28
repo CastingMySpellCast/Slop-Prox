@@ -433,6 +433,7 @@ fun Commands(
                     }
                     FilledTonalIconButton(
                         onClick = model::cancel,
+                        enabled = !model.cancelRequested,
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = colorScheme.errorContainer,
                             contentColor = colorScheme.onErrorContainer
@@ -443,6 +444,7 @@ fun Commands(
                 } else if (model.busy) {
                     FilledTonalIconButton(
                         onClick = model::cancel,
+                        enabled = !model.cancelRequested,
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = colorScheme.errorContainer,
                             contentColor = colorScheme.onErrorContainer
@@ -593,6 +595,8 @@ fun Commands(
                 }
                 Spacer(Modifier.height(8.dp))
                 when {
+                    model.busy && model.cancelRequested ->
+                        Action("Force Reset", R.drawable.ic_stop, model::forceDisconnect)
                     model.busy -> Action("Stop", R.drawable.ic_stop, model::cancel)
                     model.connected -> Action("Run " + kind.command, R.drawable.ic_play_arrow, model::runCheck)
                     else -> Action("Connect device", R.drawable.ic_bluetooth, connect)

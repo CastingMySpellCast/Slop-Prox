@@ -49,10 +49,11 @@ class Pm3ForegroundService : Service() {
 
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Proxmark Pocket active"
         val detail = intent?.getStringExtra(EXTRA_DETAIL) ?: "Reader session running"
-        val showStop = intent?.getBooleanExtra(EXTRA_BUSY, false) ?: false
+        val busy = intent?.getBooleanExtra(EXTRA_BUSY, false) ?: false
+        val showStop = intent?.getBooleanExtra(EXTRA_STOPPABLE, busy) ?: false
         val preferConnectedDevice = intent?.getBooleanExtra(EXTRA_PREFER_CONNECTED_DEVICE, true) ?: true
 
-        if (showStop) acquireWakeLock() else releaseWakeLock()
+        if (busy) acquireWakeLock() else releaseWakeLock()
 
         ensureChannel()
         val notification = buildNotification(title, detail, showStop)
@@ -175,6 +176,7 @@ class Pm3ForegroundService : Service() {
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_DETAIL = "detail"
         private const val EXTRA_BUSY = "busy"
+        private const val EXTRA_STOPPABLE = "stoppable"
         private const val EXTRA_PREFER_CONNECTED_DEVICE = "prefer_connected_device"
         private const val WAKE_LOCK_TIMEOUT_MS = 15L * 60L * 1000L
         private const val WAKE_LOCK_RENEW_MS = 10L * 60L * 1000L
@@ -200,12 +202,14 @@ class Pm3ForegroundService : Service() {
             dataSyncExhausted = false
         }
 
+        /** [busy] keeps the phone awake; [stoppable] offers Stop in the notification. */
         fun update(
             context: Context,
             title: String,
             detail: String,
             busy: Boolean,
-            preferConnectedDevice: Boolean = true
+            preferConnectedDevice: Boolean = true,
+            stoppable: Boolean = busy
         ) {
             stopPending = false
             // Android would refuse the start, and a refused start crashes the app
@@ -214,6 +218,7 @@ class Pm3ForegroundService : Service() {
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_DETAIL, detail)
                 putExtra(EXTRA_BUSY, busy)
+                putExtra(EXTRA_STOPPABLE, stoppable)
                 putExtra(EXTRA_PREFER_CONNECTED_DEVICE, preferConnectedDevice)
             }
             startPending = true

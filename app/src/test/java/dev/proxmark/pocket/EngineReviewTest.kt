@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import android.app.Notification
 import android.os.Looper
 import dev.proxmark.pocket.firmware.FirmwareTarget
 import dev.proxmark.pocket.nativebridge.PM3_APP_SECRET
@@ -451,9 +452,10 @@ class EngineReviewTest {
     }
 
     @Test
-    fun theNotificationStopButtonStopsTheCommand() {
+    fun theNotificationStopButtonStopsTheCommandAndASecondTapKeepsTheReader() {
+        val app = RuntimeEnvironment.getApplication()
         val release = CountDownLatch(1)
-        val stops = CopyOnWriteArrayList<String>()
+        val stops = AtomicInteger()
         val engine = object : StubEngine() {
             override fun execute(command: String, onChunk: (String) -> Unit): Pm3Result {
                 super.execute(command, onChunk)
@@ -462,17 +464,34 @@ class EngineReviewTest {
             }
 
             override fun cancel() {
-                stops.add(Thread.currentThread().stackTrace.joinToString("\n"))
+                stops.incrementAndGet()
             }
         }
-        val controller = SessionController(RuntimeEnvironment.getApplication(), manager(engine))
+        val controller = SessionController(app, manager(engine))
+        val service = Robolectric.buildService(Pm3ForegroundService::class.java).create().get()
+        // what Android shows after the app's latest request
+        fun notification(): Notification {
+            service.onStartCommand(generateSequence { shadowOf(app).nextStartedService }.last(), 0, 1)
+            return shadowOf(service).lastForegroundNotification
+        }
         try {
             eventually("startup") { controller.resourcesReady }
+            controller.connectTcp("reader", 18888)
+            eventually("the connection") { controller.hardwareConnected && !controller.busy }
             controller.executeCommand("long")
             eventually("the command") { "long" in engine.executed }
-            stops.clear() // opening the client for the command also interrupts
-            Pm3ForegroundService.onStopRequested!!.invoke()
-            eventually("the stop") { stops.isNotEmpty() }
+            val stop = shadowOf(notification().actions.single().actionIntent).savedIntent
+            stops.set(0) // opening the client for the command also interrupts
+            service.onStartCommand(stop, 0, 2)
+            eventually("the stop") { stops.get() > 0 }
+            // a second tap, before the command has ended
+            service.onStartCommand(stop, 0, 3)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("long", controller.activeCommandLabel)
+            assertTrue(controller.hardwareConnected)
+            val stopping = notification()
+            assertTrue(stopping.actions.isNullOrEmpty())
+            assertEquals("Stopping: long", stopping.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         } finally {
             release.countDown()
             controller.shutdown()

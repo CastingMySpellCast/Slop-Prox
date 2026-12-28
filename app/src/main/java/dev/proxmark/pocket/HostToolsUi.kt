@@ -206,7 +206,11 @@ internal fun HostToolRunSheet(model: PocketModel, tool: HostTool, onDismiss: () 
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (running) {
-                        OutlinedButton(onClick = { model.cancel() }, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = { model.cancel() },
+                            enabled = !model.cancelRequested,
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Symbol(R.drawable.ic_stop, tint = colorScheme.error)
                             Spacer(Modifier.width(6.dp))
                             Text("Stop")

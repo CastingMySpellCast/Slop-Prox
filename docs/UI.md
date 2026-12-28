@@ -21,7 +21,7 @@ The app is organised around what a person wants to do with a card, not around co
 
 **Field** in the top bar of those pages replaces them with Field Mode, a one-screen cockpit. Settings, the Guide and the pages under them open over the cockpit, with Back to return to it. Debug builds add **UI kit** under Settings.
 
-While a command runs, only Terminal, Settings, Dumps and keys and Phone NFC can be opened, and the rest is disabled. Back from the last three goes back. Back from the terminal, a diagnostic or the page the command was started on asks whether to stop it.
+While a command runs, only Terminal, Settings, Dumps and keys and Phone NFC can be opened, and the rest is disabled. Back from the last three goes back. Back from the terminal, a diagnostic or the page the command was started on asks whether to stop it, or, once it has been told to stop, whether to force a reset.
 
 ## Where things are
 
