@@ -1290,6 +1290,12 @@ internal object TagParser {
     // the client names what it reads off a card `hf-<technology>-<UID>-...`
     private val namedUidRe = Regex("""^hf-[a-z0-9]{1,12}-((?:[0-9a-f]{2}){4,10})(?=[-.])""", RegexOption.IGNORE_CASE)
 
+    /**
+     * ISO 14443-3: a 4 byte UID that starts with 08 is a random ID, a new one at each selection, so it
+     * neither names a card nor tells two cards apart.
+     */
+    fun isRandomId(uid: String): Boolean = uid.length == 8 && uid.startsWith("08")
+
     /** False when the name of the file at [path] says it was not read off [card]. */
     fun mayBeFrom(path: String, card: DetectedTag?): Boolean {
         if (card == null) return true
@@ -1301,6 +1307,8 @@ internal object TagParser {
         val named = namedUidRe.find(name)?.groupValues?.get(1)?.uppercase() ?: return true
         val uid = card.uidOrId.uppercase()
         if (uid == named || uid.any { it !in "0123456789ABCDEF" }) return true
+        // the command that saved the file selected the card again and was given another random ID
+        if (isRandomId(uid) && isRandomId(named)) return true
         // `esave`, `csave` and `--sk` name a 7 byte card after the first four bytes of block 0
         if (named.length == 8 && uid.startsWith(named) && name.startsWith("hf-mf-", ignoreCase = true)) return true
         // a phone, and the client for Topaz and Xerox, print some UIDs in the other byte order

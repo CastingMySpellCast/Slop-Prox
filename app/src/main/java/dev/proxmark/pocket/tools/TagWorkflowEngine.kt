@@ -191,6 +191,12 @@ object TagWorkflowEngine {
         )
     }
 
+    // Whether [card] can be the blank for [dump]. Two random IDs may be one card scanned twice, and a
+    // blank does not show one.
+    private fun isAnotherCard(dump: HfDumpArtifact, card: DetectedTag): Boolean =
+        !dump.uidOrId.equals(card.uidOrId, ignoreCase = true) &&
+            !(TagParser.isRandomId(dump.uidOrId) && TagParser.isRandomId(card.uidOrId))
+
     // cload and eload take a dump for 1K unless another size is named
     // `cload` and `eload` take 1K unless told otherwise, and write only that much of a larger dump
     internal fun loadSize(flag: String): String = if (flag == "--1k") "" else "$flag "
@@ -316,7 +322,7 @@ object TagWorkflowEngine {
                 val hasDump = !ctx.lastDumpFile.isNullOrBlank()
                 val pendingHf = ctx.lastHfDump?.takeIf {
                     it.family == TagFamily.MIFARE_CLASSIC &&
-                        !it.uidOrId.equals(tag.uidOrId, ignoreCase = true)
+                        isAnotherCard(it, tag)
                 }
 
                 if (!hasDump && pendingHf != null) {
@@ -924,7 +930,7 @@ object TagWorkflowEngine {
             TagFamily.MIFARE_CLASSIC -> {
                 val pendingHf = ctx.lastHfDump?.takeIf {
                     it.family == TagFamily.MIFARE_CLASSIC &&
-                        !it.uidOrId.equals(tag.uidOrId, ignoreCase = true)
+                        isAnotherCard(it, tag)
                 }
                 if (dump == null && pendingHf != null) {
                     steps += NextStepAction(

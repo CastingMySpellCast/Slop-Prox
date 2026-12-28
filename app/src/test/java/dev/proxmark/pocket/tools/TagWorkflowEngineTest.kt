@@ -622,6 +622,28 @@ class TagWorkflowEngineTest {
         assertEquals("/d/hf-mf-04112233-dump.bin", saved.lastDumpFile)
     }
 
+    // ISO 14443-3: a card with a random ID shows a new one each time it is selected
+    @Test fun aRandomIdCardKeepsTheFilesItsAutopwnSaved() {
+        fun info(uid: String) = "[+]  UID: $uid   ( RID - random ID )\n[+]  SAK: 08\n[+] MIFARE Classic 1K\n"
+        val card = ingest(WorkflowContext(), "hf mf info", info("08 1A 2B 3C"))
+        val saved = ingest(
+            card, "hf mf autopwn --1k",
+            "[+] Found keys have been dumped to `/d/hf-mf-085D6E7F-key.bin`\n" + savedLine("/d/hf-mf-085D6E7F-dump.bin")
+        )
+        assertEquals("/d/hf-mf-085D6E7F-dump.bin", saved.lastDumpFile)
+        assertEquals("/d/hf-mf-085D6E7F-key.bin", saved.lastKeyFile)
+        assertTrue(saved.nextSteps().any { it.id == "mf_step2_restore" })
+        // scanned again it may be the same card: not offered as the blank for its own dump
+        val again = ingest(saved, "hf mf info", info("08 99 88 77"))
+        assertTrue(again.nextSteps().none { it.id.startsWith("mf_write_pending_") })
+        assertTrue(again.nextSteps(connected = false).none { it.id == "phone_mfc_write_pending" })
+        // a blank shows a fixed UID
+        val blank = ingest(again, "hf mf info", "[+]  UID: 99 88 77 66\n[+]  SAK: 08\n[+] MIFARE Classic 1K")
+        assertTrue(blank.nextSteps().any { it.id == "mf_write_pending_gen2" })
+        // a file named after a fixed UID is still another card's
+        assertNull(ingest(card, "hf mf autopwn --1k", savedLine("/d/hf-mf-DEADBEEF-dump.bin")).lastDumpFile)
+    }
+
     @Test fun aDecoderPrintingAnotherNumberAsUidDoesNotChangeTheCard() {
         // a transit card decoder, run by autopwn, dump and view
         val decoded = "[=]  UID.............. 4022250974\n"
