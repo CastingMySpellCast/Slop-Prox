@@ -209,8 +209,9 @@ class CardVault(root: File) {
     fun addKeysFrom(source: File, dictionary: String = SmartKeyring.CUSTOM_DICT_NAME): Int {
         val keys = DumpInterop.extractKeysFromFile(source)
         if (keys.isEmpty()) return 0
-        val target = File(dictionaryDir, "${KeyDictionaryStore.sanitizeDictionaryName(dictionary)}.dic")
-        if (!target.exists()) KeyDictionaryStore.createDictionary(dictionaryDir, dictionary)
+        // a dictionary that is there keeps its name, whatever letters it has
+        val existing = File(dictionaryDir, "$dictionary.dic").takeIf { File.separatorChar !in dictionary && it.isFile }
+        val target = existing ?: KeyDictionaryStore.createDictionary(dictionaryDir, dictionary)
         return KeyDictionaryStore.addKeys(target, keys.joinToString("\n")).first
     }
 

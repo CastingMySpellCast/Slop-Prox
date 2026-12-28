@@ -37,13 +37,20 @@ object KeyDictionaryStore {
 
     private val summaryCache = ConcurrentHashMap<String, CachedSummary>()
 
+    // The keys harvested after a command are merged off the main thread while the editor may be saving
+    // the same file: each change reads and writes it under one lock, or one of them is lost.
+    private val locks = ConcurrentHashMap<String, Any>()
+    private fun <T> locked(file: File, change: () -> T): T =
+        synchronized(locks.getOrPut(file.canonicalPath) { Any() }, change)
+
+    /** The file name for [raw] without `.dic`, or nothing when it has no letter A-Z or digit to make one of. */
     fun sanitizeDictionaryName(raw: String): String {
         val base = raw.trim()
             .removeSuffix(".dic")
             .replace(safeNameRegex, "_")
             .trim('_')
             .take(64)
-        return if (base.isBlank()) "custom_keys" else base
+        return if (base.any { it.isLetterOrDigit() }) base else ""
     }
 
     fun normalizeKey(raw: String): String? {
@@ -139,25 +146,28 @@ object KeyDictionaryStore {
     fun createDictionary(dictDir: File, rawName: String, initialKeys: List<String> = emptyList()): File {
         dictDir.mkdirs()
         val safeName = sanitizeDictionaryName(rawName)
+        require(safeName.isNotEmpty()) { "Use letters A-Z or digits in the name." }
         val target = File(dictDir, "$safeName.dic")
-        if (target.exists()) {
-            addKeys(target, initialKeys.joinToString("\n"))
-            return target
-        }
-        val normalized = LinkedHashSet<String>()
-        initialKeys.forEach { normalizeKey(it)?.let(normalized::add) }
-        write(
-            target,
-            buildString {
-                appendLine("# Custom key dictionary created in Proxmark Pocket")
-                normalized.forEach { appendLine(it) }
+        return locked(target) {
+            if (target.exists()) {
+                addKeys(target, initialKeys.joinToString("\n"))
+            } else {
+                val normalized = LinkedHashSet<String>()
+                initialKeys.forEach { normalizeKey(it)?.let(normalized::add) }
+                write(
+                    target,
+                    buildString {
+                        appendLine("# Custom key dictionary created in Proxmark Pocket")
+                        normalized.forEach { appendLine(it) }
+                    }
+                )
             }
-        )
-        return target
+            target
+        }
     }
 
     /** Appends the keys [file] does not have yet, leaving its existing lines untouched. */
-    fun addKeys(file: File, rawInput: String): Pair<Int, List<String>> {
+    fun addKeys(file: File, rawInput: String): Pair<Int, List<String>> = locked(file) {
         val merged = LinkedHashSet(read(file).keys)
         val additions = ArrayList<String>()
         val rejected = mutableListOf<String>()
@@ -177,11 +187,13 @@ object KeyDictionaryStore {
             val separator = if (current.isEmpty() || current.endsWith("\n")) "" else "\n"
             write(file, current + separator + additions.joinToString("") { "$it\n" })
         }
-        return additions.size to rejected
+        additions.size to rejected
     }
 
     /** Drops the lines holding [key] and nothing else. */
-    fun removeKey(file: File, key: String): Boolean {
+    fun removeKey(file: File, key: String): Boolean = locked(file) { removeLocked(file, key) }
+
+    private fun removeLocked(file: File, key: String): Boolean {
         val norm = normalizeKey(key) ?: return false
         if (!file.isFile) return false
         val current = file.readText(Charsets.UTF_8)

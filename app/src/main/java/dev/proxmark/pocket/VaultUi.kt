@@ -252,7 +252,9 @@ internal fun CreateDictionarySheet(
                 .first { it !in existingNames }
         )
     }
-    val taken = KeyDictionaryStore.sanitizeDictionaryName(name) in existingNames
+    val fileName = KeyDictionaryStore.sanitizeDictionaryName(name)
+    val unusable = name.isNotBlank() && fileName.isEmpty()
+    val taken = fileName in existingNames
     var keys by remember { mutableStateOf("FFFFFFFFFFFF\nA0A1A2A3A4A5\nD3F7D3F7D3F7") }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -276,9 +278,11 @@ internal fun CreateDictionarySheet(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text("Dictionary name (.dic)") },
-                isError = taken,
+                isError = taken || unusable,
                 supportingText = if (taken) {
                     { Text("A dictionary with this name exists. Open it to add keys.") }
+                } else if (unusable) {
+                    { Text("Use letters A-Z or digits in the name.") }
                 } else null,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -300,7 +304,7 @@ internal fun CreateDictionarySheet(
                 OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Cancel") }
                 Button(
                     onClick = { onCreate(name, keys) },
-                    enabled = name.isNotBlank() && !taken,
+                    enabled = fileName.isNotEmpty() && !taken,
                     modifier = Modifier.weight(1f)
                 ) { Text("Create") }
             }

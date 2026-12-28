@@ -26,6 +26,37 @@ class DataSafetyTest {
         )
     }
 
+    @Test fun aNameWithNothingUsableIsNotTurnedIntoTheCustomDictionary() {
+        for (name in listOf("\u041a\u043b\u044e\u0447\u0438", "!!!", " .. ", "")) {
+            assertEquals(name, "", KeyDictionaryStore.sanitizeDictionaryName(name))
+        }
+        assertEquals("My_Office_Keys", KeyDictionaryStore.sanitizeDictionaryName("My Office Keys!!"))
+        val dir = tmp.newFolder("names")
+        assertTrue(runCatching { KeyDictionaryStore.createDictionary(dir, "\u041a\u043b\u044e\u0447\u0438") }.isFailure)
+        assertEquals(0, dir.list()!!.size)
+    }
+
+    @Test fun keysAddedAtTheSameTimeAreAllKept() {
+        // the harvest after a command and the editor, on their own threads
+        val dir = tmp.newFolder("shared")
+        val file = KeyDictionaryStore.createDictionary(dir, "custom_keys", (1..5000).map { "%012X".format(it) })
+        val expected = KeyDictionaryStore.read(file).keys.toMutableSet()
+        repeat(10) { round ->
+            val keys = listOf("%012X".format(0xA00000 + round), "%012X".format(0xB00000 + round))
+            val start = java.util.concurrent.CountDownLatch(1)
+            val threads = keys.map { key ->
+                kotlin.concurrent.thread {
+                    start.await()
+                    KeyDictionaryStore.addKeys(file, key)
+                }
+            }
+            start.countDown()
+            threads.forEach { it.join() }
+            expected += keys
+        }
+        assertEquals(expected, KeyDictionaryStore.read(file).keys.toSet())
+    }
+
     @Test fun helpNeverRunsAScriptThatIgnoresIt() {
         assertFalse(Pm3Resources.scriptHasHelp("update_bwm.cmd", "pm5 bwm upgrade -f x.bin -h"))
         assertFalse(Pm3Resources.scriptHasHelp("own.lua", "core.console('hf mf wipe')"))

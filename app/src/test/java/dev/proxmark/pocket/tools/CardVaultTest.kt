@@ -312,6 +312,10 @@ class CardVaultTest {
             listOf("A0A1A2A3A4A5", "51243648", "070707070707"),
             KeyDictionaryStore.read(dictionary).keys
         )
+        // one already there is added to, whatever its name has in it
+        val other = File(dictionary.parentFile, "site (old).dic").apply { writeText("") }
+        assertEquals(1, vault.addKeysFrom(file("hf-mf-04112298-key.bin", ByteArray(192) { 8 }), other.nameWithoutExtension))
+        assertEquals(listOf("080808080808"), KeyDictionaryStore.read(other).keys)
     }
 
     @Test
