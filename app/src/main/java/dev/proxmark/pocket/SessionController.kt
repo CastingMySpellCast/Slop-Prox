@@ -1282,6 +1282,11 @@ class SessionController(
                 activeCommandLabel = null
                 cancelRequested = false
                 syncForegroundService()
+                // a network lost meanwhile could not be checked while the client was in use
+                if (verifyAfterCommand) {
+                    verifyAfterCommand = false
+                    verifyNetworkLink()
+                }
             }
         }
     }

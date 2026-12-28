@@ -2,12 +2,15 @@ package dev.proxmark.pocket
 
 import android.hardware.usb.UsbDevice
 import android.net.ConnectivityManager
+import android.os.Looper
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 import dev.proxmark.pocket.nativebridge.ProcessPm3Engine
 import dev.proxmark.pocket.transport.NetworkEndpoint
 import dev.proxmark.pocket.transport.NetworkProtocol
 import java.io.File
 import java.nio.file.Files
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -102,6 +105,25 @@ class ControllerConnectionTest {
             assertNotNull(controller.error)
             // nothing is left watching
             assertEquals(0, shadowOf(manager).networkCallbacks.size)
+        }
+    }
+
+    @Test
+    fun aNetworkLostWhileAScreenHoldsTheReaderIsCheckedOnceItIsFree() {
+        FakeLink("tcp").use { link ->
+            connectTo(link)
+            val release = CompletableDeferred<Unit>()
+            controller.scope.launch { controller.holdReader("hf emrtd dump", {}) { release.await() } }
+            awaitOnMain("the screen to take the reader") { controller.busy }
+            link.goSilent()
+            val manager = RuntimeEnvironment.getApplication().getSystemService(ConnectivityManager::class.java)
+            shadowOf(manager).networkCallbacks.first().onLost(manager.activeNetwork!!)
+            shadowOf(Looper.getMainLooper()).idle()
+            // the client is not asked anything while it is in use
+            assertTrue(controller.connected)
+            release.complete(Unit)
+            awaitOnMain("the reader to be given up") { !controller.connected }
+            assertTrue(controller.output, "stopped answering" in controller.output)
         }
     }
 
