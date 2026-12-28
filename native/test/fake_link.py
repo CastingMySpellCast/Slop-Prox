@@ -9,7 +9,8 @@
 It answers ping, capabilities, version and antenna tuning, nothing else.
 --silent answers nothing, --caps-version N claims another firmware generation so
 the client refuses it, and --arm-source HASH reports firmware built from those
-sources.  Simulated cards are fake_pm3.py's business.
+sources.  A line "silent" on its input makes it stop answering, as a reader does
+that left the network.  Simulated cards are fake_pm3.py's business.
 """
 
 import argparse
@@ -177,6 +178,13 @@ class WebSocket:
         self.conn.close()
 
 
+def watch_input(options):
+    for line in sys.stdin:
+        if line.strip() == "silent":
+            options.silent = True
+            print("fake link: silent now", file=sys.stderr, flush=True)
+
+
 def serve_udp(port, options):
     server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     server.bind(("127.0.0.1", port))
@@ -210,6 +218,7 @@ def main():
     parser.add_argument("--caps-version", type=int, default=CAPABILITIES_VERSION)
     parser.add_argument("--arm-source", help="nine characters naming the firmware's sources")
     options = parser.parse_args()
+    threading.Thread(target=watch_input, args=(options,), daemon=True).start()
     if options.udp:
         serve_udp(options.udp, options)
     server = socket.socket()

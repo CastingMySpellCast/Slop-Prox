@@ -35,6 +35,19 @@ class FakeLink(
 
     val requests: String get() = log.toString()
 
+    /** Stops answering, the connection stays open. */
+    fun goSilent() {
+        process.outputStream.apply {
+            write("silent\n".toByteArray())
+            flush()
+        }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while ("silent now" !in requests) {
+            check(System.nanoTime() < deadline) { "The fake reader did not go silent: $log" }
+            Thread.sleep(10)
+        }
+    }
+
     override fun close() {
         process.destroy()
         process.waitFor(5, TimeUnit.SECONDS)

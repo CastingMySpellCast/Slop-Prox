@@ -150,6 +150,17 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var listenPort by mutableStateOf(prefs.getString("listen_port", "18888") ?: "18888")
     // kept here so a rotation while Android asks for permission does not forget the reader
     internal var pendingUsbReader: UsbReaderDevice? = null
+
+    /**
+     * Connects the reader whose permission was granted while no activity was there
+     * to hear of it, as happens when the screen rotates under Android's dialog.
+     */
+    fun resumePendingUsb(hasPermission: (UsbDevice) -> Boolean) {
+        val pending = pendingUsbReader ?: return
+        if (!hasPermission(pending.device)) return
+        pendingUsbReader = null
+        if (!connected && !busy && !flashing) connectUsb(pending)
+    }
     var lastConnection by mutableStateOf(loadLastConnection())
         private set
 

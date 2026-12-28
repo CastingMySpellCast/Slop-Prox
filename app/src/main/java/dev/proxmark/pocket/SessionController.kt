@@ -243,9 +243,10 @@ class SessionController(
         override fun onIdleOutput(text: String) {
             scope.launch {
                 appendOutput(text)
+                // raw, the client colours words of the message and a chunk may end inside a colour code
                 val recent = idleTail + text
-                idleTail = recent.takeLast(LINK_LOST.length - 1)
-                if (LINK_LOST in recent) {
+                idleTail = recent.takeLast(IDLE_TAIL_CHARS)
+                if (LINK_LOST in ClientMessages.plain(recent)) {
                     idleTail = ""
                     // no new prompt follows while idle, so the client still looks connected.
                     // While connecting, this is the link that was just replaced.
@@ -1615,6 +1616,7 @@ class SessionController(
         private const val BOOTLOADER_WAIT_MS = 25_000L
         private const val REBOOT_SETTLE_MS = 2_500L
         private const val LINK_LOST = "Communicating with Proxmark3 device failed"
+        private const val IDLE_TAIL_CHARS = 160
         private const val PM3_ETIMEOUT = -4
         /** The saved address of a reader that connected to the phone, followed by the port. */
         const val LISTEN_PREFIX = "listen:"

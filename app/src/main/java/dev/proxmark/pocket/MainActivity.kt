@@ -31,6 +31,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import dev.proxmark.pocket.transport.UsbReaderDevice
 import dev.proxmark.pocket.transport.UsbSerialFinder
+import dev.proxmark.pocket.transport.isReplayedAttach
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -251,9 +252,7 @@ class MainActivity : ComponentActivity() {
         )
 
         model.setUsbBootloaderPermissionHandler { dev -> requestBootloaderUsbPermission(dev) }
-        // a recreated activity, or one reopened from recents, still carries the attach that first started it
-        val replayed = savedInstanceState != null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-        if (!replayed) handleUsbAttachIntent(intent)
+        if (!isReplayedAttach(savedInstanceState != null, intent.flags)) handleUsbAttachIntent(intent)
 
         setContent {
             val dark = resolveEffectiveDark(model.theme, model.themeStyle, isSystemInDarkTheme())
@@ -429,12 +428,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         model.refresh()
         model.onAppForegrounded()
-        // the permission result is lost when it arrives while the activity is being recreated
-        val pending = model.pendingUsbReader ?: return
-        if (UsbSerialFinder.hasPermission(this, pending.device)) {
-            model.pendingUsbReader = null
-            if (!model.connected && !model.busy && !model.flashing) model.connectUsb(pending)
-        }
+        model.resumePendingUsb { UsbSerialFinder.hasPermission(this, it) }
     }
 
     override fun onDestroy() {
