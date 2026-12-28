@@ -688,10 +688,10 @@ private fun EditControls(plot: PlotSession, byFive: Boolean, onByFive: (Boolean)
 /** The desktop's slider window, which applies each change right away. */
 @Composable
 private fun SliderControls(plot: PlotSession) {
-    SliderRow("Autocorrelate window", plot.autocorrWindow, 10..10000) { plot.autocorrelate(it) }
-    SliderRow("AskEdge jump threshold", plot.edgeThreshold, 5..80) { plot.askEdge(it) }
-    SliderRow("Dirthreshold up", plot.thresholdUp, -40..128) { plot.directionalThreshold(it, plot.thresholdDown) }
-    SliderRow("Dirthreshold down", plot.thresholdDown, -128..0) { plot.directionalThreshold(plot.thresholdUp, it) }
+    SliderRow("Autocorrelate window", plot.autocorrWindow, PlotSession.AUTOCORR_RANGE) { plot.autocorrelate(it) }
+    SliderRow("AskEdge jump threshold", plot.edgeThreshold, PlotSession.EDGE_RANGE) { plot.askEdge(it) }
+    SliderRow("Dirthreshold up", plot.thresholdUp, PlotSession.UP_RANGE) { plot.directionalThreshold(it, plot.thresholdDown) }
+    SliderRow("Dirthreshold down", plot.thresholdDown, PlotSession.DOWN_RANGE) { plot.directionalThreshold(plot.thresholdUp, it) }
     Buttons {
         Action("Apply") { plot.applyOverlay() }
         Action("Overlay off") { plot.overlayOff() }

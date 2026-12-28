@@ -173,7 +173,9 @@ class SessionController(
 
         override fun onClientExit(code: Int) {
             scope.launch {
-                plot.onClientExit()
+                if (!demo && plot.onClientExit()) {
+                    appendOutput("\u001B[33m[!] The client stopped, so pending plot changes were dropped.\u001B[0m\n")
+                }
                 handleClientExit()
             }
         }

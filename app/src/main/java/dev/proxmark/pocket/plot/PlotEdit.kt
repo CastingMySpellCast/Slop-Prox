@@ -101,6 +101,7 @@ sealed interface PlotEdit {
     data object OverlayOff : PlotEdit {
         override val command = "data gui overlayoff"
         override val repeatable = true
+        override fun merge(next: PlotEdit) = if (next == OverlayOff) listOf(next) else null
         override fun preview(graph: Pm3Graph) = graph.copy(overlaysOn = false, overlay = IntArray(0))
     }
 
@@ -129,7 +130,13 @@ sealed interface PlotEdit {
 
     /** `data save`, the client's full graph buffer to a .pm3 file in the workspace. */
     data class Save(val name: String) : PlotEdit {
-        override val command get() = "data save -f $name"
+        override val command get() = "data save -f ${fileName(name)}"
         override val changesData get() = false
+
+        companion object {
+            /** One word of one command: the client splits lines at ';' and words at spaces, and takes paths. */
+            fun fileName(name: String): String =
+                name.replace(Regex("[^A-Za-z0-9._-]+"), "_").trim('.', '-', '_').take(64).ifEmpty { "plot" }
+        }
     }
 }

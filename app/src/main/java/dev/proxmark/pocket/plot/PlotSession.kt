@@ -4,12 +4,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.proxmark.pocket.nativebridge.Pm3Client
 import dev.proxmark.pocket.nativebridge.Pm3Graph
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import java.io.IOException
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sign
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -62,9 +64,13 @@ class PlotSession(
 
     // the slider window's positions, which it keeps while the plot is closed
     var autocorrWindow by mutableStateOf(4000)
+        private set
     var edgeThreshold by mutableStateOf(25)
+        private set
     var thresholdUp by mutableStateOf(20)
+        private set
     var thresholdDown by mutableStateOf(-20)
+        private set
 
     /** Width of the plot area in logical pixels, from its last layout. */
     var width = 0
@@ -75,6 +81,8 @@ class PlotSession(
     private var worker: Job? = null
     // plot;show events that answer our own "data gui show"
     private var echoes = 0
+    // counts the clients that stopped: what an earlier one answers is stale
+    private var clients = 0
     private var rememberedGrid: Pair<Double, Double>? = null
     // the client does not export its operation buffer: our own edits of it, by sample
     private val operationValues = mutableStateMapOf<Int, Int>()
@@ -121,14 +129,22 @@ class PlotSession(
         helpShown = false
     }
 
-    /** The client stopped, its buffers and our pending edits went with it. */
-    fun onClientExit() {
+    /**
+     * The client stopped: its plot window, buffers and the edits on their way went
+     * with it. True when changes to the data were lost.
+     */
+    fun onClientExit(): Boolean {
+        val lost = queue.any { it.changesData } || sending?.changesData == true
+        clients++
         echoes = 0
-        if (queue.any { it.changesData }) {
-            message = PlotMessage("The client stopped, so pending plot changes were dropped.", true)
-        }
         queue.clear()
+        base = null
+        operationValues.clear()
+        message = null
+        isOpen = false
+        helpShown = false
         recompute()
+        return lost
     }
 
     fun onGraph(fresh: Pm3Graph) = accept(fresh)
@@ -260,25 +276,27 @@ class PlotSession(
             val ref = max((x / view.zoom).toInt() + view.start, 0)
             PlotMath.zoom(view, if (notches < 0) ZOOM_STEP else 1 / ZOOM_STEP, ref)
         } else {
-            val offset = (PlotMath.pageWidth(view.zoom, width) * 0.05f * notches).toInt()
+            var offset = (PlotMath.pageWidth(view.zoom, width) * 0.05f * notches).toInt()
+            // at very high zoom a twentieth of a page is less than a sample
+            if (offset == 0 && view.zoom >= 20) offset = sign(notches).toInt()
             PlotMath.move(view, offset, current.samples.size)
         }
     }
 
     fun autocorrelate(window: Int) {
-        autocorrWindow = window
-        signal(PlotEdit.AutoCorrelate(window))
+        autocorrWindow = window.coerceIn(AUTOCORR_RANGE)
+        signal(PlotEdit.AutoCorrelate(autocorrWindow))
     }
 
     fun askEdge(threshold: Int) {
-        edgeThreshold = threshold
-        signal(PlotEdit.AskEdge(threshold))
+        edgeThreshold = threshold.coerceIn(EDGE_RANGE)
+        signal(PlotEdit.AskEdge(edgeThreshold))
     }
 
     fun directionalThreshold(up: Int, down: Int) {
-        thresholdUp = up
-        thresholdDown = down
-        signal(PlotEdit.DirectionalThreshold(up, down))
+        thresholdUp = up.coerceIn(UP_RANGE)
+        thresholdDown = down.coerceIn(DOWN_RANGE)
+        signal(PlotEdit.DirectionalThreshold(thresholdUp, thresholdDown))
     }
 
     fun applyOverlay() {
@@ -384,6 +402,7 @@ class PlotSession(
             waiting = false
             val edit = queue.removeFirstOrNull() ?: break
             sending = edit
+            val started = clients
             if (edit == PlotEdit.Show) echoes++
             val result = try {
                 client.execute(edit.command)
@@ -392,11 +411,15 @@ class PlotSession(
             }
             // its event came before the command ended
             if (edit == PlotEdit.Show) echoes = 0
-            report(edit, result)
-            // show publishes the plot itself, and nothing else changes it here
-            val fresh = if (edit.changesData) client.export() else null
+            if (started == clients) report(edit, result)
+            // show publishes the plot itself, and nothing else changes it here. A
+            // stopped client has nothing to read, its last export is stale
+            var fresh: Pm3Graph? = null
+            if (edit.changesData && started == clients && result.status != Pm3Client.EXITED) {
+                fresh = client.export()
+            }
             sending = null
-            if (fresh != null) accept(fresh) else recompute()
+            if (fresh != null && started == clients) accept(fresh) else recompute()
         }
     }
 
@@ -442,8 +465,14 @@ class PlotSession(
         pending = queue.count { it.changesData } + if (sending?.changesData == true) 1 else 0
     }
 
-    private companion object {
-        val ANSI = Regex("\u001B\\[[0-9;]*[A-Za-z]|\r")
-        val PREFIX = Regex("^\\[[^\\]]*]\\s*")
+    companion object {
+        // the ranges of the desktop's slider window (proxguiqt.cpp)
+        val AUTOCORR_RANGE = 10..10000
+        val EDGE_RANGE = 5..80
+        val UP_RANGE = -40..128
+        val DOWN_RANGE = -128..0
+
+        private val ANSI = Regex("\u001B\\[[0-9;]*[A-Za-z]|\r")
+        private val PREFIX = Regex("^\\[[^\\]]*]\\s*")
     }
 }
