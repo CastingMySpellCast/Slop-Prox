@@ -5,8 +5,9 @@ Proxmark Pocket with full Iceman client parity. Read this before changing anythi
 
 ## Where things are
 
-- `main` holds the app with the new scan/copy interface. `claude/iceman-full-parity` holds the old
-  screen layout with the same bug fixes.
+- `main` holds the app with the new scan/copy interface, and is the branch to use.
+  `claude/iceman-full-parity` is a snapshot from before it, plus four later fixes. It lacks the
+  other fixes made since, including ones that stop data loss, so don't ship from it.
 - How the interface is put together: [docs/UI.md](docs/UI.md). Pages are listed in `Pages.kt`.
 - Upstream Iceman is pinned by the `third_party/proxmark3` submodule. After switching branches run
   `git submodule update --init --recursive` and never commit a submodule change by accident.

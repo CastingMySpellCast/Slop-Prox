@@ -1,6 +1,6 @@
 # Proxmark Pocket
 
-A native Android companion embedding the full upstream **RRG/Iceman Proxmark3 / Proxmark5** client (`libpm3rrg_rdv4`) with a Material 3 tool suite, an interactive ANSI `pm3>` terminal, multi-transport connectivity, and an offline 3D RDV4 hardware viewer. Built with Kotlin, Jetpack Compose, C/JNI (NDK), and Material 3. Works on Android 8.0 and later.
+A native Android app that ships the full upstream **RRG/Iceman Proxmark3 / Proxmark5** client and runs it on the phone, with a Material 3 tool suite, an interactive ANSI `pm3>` terminal, multi-transport connectivity, and an offline 3D RDV4 hardware viewer. Built with Kotlin, Jetpack Compose, Material 3 and the NDK. Works on Android 8.0 and later.
 
 <p>
   <img src="docs/home.png" width="30%" alt="Home: a connected reader and the guided scan card">
@@ -24,9 +24,9 @@ The app is organised by task. Each result decides what is offered next, so the c
 
 ## Full RRG/Iceman Capabilities
 
-Proxmark Pocket statically compiles and embeds the real upstream [`RfidResearchGroup/proxmark3`](https://github.com/RfidResearchGroup/proxmark3) client (`client/experimental_lib`) via JNI (`libpm3_jni.so`), along with its bundled key dictionaries, Lua libraries (`pm3_cmd.lua`, `mfc_default_keys.lua`), Lua scripts, command scripts, Wiegand tables, and ATR/AID/hardnested resources.
+Proxmark Pocket builds the real upstream [`RfidResearchGroup/proxmark3`](https://github.com/RfidResearchGroup/proxmark3) client, with the patches in `native/patches/`, for arm64-v8a and armeabi-v7a and runs it as its own process on a pseudo-terminal. It ships with the client's key dictionaries, Lua and Python scripts, command scripts, Wiegand tables, and ATR/AID/hardnested resources.
 
-- **Interactive `pm3>` Terminal**: Run any RRG/Iceman command (`hw`, `lf`, `hf`, `mem`, `smart`, `nfc`, `trace`, `data`, `wiegand`, `analyse`, `script`, `prefs`, `reveng`, etc.) with live streaming ANSI color output, completion of commands, options, choices and file names, earlier commands offered as you type, a running script’s question shown with its answers as buttons, arrow and Esc keys for `hf iclass tagsim`, find-in-scrollback, font-size zoom (`10–18 sp`), word-wrap toggle, custom persistent macro chips, save-log-to-Vault, persistent command history (`↑` / `↓`), interactive `Send Enter`, and soft `Stop (^C)` interrupt via upstream `kbd_set_hook`.
+- **Interactive `pm3>` Terminal**: Run any RRG/Iceman command (`hw`, `lf`, `hf`, `mem`, `smart`, `nfc`, `trace`, `data`, `wiegand`, `analyse`, `script`, `prefs`, `reveng`, etc.) with live streaming ANSI color output, completion of commands, options, choices and file names, earlier commands offered as you type, a running script’s question shown with its answers as buttons, arrow and Esc keys for `hf iclass tagsim`, find-in-scrollback, font-size zoom (`10–18 sp`), word-wrap toggle, custom persistent macro chips, save-log-to-Vault, persistent command history (`↑` / `↓`), interactive `Send Enter`, and `Stop`, which presses Enter as on a desktop and ends the client on a second press.
 - **Guided Flow and Visual Tool Suite**:
   - **Guided Workflow ("If This → Then That")**: On **Home** — tap **Scan Tag (Auto)** (or **Phone NFC** using Android’s built-in NFC reader even with no Proxmark connected) to identify HF/LF cards and surface pre-filled next steps (MIFARE Classic `autopwn` → Gen1A `cload` / Gen2 `restore` / `sim` with swap-card placement prompts; EM410x/HID → 1-tap T5577 clone; sniff → `trace list` & `loclass`), persistent **Tag Wallet**, 1-tap **Sync keys → `custom_keys.dic`**, and an inline live ANSI console.
   - **Live RF Oscilloscope & Trace Timeline**: Real-time `hw tune` voltage sparkline + peak meter, pinch-zoomable `g_GraphBuffer` LF oscilloscope with A/B measurement cursors (Δ samples, μs, estimated bitrate) and `g_DemodBuffer` decoded bit strip, plus a visual **Trace Timeline** dissecting Rdr→Tag / Tag→Rdr frames with CRC badges and tap-to-inspect detail.
@@ -43,7 +43,7 @@ Proxmark Pocket statically compiles and embeds the real upstream [`RfidResearchG
 
 ## Supported Transports
 
-All Android hardware streams are bridged into the embedded RRG/Iceman client via Android's abstract-namespace Unix domain sockets (`socket:<name>`), or directly via `tcp:host:port`:
+All Android hardware streams are bridged into the RRG/Iceman client via Android's abstract-namespace Unix domain sockets (`socket:<name>`), or directly via `tcp:host:port`:
 
 - **Bluetooth Classic SPP**: Proxmark3 RDV4 + Blue Shark add-on (pair `PM3_RDV4.0` in Android Settings first).
 - **USB OTG Serial (CDC-ACM)**: Wired Proxmark3 RDV4, PM3 Easy, Generic Proxmark3, and Proxmark5 over USB-C / OTG cable with auto-attach detection and bootloader permission handoff (no root required).
@@ -83,16 +83,16 @@ git clone --recurse-submodules https://github.com/CastingMySpellCast/Slop-Prox.g
 cd Slop-Prox
 ```
 
-Requirements: JDK 17, Android SDK Platform 35, Build Tools 35.0.0, Android NDK `27.2.12479018`, CMake `3.22.1+`, `awk`, `libbz2-dev`, and `liblz4-dev` (for the host Linux native JNI integration tests).
+Requirements: JDK 17 or newer, Android SDK Platform 35, Build Tools 35.0.0, Android NDK `28.2.13676358`, CMake and Ninja, `make`, `git`, `awk`, `bison`, a host C/C++ compiler, Rust with the Android targets, `arm-none-eabi-gcc` with newlib for the firmware, and `libbz2-dev` and `liblz4-dev` for the desktop client the tests run. `native/build.py` and `native/host.py` say what each part is for.
 
 ```sh
-# Unit tests + real host-compiled libpm3_jni.so integration tests + debug APK
+# Unit tests, including ones that run the desktop build of the client, and a debug APK
 ./gradlew testDebugUnitTest assembleDebug
 
-# Minified R8 release APK (universal, ~25 MiB)
+# Minified R8 release APK (universal)
 ./gradlew assembleRelease
 
-# Per-ABI split release APKs (arm64-v8a ~20 MiB, armeabi-v7a, universal)
+# Per-ABI split release APKs (arm64-v8a, armeabi-v7a, universal)
 ./gradlew -PsplitAbis=true assembleRelease
 ```
 
@@ -106,7 +106,7 @@ The Compose screens are tested with Robolectric: every page opens in both themes
 
 ## License & Credits
 
-Because Proxmark Pocket statically links the upstream [`RfidResearchGroup/proxmark3`](https://github.com/RfidResearchGroup/proxmark3) client library, this project is licensed under **GNU GPLv3 or later** (see [LICENSE](LICENSE)).
+Because Proxmark Pocket is built from and distributes the upstream [`RfidResearchGroup/proxmark3`](https://github.com/RfidResearchGroup/proxmark3) client, this project is licensed under **GNU GPLv3 or later** (see [LICENSE](LICENSE)).
 
 - Upstream Proxmark3 / Iceman client, dictionaries, Lua scripts, and resources: [RFID Research Group](https://github.com/RfidResearchGroup/proxmark3) (GPLv3+).
 - [Tesseract](https://github.com/tesseract-ocr/tesseract) and its `eng` model from [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) (Apache 2.0), with [Leptonica](https://github.com/DanBloomberg/leptonica) (BSD 2-clause), read the MRZ from a photo for the passport viewer.
