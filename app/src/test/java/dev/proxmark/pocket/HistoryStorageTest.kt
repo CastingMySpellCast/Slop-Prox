@@ -44,6 +44,13 @@ class HistoryStorageTest {
         keys().asSequence().toSet() == other.keys().asSequence().toSet() &&
             keys().asSequence().all { get(it).toString() == other.get(it).toString() }
 
+    @Test fun pingBarsCoverNoneOneAndSeveralSamples() {
+        assertTrue(pingBars(emptyList()).isEmpty())
+        assertEquals(listOf(1f), pingBars(listOf(7)))
+        assertEquals(listOf(0f), pingBars(listOf(0)))
+        assertEquals(listOf(.5f, 1f, .25f), pingBars(listOf(2, 4, 1)))
+    }
+
     @Test fun anUnknownKindHidesOnlyItself() {
         mixed { put("kind", "FROM_THE_FUTURE") }
         assertEquals(listOf(report(3), report(1)), History(prefs).load())

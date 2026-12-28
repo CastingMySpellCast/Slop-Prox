@@ -81,6 +81,12 @@ data class Report(
     }
 }
 
+/** Bar heights for the ping chart, as fractions of the tallest one. Empty when there are no samples. */
+fun pingBars(samples: List<Int>): List<Float> {
+    val max = samples.maxOrNull()?.coerceAtLeast(1) ?: return emptyList()
+    return samples.map { it.toFloat() / max }
+}
+
 /**
  * A small private history. Never store Bluetooth addresses or demo readings here.
  *
