@@ -1538,6 +1538,11 @@ class SessionController(
                     val subTrackHud = dev.proxmark.pocket.tools.AutopwnHudParser.shouldTrack(sub)
                     // a typed command may be any case; the client itself treats "hw"/"HW" alike
                     val subLower = sub.trim().lowercase()
+                    // each tune has its own peak: an LF one says nothing about the HF antenna
+                    if (subIsTune) {
+                        liveTune = LiveTuneState(active = true, band = if (subLower.startsWith("hf")) "HF" else "LF")
+                        tuneCarry.setLength(0)
+                    }
 
                     runningCommand = sub
                     val res = session.execute(TuneStreamParser.withNumbers(sub)) { chunk ->

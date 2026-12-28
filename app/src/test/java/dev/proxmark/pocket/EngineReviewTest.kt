@@ -566,6 +566,29 @@ class EngineReviewTest {
     }
 
     @Test
+    fun eachTuneInAChainHasItsOwnMeter() {
+        val engine = object : StubEngine() {
+            override fun execute(command: String, onChunk: (String) -> Unit): Pm3Result {
+                super.execute(command, onChunk)
+                val volts = if (command.startsWith("lf")) 40 else 20
+                onChunk("[=] ${volts}000 mV / $volts V / $volts Vmax\r\n")
+                return Pm3Result(0, "")
+            }
+        }
+        val controller = SessionController(RuntimeEnvironment.getApplication(), manager(engine))
+        try {
+            eventually("startup") { controller.resourcesReady }
+            controller.executeCommand("lf tune -n 50; hf tune -n 50")
+            eventually("both tunes") { engine.executed.size == 2 && !controller.busy }
+            assertEquals("HF", controller.liveTune?.band)
+            assertEquals(20_000, controller.liveTune?.peakMv)
+            assertEquals(listOf(20_000), controller.liveTune?.historyMv)
+        } finally {
+            controller.shutdown()
+        }
+    }
+
+    @Test
     fun startupDoesNotDropAConnectionThatIsAlreadyThere() = runBlocking {
         val engine = StubEngine()
         val session = manager(engine)
