@@ -11,6 +11,7 @@ import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -124,6 +125,19 @@ class ControllerConnectionTest {
             release.complete(Unit)
             awaitOnMain("the reader to be given up") { !controller.connected }
             assertTrue(controller.output, "stopped answering" in controller.output)
+        }
+    }
+
+    @Test
+    fun aReaderThatGoesQuietWhileIdleIsGivenUp() {
+        FakeLink("tcp").use { link ->
+            connectTo(link)
+            link.goSilent()
+            // nothing happens to the phone's network, only the app asking tells
+            shadowOf(Looper.getMainLooper()).idleFor(31, TimeUnit.SECONDS)
+            awaitOnMain("the reader to be given up") { !controller.connected }
+            assertTrue(controller.output, "stopped answering" in controller.output)
+            assertNotNull(controller.error)
         }
     }
 

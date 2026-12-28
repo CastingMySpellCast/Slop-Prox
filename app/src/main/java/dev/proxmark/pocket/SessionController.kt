@@ -158,6 +158,8 @@ class SessionController(
     var networkEndpoint by mutableStateOf<NetworkEndpoint?>(null)
         private set
     private val networkWatcher = NetworkLossWatcher(appContext)
+    // asks a network reader now and then whether it is still there
+    private var heartbeat: Job? = null
     private var linkDroppedWhileConnecting = false
     private var verifyingLink = false
     private var verifyAfterCommand = false
@@ -544,6 +546,20 @@ class SessionController(
 
     private fun watchNetwork() {
         networkWatcher.start { scope.launch { verifyNetworkLink() } }
+        // a reader that is switched off leaves the phone's network as it was
+        heartbeat?.cancel()
+        heartbeat = scope.launch {
+            while (true) {
+                delay(HEARTBEAT_MS)
+                if (progress == null && !session.isBusy) verifyNetworkLink()
+            }
+        }
+    }
+
+    private fun unwatchNetwork() {
+        networkWatcher.stop()
+        heartbeat?.cancel()
+        heartbeat = null
     }
 
     // a network link can die with nothing to tell the client, so ask the reader
@@ -555,14 +571,21 @@ class SessionController(
         }
         verifyingLink = true
         val checked = networkEndpoint
+        val link = disconnectJob
         scope.launch {
             try {
+                var ping = session.execute(PING) {}
                 // twice, a slow network can miss the one second the client waits
-                val answers = session.execute("hw ping") {}.ok || session.execute("hw ping") {}.ok
-                if (!answers && hardwareConnected && networkEndpoint == checked) {
+                if (!ping.ok && ping.status != Pm3Client.ABORTED) ping = session.execute(PING) {}
+                // a ping a Stop dropped before it was sent says nothing about the reader
+                val lost = !ping.ok && ping.status != Pm3Client.ABORTED
+                // nor does one for a link that has since been replaced or is being flashed
+                if (lost && hardwareConnected && !flashing && disconnectJob === link && networkEndpoint == checked) {
                     appendNotice("\u001B[33m[!] The reader stopped answering over the network.\u001B[0m\n")
                     lostConnection()
                 }
+            } catch (_: IOException) {
+                // the client could not run, which the next command reports
             } finally {
                 verifyingLink = false
             }
@@ -1111,7 +1134,7 @@ class SessionController(
         listenLink = false
         listening = null
         reopenLink = null
-        networkWatcher.stop()
+        unwatchNetwork()
         networkEndpoint = null
         // a refused connect stays true until the next attempt
         if (firmwareWarning?.mismatch == FirmwareMismatch.SOURCE) firmwareWarning = null
@@ -2210,7 +2233,7 @@ class SessionController(
         Pm3ForegroundService.onStopRequested = null
         Pm3ForegroundService.onBackgroundTimeLimit = null
         Pm3ForegroundService.stop(appContext)
-        networkWatcher.stop()
+        unwatchNetwork()
         probeJob?.cancel()
         task?.cancel()
         disconnectJob?.cancel()
@@ -2234,6 +2257,9 @@ class SessionController(
         private const val LINK_LOST = "Communicating with Proxmark3 device failed"
         private const val IDLE_TAIL_CHARS = 160
         private const val PM3_ETIMEOUT = -4
+        private const val HEARTBEAT_MS = 30_000L
+        // kept out of the client's history and logs, it runs on its own
+        private const val PING = "@private hw ping"
         /** The saved address of a reader that connected to the phone, followed by the port. */
         const val LISTEN_PREFIX = "listen:"
 
