@@ -289,10 +289,20 @@ class CardVaultTest {
         val dump = file("hf-mf-04112233-dump.bin", classic(1))
         val other = file("hf-mf-04112234-dump.bin", classic(2))
         file("hf-mf-04112233-key.bin", ByteArray(192))
+        file(".bundled-dictionaries.json", """{"mfc_default_keys.dic":"0"}""".toByteArray())
         assertEquals(listOf(other.name), vault.comparisonCandidates(dump).map { it.name })
         val comparison = vault.compare(dump, other)!!
         assertEquals(16 * 6, comparison.diff.differingBytes)
         assertEquals(emptySet<Int>(), comparison.unknownA)
+    }
+
+    @Test
+    fun theAppsOwnHiddenFilesAreNotOfferedAsSavedDumps() {
+        val application = RuntimeEnvironment.getApplication()
+        val directory = Pm3Resources.pm3Dir(application).apply { deleteRecursively(); mkdirs() }
+        File(directory, "hf-mf-04112233-dump.bin").writeBytes(classic(1))
+        File(directory, ".bundled-dictionaries.json").writeText("""{"mfc_default_keys.dic":"0"}""")
+        assertEquals(listOf("hf-mf-04112233-dump.bin"), Pm3Resources.listDumps(application))
     }
 
     @Test

@@ -108,7 +108,9 @@ object Pm3Resources {
         if (!base.isDirectory) return emptyList()
         val exts = setOf("bin", "eml", "json", "mfd", "nfc", "mct", "rfid")
         return base.listFiles().orEmpty()
-            .filter { it.isFile && it.extension.lowercase() in exts && !it.name.contains("key", ignoreCase = true) && !it.name.startsWith("preferences") }
+            // hidden files are the app's and the client's own, such as .bundled-dictionaries.json
+            .filter { it.isFile && !it.name.startsWith(".") && it.extension.lowercase() in exts }
+            .filter { !it.name.contains("key", ignoreCase = true) && !it.name.startsWith("preferences") }
             .sortedByDescending { it.lastModified() }
             .map { it.name }
             .take(20)

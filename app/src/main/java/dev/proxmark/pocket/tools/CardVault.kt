@@ -105,7 +105,8 @@ class CardVault(root: File) {
     /** Other card dumps [file] can be compared with, newest first. */
     fun comparisonCandidates(file: File): List<File> = folders(file)
         .flatMap { it.listFiles().orEmpty().toList() }
-        .filter { it.isFile && it.absolutePath != file.absolutePath && it.extension.lowercase(Locale.US) in DUMP_EXTENSIONS }
+        .filter { it.isFile && !it.name.startsWith(".") && it.absolutePath != file.absolutePath }
+        .filter { it.extension.lowercase(Locale.US) in DUMP_EXTENSIONS }
         .sortedByDescending { it.lastModified() }
         .asSequence()
         .filter { DumpType.identify(it).kind !in NOT_CARD_MEMORY }
