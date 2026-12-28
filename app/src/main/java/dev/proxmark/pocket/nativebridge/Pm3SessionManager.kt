@@ -75,6 +75,15 @@ class Pm3SessionManager(
         }
     }
 
+    /** Why the connected reader can't be flashed without a cable, or null when it can. */
+    val wirelessFlashBlock: String? get() = engine.wirelessFlashBlock
+
+    /**
+     * Why [request] would be refused, or null; set [Pm3FlashRequest.wireless] for BT, BLE and
+     * Wi-Fi. A screen can ask before it gives up the link, which a refused flash does not.
+     */
+    fun flashRefusal(request: Pm3FlashRequest): String? = engine.flashRefusal(request)
+
     /** Prompts, device capabilities, plot and picture requests and unsolicited output. */
     fun observe(observer: Pm3Observer?) = nativeEngine.observe(observer)
 
@@ -288,6 +297,7 @@ class Pm3SessionManager(
         onChunk: (String) -> Unit
     ): Pm3Result {
         checkNotFlashing()
+        nativeEngine.flashRefusal(request)?.let { return Pm3Result(-1, "", it) }
         linkLock.withLock {
             closeLocked()
             val flashBridge = flashBridgeFactory(linkProvider)
@@ -315,6 +325,9 @@ class Pm3SessionManager(
         }
         checkNotFlashing()
         val spec = tcpSpec(host, port)
+        nativeEngine.flashRefusal(request.copy(port = spec))?.let {
+            return@withContext Pm3Result(-1, "", it)
+        }
         linkLock.withLock {
             closeLocked()
             isFlashing = true
