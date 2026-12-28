@@ -292,7 +292,7 @@ private fun targetChoices(model: PocketModel): List<TargetChoice> {
         usb = model.usbDevices.map {
             UsbChoice(it.device.deviceId, it.name, it.vidPid, FirmwareTarget.Usb(it.device))
         },
-        last = model.lastConnection,
+        last = model.controller.attemptedConnection ?: model.lastConnection,
         paired = paired,
         connectedAddress = model.peer?.address
     )

@@ -2,6 +2,7 @@ package dev.proxmark.pocket
 
 import android.os.Looper
 import dev.proxmark.pocket.firmware.ElfImage
+import dev.proxmark.pocket.firmware.FirmwareDiagnosis
 import dev.proxmark.pocket.firmware.FirmwarePreferences
 import dev.proxmark.pocket.firmware.FirmwareStatus
 import dev.proxmark.pocket.firmware.FirmwareTarget
@@ -10,12 +11,14 @@ import dev.proxmark.pocket.firmware.FlashOptions
 import dev.proxmark.pocket.firmware.FlashSource
 import dev.proxmark.pocket.firmware.NextStep
 import dev.proxmark.pocket.firmware.StagedImage
+import dev.proxmark.pocket.nativebridge.FIRMWARE_MISMATCH
 import dev.proxmark.pocket.nativebridge.Pm3Engine
 import dev.proxmark.pocket.nativebridge.Pm3FlashRequest
 import dev.proxmark.pocket.nativebridge.Pm3OneShot
 import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
+import dev.proxmark.pocket.transport.TransportKind
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -124,6 +127,17 @@ class SessionFirmwareTest {
         assertEquals("tcp:10.0.0.5:4321", client.ports.last())
     }
 
+    @Test
+    fun aReaderWithOtherFirmwareCanStillBeFlashedWhereItWasTried() {
+        client.connectError = "$FIRMWARE_MISMATCH Flash it."
+        controller.connectTcp("10.0.0.5", 4321)
+        await("the refusal") { controller.error != null && !controller.busy }
+        assertTrue(controller.error!!, FirmwareDiagnosis.needsFlash(controller.error))
+        assertEquals(
+            LastConnection(TransportKind.WIFI_TCP, "10.0.0.5:4321", "10.0.0.5", 4321), controller.attemptedConnection
+        )
+    }
+
     // the engine's jobs run on other threads, their results arrive on the main looper
     private fun await(what: String, done: () -> Boolean) {
         val deadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(20)
@@ -141,13 +155,15 @@ class SessionFirmwareTest {
         @Volatile var status = 0
         /** Waits at the outdated bootloader's question until cancelled. */
         @Volatile var asksFirst = false
+        @Volatile var connectError: String? = null
         val flashes = CopyOnWriteArrayList<Pm3FlashRequest>()
         val ports = CopyOnWriteArrayList<String>()
         private val stopped = CountDownLatch(1)
 
         override val isNativeAvailable = true
         override fun ensureInitialized(homeDir: File) {}
-        override fun open(port: String?, onChunk: (String) -> Unit) = Pm3Result(0, "")
+        override fun open(port: String?, onChunk: (String) -> Unit) =
+            connectError?.takeIf { port != null }?.let { Pm3Result(-1, "", it) } ?: Pm3Result(0, "")
         override fun close() {}
         override fun isConnected() = false
         override fun isPm5() = false

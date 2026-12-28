@@ -165,6 +165,10 @@ class SessionController(
     var readerCapabilities by mutableStateOf<Pm3Capabilities?>(null)
     var hwVersionText by mutableStateOf<String?>(null)
 
+    /** The wireless reader last tried, also when that failed, so it can still be flashed. */
+    var attemptedConnection by mutableStateOf<LastConnection?>(null)
+        private set
+
     // how to open the current Bluetooth or BLE link again, for flashing over it
     private var reopenLink: (() -> HardwareLink)? = null
     private var plotRefreshPending = false
@@ -602,6 +606,7 @@ class SessionController(
         peer = device
         activeDeviceLabel = device.name
         transport = TransportKind.BLUETOOTH_CLASSIC
+        attemptedConnection = LastConnection(TransportKind.BLUETOOTH_CLASSIC, device.name, device.address)
         connecting = true
         launchAction(onLog) {
             awaitPendingDisconnect()
@@ -674,6 +679,7 @@ class SessionController(
         clearOutput()
         activeDeviceLabel = device.name
         transport = TransportKind.BLE
+        attemptedConnection = LastConnection(TransportKind.BLE, device.name, device.address)
         connecting = true
         launchAction(onLog) {
             awaitPendingDisconnect()
@@ -709,6 +715,7 @@ class SessionController(
         clearOutput()
         activeDeviceLabel = "$host:$portNum"
         transport = TransportKind.WIFI_TCP
+        attemptedConnection = LastConnection(TransportKind.WIFI_TCP, "$host:$portNum", host, portNum)
         connecting = true
         launchAction(onLog) {
             awaitPendingDisconnect()
