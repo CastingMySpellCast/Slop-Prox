@@ -1,0 +1,51 @@
+pm3-clone: copy the source's keys, check the copy with them, and judge each block by all its tries
+
+diff --git a/tools/pm3-clone.sh b/tools/pm3-clone.sh
+index f19d6d5..d5f930e 100755
+--- a/tools/pm3-clone.sh
++++ b/tools/pm3-clone.sh
+@@ -210,13 +210,20 @@ ensure_restore_ok_classic() {
+   local log_file="$1"
+   local allow_block0="$2"
+   local bad=""
++  # the client tries key B, then key A, and prints each try: a block is locked only if neither wrote it
+   bad="$(awk -F'|' '
+-    /\( fail \)/ {
++    /\( (ok|fail) \)/ {
+       blk=$1
+       gsub(/[^0-9]/,"",blk)
+-      if (blk != "" && (blk+0 > 0 || allow_block0==1)) {print blk}
++      if (blk == "") next
++      if (/\( ok \)/) written[blk]=1
++      else failed[blk]=1
++    }
++    END {
++      for (blk in failed)
++        if (!(blk in written) && (blk+0 > 0 || allow_block0==1)) print blk
+     }
+-  ' allow_block0="$allow_block0" "$log_file" | sort -n | uniq | tr '\n' ' ')"
++  ' allow_block0="$allow_block0" "$log_file" | sort -n | tr '\n' ' ')"
+   if [ -n "$bad" ]; then
+     echo "[!] Restore failed for locked blocks: ${bad}Provide a keyfile."
+     exit 1
+@@ -441,7 +448,9 @@ while true; do
+     else
+       echo "[*] Protected blocks will be skipped (set ALLOW_BLOCK0_WRITE=1 to override)"
+     fi
+-    run_pm3_cmd "restore destination card/tag" "hf mf restore -f $DUMPFILE -k $KEYFILE_DST $RESTORE_FORCE" "$LOGDIR/restore.log"
++    # --ka signs in with the destination's keys and writes the source's, which the dump holds.
++    # Without it the client writes the -k keys into the sector trailers
++    run_pm3_cmd "restore destination card/tag" "hf mf restore -f $DUMPFILE -k $KEYFILE_DST --ka $RESTORE_FORCE" "$LOGDIR/restore.log"
+     if [ -z "$DST_KEYFILE" ]; then
+       ensure_restore_ok_classic "$LOGDIR/restore.log" "${ALLOW_BLOCK0_WRITE:-0}"
+     fi
+@@ -449,7 +458,8 @@ while true; do
+     # 6. Final verification (dump + compare)
+     echo "[*] Step 5: final verification (dump + compare)"
+     DEST_DUMP="$WORKDIR/dst-${TGT_UID}-dump.bin"
+-    run_pm3_cmd "verify destination card/tag" "hf mf dump -f $DEST_DUMP -k $KEYFILE_DST" "$LOGDIR/verify.log"
++    # the destination has the source's keys now
++    run_pm3_cmd "verify destination card/tag" "hf mf dump -f $DEST_DUMP -k $KEYFILE" "$LOGDIR/verify.log"
+     DEST_DUMP="$(saved_dump "$LOGDIR/verify.log")"
+   fi
+ 

@@ -52,12 +52,24 @@ FAKE_PM3 = textwrap.dedent('''\
         print(f"[+] Found keys have been dumped to `{key}`")
         save(state / "hf-mf-auto-dump.bin", content)
     elif command.startswith("hf mf restore"):
-        restored.touch()
-        print("[=]  1 | 00 | ( ok )")
+        # as the client: without --ka the -k keys go into the sector trailers, so the card keeps its own
+        restored.write_text("source keys" if "--ka" in words else "its own keys")
+        # it tries key B first, which a blank card refuses
+        for block in (1, 2):
+            print(f"[=]   {block} | 00 | ( fail ) key B")
+            if str(block) != os.environ.get("FAKE_LOCKED_BLOCK"):
+                print(f"[=]   {block} | 00 | ( ok )")
     elif command.startswith("hf mf dump"):
         name = words[words.index("-f") + 1]
+        key = pathlib.Path(words[words.index("-k") + 1]).name
         if restored.exists() and "dst-" in name:
             data = bytearray((state / "target.bin").read_bytes())
+            if restored.read_text() == "its own keys":
+                for block in range(3, len(data) // 16, 4):
+                    data[block * 16:block * 16 + 6] = data[block * 16 + 10:block * 16 + 16] = bytes(6)
+            elif key != "hf-mf-key1.bin":
+                print("[-] Authentication failed")  # the card has the source's keys now
+                sys.exit(0)
         else:
             data = content
         save(name, bytes(data))
@@ -88,10 +100,10 @@ class Clone(unittest.TestCase):
         (self.state / "source.bin").write_bytes(CONTENT)
         self.work = self.home / "tmp" / "pm3"
 
-    def clone(self, target=CONTENT, port="socket:test"):
+    def clone(self, target=CONTENT, port="socket:test", **extra):
         (self.state / "target.bin").write_bytes(target)
         env = {**os.environ, "PATH": f"{self.tools}{os.pathsep}{os.environ['PATH']}", "TMPDIR": str(self.home / "tmp"),
-               "FAKE_STATE": str(self.state), "PM3_CLIENT": "/app/libpm3.so", "PM3_PORT": port}
+               "FAKE_STATE": str(self.state), "PM3_CLIENT": "/app/libpm3.so", "PM3_PORT": port, **extra}
         run = subprocess.run(["bash", str(BUILD / "src/tools/pm3-clone.sh")], input="n\n", env=env,
                              capture_output=True, text=True, timeout=60, cwd=self.home)
         return run.returncode, run.stdout + run.stderr
@@ -111,6 +123,11 @@ class Clone(unittest.TestCase):
 
     def test_a_matching_copy(self):
         self.assertCloned(self.clone())
+
+    def test_a_block_that_no_key_writes(self):
+        code, output = self.clone(FAKE_LOCKED_BLOCK="2")
+        self.assertRefused((code, output))
+        self.assertIn("Restore failed for locked blocks: 2", output)
 
     def test_a_copy_that_differs(self):
         self.assertRefused(self.clone(self.differs_at(100)))
