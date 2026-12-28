@@ -11,18 +11,28 @@ MIME = {"index.html": "text/html", "reader.glb": "model/gltf-binary",
         "viewer.css": "text/css", "viewer.js": "text/javascript"}
 
 
-def verify(browser, standalone=None):
+def verify(browser, standalone=None, failure=None):
     page = browser.new_page(viewport={"width": 390, "height": 810}, is_mobile=True,
                             has_touch=True, reduced_motion="reduce")
     errors = []
     seen = set()
+    if failure == "webgl":
+        page.add_init_script("""{
+            const original = HTMLCanvasElement.prototype.getContext;
+            HTMLCanvasElement.prototype.getContext = function(type, ...args) {
+                return type === 'webgl2' ? null : original.call(this, type, ...args);
+            };
+        }""")
 
     def respond(route):
         url = route.request.url
         name = urlsplit(url).path.rsplit("/", 1)[-1]
         if not standalone and url.startswith(ORIGIN) and name in MIME:
             seen.add(name)
-            route.fulfill(path=ASSETS / name, content_type=MIME[name])
+            if name == "reader.glb" and failure == "model":
+                route.fulfill(status=404, body="Missing")
+            else:
+                route.fulfill(path=ASSETS / name, content_type=MIME[name])
         else:
             errors.append("Unexpected resource " + url[:200])
             route.abort()
@@ -36,6 +46,25 @@ def verify(browser, standalone=None):
     node = page.locator
     node("body[data-ready]").wait_for()
     assert not errors, errors
+    if failure:
+        assert node("body").get_attribute("data-ready") == "guide"
+        assert node("#guide").is_visible() and node("#stage").is_hidden() and node("#modes").is_hidden()
+        node("[data-id=cell]").click()
+        assert "lithium" in node("#detail").inner_text()
+        node("#shark").click()
+        assert not node("[data-id=cell]").count()
+        node("#choices button").nth(3).click()
+        node("[data-id=accessory]").click()
+        assert "larger loop" in node("#detail").inner_text()
+        if failure == "model":
+            failure = None  # serve the asset on the next request
+            node("#retry").click()
+            node('body[data-ready="1"]').wait_for()
+            assert node("#shark").get_attribute("aria-checked") == "false"
+            assert node("#component-name").inner_text() == "Long · HF"
+        assert not errors, errors
+        page.close()
+        return
     assert node("body").get_attribute("data-ready") == "1"
     assert node("#file-header").is_visible() == bool(standalone)
     assert seen == (set() if standalone else set(MIME))
@@ -50,6 +79,7 @@ def verify(browser, standalone=None):
         assert node("#selection").is_visible()
         print("Selected", node("#component-name").inner_text(), flush=True)
         click("#deselect")
+        assert node("#model:focus").count()
         start = page.url
         page.mouse.move(140, 170)
         page.mouse.down()
@@ -105,9 +135,47 @@ def verify(browser, standalone=None):
         node('body[data-ready="1"]').wait_for()
         assert page.url == saved
         assert node("[data-mode=exploded]").get_attribute("aria-pressed") == "true"
-    for width, height in [(320, 640), (412, 892), (800, 390), (1060, 740)]:
+    click("#defaults")
+    node("[data-id=cell]").focus()
+    page.keyboard.press("Enter")
+    assert node("[data-id=cell]:focus").count()
+    assert node("[data-id=cell]").evaluate("""el => {
+        const r = el.getBoundingClientRect();
+        return r.top >= 0 && r.bottom <= innerHeight;
+    }""")
+    for width, height, font in [(320, 640, 16), (320, 640, 32), (600, 320, 16),
+                                (690, 390, 24), (412, 892, 16), (800, 390, 16), (1060, 740, 16)]:
         page.set_viewport_size({"width": width, "height": height})
+        page.evaluate("n => document.documentElement.style.fontSize = n + 'px'", font)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert page.evaluate("""() => [...document.querySelectorAll('button')].every(el =>
+            !el.offsetWidth || (el.offsetWidth >= 48 && el.offsetHeight >= 48 &&
+                el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1))"""), (width, font)
+        assert page.evaluate("""() => {
+            const box = id => document.getElementById(id).getBoundingClientRect();
+            return box('deselect').right < box('zoom').left &&
+                (!box('file-header').height || box('file-header').bottom <= box('stage').top);
+        }"""), (width, font)
+    if not standalone:
+        # Drop and restore the real WebGL context without reloading the document.
+        node("#model").focus()
+        page.evaluate("""() => {
+            window.contextTest = document.querySelector('canvas').getContext('webgl2').getExtension('WEBGL_lose_context');
+            window.contextTest.loseContext();
+        }""")
+        node("#guide").wait_for()
+        assert node("#retry:focus").count()
+        assert "lithium" in node("#detail").inner_text()
+        node("[data-id=usb]").click()
+        page.evaluate("window.contextTest.restoreContext()")
+        node('body[data-ready="1"]').wait_for()
+        assert node("#component-name").inner_text() == "USB"
+        assert node("#guide").is_hidden()
+        assert page.evaluate("""() => {
+            const gl = document.querySelector('canvas').getContext('webgl2');
+            return !gl.isContextLost() && gl.getError() === gl.NO_ERROR;
+        }""")
+        print("Keyboard focus, large text, narrow layouts and WebGL recovery passed", flush=True)
     click("#defaults")
     assert node("#shark").get_attribute("aria-checked") == "true"
     assert node("#antenna-name").inner_text() == "Standard · LF + HF"
@@ -120,6 +188,9 @@ if __name__ == "__main__":
         browser = playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM"),
             args=["--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--disable-dev-shm-usage"])
         verify(browser)
+        verify(browser, failure="webgl")
+        verify(browser, failure="model")
+        print("Offline parts guide and retry passed", flush=True)
         if len(sys.argv) > 1:
             verify(browser, sys.argv[1])
         browser.close()
