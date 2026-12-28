@@ -58,6 +58,9 @@ fun ColumnScope.Commands(
     var showQuickChecks by remember { mutableStateOf(false) }
     var showMacrosSheet by remember { mutableStateOf(false) }
     var pendingStep by remember { mutableStateOf<NextStepAction?>(null) }
+    // with the keyboard up there is only room for the output and the input field
+    @OptIn(ExperimentalLayoutApi::class)
+    val typing = WindowInsets.isImeVisible
 
     Row(
         Modifier
@@ -421,7 +424,7 @@ fun ColumnScope.Commands(
     Spacer(Modifier.height(6.dp))
 
     // One-tap saved macros + quick command chips
-    Row(
+    if (!typing) Row(
         Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
@@ -451,7 +454,7 @@ fun ColumnScope.Commands(
     Spacer(Modifier.height(6.dp))
 
     // Collapsible Quick Diagnostics card (saves structured reports to History)
-    Surface(
+    if (!typing) Surface(
         color = colorScheme.surfaceContainerLowest,
         shape = RoundedCornerShape(20.dp),
         modifier = Modifier
