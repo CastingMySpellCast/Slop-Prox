@@ -55,8 +55,11 @@ class ToolCatalogCommandsTest {
         assertEquals("hf mf eload --mini -f \"my card.bin\"", line("hf_mf_eload", "size" to "--mini", "file" to " my card.bin "))
         assertEquals("hf mf cload --2k -f \"my card.bin\"", line("hf_mf_cload", "size" to "--2k", "file" to "\"my card.bin\""))
         assertEquals("trace list -t mf -1", line("trace_list", "proto" to "mf", "buffer" to "true"))
-        assertEquals("lf t55xx wipe", line("lf_t55xx_wipe", "pwd" to ""))
-        assertEquals("lf t55xx wipe -p 51243648", line("lf_t55xx_wipe", "pwd" to "51243648"))
+        // without a size the client takes 1K, as it does when typed
+        assertEquals("hf mf cload -f a.bin", line("hf_mf_cload", "file" to "a.bin"))
+        assertEquals("lf t55xx wipe", line("lf_t55xx_wipe"))
+        assertEquals("lf t55xx wipe -p 51243648", line("lf_t55xx_wipe_locked", "pwd" to "51243648"))
+        assertEquals(listOf("Password of the tag is required"), tool("lf_t55xx_wipe_locked").problems(emptyMap()))
         assertEquals("hf iclass loclass -f iclass_mac_attack.bin", line("hf_iclass_loclass", "file" to "iclass_mac_attack.bin"))
         assertTrue(tool("hf_iclass_loclass").params.single().required)
         assertTrue(tool("hf_mf_restore").params.first { it.id == "keys" }.required)

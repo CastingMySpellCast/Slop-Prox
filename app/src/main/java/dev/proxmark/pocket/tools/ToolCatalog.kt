@@ -178,7 +178,7 @@ object ToolCatalog {
             "Dump all sectors using a recovered key file",
             ToolCategory.HF, "MIFARE Classic",
             params = listOf(
-                ToolParam("size", "Card size", "", defaultValue = "--1k", choices = listOf("--1k", "--2k", "--4k", "--mini")),
+                ToolParam("size", "Card size (1K unless chosen)", "", choices = listOf("--1k", "--2k", "--4k", "--mini")),
                 ToolParam("keys", "Key file", "-k", placeholder = "hf-mf-UID-key.bin", fileKind = ParamFileKind.KEY),
                 ToolParam("out", "Output filename", "-f", placeholder = "dump_name")
             )
@@ -202,7 +202,7 @@ object ToolCatalog {
             "Write a full dump directly to a Gen1A magic MIFARE Classic card",
             ToolCategory.HF, "MIFARE Classic",
             params = listOf(
-                ToolParam("size", "Card size (that of the dump)", "", defaultValue = "--1k", choices = listOf("--1k", "--2k", "--4k", "--mini")),
+                ToolParam("size", "Card size of the dump (1K unless chosen)", "", choices = listOf("--1k", "--2k", "--4k", "--mini")),
                 ToolParam("file", "Dump file (.bin/.eml)", "-f", placeholder = "hf-mf-UID-dump.bin", required = true, fileKind = ParamFileKind.DUMP)
             ),
             destructive = true,
@@ -225,7 +225,7 @@ object ToolCatalog {
             "Copy a saved dump into the reader's emulator memory, ready to simulate",
             ToolCategory.HF, "MIFARE Classic",
             params = listOf(
-                ToolParam("size", "Card size (that of the dump)", "", defaultValue = "--1k", choices = listOf("--1k", "--2k", "--4k", "--mini")),
+                ToolParam("size", "Card size of the dump (1K unless chosen)", "", choices = listOf("--1k", "--2k", "--4k", "--mini")),
                 ToolParam("file", "Dump file", "-f", placeholder = "hf-mf-UID-dump.bin", required = true, fileKind = ParamFileKind.DUMP)
             )
         ),
@@ -530,8 +530,15 @@ object ToolCatalog {
             "lf_t55xx_wipe", "T55xx Wipe / Reset", "lf t55xx wipe",
             "Reset a T5577 tag back to clean factory defaults",
             ToolCategory.LF, "T55xx Workbench",
+            destructive = true,
+            placementHint = "Place the T5577 tag to erase on the LF (coil) antenna."
+        ),
+        ProxTool(
+            "lf_t55xx_wipe_locked", "T55xx Wipe with Password", "lf t55xx wipe",
+            "Reset a password-protected T5577, which a plain wipe leaves as it is",
+            ToolCategory.LF, "T55xx Workbench",
             params = listOf(
-                ToolParam("pwd", "Password (needed if the tag has one)", "-p", placeholder = "00000000")
+                ToolParam("pwd", "Password of the tag", "-p", placeholder = "00000000", required = true)
             ),
             destructive = true,
             placementHint = "Place the T5577 tag to erase on the LF (coil) antenna."
