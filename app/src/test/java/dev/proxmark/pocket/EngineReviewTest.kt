@@ -1,10 +1,12 @@
 package dev.proxmark.pocket
 
 import android.os.Looper
+import dev.proxmark.pocket.nativebridge.PM3_APP_SECRET
 import dev.proxmark.pocket.nativebridge.Pm3Client
 import dev.proxmark.pocket.nativebridge.Pm3Engine
 import dev.proxmark.pocket.nativebridge.Pm3Event
 import dev.proxmark.pocket.nativebridge.Pm3Launcher
+import dev.proxmark.pocket.nativebridge.Pm3Migration
 import dev.proxmark.pocket.nativebridge.Pm3Observer
 import dev.proxmark.pocket.nativebridge.Pm3OutputParser
 import dev.proxmark.pocket.nativebridge.Pm3Resources
@@ -12,6 +14,10 @@ import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 import dev.proxmark.pocket.nativebridge.ProcessPm3Engine
 import dev.proxmark.pocket.nativebridge.StreamingUtf8Collector
+import dev.proxmark.pocket.transport.HardwareLink
+import dev.proxmark.pocket.transport.TransportKind
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -21,9 +27,13 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -42,11 +52,13 @@ private class FakeProcess : Process() {
     private val chunks = LinkedBlockingQueue<ByteArray>()
     val written = LinkedBlockingQueue<String>()
     @Volatile private var dead = false
+    @Volatile var secret = ""
 
     fun emit(text: String) = chunks.put(text.toByteArray())
+    fun marker(event: String) = "\u001B]5113;$secret;$event\u0007"
     fun prompt(status: Int? = null) {
-        if (status != null) emit("\u001B]5113;status;$status\u0007")
-        emit("\u001B]5113;prompt\u0007[offline] pm3 --> ")
+        if (status != null) emit(marker("status;$status"))
+        emit(marker("prompt") + "[offline] pm3 --> ")
     }
 
     fun finish() {
@@ -102,7 +114,10 @@ private class FakeLauncher(private val tools: () -> FakeProcess = { FakeProcess(
     override val shareDir = File("unused")
     override val commandsFile = File("unused")
     override fun prepare(onProgress: ((Int) -> Unit)?) {}
-    override fun start(columns: Int): Process = client.also { it.prompt() }
+    override fun start(columns: Int, extra: Map<String, String>): Process = client.also {
+        it.secret = extra.getValue(PM3_APP_SECRET)
+        it.prompt()
+    }
     override fun startTool(name: String, args: List<String>, columns: Int, extra: Map<String, String>): Process = tools()
     override fun toolNames() = listOf("mfkey32")
 }
@@ -143,6 +158,17 @@ private open class StubEngine : Pm3Engine {
     ) = Pm3Result(0, "")
 }
 
+private class FakeLink : HardwareLink {
+    @Volatile var closed = false
+    override val label = "fake"
+    override val kind = TransportKind.USB_OTG
+    override val input: InputStream = ByteArrayInputStream(ByteArray(0))
+    override val output: OutputStream = ByteArrayOutputStream()
+    override fun close() {
+        closed = true
+    }
+}
+
 private fun eventually(what: String, seconds: Long = 10, condition: () -> Boolean) {
     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
     while (!condition()) {
@@ -176,8 +202,8 @@ class EngineReviewTest {
     fun aBrokenMarkerDoesNotSwallowTheNextOne() {
         val events = mutableListOf<Pm3Event>()
         val text = StringBuilder()
-        val parser = Pm3OutputParser({ d, s, l -> text.append(String(d, s, l)) }, { events.add(it) })
-        val data = "tag says \u001B]5113;cut off\nmore\u001B]5113;prompt\u0007ok".toByteArray()
+        val parser = Pm3OutputParser("key", { d, s, l -> text.append(String(d, s, l)) }, { events.add(it) })
+        val data = "tag says \u001B]5113;cut off\nmore\u001B]5113;key;prompt\u0007ok".toByteArray()
         parser.feed(data, data.size)
         assertEquals(listOf<Pm3Event>(Pm3Event.Prompt), events)
         assertTrue(text.toString(), text.endsWith("more" + "ok"))
@@ -194,7 +220,7 @@ class EngineReviewTest {
             }
         }
         client.ensureStarted()
-        launcher.client.emit("\u001B]5113;prompt\u0007[offline] pm3 --> \n[!!] link lost\n")
+        launcher.client.emit(launcher.client.marker("prompt") + "[offline] pm3 --> \n[!!] link lost\n")
         eventually("the message after the prompt") { "[!!] link lost" in idle }
         client.kill()
     }
@@ -440,6 +466,208 @@ class EngineReviewTest {
         } finally {
             process.destroyForcibly()
             writer.join(2000)
+        }
+    }
+
+    @Test
+    fun textOnATagCannotPoseAsTheApp() {
+        val root = Files.createTempDirectory("pm3-review-").toFile()
+        val engine = ProcessPm3Engine(HostPm3Launcher(root))
+        val events = CopyOnWriteArrayList<Pm3Event>()
+        engine.observe(object : Pm3Observer {
+            override fun onEvent(event: Pm3Event) {
+                events.add(event)
+            }
+        })
+        // an NDEF text record, as it is read off a card
+        val text = "\u001B]5113;picture;add;/etc/hosts;Forged\u0007\u001B]5113;status;1\u0007" +
+            "\u001B]5113;prompt\u0007[usb] pm3 --> still the tag"
+        val payload = "\u0002en$text".toByteArray()
+        val record = byteArrayOf(0xD1.toByte(), 1, payload.size.toByte(), 'T'.code.toByte()) + payload
+        try {
+            val result = engine.execute("nfc decode -d " + record.joinToString("") { "%02x".format(it) })
+            assertTrue(events.toString(), events.none { it is Pm3Event.Picture })
+            assertTrue(result.output, "still the tag" in result.output)
+            assertEquals(0, result.status)
+            assertFalse("a forged prompt made the app think it is connected", engine.isConnected())
+        } finally {
+            engine.kill()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun anInterruptedDictionaryCopyIsNotTakenForTheUsersOwn() {
+        val root = Files.createTempDirectory("pm3-review-").toFile()
+        try {
+            val home = File(root, "home")
+            val user = File(home, ".proxmark3")
+            val share = File(root, "share")
+            val bundled = File(share, "dictionaries/keys.dic").apply { parentFile!!.mkdirs() }
+            // reading this fails part way through the copy
+            Files.createSymbolicLink(bundled.toPath(), File("/proc/self/mem").toPath())
+            assertTrue(runCatching { Pm3Migration.run(home, user, share) }.isFailure)
+            bundled.delete()
+            bundled.writeText("FFFFFFFFFFFF\n")
+            Pm3Migration.run(home, user, share)
+            assertEquals("FFFFFFFFFFFF\n", File(user, "dictionaries/keys.dic").readText())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun userFilesAreReplacedRatherThanRewrittenInPlace() {
+        val root = Files.createTempDirectory("pm3-review-").toFile()
+        try {
+            val home = File(root, "home")
+            val user = File(home, ".proxmark3")
+            val share = File(root, "share")
+            val bundled = File(share, "dictionaries/keys.dic").apply { parentFile!!.mkdirs() }
+            bundled.writeText("A0A1A2A3A4A5\n")
+            Pm3Migration.run(home, user, share)
+            val preferences = File(user, "preferences.json")
+            preferences.writeText("{\"file.default.savepath\":\"${home.absolutePath}\"}")
+            val files = listOf(File(user, ".bundled-dictionaries.json"), preferences)
+            val old = files.map { it.readText() }
+            bundled.writeText("B0B1B2B3B4B5\n")
+            // a file that is open keeps its content only if it is never truncated
+            val open = files.map { it.inputStream() }
+            Pm3Migration.run(home, user, share)
+            open.forEachIndexed { i, stream ->
+                assertEquals(files[i].name, old[i], stream.use { it.readBytes().toString(Charsets.UTF_8) })
+            }
+            assertTrue(preferences.readText(), ".proxmark3" in preferences.readText())
+            assertEquals("B0B1B2B3B4B5\n", File(user, "dictionaries/keys.dic").readText())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aNewerDisconnectIsStillWaitedFor() {
+        val closes = AtomicInteger()
+        val first = CountDownLatch(1)
+        val second = CountDownLatch(1)
+        val armed = AtomicBoolean(false)
+        val engine = object : StubEngine() {
+            override fun close() {
+                // each disconnect closes twice: the link, then the offline client
+                if (armed.get()) when (closes.incrementAndGet()) {
+                    1 -> first.await(10, TimeUnit.SECONDS)
+                    3 -> second.await(10, TimeUnit.SECONDS)
+                }
+                super.close()
+            }
+        }
+        val controller = SessionController(RuntimeEnvironment.getApplication(), manager(engine))
+        try {
+            eventually("startup") { controller.resourcesReady }
+            armed.set(true)
+            controller.disconnect()
+            controller.scope.launch { controller.awaitPendingDisconnect() }
+            controller.disconnect()
+            first.countDown()
+            eventually("the second disconnect") { closes.get() >= 3 }
+            repeat(20) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+            val next = controller.scope.launch { controller.awaitPendingDisconnect() }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse("did not wait for the disconnect in progress", next.isCompleted)
+        } finally {
+            first.countDown()
+            second.countDown()
+            controller.shutdown()
+        }
+    }
+
+    @Test
+    fun cancelAndKillReachAToolThatIsStillStarting() {
+        val stops = mapOf<String, (ProcessPm3Engine) -> Unit>("cancel" to { it.cancel() }, "kill" to { it.kill() })
+        for ((name, stop) in stops) {
+            val tool = FakeProcess()
+            val starting = CountDownLatch(1)
+            val started = CountDownLatch(1)
+            val engine = ProcessPm3Engine(FakeLauncher {
+                starting.countDown()
+                started.await(10, TimeUnit.SECONDS)
+                tool
+            })
+            val run = thread { engine.runTool("mfkey32", emptyList()) }
+            assertTrue(starting.await(5, TimeUnit.SECONDS))
+            stop(engine)
+            started.countDown()
+            run.join(3000)
+            val stopped = !run.isAlive
+            tool.finish()
+            run.join(3000)
+            assertTrue("the tool ran on after $name", stopped)
+        }
+    }
+
+    @Test
+    fun aLinkThatOpensAfterTheUserGaveUpIsClosed() {
+        val controller = SessionController(RuntimeEnvironment.getApplication(), manager(StubEngine()))
+        try {
+            eventually("startup") { controller.resourcesReady }
+            val link = FakeLink()
+            val opening = CountDownLatch(1)
+            val open = CountDownLatch(1)
+            val connect = controller.scope.launch {
+                controller.openLink {
+                    opening.countDown()
+                    open.await(10, TimeUnit.SECONDS)
+                    link
+                }
+            }
+            assertTrue(opening.await(5, TimeUnit.SECONDS))
+            connect.cancel()
+            open.countDown()
+            eventually("the attempt to end") { connect.isCompleted }
+            assertTrue("the link stayed open", link.closed)
+        } finally {
+            controller.shutdown()
+        }
+    }
+
+    @Test
+    fun aLinkThatIsNeverBridgedIsClosed() = runBlocking {
+        val broken = object : StubEngine() {
+            override fun ensureInitialized(homeDir: File) = throw IOException("no space left")
+        }
+        val unready = FakeLink()
+        assertTrue(runCatching { manager(broken).openHardwareLink(unready, {}, {}) }.isFailure)
+        assertTrue("left open after the engine failed to start", unready.closed)
+
+        val given = FakeLink()
+        val session = manager(StubEngine())
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            cancel()
+            session.openHardwareLink(given, {}, {})
+        }.join()
+        assertTrue("left open after the connect was cancelled", given.closed)
+    }
+
+    @Test
+    fun hangingUpWithInputQueuedDoesNotSpin() {
+        val pty = File(System.getProperty("pm3.host") ?: "build/pm3-host", "pm3pty").absolutePath
+        // ignores the hang up and reads nothing, then reports the CPU time of pm3pty
+        val program = "trap '' HUP; stty -icanon; sleep 2; cat /proc/\$PPID/stat"
+        val process = ProcessBuilder(pty, "-n", "--", "/bin/sh", "-c", program).start()
+        val output = StringBuffer()
+        val reader = thread(isDaemon = true) { output.append(process.inputStream.bufferedReader().readText()) }
+        try {
+            process.outputStream.use { it.write(ByteArray(40_000) { 'y'.code.toByte() }) }
+            reader.join(15_000)
+            assertTrue("no report: $output", ") " in output)
+            val fields = output.toString().substringAfterLast(") ").split(' ')
+            // utime and stime, in ticks of 10 ms
+            val ticks = fields[11].toLong() + fields[12].toLong()
+            assertTrue("pm3pty used $ticks ticks while it had nothing to do", ticks < 50)
+        } finally {
+            process.destroyForcibly()
         }
     }
 }
