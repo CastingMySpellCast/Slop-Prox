@@ -98,6 +98,8 @@ object UsbSerialFinder {
             }
             .sortedWith(
                 compareBy<UsbReaderDevice>({ !it.isKnownProxmark }, { it.adapter != null }, { it.name.lowercase() })
+                    // keeps the ports of one adapter together when two share a name
+                    .thenBy { it.device.deviceName }
                     .thenBy { it.port }
             )
     }
