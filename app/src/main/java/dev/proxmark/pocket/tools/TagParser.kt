@@ -39,6 +39,9 @@ internal object TagParser {
     private val fdxbNationalRe = Regex("""National\s*Code\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
     private val fdxbInlineRe = Regex("""FDX-B[^\n]*?(?:Country|CC)\s*[:=]\s*(\d+)[^\n]*?(?:ID|National)\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
     private val t55xxChipRe = Regex("""Chip\s+type\s*[.:]+\s*(Q5/T5555|T55x7|T5555|Q5)""", RegexOption.IGNORE_CASE)
+    // cmdlfem4x05.c CmdEM4x05Info: PrintAndLogEx(SUCCESS, "Chip type..... %s", em_get_card_str(...)).
+    private val em4x05ChipRe = Regex("""Chip\s+type\s*[.:]+\s*(EM4305|EM4469|EM4205|EM4369)""", RegexOption.IGNORE_CASE)
+    private val em4x05SerialRe = Regex("""Serialno\s*[.:]+\s*([0-9A-Fa-f]{8})""", RegexOption.IGNORE_CASE)
     private val t55xxModRe = Regex("""Modulation\s*[.:]+\s*([A-Za-z0-9/_ -]+)""", RegexOption.IGNORE_CASE)
     private val t55xxRateRe = Regex("""Bit\s+rate\s*[.:]+\s*([^\n]+)""", RegexOption.IGNORE_CASE)
     private val t55xxPwdRe = Regex("""Password\s+(?:set|mode)\s*[.:]+\s*(Yes|No)""", RegexOption.IGNORE_CASE)
@@ -135,6 +138,9 @@ internal object TagParser {
             lowerCmd.startsWith("hf mf csetuid") ||
             lowerCmd.startsWith("hf mf gload") || // Gen4 GTU/GDM full-dump write, added alongside MagicCardType.GEN3/GEN4 support
             lowerCmd.startsWith("hf mfu restore") ||
+            lowerCmd.startsWith("lf em 4x05 restore") ||
+            lowerCmd.startsWith("lf em 4x05 wipe") ||
+            lowerCmd.startsWith("lf em 4x05 write") ||
             (lowerCmd.startsWith("lf ") && (lowerCmd.contains(" clone") || lowerCmd.startsWith("lf t55xx wipe") || lowerCmd.startsWith("lf t55xx write")))
 
     fun hasWriteError(clean: String): Boolean = writeErrorRe.containsMatchIn(clean)
@@ -750,6 +756,24 @@ internal object TagParser {
                 summaryBadge = "Raw 0x$raw",
                 uidOrId = raw,
                 fields = listOf("Scrambled Raw" to raw)
+            )
+        }
+
+        // Bare EM4305/4469/4205/4369 chip, from `lf em 4x05 info` — distinct from a T55xx chip
+        // (disjoint value sets in the two regexes, so there's no ambiguity between them).
+        em4x05ChipRe.find(cleanText)?.let { m ->
+            val chip = m.groupValues[1].uppercase()
+            val serial = em4x05SerialRe.find(cleanText)?.groupValues?.getOrNull(1)?.uppercase()
+            return DetectedTag(
+                family = TagFamily.EM4X05,
+                frequency = TagFrequency.LF_125,
+                title = "$chip Chip",
+                summaryBadge = serial?.let { "Serial $it" } ?: "Blank / no serial reported",
+                uidOrId = serial ?: chip,
+                fields = listOfNotNull(
+                    "Chip" to chip,
+                    serial?.let { "Serial" to it }
+                )
             )
         }
 

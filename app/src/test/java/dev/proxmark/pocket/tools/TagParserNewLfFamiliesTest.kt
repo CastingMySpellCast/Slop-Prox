@@ -252,4 +252,49 @@ class TagParserNewLfFamiliesTest {
         assertNotNull(tag)
         assertEquals(MagicCardType.GEN3, tag!!.magicType)
     }
+
+    @Test fun em4305ChipWithSerialIsDetected() {
+        val tag = TagWorkflowEngine.parseTag(
+            """
+            [+] Chip type..... EM4305
+            [+] Serialno...... 1A2B3C4D
+            [+] Block0........ 00148040
+            """.trimIndent()
+        )
+        assertNotNull(tag)
+        assertEquals(TagFamily.EM4X05, tag!!.family)
+        assertEquals("1A2B3C4D", tag.uidOrId)
+        assertEquals("EM4305", tag.fields.first { it.first == "Chip" }.second)
+    }
+
+    @Test fun em4469ChipWithNoSerialIsStillDetectedAsBlank() {
+        val tag = TagWorkflowEngine.parseTag("[+] Chip type..... EM4469\n[+] Block0........ 00148078")
+        assertNotNull(tag)
+        assertEquals(TagFamily.EM4X05, tag!!.family)
+        assertEquals("EM4469", tag.uidOrId) // no serial reported -> falls back to chip name
+        assertTrue(tag.summaryBadge.contains("Blank", ignoreCase = true))
+    }
+
+    @Test fun em4x05SuggestsDumpThenWipeNotConfusedWithT55xx() {
+        val tag = TagWorkflowEngine.parseTag("[+] Chip type..... EM4305\n[+] Serialno...... 1A2B3C4D")!!
+        val ctx = WorkflowContext(detectedTag = tag)
+        val steps = ctx.nextSteps()
+        assertEquals("lf em 4x05 dump", steps.first { it.id == "em4x05_dump" }.command)
+        val wipe = steps.first { it.id == "em4x05_wipe" }
+        assertEquals("lf em 4x05 wipe", wipe.command)
+        assertTrue(wipe.isDestructive)
+        // Make sure the disjoint-value-set regexes really don't cross-match the other family.
+        val t55 = TagWorkflowEngine.parseTag("[+] Chip type..... T55x7")
+        assertEquals(TagFamily.T55XX, t55!!.family)
+    }
+
+    @Test fun em4x05RestoreOffersOnceADumpExistsAndMarksWriteSucceeded() {
+        val scan = TagWorkflowEngine.ingest(WorkflowContext(), "lf em 4x05 info", "[+] Chip type..... EM4305\n[+] Serialno...... 1A2B3C4D")
+        val afterDump = TagWorkflowEngine.ingest(scan, "lf em 4x05 dump", "[+] Saved 16 blocks to binary file `lf-4x05-1A2B3C4D-dump.bin`")
+        val restoreStep = afterDump.nextSteps().first { it.id == "em4x05_restore" }
+        assertEquals("lf em 4x05 restore -f lf-4x05-1A2B3C4D-dump.bin", restoreStep.command)
+
+        val afterRestore = TagWorkflowEngine.ingest(afterDump, restoreStep.command, "[+] Writing to tag\n[+] done")
+        assertTrue(afterRestore.lastWriteSucceeded)
+    }
 }

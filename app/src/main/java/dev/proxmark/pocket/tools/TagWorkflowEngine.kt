@@ -121,6 +121,7 @@ object TagWorkflowEngine {
         TagFamily.VIKING -> "lf viking reader"
         TagFamily.FDXB -> "lf fdxb reader"
         TagFamily.T55XX -> "lf t55xx detect"
+        TagFamily.EM4X05 -> "lf em 4x05 info"
         TagFamily.AVID -> "lf avid reader"
         TagFamily.DESTRON -> "lf destron reader"
         TagFamily.ELECTRA -> "lf electra reader"
@@ -643,6 +644,40 @@ object TagWorkflowEngine {
                         isDestructive = true
                     )
                 }
+            }
+
+            TagFamily.EM4X05 -> {
+                val hasDump = !ctx.lastDumpFile.isNullOrBlank()
+                if (hasDump) {
+                    steps += NextStepAction(
+                        id = "em4x05_restore",
+                        stepBadge = "Step 2 · Restore",
+                        title = "Restore Dump to This Chip",
+                        subtitle = "Writes saved dump `${ctx.lastDumpFile}` back onto this EM4305/4469 chip.",
+                        command = "lf em 4x05 restore -f ${quoteArg(ctx.lastDumpFile!!)}",
+                        placementPrompt = "Keep the EM4305/4469 chip on the LF (coil) antenna.",
+                        isPrimary = !ctx.lastWriteSucceeded,
+                        isDestructive = true
+                    )
+                } else {
+                    steps += NextStepAction(
+                        id = "em4x05_dump",
+                        stepBadge = "Step 1 · Dump",
+                        title = "Dump EM4305/4469 Chip",
+                        subtitle = "Reads every word before wiping or rewriting it.",
+                        command = "lf em 4x05 dump",
+                        isPrimary = true
+                    )
+                }
+                steps += NextStepAction(
+                    id = "em4x05_wipe",
+                    stepBadge = "Clean",
+                    title = "Wipe EM4305/4469 to Blank",
+                    subtitle = "Resets the chip's configuration word and zeroes its data blocks.",
+                    command = "lf em 4x05 wipe",
+                    placementPrompt = "Keep the EM4305/4469 chip on the LF (coil) antenna.",
+                    isDestructive = true
+                )
             }
 
             TagFamily.EM410X,

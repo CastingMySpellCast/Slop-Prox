@@ -47,7 +47,10 @@ enum class TagFamily(val label: String) {
     SECURAKEY("Securakey"),
     VISA2000("Visa2000"),
     WATCHNET("WatchNET"),
-    TROVAN("Trovan")
+    TROVAN("Trovan"),
+    // The bare EM4305/4469/4205/4369 chip itself (as opposed to a credential format layered on
+    // top of one) — `lf em 4x05 info/dump/restore/wipe`. Verified against cmdlfem4x05.c.
+    EM4X05("EM4305/4469")
 }
 
 enum class MagicCardType(val label: String) {
