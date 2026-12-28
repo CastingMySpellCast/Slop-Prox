@@ -240,6 +240,20 @@ class PassportTest {
         assertNull(passport.record)
     }
 
+    @Test fun aNumberTooLongForTheClientIsNotCutShort() {
+        val passport = controller { error("must not run") }
+        passport.fill(MrzText.read("I<UTOD23145890<7349<<<<<<<<<<<\n7408122F1204159UTO<<<<<<<<<<<6\nERIKSSON<<ANNA<MARIA<<<<<<<<<<"))
+        assertEquals("", passport.key.documentNumber)
+        assertTrue(passport.scanNote, "CAN" in passport.scanNote)
+        // nor when the holder types it, or line 2 carries it over into the optional data
+        val typed = PassportKey(PassportKey.documentInput("d23145890734"), "740812", "120415")
+        assertEquals("D23145890734", typed.documentNumber)
+        assertTrue(typed.problem().orEmpty(), "CAN" in typed.problem().orEmpty())
+        val line2 = PassportKey(line2 = "D23145890<UTO7408122F12041597349<<<<<<<<<<<<")
+        assertTrue(line2.problem().orEmpty(), "CAN" in line2.problem().orEmpty())
+        assertNull(PassportKey(line2 = SyntheticPassport.LINE2).problem())
+    }
+
     @Test fun aFailedReadExplainsItselfAndLeavesNoFolder() {
         client()
         val passport = controller { Pm3Result(1, "[-] Can't select card\n") }

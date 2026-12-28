@@ -50,12 +50,15 @@ internal data class PassportKey(
             // the client takes the 44 characters of a passport's line 2 only
             if (line2.length != 44) return "MRZ line 2 is ${line2.length} of 44 characters."
             if (!line2.all(::mrzCharacter)) return "MRZ line 2 may only hold 0-9, A-Z and <."
+            val number = Mrz.parse(listOf("".padEnd(44, FILLER), line2))?.documentNumber?.value.orEmpty()
+            if (number.length > NUMBER_LENGTH) return longNumber(number.length)
             return dateProblem(line2.substring(13, 19))?.let { "Date of birth in line 2: $it." }
                 ?: dateProblem(line2.substring(21, 27))?.let { "Date of expiry in line 2: $it." }
         }
         // all three or none: with less the client silently tries without a key
         if (documentNumber.isEmpty()) return "Enter the document number."
-        if (documentNumber.length > 9 || !documentNumber.all(::mrzCharacter)) return "The document number is up to 9 of 0-9, A-Z and <."
+        if (documentNumber.length > NUMBER_LENGTH) return longNumber(documentNumber.length)
+        if (!documentNumber.all(::mrzCharacter)) return "The document number is up to 9 of 0-9, A-Z and <."
         dateProblem(dateOfBirth)?.let { return "Date of birth: $it." }
         dateProblem(dateOfExpiry)?.let { return "Date of expiry: $it." }
         return null
@@ -75,6 +78,13 @@ internal data class PassportKey(
     override fun toString() = "PassportKey($mode)"
 
     companion object {
+        /** The client takes this many characters of a document number. */
+        const val NUMBER_LENGTH = 9
+
+        /** A cut number would only fail and blame the typing. */
+        fun longNumber(length: Int) = "This document number has $length characters and the client takes only " +
+            "$NUMBER_LENGTH, so the MRZ cannot open this chip. Use the CAN."
+
         private fun mrzCharacter(c: Char) = c in '0'..'9' || c in 'A'..'Z' || c == FILLER
 
         fun dateProblem(value: String): String? {
@@ -85,7 +95,8 @@ internal data class PassportKey(
             return if (value.substring(4).toInt() in 1..days) null else "the day must be 01-$days"
         }
 
-        fun documentInput(text: String) = text.uppercase().filter(::mrzCharacter).take(9)
+        // room for the longest number an MRZ holds, so that problem() can say why it will not do
+        fun documentInput(text: String) = text.uppercase().filter(::mrzCharacter).take(24)
         fun lineInput(text: String) = text.uppercase().filter(::mrzCharacter).take(44)
         fun digits(text: String, count: Int) = text.filter { it in '0'..'9' }.take(count)
     }

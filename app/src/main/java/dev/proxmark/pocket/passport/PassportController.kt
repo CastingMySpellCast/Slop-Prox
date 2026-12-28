@@ -296,6 +296,10 @@ internal class PassportController(
             return
         }
         val number = mrz.documentNumber.value
+        if (number.length > PassportKey.NUMBER_LENGTH) {
+            scanNote = PassportKey.longNumber(number.length)
+            return
+        }
         key = PassportKey(PassportKey.documentInput(number), mrz.dateOfBirth.value, mrz.dateOfExpiry.value, mode = key.mode)
         val doubtful = Mrz.unverifiable(number)
         scanNote = "Filled from the photo, check digits valid." +
