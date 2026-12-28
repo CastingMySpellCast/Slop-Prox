@@ -1,0 +1,44 @@
+Bound the wait for a network port by the clock, not only by the number of attempts
+
+diff --git a/client/src/comms.c b/client/src/comms.c
+--- a/client/src/comms.c
++++ b/client/src/comms.c
+@@ -1118,6 +1118,7 @@
+         const int polls_per_step = (flash_mode && (net == false)) ? 5 : 1;
+         int openCount = 0;
+         int polls = 0;
++        const uint64_t t_start = msclock();
+         PrintAndLogEx(INPLACE, "% 3i", timeout);
+         do {
+             sp = uart_open(port, speed, false);
+@@ -1126,9 +1127,14 @@
+                 msleep(500 / polls_per_step);
+             }
+             if ((++polls % polls_per_step) == 0) {
+-                PrintAndLogEx(INPLACE, "% 3i", timeout - openCount - 1);
++                PrintAndLogEx(INPLACE, "% 3i", MAX(timeout - openCount - 1, 0));
+                 openCount++;
+             }
++            // a network port that does not answer takes seconds per attempt: the
++            // countdown then follows the clock, not the number of attempts
++            if (net) {
++                openCount = MAX(openCount, (int)((msclock() - t_start) / 500));
++            }
+ 
+         } while (openCount < timeout && (sp == INVALID_SERIAL_PORT || sp == CLAIMED_SERIAL_PORT));
+     }
+
+diff --git a/client/src/proxmark3.c b/client/src/proxmark3.c
+--- a/client/src/proxmark3.c
++++ b/client/src/proxmark3.c
+@@ -1085,7 +1085,9 @@
+     bool wait = (wireless == false) || (strncmp(serial_port_name, "socket:", 7) == 0);
+ 
+     msleep(settle_ms);
+-    for (int attempt = 0; attempt < attempts; attempt++) {
++    // an address that does not answer takes seconds per attempt, so the time counts too
++    const uint64_t deadline = msclock() + (uint64_t)attempts * 2000;
++    for (int attempt = 0; attempt < attempts && (wireless == false || msclock() < deadline); attempt++) {
+ 
+         // probe quietly, every refused connect would print an error
+         if (tcp) {

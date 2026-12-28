@@ -1,0 +1,141 @@
+Treat only ASCII as printable, bionic's isprint() takes bytes over 0x7f
+
+diff --git a/client/src/cmdhfcalypso.c b/client/src/cmdhfcalypso.c
+index 31839b0..5c9ce66 100644
+--- a/client/src/cmdhfcalypso.c
++++ b/client/src/cmdhfcalypso.c
+@@ -1276,7 +1276,7 @@ static bool calypso_has_ascii_hint(const uint8_t *data, size_t len) {
+     size_t printable = 0;
+     for (size_t i = 0; i < len; i++) {
+         unsigned char c = data[i];
+-        if (isprint(c) && c != 0xFF) {
++        if (c < 0x80 && isprint(c)) {
+             printable++;
+         }
+     }
+diff --git a/client/src/cmdhwceplogic.c b/client/src/cmdhwceplogic.c
+index 816f98e..9ed1d23 100644
+--- a/client/src/cmdhwceplogic.c
++++ b/client/src/cmdhwceplogic.c
+@@ -452,7 +452,7 @@ static uint32_t cep_build_rows(const cep_logic_entry_t *e, uint32_t n, cep_row_t
+         row.t_ns = cep_entry_ns(&e[i]);
+         row.seq = (uint64_t)i * 2;
+         snprintf(row.type, sizeof(row.type), "data");
+-        char ascii[2] = {isprint(e[i].data) ? (char)e[i].data : '.', 0};
++        char ascii[2] = {(e[i].data < 0x80 && isprint(e[i].data)) ? (char)e[i].data : '.', 0};
+         switch (e[i].chan) {
+             case CEP_LOGIC_CHAN_MOSI:
+                 snprintf(row.mosi, sizeof(row.mosi), "0x%02x", e[i].data);
+diff --git a/client/src/crypto/asn1dump.c b/client/src/crypto/asn1dump.c
+index 51a1263..20f35cb 100644
+--- a/client/src/crypto/asn1dump.c
++++ b/client/src/crypto/asn1dump.c
+@@ -235,7 +235,7 @@ static void asn1_tag_dump_hex(const struct tlv *tlv, const struct asn1_tag *tag,
+ static void asn1_tag_dump_octet_string(const struct tlv *tlv, const struct asn1_tag *tag, int level) {
+     /*
+         for (size_t i = 0; i < tlv->len; i++) {
+-            if (!isspace(tlv->value[i]) && !isprint(tlv->value[i])) {
++            if (!isspace(tlv->value[i]) && (tlv->value[i] >= 0x80 || !isprint(tlv->value[i]))) {
+                 *needdump = true;
+                 break;
+             }
+diff --git a/client/src/parsers/parseezlink.c b/client/src/parsers/parseezlink.c
+index 02131a7..44b1fd8 100644
+--- a/client/src/parsers/parseezlink.c
++++ b/client/src/parsers/parseezlink.c
+@@ -92,7 +92,7 @@ static void ezlink_name_or_id(char *out, size_t outlen, const char *id) {
+ static void ezlink_user_data_str(char *out, size_t outlen, uint8_t type, const uint8_t *ud) {
+     char s[9] = {0};
+     for (uint8_t i = 0; i < 8; i++) {
+-        s[i] = isprint(ud[i]) ? (char)ud[i] : ' ';
++        s[i] = (ud[i] < 0x80 && isprint(ud[i])) ? (char)ud[i] : ' ';
+     }
+     for (int i = 7; i >= 0 && s[i] == ' '; i--) {
+         s[i] = 0;
+diff --git a/client/src/parsers/parsehexact.c b/client/src/parsers/parsehexact.c
+index 64bd0ec..2ec1d02 100644
+--- a/client/src/parsers/parsehexact.c
++++ b/client/src/parsers/parsehexact.c
+@@ -217,7 +217,7 @@ static uint8_t hexact_cross_check(const uint8_t rec[][MFBLOCK_SIZE], const uint8
+ 
+ static bool hexact_all_printable(const uint8_t *p, size_t len) {
+     for (size_t i = 0; i < len; i++) {
+-        if (isprint(p[i]) == 0) {
++        if (p[i] >= 0x80 || isprint(p[i]) == 0) {
+             return false;
+         }
+     }
+diff --git a/client/src/parsers/parsekmt.c b/client/src/parsers/parsekmt.c
+index b14499a..45a3e00 100644
+--- a/client/src/parsers/parsekmt.c
++++ b/client/src/parsers/parsekmt.c
+@@ -102,7 +102,7 @@ int kmt_parser_parse(const transit_felica_card_t *card) {
+     if (id != NULL) {
+         bool ascii = true;
+         for (uint8_t i = 0; i < KMT_BLOCK; i++) {
+-            ascii &= (isprint(id->blocks[i]) != 0);
++            ascii &= (id->blocks[i] < 0x80 && isprint(id->blocks[i]) != 0);
+         }
+         if (ascii) {
+             transit_print_kv("Card number", _YELLOW_("%.16s"), (const char *)id->blocks);
+diff --git a/client/src/parsers/parseproac.c b/client/src/parsers/parseproac.c
+index e7fe243..84220da 100644
+--- a/client/src/parsers/parseproac.c
++++ b/client/src/parsers/parseproac.c
+@@ -82,7 +82,7 @@ static size_t proac_schedule(const uint8_t *dump, size_t dumplen, char *out, siz
+                 if (n + 1 >= outlen) {
+                     return n;
+                 }
+-                out[n++] = isprint(p[k]) ? (char)p[k] : '.';
++                out[n++] = (p[k] < 0x80 && isprint(p[k])) ? (char)p[k] : '.';
+             }
+         }
+     }
+@@ -125,7 +125,7 @@ int proac_parser_parse(const uint8_t *dump, size_t dumplen) {
+     }
+ 
+     const uint8_t *lot = proac_block(dump, dumplen, PROAC_LOT_SECTOR, PROAC_LOT_BLOCK);
+-    if (lot && isprint(lot[0])) {
++    if (lot && (uint8_t)lot[0] < 0x80 && isprint(lot[0])) {
+         char text[MFBLOCK_SIZE + 1] = {0};
+         str_append(text, sizeof(text), "%.*s", MFBLOCK_SIZE, (const char *)lot);
+         str_trim(text);
+diff --git a/client/src/parsers/parsetampere.c b/client/src/parsers/parsetampere.c
+index c45d5d3..50af6e0 100644
+--- a/client/src/parsers/parsetampere.c
++++ b/client/src/parsers/parsetampere.c
+@@ -163,7 +163,7 @@ int tampere_parser_parse(const desfire_dump_t *dump) {
+     if (h != NULL) {
+         char name[25] = {0};
+         for (uint8_t i = 0; i < 24 && h[6 + i] != 0; i++) {
+-            name[i] = isprint(h[6 + i]) ? (char)h[6 + i] : '.';
++            name[i] = (h[6 + i] < 0x80 && isprint(h[6 + i])) ? (char)h[6 + i] : '.';
+         }
+         if (name[0] != '\0') {
+             transit_print_kv("Holder", _YELLOW_("%s"), name);
+diff --git a/client/src/parsers/parsetouchngo.c b/client/src/parsers/parsetouchngo.c
+index 18537eb..7971fec 100644
+--- a/client/src/parsers/parsetouchngo.c
++++ b/client/src/parsers/parsetouchngo.c
+@@ -99,7 +99,7 @@ static void tng_card_number_str(char *out, size_t outlen, const char *prefix, ui
+ static void tng_agency_str(char *out, size_t outlen, const uint8_t *a, uint8_t n) {
+     bool ascii = true;
+     for (uint8_t i = 0; i < n; i++) {
+-        ascii &= (isprint(a[i]) != 0);
++        ascii &= (a[i] < 0x80 && isprint(a[i]) != 0);
+     }
+     if (ascii) {
+         snprintf(out, outlen, "%.*s", n, (const char *)a);
+diff --git a/client/src/util.c b/client/src/util.c
+index 766ddda..e0e2b47 100644
+--- a/client/src/util.c
++++ b/client/src/util.c
+@@ -1615,7 +1615,7 @@ bool str_endswith(const char *s,  const char *suffix) {
+ // Replace unprintable characters with a dot in char buffer
+ void clean_ascii(unsigned char *buf, size_t len) {
+     for (size_t i = 0; i < len; i++) {
+-        if (isprint(buf[i]) == 0) {
++        if (buf[i] >= 0x80 || isprint(buf[i]) == 0) {
+             buf[i] = '.';
+         }
+     }

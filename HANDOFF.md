@@ -76,7 +76,6 @@ Medium
 
 | Branch | State |
 |---|---|
-| `claude/fix-client-link` | Wi-Fi flash connect timeout (patch 0971) and one small fix (0976). Partly tested. |
 | `claude/fix-ci-notices` | License notices, 3D model slicing, Gradle inputs. Untested. CI workflow changes not done. |
 | `claude/fix-card-data` | Draft tests only for the parsing hardening. Never run. |
 | `claude/iceman-parity-tests` | Desktop-versus-phone comparison tests and findings. Barely tested since merging. |
