@@ -195,7 +195,7 @@ class SessionController(
                 extractingResources = false
                 clientVersion = "Unavailable"
                 resourcesReady = false
-                appendOutput("\u001B[31m[!] Engine initialization failed: ${t.message ?: t::class.java.simpleName}\u001B[0m\n")
+                appendNotice("\u001B[31m[!] Engine initialization failed: ${t.message ?: t::class.java.simpleName}\u001B[0m\n")
             }
         }
     }
@@ -330,7 +330,7 @@ class SessionController(
         if (demo || connecting || flashing || !session.hasNativeEngine) return
         val online = session.isConnected()
         if (hardwareConnected && !online) {
-            appendOutput("\u001B[33m[!] The client closed the connection to the reader.\u001B[0m\n")
+            appendNotice("\u001B[33m[!] The client closed the connection to the reader.\u001B[0m\n")
             disconnect()
         } else if (!hardwareConnected && online) {
             val port = command.substringAfter(" -p ", "").trim().substringBefore(' ')
@@ -345,7 +345,7 @@ class SessionController(
     private fun handleClientExit() {
         if (demo || connecting || flashing) return
         if (hardwareConnected) {
-            appendOutput("\u001B[33m[!] The client stopped, so the reader was disconnected.\u001B[0m\n")
+            appendNotice("\u001B[33m[!] The client stopped, so the reader was disconnected.\u001B[0m\n")
             disconnect()
         }
     }
@@ -373,6 +373,17 @@ class SessionController(
         } else {
             combined
         }
+    }
+
+    /**
+     * A line of the app's own. It goes below everything the client has printed, so it
+     * cannot overwrite output wherever a script left the cursor.
+     */
+    fun appendNotice(text: String) {
+        flushPendingOutput()
+        lineBuffer.moveToEnd()
+        if (output.isNotEmpty() && !output.endsWith("\n")) output += "\n"
+        appendOutput(text.removePrefix("\n"))
     }
 
     fun setGuidedOutput(text: String) {
@@ -741,7 +752,7 @@ class SessionController(
 
     fun disconnect() {
         if (flashing || session.isFlashing) {
-            appendOutput("\u001B[33m[!] Firmware is being written. Wait for it to finish.\u001B[0m\n")
+            appendNotice("\u001B[33m[!] Firmware is being written. Wait for it to finish.\u001B[0m\n")
             return
         }
         reopenLink = null
@@ -808,10 +819,10 @@ class SessionController(
     /** Hard-resets a wedged transport or hung native command immediately without restarting the app. */
     fun forceReset(onLog: (String) -> Unit = {}) {
         if (flashing) {
-            appendOutput("\n\u001B[33m[!] Force reset is disabled while firmware is being written.\u001B[0m\n")
+            appendNotice("\n\u001B[33m[!] Force reset is disabled while firmware is being written.\u001B[0m\n")
             return
         }
-        appendOutput("\n\u001B[31m[!] Force reset requested — tearing down transport and resetting command state.\u001B[0m\n")
+        appendNotice("\n\u001B[31m[!] Force reset requested — tearing down transport and resetting command state.\u001B[0m\n")
         onLog("Transport force-reset.")
         session.killClient()
         disconnect()
@@ -822,13 +833,13 @@ class SessionController(
         if (flashing) {
             // only stops the flasher while it asks before writing
             session.cancel()
-            appendOutput("\n\u001B[33m[!] Stopping is ignored while firmware is being written.\u001B[0m\n")
+            appendNotice("\n\u001B[33m[!] Stopping is ignored while firmware is being written.\u001B[0m\n")
             return
         }
         if (activeCommandLabel != null && !connecting && !cancelRequested) {
             cancelRequested = true
             session.cancel()
-            appendOutput("\n\u001B[33m[^C] Stop requested… (tap Force Reset if the reader is stuck)\u001B[0m\n")
+            appendNotice("\n\u001B[33m[^C] Stop requested… (tap Force Reset if the reader is stuck)\u001B[0m\n")
             if (demo) {
                 task?.cancel()
                 progress = null
@@ -903,7 +914,7 @@ class SessionController(
         val lowerFull = cmd.lowercase()
         val gen = ++execGeneration
         val header = "\u001B[1;36m[$promptTag] pm3 -->\u001B[0m $cmd\n"
-        appendOutput(header)
+        appendNotice(header)
         setGuidedOutput(header)
 
         val isTuneCmd = subCommands.any { sub ->
@@ -943,7 +954,7 @@ class SessionController(
                         }
                         if (built != null && built.totalKeys > 0) {
                             val note = "\u001B[36m[brain] Smart keyring ready: ${built.totalKeys} keys (${built.personalKeys} from your Vault/history tested first)\u001B[0m\n"
-                            appendOutput(note)
+                            appendNotice(note)
                             appendGuidedOutput(note)
                             rawSub
                         } else {
@@ -956,7 +967,7 @@ class SessionController(
                         progress = "Step ${idx + 1}/${subCommands.size}: $sub"
                         if (idx > 0) {
                             val sep = "\u001B[36m[→] $sub\u001B[0m\n"
-                            appendOutput(sep)
+                            appendNotice(sep)
                             appendGuidedOutput(sep)
                         }
                     }
@@ -994,7 +1005,7 @@ class SessionController(
                 if (execGeneration == gen) {
                     if (!lastRes.ok && lastRes.error != null) {
                         val errLine = "\u001B[31m[!] ${lastRes.error}\u001B[0m\n"
-                        appendOutput(errLine)
+                        appendNotice(errLine)
                         appendGuidedOutput(errLine)
                     }
                     if (output.isNotEmpty() && !output.endsWith("\n")) {
@@ -1036,7 +1047,7 @@ class SessionController(
                         lastAutoHarvestCount = added
                         if (added > 0) {
                             val harvestMsg = "\u001B[32m[brain] Auto-harvested +$added new key(s) → custom_keys.dic\u001B[0m\n"
-                            appendOutput(harvestMsg)
+                            appendNotice(harvestMsg)
                             appendGuidedOutput(harvestMsg)
                         }
                     }
@@ -1074,7 +1085,7 @@ class SessionController(
                 flushPendingOutput()
                 if (execGeneration == gen) {
                     val errLine = "\u001B[31m[!] ${e.message ?: "Command failed"}\u001B[0m\n"
-                    appendOutput(errLine)
+                    appendNotice(errLine)
                     appendGuidedOutput(errLine)
                 }
             } finally {
@@ -1119,7 +1130,7 @@ class SessionController(
                     runCatching { UsbSerialFinder.open(appContext, reader.device) }.getOrNull()?.let { return it }
                 } else if (onRequestUsbPermission != null && requestedDeviceIds.add(reader.device.deviceId)) {
                     scope.launch {
-                        appendOutput("\u001B[33m[flash] Bootloader USB detected (${reader.vidPid}) — approve USB permission prompt to continue…\u001B[0m\n")
+                        appendNotice("\u001B[33m[flash] Bootloader USB detected (${reader.vidPid}) — approve USB permission prompt to continue…\u001B[0m\n")
                         onRequestUsbPermission?.invoke(reader.device)
                     }
                 }
@@ -1141,7 +1152,7 @@ class SessionController(
         if (busy || imagePaths.isEmpty()) return
         probeJob?.cancel()
         val names = imagePaths.joinToString(", ") { File(it).name }
-        appendOutput("\u001B[1;33m[flash]\u001B[0m Flashing $names…\n")
+        appendNotice("\u001B[1;33m[flash]\u001B[0m Flashing $names…\n")
         progress = "Flashing firmware…"
         flashPercent = null
         activeCommandLabel = "pm3_flash"
@@ -1199,13 +1210,13 @@ class SessionController(
                 finished = true
                 flushPendingOutput()
                 if (res.ok) {
-                    appendOutput("\u001B[32m[+] Firmware flash finished. Reconnect to resume.\u001B[0m\n")
+                    appendNotice("\u001B[32m[+] Firmware flash finished. Reconnect to resume.\u001B[0m\n")
                 } else {
-                    appendOutput("\u001B[31m[-] ${res.error ?: "Flash failed"}\u001B[0m\n")
+                    appendNotice("\u001B[31m[-] ${res.error ?: "Flash failed"}\u001B[0m\n")
                 }
             } catch (e: IOException) {
                 flushPendingOutput()
-                appendOutput("\u001B[31m[-] ${e.message ?: "Flash failed"}\u001B[0m\n")
+                appendNotice("\u001B[31m[-] ${e.message ?: "Flash failed"}\u001B[0m\n")
                 error = e.message
             } finally {
                 flushPendingOutput()
