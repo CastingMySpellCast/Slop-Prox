@@ -119,7 +119,7 @@ static void configure_terminal(int slave, int cols, int rows, int echo) {
 }
 
 // "pm3 -c ..." from a script or "!pm3": run the client on the port the app
-// is bridging, PM3_PORT, unless a port is named
+// is bridging, PM3_PORT, unless a port is named or -o asks for none
 static int client_shortcut(int argc, char **argv) {
     char client[PATH_MAX];
     const char *configured = getenv("PM3_CLIENT");
@@ -138,9 +138,12 @@ static int client_shortcut(int argc, char **argv) {
     }
 
     int has_port = 0;
+    int offline = 0;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-p") == 0 || strcmp(argv[i], "--port") == 0) {
             has_port = 1;
+        } else if (strcmp(argv[i], "-o") == 0 || strcmp(argv[i], "--offline") == 0) {
+            offline = 1;
         }
     }
 
@@ -151,12 +154,15 @@ static int client_shortcut(int argc, char **argv) {
     }
     int n = 0;
     args[n++] = client;
-    if (!has_port && port != NULL && port[0] != '\0') {
+    if (!has_port && !offline && port != NULL && port[0] != '\0') {
         args[n++] = "-p";
         args[n++] = (char *)port;
     }
     for (int i = 1; i < argc; i++) {
-        args[n++] = argv[i];
+        // the desktop wrapper's option, the client does not know it
+        if (strcmp(argv[i], "-o") != 0 && strcmp(argv[i], "--offline") != 0) {
+            args[n++] = argv[i];
+        }
     }
     execv(client, args);
     fprintf(stderr, "pm3: cannot run %s: %s\n", client, strerror(errno));

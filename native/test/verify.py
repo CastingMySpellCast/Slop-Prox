@@ -13,6 +13,7 @@ import argparse
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -155,13 +156,48 @@ def _():
 def _():
     from amiibo import AmiiboDump, AmiiboMasterKey
 
+@check('https')
+def _():
+    # the app sets SSL_CERT_FILE, scripts must not need to name a certificate file
+    import ssl
+    context = ssl.create_default_context()
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+    assert context.cert_store_stats()['x509_ca'] > 50
+
+@check('bitstring')
+def _():
+    from bitstring import BitArray
+    assert BitArray(hex='0f').bin == '00001111'
+
+@check('sslcrypto')
+def _():
+    import sslcrypto
+    assert 'openssl' in repr(sslcrypto.ecc._backend)
+    curve = sslcrypto.ecc.get_curve('secp128r1')
+    private = curve.new_private_key()
+    signature = curve.sign(b'data', private, recoverable=True)
+    assert curve.recover(signature, b'data') == curve.private_to_public(private)
+
+@check('pexpect')
+def _():
+    import pexpect
+
 @check('colors')
 def _():
     from colors import color
     assert color('x', fg='red') == '\x1b[31mx\x1b[0m'
 """
 PYTHON_MODULES = ["pm3", "ssl", "sqlite3", "ctypes", "cryptography", "Cryptodome", "bitarray", "cffi",
-                  "requests", "amiibo", "colors"]
+                  "requests", "amiibo", "https", "bitstring", "sslcrypto", "pexpect", "colors"]
+
+# run by the client after `hw connect` to the simulated reader
+STREAM_TEST = r"""
+import pm3
+values = []
+pm3.pm3().console_stream('hf tune --value -n 3', lambda text: values.append(text.strip()))
+readings = [line for line in values if line.endswith('Vmax')]
+print('STREAM-RESULT ' + ('ok' if len(readings) >= 3 else 'FAIL %r' % values))
+"""
 
 # (tool, arguments, regex the output must match)
 TOOL_TESTS = [
@@ -277,6 +313,38 @@ def check_scripts(runtime, args):
     output = plain(runtime.client(["script run verify_test.py"], timeout=args.timeout))
     for module in PYTHON_MODULES:
         report(f"PY-RESULT ok {module}\n" in output, f"Python {module}", output, started)
+    check_python3(runtime, args)
+    check_connect(runtime, args)
+
+
+def check_python3(runtime, args):
+    # a path of the desktop source tree, resolved to the installed tools
+    (runtime.home / "bits.txt").write_text("a5a5")
+    code, output = execute(runtime, "pm3python", ["tools/rfidtest.py", "bits.txt", "a5"], args.timeout)
+    report(code == 0 and "Found" in output, "python3 runs tools/ scripts", f"exit code {code}\n{output}")
+    code, output = execute(runtime, "pm3python", ["tools/pm3_edit_trace.py", "--help"], args.timeout)
+    report(code == 0 and "trace" in output, "trace editor starts", f"exit code {code}\n{output}")
+
+
+def check_connect(runtime, args):
+    """`hw connect` as the app does it, and readings of `hf tune` reaching a script."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    (runtime.home / ".proxmark3/pyscripts/verify_stream.py").write_text(STREAM_TEST)
+    fake = subprocess.Popen([sys.executable, "-I", ROOT / "native/test/fake_pm3.py", "--tcp", str(port)],
+                            stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
+    try:
+        fake.stderr.readline()
+        threading.Thread(target=fake.stderr.read, daemon=True).start()
+        started = time.time()
+        output = plain(runtime.client([f"hw connect -p tcp:127.0.0.1:{port}", "script run verify_stream.py"],
+                                      timeout=args.timeout))
+    finally:
+        fake.kill()
+        fake.wait()
+    report("OS........ Iceman/fake" in output, "hw connect shows the versions", output, started)
+    report("STREAM-RESULT ok" in output, "hf tune readings reach a script", output)
 
 
 def check_tools(runtime, args):

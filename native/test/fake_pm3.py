@@ -4,8 +4,10 @@
 
     python3 native/test/fake_pm3.py --socket pm3-test     # client: -p socket:pm3-test
     python3 native/test/fake_pm3.py --tcp 18888           # client: -p tcp:127.0.0.1:18888
+    python3 native/test/fake_pm3.py --connect 18888       # client: hw connect -p tcp:127.0.0.1:18888 --wait
 
-Answers ping, capabilities, version and antenna tuning; other commands get no
+Answers ping, capabilities, version and antenna tuning (both `hw tune` and
+`hf tune`); other commands get no
 reply.  Every request is logged to stderr.
 """
 
@@ -14,6 +16,7 @@ import socket
 import struct
 import sys
 import threading
+import time
 
 REQUEST_MAGIC = 0x61334D50   # PM3a
 RESPONSE_MAGIC = 0x62334D50  # PM3b
@@ -26,6 +29,7 @@ CMD_PING = 0x0109
 CMD_CAPABILITIES = 0x0112
 CMD_QUIT_SESSION = 0x0113
 CMD_MEASURE_ANTENNA_TUNING = 0x0400
+CMD_MEASURE_ANTENNA_TUNING_HF = 0x0401
 
 CAPABILITIES_VERSION = 14
 
@@ -63,6 +67,7 @@ def read_exact(conn, count):
 
 
 def serve(conn, log=True):
+    reading = 0
     try:
         while True:
             magic = read_exact(conn, 4)
@@ -80,13 +85,20 @@ def serve(conn, log=True):
             elif cmd == CMD_CAPABILITIES:
                 conn.sendall(response(cmd, capabilities()))
             elif cmd == CMD_VERSION:
-                text = b" [ ARM ]\n  Bootrom: Iceman/fake\n  OS:      Iceman/fake v4.0\n\0"
+                text = b" [ ARM ]\n  Bootrom.... Iceman/fake\n  OS......... Iceman/fake v4.0\n\0"
                 body = struct.pack("<III", 0x270B0A40, 327680, len(text)) + text
                 conn.sendall(response(cmd, body))
             elif cmd == CMD_MEASURE_ANTENNA_TUNING:
                 # v_lf125, v_lf134, v_lfconf, v_hf, peak_v, peak_f, results[256]
                 body = struct.pack("<IIIIII", 24100, 21970, 0, 24580, 18420, 94) + bytes(256)
                 conn.sendall(response(cmd, body))
+            elif cmd == CMD_MEASURE_ANTENNA_TUNING_HF:
+                if payload == b"\x02":  # one reading, in mV; 1 and 3 start and stop the field
+                    reading = (reading + 250) % 3000  # rises and falls, as with a moving card
+                    time.sleep(0.05)
+                    conn.sendall(response(cmd, struct.pack("<I", 20000 + reading)))
+                else:
+                    conn.sendall(response(cmd))
             elif cmd == CMD_HARDWARE_RESET:
                 return
     except (ConnectionError, OSError):
@@ -107,12 +119,31 @@ def listen(args):
     return server
 
 
+def connect(port, timeout=20):
+    """The other way round: the reader calls a client which waits with `--wait`."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            conn = socket.create_connection(("127.0.0.1", port))
+            break
+        except ConnectionRefusedError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.1)
+    print("fake pm3: connected", file=sys.stderr, flush=True)
+    serve(conn)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--socket", help="abstract namespace unix socket name")
     group.add_argument("--tcp", type=int, help="TCP port on 127.0.0.1")
+    group.add_argument("--connect", type=int, help="connect to a client listening on this TCP port")
     args = parser.parse_args()
+    if args.connect:
+        connect(args.connect)
+        return
     server = listen(args)
     print("fake pm3: listening", file=sys.stderr, flush=True)
     while True:
