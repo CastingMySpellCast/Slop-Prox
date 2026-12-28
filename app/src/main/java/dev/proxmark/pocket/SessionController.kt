@@ -120,6 +120,7 @@ class SessionController(
     // Live terminal, waveform, tune, trace, smartphone-brain & guided workflow state
     var output by mutableStateOf("")
     var terminalLines by mutableStateOf<List<TerminalLine>>(emptyList())
+    var terminalScreenStart by mutableStateOf(-1)
     var vocabulary by mutableStateOf<List<String>>(emptyList())
     var activeCommandLabel by mutableStateOf<String?>(null)
     var cancelRequested by mutableStateOf(false)
@@ -365,6 +366,7 @@ class SessionController(
         if (chunk.isEmpty()) return
         lineBuffer.append(chunk)
         terminalLines = lineBuffer.snapshot()
+        terminalScreenStart = lineBuffer.clearedScreenStart
         val combined = output + chunk
         output = if (combined.length > TERMINAL_MAX_CHARS) {
             combined.takeLast(TERMINAL_MAX_CHARS)
@@ -399,6 +401,7 @@ class SessionController(
             clearPendingOutput()
             lineBuffer.clear()
             terminalLines = emptyList()
+            terminalScreenStart = -1
             output = ""
         }
     }
@@ -777,6 +780,7 @@ class SessionController(
             demo = false
             lineBuffer.clear()
             terminalLines = emptyList()
+            terminalScreenStart = -1
             output = ""
             liveTune = null
             waveformSamples = IntArray(0)

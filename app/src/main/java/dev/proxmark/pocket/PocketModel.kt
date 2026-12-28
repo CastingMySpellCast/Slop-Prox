@@ -177,6 +177,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     val output get() = controller.output
     val terminalLines: List<TerminalLine> get() = controller.terminalLines
+    val terminalScreenStart get() = controller.terminalScreenStart
     val vocabulary get() = controller.vocabulary
     val activeCommandLabel get() = controller.activeCommandLabel
     val cancelRequested get() = controller.cancelRequested

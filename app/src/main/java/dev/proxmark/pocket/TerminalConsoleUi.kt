@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -31,6 +32,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.proxmark.pocket.terminal.TerminalMacro
+import dev.proxmark.pocket.terminal.followOutput
+import dev.proxmark.pocket.terminal.rememberTerminalUriHandler
 import kotlinx.coroutines.launch
 
 /**
@@ -43,6 +46,8 @@ internal fun TerminalConsole(
     modifier: Modifier = Modifier
 ) {
     val lines = model.terminalLines
+    val screenStart = model.terminalScreenStart
+    val uriHandler = rememberTerminalUriHandler { model.error = it }
     val listState = rememberLazyListState()
     val horizScroll = rememberScrollState()
     val scope = rememberCoroutineScope()
@@ -83,10 +88,8 @@ internal fun TerminalConsole(
             followTail = atBottom
         }
     }
-    LaunchedEffect(lines.size, lines.lastOrNull()?.raw) {
-        if (followTail && !findOpen && lines.isNotEmpty()) {
-            listState.scrollToItem(lines.lastIndex)
-        }
+    LaunchedEffect(lines.size, lines.lastOrNull()?.raw, screenStart) {
+        if (followTail && !findOpen) listState.followOutput(lines.size, screenStart)
     }
 
     val extras = LocalPocketExtras.current
@@ -265,52 +268,58 @@ internal fun TerminalConsole(
 
             HorizontalDivider(color = extras.terminalDivider)
             Box(Modifier.fillMaxWidth().weight(1f)) {
-                SelectionContainer(Modifier.fillMaxSize()) {
-                    if (lines.isEmpty()) {
-                        Text(
-                            "Ready. Run any RRG/Iceman command below (type `help` or tap a chip).\n" +
-                                "Offline tools, Lua scripts, Wiegand, trace and dump analyzers work without hardware.",
-                            Modifier
-                                .fillMaxSize()
-                                .padding(top = 10.dp)
-                                .semantics { liveRegion = LiveRegionMode.Polite },
-                            style = typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = fontSizeSp,
-                            lineHeight = lineHeightSp,
-                            color = extras.terminalText.copy(alpha = 0.65f)
-                        )
-                    } else {
-                        val matchSet = remember(matchingIndices) { matchingIndices.toHashSet() }
-                        val activeLineIdx = matchingIndices.getOrNull(activeMatchCursor)
-                        val listModifier = if (model.terminalWordWrap) {
-                            Modifier.fillMaxSize()
+                CompositionLocalProvider(LocalUriHandler provides uriHandler) {
+                    SelectionContainer(Modifier.fillMaxSize()) {
+                        if (lines.isEmpty()) {
+                            Text(
+                                "Ready. Run any RRG/Iceman command below (type `help` or tap a chip).\n" +
+                                    "Offline tools, Lua scripts, Wiegand, trace and dump analyzers work without hardware.",
+                                Modifier
+                                    .fillMaxSize()
+                                    .padding(top = 10.dp)
+                                    .semantics { liveRegion = LiveRegionMode.Polite },
+                                style = typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = fontSizeSp,
+                                lineHeight = lineHeightSp,
+                                color = extras.terminalText.copy(alpha = 0.65f)
+                            )
                         } else {
-                            Modifier.fillMaxSize().horizontalScroll(horizScroll)
-                        }
-                        LazyColumn(
-                            state = listState,
-                            modifier = listModifier.padding(top = 8.dp),
-                            contentPadding = PaddingValues(bottom = 8.dp)
-                        ) {
-                            itemsIndexed(lines, key = { _, line -> line.id }) { idx, line ->
-                                val bg = when {
-                                    activeLineIdx == idx -> Color(0xFF4A3618)
-                                    idx in matchSet -> Color(0xFF2D251A)
-                                    else -> Color.Transparent
+                            val matchSet = remember(matchingIndices) { matchingIndices.toHashSet() }
+                            val activeLineIdx = matchingIndices.getOrNull(activeMatchCursor)
+                            val listModifier = if (model.terminalWordWrap) {
+                                Modifier.fillMaxSize()
+                            } else {
+                                Modifier.fillMaxSize().horizontalScroll(horizScroll)
+                            }
+                            LazyColumn(
+                                state = listState,
+                                modifier = listModifier.padding(top = 8.dp),
+                                contentPadding = PaddingValues(bottom = 8.dp)
+                            ) {
+                                itemsIndexed(lines, key = { _, line -> line.id }) { idx, line ->
+                                    val bg = when {
+                                        activeLineIdx == idx -> Color(0xFF4A3618)
+                                        idx in matchSet -> Color(0xFF2D251A)
+                                        else -> Color.Transparent
+                                    }
+                                    Text(
+                                        text = line.styled,
+                                        softWrap = model.terminalWordWrap,
+                                        modifier = if (bg != Color.Transparent) {
+                                            Modifier.fillMaxWidth().background(bg)
+                                        } else Modifier,
+                                        style = typography.bodySmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = fontSizeSp,
+                                        lineHeight = lineHeightSp,
+                                        color = extras.terminalText
+                                    )
                                 }
-                                Text(
-                                    text = line.styled,
-                                    softWrap = model.terminalWordWrap,
-                                    modifier = if (bg != Color.Transparent) {
-                                        Modifier.fillMaxWidth().background(bg)
-                                    } else Modifier,
-                                    style = typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = fontSizeSp,
-                                    lineHeight = lineHeightSp,
-                                    color = extras.terminalText
-                                )
+                                // room for the blank part of a cleared screen
+                                if (screenStart >= 0) item(key = "cleared-screen") {
+                                    Spacer(Modifier.fillParentMaxHeight())
+                                }
                             }
                         }
                     }
@@ -319,7 +328,7 @@ internal fun TerminalConsole(
                     FilledTonalButton(
                         onClick = {
                             followTail = true
-                            scope.launch { listState.scrollToItem(lines.lastIndex) }
+                            scope.launch { listState.followOutput(lines.size, screenStart) }
                         },
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
