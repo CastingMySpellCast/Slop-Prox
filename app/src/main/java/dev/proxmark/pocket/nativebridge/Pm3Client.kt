@@ -504,12 +504,24 @@ class Pm3Client(
         /** Status of a line the client would have read as more commands than were meant. */
         const val REFUSED = -1001
 
+        /**
+         * The quote left open after [c], which follows [previous]. The client's argument parser
+         * takes either kind of quote where a word begins, so an apostrophe inside a word, as in
+         * "it's", is only a letter.
+         */
+        internal fun quoteAfter(open: Char?, previous: Char?, c: Char): Char? = when {
+            open != null -> open.takeIf { c != it }
+            c == '"' -> c
+            c == '\'' && (previous == null || previous.isWhitespace() || previous == ';' || previous == '=') -> c
+            else -> null
+        }
+
         // the client splits a line at every ';', inside quotes too
         private fun hasQuotedSeparator(line: String): Boolean {
-            var quoted = false
-            for (c in line) {
-                if (c == '"') quoted = !quoted
-                if (c == ';' && quoted) return true
+            var quote: Char? = null
+            for (i in line.indices) {
+                quote = quoteAfter(quote, line.getOrNull(i - 1), line[i])
+                if (line[i] == ';' && quote != null) return true
             }
             return false
         }

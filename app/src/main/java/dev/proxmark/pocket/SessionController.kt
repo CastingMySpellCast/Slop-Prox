@@ -19,6 +19,7 @@ import dev.proxmark.pocket.firmware.PlatformAdvisor
 import dev.proxmark.pocket.firmware.ReaderTraits
 import dev.proxmark.pocket.nativebridge.ClientVariant
 import dev.proxmark.pocket.nativebridge.Pm3Capabilities
+import dev.proxmark.pocket.nativebridge.Pm3Client
 import dev.proxmark.pocket.nativebridge.InputPrompt
 import dev.proxmark.pocket.nativebridge.InputPrompts
 import dev.proxmark.pocket.nativebridge.Pm3Event
@@ -2219,24 +2220,15 @@ class SessionController(
         internal fun splitChainedCommands(raw: String): List<String> {
             val out = mutableListOf<String>()
             val cur = StringBuilder()
-            var inSingle = false
-            var inDouble = false
+            var quote: Char? = null
             for (ch in raw) {
-                when {
-                    ch == '\'' && !inDouble -> {
-                        inSingle = !inSingle
-                        cur.append(ch)
-                    }
-                    ch == '"' && !inSingle -> {
-                        inDouble = !inDouble
-                        cur.append(ch)
-                    }
-                    (ch == ';' || ch == '\n' || ch == '\r') && !inSingle && !inDouble -> {
-                        val part = cur.toString().trim()
-                        if (part.isNotEmpty()) out.add(part)
-                        cur.setLength(0)
-                    }
-                    else -> cur.append(ch)
+                quote = Pm3Client.quoteAfter(quote, cur.lastOrNull(), ch)
+                if ((ch == ';' || ch == '\n' || ch == '\r') && quote == null) {
+                    val part = cur.toString().trim()
+                    if (part.isNotEmpty()) out.add(part)
+                    cur.setLength(0)
+                } else {
+                    cur.append(ch)
                 }
             }
             val tail = cur.toString().trim()

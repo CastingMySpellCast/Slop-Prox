@@ -274,10 +274,12 @@ class EngineReviewTest {
         val root = Files.createTempDirectory("pm3-review-").toFile()
         val engine = ProcessPm3Engine(HostPm3Launcher(root))
         try {
-            val result = engine.execute("rem \"card; hw version\"")
-            assertFalse(result.output, "Iceman/pocket" in result.output)
-            assertFalse(result.ok)
-            assertTrue(result.error.orEmpty(), ";" in result.error.orEmpty())
+            for (line in listOf("rem \"card; hw version\"", "rem 'card; hw version'", "rem --x='card; hw version'")) {
+                val result = engine.execute(line)
+                assertFalse(result.output, "Iceman/pocket" in result.output)
+                assertFalse(line, result.ok)
+                assertTrue(result.error.orEmpty(), ";" in result.error.orEmpty())
+            }
             // unquoted separators still chain, and apostrophes are not quotes
             assertTrue(engine.execute("rem it's; hw version").output.contains("Iceman/pocket"))
         } finally {
