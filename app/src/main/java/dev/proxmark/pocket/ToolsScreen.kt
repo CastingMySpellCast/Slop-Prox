@@ -23,9 +23,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.proxmark.pocket.tools.HostTool
 import dev.proxmark.pocket.tools.KeyDictionarySummary
 import dev.proxmark.pocket.tools.ParamFileKind
 import dev.proxmark.pocket.tools.ProxTool
+import dev.proxmark.pocket.tools.SampleTrace
 import dev.proxmark.pocket.tools.TagWorkflowEngine
 import dev.proxmark.pocket.tools.ToolCatalog
 import dev.proxmark.pocket.tools.ToolCategory
@@ -46,6 +48,8 @@ fun ColumnScope.ToolsScreen(
     var activeTool by remember { mutableStateOf<ProxTool?>(null) }
     var pendingDestructive by remember { mutableStateOf<PendingWrite?>(null) }
     var activeScript by remember { mutableStateOf<String?>(null) }
+    var openHostTool by remember { mutableStateOf<HostTool?>(null) }
+    var openProducedFile by remember { mutableStateOf<File?>(null) }
     var unlockBootloader by remember { mutableStateOf(false) }
     var forceFlash by remember { mutableStateOf(false) }
 
@@ -128,13 +132,14 @@ fun ColumnScope.ToolsScreen(
     val matchingTools = remember(query) {
         if (query.isEmpty()) emptyList() else ToolCatalog.search(query)
     }
-    val matchingScripts = remember(query, model.luaScripts, model.cmdScripts) {
+    val matchingScripts = remember(query, model.luaScripts, model.cmdScripts, model.pyScripts) {
         if (query.isEmpty()) emptyList()
         else {
             val q = query.lowercase()
             buildList {
                 for (s in model.luaScripts) if (s.lowercase().contains(q)) add(s)
                 for (s in model.cmdScripts) if (s.lowercase().contains(q)) add(s)
+                for (s in model.pyScripts) if (s.lowercase().contains(q)) add(s)
             }
         }
     }
@@ -240,21 +245,22 @@ fun ColumnScope.ToolsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "${model.luaScripts.size} Lua · ${model.cmdScripts.size} Cmd scripts",
+                            "${model.luaScripts.size} Lua · ${model.pyScripts.size} Python · ${model.cmdScripts.size} Cmd scripts",
                             Modifier.weight(1f),
                             style = typography.titleSmall,
                             color = colorScheme.onSurfaceVariant
                         )
+                        ImportScriptButton(model)
                         TextButton(onClick = { model.runTerminalCommand("script list", switchToTerminal = true) }) {
-                            Text("Run script list")
+                            Text("script list")
                         }
                     }
                 }
-                if (model.luaScripts.isEmpty() && model.cmdScripts.isEmpty()) {
+                if (model.luaScripts.isEmpty() && model.cmdScripts.isEmpty() && model.pyScripts.isEmpty()) {
                     item(key = "scripts_empty", contentType = "empty") {
                         EmptyToolsCard(
                             "Bundled scripts",
-                            "Lua and command scripts unpack automatically from APK assets into ~/.proxmark3/."
+                            "Lua, Python and command scripts unpack automatically from APK assets into ~/.proxmark3/."
                         )
                     }
                 } else {
@@ -269,6 +275,17 @@ fun ColumnScope.ToolsScreen(
                         }
                         scriptsItems("lua", model.luaScripts) { activeScript = it }
                     }
+                    if (model.pyScripts.isNotEmpty()) {
+                        item(key = "py_hdr", contentType = "header") {
+                            Text(
+                                "Python Scripts",
+                                Modifier.padding(start = 4.dp, top = 14.dp, bottom = 6.dp),
+                                style = typography.titleMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        scriptsItems("py", model.pyScripts) { activeScript = it }
+                    }
                     if (model.cmdScripts.isNotEmpty()) {
                         item(key = "cmd_hdr", contentType = "header") {
                             Text(
@@ -281,6 +298,39 @@ fun ColumnScope.ToolsScreen(
                         scriptsItems("cmd", model.cmdScripts) { activeScript = it }
                     }
                 }
+                item(key = "host_tools_hdr", contentType = "header") {
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(
+                            "Host Tools",
+                            Modifier.padding(start = 4.dp, top = 18.dp, bottom = 2.dp),
+                            style = typography.titleMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            "Bundled native key-recovery helpers (mfkey32, hitag2crack, …), run offline on captured data.",
+                            Modifier.padding(start = 4.dp, bottom = 8.dp),
+                            style = typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                hostToolItems(model.hostToolNames) { tool -> openHostTool = tool }
+
+                if (model.sampleTraces.isNotEmpty()) {
+                    item(key = "sample_traces_hdr", contentType = "header") {
+                        Text(
+                            "Sample Traces",
+                            Modifier.padding(start = 4.dp, top = 18.dp, bottom = 6.dp),
+                            style = typography.titleMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    sampleTraceItems(model.sampleTraces) { sample ->
+                        model.runTerminalCommand(dev.proxmark.pocket.tools.SampleTraceLibrary.loadCommand(sample), switchToTerminal = true)
+                    }
+                }
+
+                producedFileItems(model) { file -> openProducedFile = file }
             }
 
             category == ToolCategory.VAULT -> {
@@ -438,21 +488,29 @@ fun ColumnScope.ToolsScreen(
         )
     }
 
-    // Lua / Cmd script argument bottom sheet
+    // Lua / Python / Cmd script argument bottom sheet. Never sends `-h` for a `.cmd` script: that
+    // would really run it (see ScriptActionSheet's doc comment), so the sheet shows its source
+    // instead and only offers "Run -h" for kinds where it is a real, non-executing convention.
     activeScript?.let { scriptName ->
-        ScriptRunSheet(
+        ScriptActionSheet(
+            model = model,
             scriptName = scriptName,
             onDismiss = { activeScript = null },
             onRun = { args ->
                 activeScript = null
-                val cmd = if (args.isBlank()) "script run $scriptName" else "script run $scriptName $args"
-                model.runTerminalCommand(cmd, switchToTerminal = true)
-            },
-            onHelp = {
-                activeScript = null
-                model.runTerminalCommand("script run $scriptName -h", switchToTerminal = true)
+                model.runTerminalCommand(model.buildScriptRunCommand(scriptName, args), switchToTerminal = true)
             }
         )
+    }
+
+    // Host tool argument entry, streaming output and Stop
+    openHostTool?.let { tool ->
+        HostToolRunSheet(model = model, tool = tool, onDismiss = { openHostTool = null })
+    }
+
+    // Format-aware viewer for a file a command/script/tool produced (text, JSON, CSV, HTML, SVG, PNG)
+    openProducedFile?.let { file ->
+        ProducedFileViewerSheet(file = file, shareFile = shareFile, onDismiss = { openProducedFile = null })
     }
 
     // Destructive write / wipe confirmation dialog with card-swap placement guidance
@@ -593,7 +651,7 @@ private fun LazyListScope.toolGroupItems(
     }
 }
 
-private fun LazyListScope.scriptsItems(
+internal fun LazyListScope.scriptsItems(
     prefix: String,
     scripts: List<String>,
     onSelect: (String) -> Unit

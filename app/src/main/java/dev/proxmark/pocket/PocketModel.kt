@@ -26,6 +26,7 @@ import dev.proxmark.pocket.tools.MifareDumpSummary
 import dev.proxmark.pocket.tools.ParamFileKind
 import dev.proxmark.pocket.tools.SafeFiles
 import dev.proxmark.pocket.tools.SavedTag
+import dev.proxmark.pocket.tools.ScriptLibrary
 import dev.proxmark.pocket.tools.StructuredDump
 import dev.proxmark.pocket.tools.CardVault
 import dev.proxmark.pocket.tools.TagWalletStore
@@ -235,6 +236,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     val promptTag get() = controller.promptTag
 
     val output get() = controller.output
+    val outputTotalChars get() = controller.outputTotalChars
+    fun outputSliceFrom(totalCharsAtStart: Long): String = controller.outputSliceFrom(totalCharsAtStart)
     val terminalLines: List<TerminalLine> get() = controller.terminalLines
     val vocabulary get() = controller.vocabulary
     val activeCommandLabel get() = controller.activeCommandLabel
@@ -285,6 +288,12 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         private set
     var cmdScripts by mutableStateOf<List<String>>(emptyList())
         private set
+    var pyScripts by mutableStateOf<List<String>>(emptyList())
+        private set
+    var hostToolNames by mutableStateOf<List<String>>(emptyList())
+        private set
+    var sampleTraces by mutableStateOf<List<dev.proxmark.pocket.tools.SampleTrace>>(emptyList())
+        private set
     var savedDumps by mutableStateOf<List<String>>(emptyList())
         private set
     var savedKeys by mutableStateOf<List<String>>(emptyList())
@@ -321,6 +330,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     private data class ResourcesSnapshot(
         val lua: List<String>,
         val cmd: List<String>,
+        val py: List<String>,
+        val tools: List<String>,
+        val samples: List<dev.proxmark.pocket.tools.SampleTrace>,
         val dumps: List<String>,
         val keys: List<String>,
         val traces: List<String>,
@@ -367,6 +379,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val path = workspacePath
         val existingLua = luaScripts
         val existingCmd = cmdScripts
+        val existingPy = pyScripts
+        val existingTools = hostToolNames
+        val existingSamples = sampleTraces
         val reloadScripts = force || existingLua.isEmpty() || existingCmd.isEmpty()
         resourcesRefreshJob?.cancel()
         resourcesRefreshJob = viewModelScope.launch {
@@ -374,16 +389,26 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             val snap = withContext(Dispatchers.IO) {
                 val lua = if (reloadScripts) Pm3Resources.listLuaScripts(app) else existingLua
                 val cmd = if (reloadScripts) Pm3Resources.listCmdScripts(app) else existingCmd
+                val py = if (reloadScripts) Pm3Resources.listPyScripts(app) else existingPy
+                val tools = if (reloadScripts || existingTools.isEmpty()) session.toolNames() else existingTools
+                val samples = if (reloadScripts || existingSamples.isEmpty()) {
+                    dev.proxmark.pocket.tools.SampleTraceLibrary.list(app)
+                } else {
+                    existingSamples
+                }
                 val dumps = Pm3Resources.listDumps(app)
                 val keys = Pm3Resources.listKeyFiles(app)
                 val traces = Pm3Resources.listTraces(app)
                 val dicts = Pm3Resources.listDictionaries(app)
                 val dictSummaries = KeyDictionaryStore.listDictionaries(File(Pm3Resources.pm3Dir(app), "dictionaries"))
                 val entries = Pm3Resources.listWorkspace(app, path)
-                ResourcesSnapshot(lua, cmd, dumps, keys, traces, dicts, dictSummaries, entries)
+                ResourcesSnapshot(lua, cmd, py, tools, samples, dumps, keys, traces, dicts, dictSummaries, entries)
             }
             luaScripts = snap.lua
             cmdScripts = snap.cmd
+            pyScripts = snap.py
+            hostToolNames = snap.tools
+            sampleTraces = snap.samples
             savedDumps = snap.dumps
             savedKeys = snap.keys
             savedTraces = snap.traces
@@ -1290,6 +1315,32 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             tcpPort = tcpPort.toIntOrNull() ?: 18888,
             over = firmwareWarning?.takeIf { overWarnedLink }
         )
+    }
+
+    /**
+     * Runs one bundled host tool (mfkey32, hitag2crack helpers, …). Stays on the current screen —
+     * unlike [flashFirmware] this never touches the device link, so there is nothing to switch
+     * the Terminal tab over for. Output also streams into the terminal, same as any command.
+     */
+    fun runHostTool(binary: String, args: List<String>) {
+        if (busy) return
+        controller.runHostTool(binary, args, ::log)
+    }
+
+    /**
+     * Builds the `script run` command for the script action sheet's Run button: resolves
+     * [scriptName] the same way `script run` itself would, then defers to
+     * [ScriptLibrary.buildRunCommand] for the absolute-path and `;`/newline safety it provides.
+     * Falls back to a plain, still-sanitized `script run <name> <args>` when the script can no
+     * longer be resolved (e.g. it was deleted between opening the sheet and tapping Run), so the
+     * terminal reports a normal "not found" instead of the tap silently doing nothing.
+     */
+    fun buildScriptRunCommand(scriptName: String, args: String): String {
+        val context = getApplication<Application>()
+        val entry = ScriptLibrary.kindForFileName(scriptName)?.let { ScriptLibrary.resolve(context, it, scriptName) }
+        if (entry != null) return ScriptLibrary.buildRunCommand(entry, args)
+        val safeArgs = args.filterNot { it == ';' || it == '\n' || it == '\r' }.trim()
+        return if (safeArgs.isEmpty()) "script run $scriptName" else "script run $scriptName $safeArgs"
     }
 
     fun runCheck() {

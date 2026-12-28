@@ -23,8 +23,9 @@ import dev.proxmark.pocket.tools.ProxTool
  * Reusable Tools modal sheets and cards extracted from [ToolsScreen]:
  * - [FirmwareFlashCard]
  * - [ToolParamDialog]
- * - [ScriptRunSheet]
  * - [EmptyToolsCard]
+ *
+ * Script argument/run sheets live in ScriptsUi.kt's `ScriptActionSheet` instead, not here.
  */
 @Composable
 internal fun FirmwareFlashCard(
@@ -284,52 +285,11 @@ internal fun ToolParamDialog(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun ScriptRunSheet(
-    scriptName: String,
-    onDismiss: () -> Unit,
-    onRun: (String) -> Unit,
-    onHelp: () -> Unit
-) {
-    var args by remember { mutableStateOf("") }
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(scriptName, fontFamily = FontFamily.Monospace, style = typography.titleLarge)
-            Text(
-                "Pass optional script arguments below, or tap Script -h to view usage first.",
-                style = typography.bodySmall,
-                color = colorScheme.onSurfaceVariant
-            )
-            OutlinedTextField(
-                value = args,
-                onValueChange = { args = it },
-                label = { Text("Arguments (optional)") },
-                placeholder = { Text("-h", fontFamily = FontFamily.Monospace) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                textStyle = typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
-            )
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(onClick = onHelp, modifier = Modifier.weight(1f)) { Text("Script -h") }
-                Button(onClick = { onRun(args.trim()) }, modifier = Modifier.weight(1f)) { Text("Run") }
-            }
-        }
-    }
-}
+// ScriptRunSheet used to live here. It always offered a "Script -h" button with no exception for
+// .cmd scripts, which cmdscript.c's CMD branch runs unconditionally — there is no such thing as
+// "help" for a .cmd without really running it. ScriptsUi.kt's ScriptActionSheet replaced it
+// (ToolsScreen.kt's only script-sheet call site) with one that knows the difference; this one was
+// removed outright rather than left as unused dead code that something could get rewired to.
 
 @Composable
 internal fun EmptyToolsCard(title: String, subtitle: String) {

@@ -533,11 +533,35 @@ class SessionController(
         lineBuffer.append(chunk)
         terminalLines = lineBuffer.snapshot()
         val combined = output + chunk
+        outputTotalChars += chunk.length
         output = if (combined.length > TERMINAL_MAX_CHARS) {
+            outputDroppedChars += combined.length - TERMINAL_MAX_CHARS
             combined.takeLast(TERMINAL_MAX_CHARS)
         } else {
             combined
         }
+    }
+
+    /**
+     * Total characters ever appended to [output], only ever increasing — unlike [output] itself,
+     * whose front [TERMINAL_MAX_CHARS] can truncate away. A caller that wants everything appended
+     * since some earlier moment (e.g. a host tool run's own output) should snapshot this when
+     * that moment starts, then pass it to [outputSliceFrom] rather than slicing [output] by a
+     * plain string index, which would silently go stale once truncation shifts what index 0 means.
+     */
+    var outputTotalChars: Long by mutableStateOf(0L)
+        private set
+
+    /** How many leading characters [output] has lost to [TERMINAL_MAX_CHARS] truncation so far. */
+    private var outputDroppedChars: Long = 0L
+
+    /** Slices [output] to show everything appended since [totalCharsAtStart] (an earlier
+     *  [outputTotalChars] snapshot), correct even if truncation has since dropped some or all
+     *  of it from the front — in that case this simply returns the whole current [output], which
+     *  at that point *is* exactly "everything still kept since then". */
+    fun outputSliceFrom(totalCharsAtStart: Long): String {
+        val start = (totalCharsAtStart - outputDroppedChars).coerceIn(0L, output.length.toLong()).toInt()
+        return output.substring(start)
     }
 
     fun setGuidedOutput(text: String) {
@@ -1825,6 +1849,42 @@ class SessionController(
                 activeCommandLabel = null
                 cancelRequested = false
                 if (finished && !demo) disconnect()
+                syncForegroundService()
+            }
+        }
+    }
+
+    /**
+     * Runs one bundled host tool (mfkey32, hitag2crack helpers, …) to completion as a standalone
+     * process. Independent of the client/device link, so it can run whether or not a reader is
+     * connected; its working directory is the user's workspace, same as every client command.
+     */
+    fun runHostTool(name: String, args: List<String>, onLog: (String) -> Unit = {}) {
+        if (busy || flashing) return
+        probeJob?.cancel()
+        val label = (listOf(name) + args).joinToString(" ")
+        appendOutput("\u001B[1;36m[tool]\u001B[0m $label\n")
+        progress = "Running $name…"
+        activeCommandLabel = name
+        cancelRequested = false
+        syncForegroundService()
+        task = scope.launch {
+            try {
+                val res = session.runTool(name, args) { chunk -> enqueueStreamChunk(chunk) }
+                flushPendingOutput()
+                if (!res.ok) {
+                    appendOutput("\u001B[31m[-] ${res.error ?: "$name failed"}\u001B[0m\n")
+                }
+                onResourcesChanged?.invoke()
+            } catch (e: IOException) {
+                flushPendingOutput()
+                appendOutput("\u001B[31m[-] ${e.message ?: "$name failed"}\u001B[0m\n")
+                onLog("Failed • ${e.message ?: "$name failed"}")
+            } finally {
+                flushPendingOutput()
+                progress = null
+                activeCommandLabel = null
+                cancelRequested = false
                 syncForegroundService()
             }
         }

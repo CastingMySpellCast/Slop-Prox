@@ -177,7 +177,16 @@ internal fun WorkspaceInspectorSheet(
 
             Spacer(Modifier.height(8.dp))
 
-            // Mode chips + key sync
+            // Mode chips + upstream CLI & key sync actions
+            val safePath = entry.file.absolutePath.let {
+                if (it.any { ch -> ch.isWhitespace() } && !it.startsWith("\"")) "\"$it\"" else it
+            }
+            // script run's name token is read with sscanf's "%s" (cmdscript.c), which has no
+            // quoting convention and stops at the first space, so it cannot use safePath's
+            // quote-the-whole-thing trick; absolutePath also avoids running the wrong file when
+            // this one shares a name with something in the workspace root (searchFinalFile tries
+            // the current directory before luascripts/cmdscripts).
+            val scriptRunPath = entry.file.absolutePath
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -202,6 +211,28 @@ internal fun WorkspaceInspectorSheet(
                             }
                         },
                         label = { Text("Sync keys → .dic") }
+                    )
+                }
+                if (ext in listOf("bin", "eml", "json", "mfd")) {
+                    AssistChip(
+                        onClick = { onRunCommand("hf mf view -f $safePath") },
+                        label = { Text("hf mf view") }
+                    )
+                    AssistChip(
+                        onClick = { onRunCommand("nfc decode -f $safePath") },
+                        label = { Text("nfc decode") }
+                    )
+                }
+                if (ext == "trace") {
+                    AssistChip(
+                        onClick = { onRunCommand("trace load -f $safePath") },
+                        label = { Text("trace load") }
+                    )
+                }
+                if (ext == "lua" || ext == "cmd") {
+                    AssistChip(
+                        onClick = { onRunCommand("script run $scriptRunPath") },
+                        label = { Text("script run") }
                     )
                 }
             }

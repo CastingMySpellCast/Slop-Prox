@@ -378,11 +378,7 @@ class MainActivity : ComponentActivity() {
                 "$packageName.fileprovider",
                 file
             )
-            val mime = when (file.extension.lowercase()) {
-                "json" -> "application/json"
-                "eml", "dic", "lua", "cmd", "txt", "log", "nfc", "rfid", "mct" -> "text/plain"
-                else -> "application/octet-stream"
-            }
+            val mime = FileViewerKind.mimeType(file)
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = mime
                 putExtra(Intent.EXTRA_STREAM, uri)
