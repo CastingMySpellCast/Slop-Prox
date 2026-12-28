@@ -441,6 +441,52 @@ class EngineReviewTest {
     }
 
     @Test
+    fun theNotificationStopButtonStopsTheCommand() {
+        val release = CountDownLatch(1)
+        val stops = CopyOnWriteArrayList<String>()
+        val engine = object : StubEngine() {
+            override fun execute(command: String, onChunk: (String) -> Unit): Pm3Result {
+                super.execute(command, onChunk)
+                if (command == "long") release.await(10, TimeUnit.SECONDS)
+                return Pm3Result(0, "")
+            }
+
+            override fun cancel() {
+                stops.add(Thread.currentThread().stackTrace.joinToString("\n"))
+            }
+        }
+        val controller = SessionController(RuntimeEnvironment.getApplication(), manager(engine))
+        try {
+            eventually("startup") { controller.resourcesReady }
+            controller.executeCommand("long")
+            eventually("the command") { "long" in engine.executed }
+            stops.clear() // opening the client for the command also interrupts
+            Pm3ForegroundService.onStopRequested!!.invoke()
+            eventually("the stop") { stops.isNotEmpty() }
+        } finally {
+            release.countDown()
+            controller.shutdown()
+        }
+    }
+
+    @Test
+    fun startupDoesNotDropAConnectionThatIsAlreadyThere() = runBlocking {
+        val engine = StubEngine()
+        val session = manager(engine)
+        session.openTcp("reader", 18888) {}
+        session.openOffline()
+        assertTrue(engine.online)
+    }
+
+    @Test
+    fun aServiceThatHasNotStartedYetIsNotStoppedUnderneathAndroid() {
+        val app = RuntimeEnvironment.getApplication()
+        Pm3ForegroundService.update(app, "Flashing", "no reader", busy = true)
+        Pm3ForegroundService.stop(app)
+        assertNull(shadowOf(app).nextStoppedService)
+    }
+
+    @Test
     fun aLostLinkIsNoticedThroughItsColorsAndAcrossReads() {
         lateinit var observer: Pm3Observer
         val engine = object : StubEngine() {

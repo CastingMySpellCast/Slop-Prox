@@ -189,6 +189,8 @@ class Pm3SessionManager(
         ensureReady()
         checkNotFlashing()
         linkLock.withLock {
+            // a connection made while the caller was still waiting stays
+            if (isConnected() || usingDemo) return@withLock Pm3Result(0, "")
             closeLocked()
             if (!nativeEngine.isNativeAvailable) {
                 Pm3Result(

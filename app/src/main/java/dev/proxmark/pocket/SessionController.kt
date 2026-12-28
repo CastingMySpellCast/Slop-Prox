@@ -184,7 +184,8 @@ class SessionController(
     init {
         session.observe(clientObserver)
         Pm3ForegroundService.onStopRequested = {
-            scope.launch { cancel() }
+            // a bare cancel() here would be the coroutine's own, not the command's
+            scope.launch { this@SessionController.cancel() }
         }
         scope.launch {
             try {

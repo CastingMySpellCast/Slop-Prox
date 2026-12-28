@@ -45,8 +45,8 @@ Critical
 - [x] `tools/TagParser.kt:72` a key dictionary can be taken as the card's key file and written to the card.
 
 High
-- [ ] `SessionController.kt:1162` flashing with no usable reader crashes the app.
-- [ ] `SessionController.kt:176` the notification's Stop button does nothing.
+- [x] `SessionController.kt:1162` flashing with no usable reader crashes the app.
+- [x] `SessionController.kt:176` the notification's Stop button does nothing.
 - [x] `nfc/PhoneNfcOperations.kt:601` block 0 is written without a checksum check; a partial dump is cloned as zeros.
 - [x] `nfc/PhoneNfcOperations.kt:488` a failed phone dump overwrites an earlier complete dump and its keys.
 - [x] `nfc/PhoneNfcOperations.kt:585` MIFARE write tries Key B first, so blank cards receive nothing.
@@ -61,7 +61,7 @@ High
 - [ ] `pm3-clone` can report success when a Classic clone does not match (Android's `cmp` has no `-n`).
 
 Medium
-- [ ] `SessionController.kt:187` startup can drop a connection made during unpacking; the screen still says connected.
+- [x] `SessionController.kt:187` startup can drop a connection made during unpacking; the screen still says connected.
 - [ ] `Pm3ForegroundService.kt:93` no `onTimeout()`: a long Wi-Fi or offline session crashes on Android 15.
 - [ ] `nativebridge/ProcessPm3Engine.kt:163` pressing Enter early answers the outdated-bootloader question.
 - [ ] `transport/BleLink.kt:507` failed Bluetooth LE writes count as delivered.

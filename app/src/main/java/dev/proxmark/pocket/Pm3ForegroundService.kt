@@ -53,6 +53,7 @@ class Pm3ForegroundService : Service() {
         ensureChannel()
         val notification = buildNotification(title, detail, showStop)
         val started = startForegroundSafely(notification, preferConnectedDevice)
+        startPending = false
         if (!started) {
             releaseWakeLock()
             stopSelf()
@@ -159,6 +160,10 @@ class Pm3ForegroundService : Service() {
         @Volatile
         var onStopRequested: (() -> Unit)? = null
 
+        // asked to start in the foreground and not there yet
+        @Volatile
+        private var startPending = false
+
         fun update(
             context: Context,
             title: String,
@@ -174,6 +179,7 @@ class Pm3ForegroundService : Service() {
             }
             runCatching {
                 ContextCompat.startForegroundService(context, intent)
+                startPending = true
             }
         }
 
@@ -182,7 +188,9 @@ class Pm3ForegroundService : Service() {
                 action = ACTION_STOP_SERVICE
             }
             runCatching {
-                context.stopService(intent)
+                // Android kills an app that stops a service before it called startForeground,
+                // so a pending one is told to stop itself once it has.
+                if (startPending) context.startService(intent) else context.stopService(intent)
             }
         }
     }
