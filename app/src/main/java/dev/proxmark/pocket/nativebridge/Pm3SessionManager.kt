@@ -40,6 +40,8 @@ class Pm3SessionManager(
     private val linkLock = ReentrantLock()
     // disconnects asked for, a connect that was in flight then must not stay open
     private val aborts = AtomicLong()
+    // cancel() and killClient(), which also drop what has not reached the engine yet
+    private val cancels = AtomicLong()
 
     /** While true the link belongs to the flasher and nothing may close it. */
     @Volatile var isFlashing: Boolean = false
@@ -202,18 +204,28 @@ class Pm3SessionManager(
         }
     }
 
-    suspend fun execute(command: String, onChunk: (String) -> Unit): Pm3Result = withContext(Dispatchers.IO) {
-        ensureReady()
-        engine.execute(command, onChunk)
+    suspend fun execute(command: String, onChunk: (String) -> Unit): Pm3Result =
+        unlessCancelled { engine.execute(command, onChunk) }
+
+    // the hop to an IO thread takes a moment, a Stop tapped meanwhile has nothing to hit
+    private suspend fun unlessCancelled(run: () -> Pm3Result): Pm3Result {
+        val asked = cancels.get()
+        return withContext(Dispatchers.IO) {
+            ensureReady()
+            if (cancels.get() != asked) Pm3Result(Pm3Client.ABORTED, "") else run()
+        }
     }
 
     fun cancel() {
+        cancels.incrementAndGet()
         engine.cancel()
     }
 
     /** Stops the client; it starts again, offline, with the next command. */
     fun killClient() {
-        if (!isFlashing) engine.kill()
+        if (isFlashing) return
+        cancels.incrementAndGet()
+        engine.kill()
     }
 
     fun sendInput(text: String): Boolean = engine.sendInput(text)
@@ -249,10 +261,7 @@ class Pm3SessionManager(
     }
 
     suspend fun runTool(name: String, args: List<String>, onChunk: (String) -> Unit): Pm3Result =
-        withContext(Dispatchers.IO) {
-            ensureReady()
-            engine.runTool(name, args, onChunk)
-        }
+        unlessCancelled { engine.runTool(name, args, onChunk) }
 
     /**
      * Flashes over USB OTG through a [ReconnectableSocketBridge], so the flasher can
