@@ -13,7 +13,7 @@ Proxmark Pocket with full Iceman client parity. Read this before changing anythi
   `git submodule update --init --recursive` and never commit a submodule change by accident.
 - App changes to upstream C code are patches in `native/patches/`, applied in file-name order by
   `native/build.py` (Android) and `native/host.py` (desktop test build). The next free numbers are
-  0612 for app changes and 0960 for hardening.
+  0613 for app changes and 0960 for hardening.
 
 ## Build and test
 
