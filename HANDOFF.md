@@ -41,7 +41,8 @@ are not part of that. `online.py` and `online_cases.py` are a draft that was nev
   `PM3_KEY_ALIAS`, `PM3_KEY_PASSWORD`. Without them a release is signed with the public test keystore in
   the repository (v1.4.0 included). Changing keys means users reinstall, unless you use APK key rotation.
   Keep publishing the debug APK for the time being (owner's choice).
-- Run the manual "all firmware" CI workflow and check that it passes.
+- The manual "all firmware" CI workflow passed on `7a86e0e` (28 December 2026). Run it again on the
+  commit you release.
 
 ## Open questions for the owner
 
