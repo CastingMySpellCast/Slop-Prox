@@ -11,6 +11,11 @@ MIME = {"index.html": "text/html", "reader.glb": "model/gltf-binary",
         "viewer.css": "text/css", "viewer.js": "text/javascript"}
 
 
+def moved(page, before):
+    """The camera is saved a moment after a gesture, later still on a busy machine."""
+    page.wait_for_function("before => location.href !== before", arg=before)
+
+
 def keyboard_labels_and_zoom(page):
     """The visible wording starts each name, and the keyboard never loses its place."""
     unnamed = page.evaluate("""() => [...document.querySelectorAll('button[aria-label]')]
@@ -150,8 +155,7 @@ def verify(browser, standalone=None, failure=None):
         page.mouse.down()
         page.mouse.move(190, 200, steps=3)
         page.mouse.up()
-        page.wait_for_timeout(250)
-        assert page.url != start
+        moved(page, start)
         click("#resetView")
         assert page.url == start
         click("#spin")
@@ -164,8 +168,7 @@ def verify(browser, standalone=None, failure=None):
         for kind, xs in [("touchStart", [145, 225]), ("touchMove", [120, 250]), ("touchEnd", [])]:
             session.send("Input.dispatchTouchEvent", {"type": kind,
                          "touchPoints": [{"x": x, "y": 170, "id": i} for i, x in enumerate(xs)]})
-        page.wait_for_timeout(230)
-        assert float(page.url.split("#")[1].split(",")[5]) > 1
+        page.wait_for_function("() => Number(location.hash.split(',')[5]) > 1")
         assert node("#selection").is_hidden()
         click("#resetView")
         print("Tap, drag, spin, pinch and reset passed", flush=True)
@@ -206,11 +209,9 @@ def verify(browser, standalone=None, failure=None):
         for key in ["ArrowLeft", "ArrowUp", "+", "-"]:
             before = page.url
             page.keyboard.press(key)
-            page.wait_for_timeout(200)
-            assert page.url != before, key
+            moved(page, before)
         page.keyboard.press("Home")
-        page.wait_for_timeout(200)
-        assert page.url.split("#")[1].split(",")[3:6] == ["0.2400", "0.7700", "1.000"]
+        page.wait_for_function("() => location.hash.split(',').slice(3, 6).join() === '0.2400,0.7700,1.000'")
     node("[data-id=cell]").focus()
     page.keyboard.press("Enter")
     assert node("[data-id=cell]:focus").count()
