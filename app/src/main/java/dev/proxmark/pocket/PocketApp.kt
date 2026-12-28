@@ -28,11 +28,11 @@ fun PocketApp(app: AppScope) {
     val model = app.model
     val page = model.page
     var stopping by remember(model.progress != null) { mutableStateOf(false) }
-    // Back asks before leaving a running command: a diagnostic, or a page that shows one as it goes.
-    // Everywhere else it just goes back, so no page can trap anyone.
+    // Back asks before leaving a running command: a diagnostic, the terminal, or a page that can't be opened
+    // meanwhile (the command was started there). From a page that was only visited it just goes back.
     val back = {
-        if (model.progress != null && (model.test != null || !model.detail && page.follows)) stopping = true
-        else model.back()
+        val runsHere = model.test != null || !model.detail && (page == Page.COMMANDS || !page.whileBusy)
+        if (model.progress != null && runsHere) stopping = true else model.back()
     }
 
     // Field Mode's one-handed cockpit stands in for the pages, but not for a diagnostic, Settings or the guide.

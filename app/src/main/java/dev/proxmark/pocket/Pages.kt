@@ -32,9 +32,8 @@ sealed interface Place {
  * @param scrolls false gives the content the whole area, for pages that scroll themselves
  * @param debug true leaves the page out of release builds
  * @param status true shows the reader connection in the top bar
- * @param whileBusy true lets the page be opened while a command runs. Keep it to where the command is
- *   followed, Settings and pages that work without the reader
- * @param follows true where a running command is shown as it goes, so leaving with Back asks to stop it
+ * @param whileBusy true lets the page be opened while a command runs. Keep it to the terminal, where the
+ *   command is followed, and pages that work without the reader. Back leaves those without asking
  * @param actions extra icon buttons in the top bar
  */
 enum class Page(
@@ -47,16 +46,15 @@ enum class Page(
     val debug: Boolean = false,
     val status: Boolean = true,
     val whileBusy: Boolean = false,
-    val follows: Boolean = false,
     val actions: @Composable (AppScope) -> Unit = {},
     val content: @Composable ColumnScope.(AppScope) -> Unit = {}
 ) {
     // The quick menu.
-    HOME("Home", R.drawable.ic_home, Place.Menu, heading = "Proxmark Pocket", status = false, follows = true,
+    HOME("Home", R.drawable.ic_home, Place.Menu, heading = "Proxmark Pocket", status = false,
         content = { HomeScreen(it) }),
     CARDS("Cards", R.drawable.ic_badge, Place.Menu, content = { CardsScreen(it) }),
     TOOLS("Tools", R.drawable.ic_build, Place.Menu, content = { ToolsHomeScreen(it) }),
-    COMMANDS("Terminal", R.drawable.ic_commands, Place.Menu, scrolls = false, whileBusy = true, follows = true,
+    COMMANDS("Terminal", R.drawable.ic_commands, Place.Menu, scrolls = false, whileBusy = true,
         content = { TerminalScreen(it) }),
     GUIDE("Guide", R.drawable.ic_help_outline, Place.OptionalMenu, "Pairing steps and help", status = false,
         content = { GuideScreen(it) }),
@@ -73,7 +71,7 @@ enum class Page(
     CATALOG("Commands and scripts", R.drawable.ic_search, Place.Linked, scrolls = false,
         content = { CatalogScreen(it) }),
     READER("Reader bench", R.drawable.ic_developer_board, Place.Under(TOOLS, "Reader"),
-        "Antenna meters, RF shortcuts and reader details", status = false, follows = true,
+        "Antenna meters, RF shortcuts and reader details", status = false,
         content = { ReaderScreen(it) }),
     FIRMWARE("Firmware", R.drawable.ic_memory, Place.Under(TOOLS, "Reader"), "Flash bootloader and firmware images",
         content = { FirmwarePage(it) }),

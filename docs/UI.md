@@ -21,7 +21,7 @@ The app is organised around what a person wants to do with a card, not around co
 
 **Field** in the top bar of those pages replaces them with Field Mode, a one-screen cockpit. Settings, the Guide and the pages under them open over the cockpit, with Back to return to it. Debug builds add **UI kit** under Settings.
 
-While a command runs, only Terminal, Settings, Dumps and keys and Phone NFC can be opened, and the rest is disabled. Back on Home, Terminal or the reader bench asks whether to stop the command. Everywhere else it goes back without asking.
+While a command runs, only Terminal, Settings, Dumps and keys and Phone NFC can be opened, and the rest is disabled. Back from the last three goes back. Back from the terminal, a diagnostic or the page the command was started on asks whether to stop it.
 
 ## Where things are
 
@@ -84,7 +84,7 @@ TOOLS("Tools", R.drawable.ic_build, Place.Menu),
 CLOCK("Clock check", R.drawable.ic_timer, Place.Under(TOOLS, "Timing"), "Compare reader and phone time", content = { ClockScreen(it) }),
 ```
 
-Entries must come after the page they're placed under. Other options: `heading` for a longer top bar title, `actions` for top bar buttons (see `HistoryActions`), `scrolls = false` when the page scrolls itself, `whileBusy = true` if it may be opened while a command runs (only if it doesn't need the reader, or is where the command is followed), `follows = true` if it shows a running command, so Back asks before leaving it, `debug = true` to leave it out of release builds.
+Entries must come after the page they're placed under. Other options: `heading` for a longer top bar title, `actions` for top bar buttons (see `HistoryActions`), `scrolls = false` when the page scrolls itself, `whileBusy = true` if it may be opened while a command runs (only if it doesn't need the reader, since Back then leaves it without asking), `debug = true` to leave it out of release builds.
 
 A button that leads to a page, or starts a command, is disabled when that can't happen: `enabled = model.canOpen(Page.X)` or `enabled = !model.busy`.
 

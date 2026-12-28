@@ -618,6 +618,20 @@ class PocketTest {
         ui.onNodeWithText("Stop the command?").assertDoesNotExist()
         assertEquals(Page.HOME, model.page)
 
+        // A page that can't be opened meanwhile, such as Firmware while it flashes, is where it runs. Back asks.
+        ui.runOnIdle { model.controller.progress = null }
+        tap("Tools")
+        open("Firmware")
+        keepBusy()
+        back()
+        ui.onNodeWithText("Stop the command?").assertIsDisplayed()
+        tap("Keep running")
+        assertEquals(Page.FIRMWARE, model.page)
+        ui.runOnIdle { model.controller.progress = null }
+        back()
+        tap("Home")
+        keepBusy()
+
         // The terminal follows the command, so leaving it asks. Settings doesn't.
         tap("Terminal")
         systemBack()
