@@ -1748,7 +1748,7 @@ class SessionController(
         attempt: Int,
         requestedDeviceIds: MutableSet<Int>,
         otherReaders: Set<Int>,
-        run: Int
+        run: Int = readerJobs
     ): HardwareLink? {
         // the bootloader only speaks USB, so a serial adapter is never the reader here
         if (attempt == 0 && UsbSerialFinder.hasPermission(appContext, initialDevice) &&
