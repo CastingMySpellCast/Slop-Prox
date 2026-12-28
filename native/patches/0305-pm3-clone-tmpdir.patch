@@ -1,0 +1,33 @@
+tools: pm3-clone works in TMPDIR, Android has no /tmp
+
+diff --git a/tools/pm3-clone.sh b/tools/pm3-clone.sh
+index b92e715..62da705 100755
+--- a/tools/pm3-clone.sh
++++ b/tools/pm3-clone.sh
+@@ -4,7 +4,7 @@ set -e
+ set -o pipefail
+ 
+ PM3_BIN="pm3"
+-WORKDIR="/tmp/pm3"
++WORKDIR="${TMPDIR:-/tmp}/pm3"  # Android has no /tmp
+ LOGDIR="$WORKDIR/logs"
+ PM3_TIMEOUT=30
+ ALLOW_BLOCK0_WRITE="0"                   # Set to 1 to allow protected block writes (e.g., block 0/UID).
+@@ -305,7 +305,7 @@ else
+     KEYFILE="$SRC_KEYFILE"
+     DUMPFILE="$WORKDIR/src-${SRC_UID}-dump.bin"
+     run_pm3_cmd "dump source card/tag" "hf mf dump -f $DUMPFILE -k $KEYFILE" "$LOGDIR/dump.log"
+-    run_pm3_cmd "verify readable sectors" "hf mf dump -f /tmp/pm3/src-${SRC_UID}-readcheck.bin -k $KEYFILE" "$LOGDIR/readcheck.log"
++    run_pm3_cmd "verify readable sectors" "hf mf dump -f $WORKDIR/src-${SRC_UID}-readcheck.bin -k $KEYFILE" "$LOGDIR/readcheck.log"
+     ensure_read_ok_classic "$LOGDIR/readcheck.log"
+   else
+     KEYFILE="$(awk -F'`' '/Found keys have been dumped to/{print $2; exit}' "$LOGDIR/autopwn.log")"
+@@ -317,7 +317,7 @@ else
+     echo "[!] Keyfile not found: $KEYFILE"
+     exit 1
+   fi
+-  run_pm3_cmd "verify readable sectors" "hf mf dump -f /tmp/pm3/src-${SRC_UID}-readcheck.bin -k $KEYFILE" "$LOGDIR/readcheck.log"
++  run_pm3_cmd "verify readable sectors" "hf mf dump -f $WORKDIR/src-${SRC_UID}-readcheck.bin -k $KEYFILE" "$LOGDIR/readcheck.log"
+   ensure_read_ok_classic "$LOGDIR/readcheck.log"
+ fi
+ 

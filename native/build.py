@@ -10,7 +10,8 @@
 The Iceman sources are the third_party/proxmark3 submodule with
 native/patches applied to a copy.
 
-Needs: the Android SDK with NDK 28.2.13676358 and CMake, make, git, awk, Rust
+Needs: the Android SDK with NDK 28.2.13676358 and CMake, make, git, awk, bison, a
+host C compiler, Rust
 with the Android targets (for the Python `cryptography` module) and, for
 firmware, arm-none-eabi-gcc with newlib (ccache, if present, speeds it up).
 Downloads are pinned by SHA-256 and kept in --cache.  Every packaged .py is
@@ -94,6 +95,12 @@ PINS = {
     "py-armeabi-v7a": _chaquopy("armeabi-v7a", "7516b90fcb8a5a2df70e5f9899aab7e63fa43efa0455c3ba7b846ae54d70ee2c"),
     "py-x86_64": _chaquopy("x86_64", "a479a9c74ca9e900f30b6089ffd23a10d74fe7a9f427d967bceddf8f3fe206f1"),
     "py-stdlib": _chaquopy("stdlib-pyc", "5b853d5631b8f482f4f181af3d7b8162c17f440da5eafc5e1f64b23faf53f773"),
+    # for the shell helpers of the tools directory, Android has neither
+    "bash": ("bash-5.2.21.tar.xz", "ec21ab4efd6bd7a6e2802fbda622b81bfc43a8095d721234d4bf075797683014",
+             ["https://archive.ubuntu.com/ubuntu/pool/main/b/bash/bash_5.2.21.orig.tar.xz",
+              "https://ftp.gnu.org/gnu/bash/bash-5.2.21.tar.gz"]),
+    "awk": ("onetrueawk-20240728.tar.gz", "2d479817f95d5997fc4348ecebb1d8a1b25c81cebedb46ca4f59434247e08543",
+            ["https://codeload.github.com/onetrueawk/awk/tar.gz/refs/tags/20240728"]),
     "cffi": _pypi("9e/ef/008a1939e372c06329a3fce4279c02f328488f3526744906eeec3da7ad5f/cffi-2.1.1.tar.gz",
                   "dd31f52ea1086513bb9df30f8fcee9b8918323ae067a3d5b78bc826a000712be"),
     "cryptography": _pypi("e5/a7/3c9b78fd33e9c264b88fb9233dba784eb3516c892386b404f93e4cb5c68b/cryptography-51.0.1.tar.gz",
@@ -206,6 +213,10 @@ def _tools():
         for name in names:
             out[name] = ([f"tools/hitag2crack/{directory}/{name}.c"] + _HT2, ["tools/hitag2crack/common"], [])
     return out
+
+
+# built by shell_programs(); found by name like the tools
+SHELL_PROGRAMS = ["awk", "bash"]
 
 
 # Firmware builds; "standalone" ones also get an image for every standalone mode.
@@ -620,7 +631,9 @@ class Builder:
                       "-DSKIPJANSSONSYSTEM=1", "-DSKIPWHEREAMISYSTEM=1",
                       f"-DBZIP2_INCLUDE_DIR={prefix}/include", f"-DBZIP2_LIBRARY_RELEASE={prefix}/lib/libbz2.a",
                       f"-DLZ4_INCLUDE_DIRS={prefix}/include", f"-DLZ4_LIBRARIES={prefix}/lib/liblz4.a",
-                      "-DCMAKE_C_FLAGS=-Wno-error=unused-but-set-variable",
+                      # char is signed as on x86 desktops, the client relies on it in places
+                      "-DCMAKE_C_FLAGS=-fsigned-char -Wno-error=unused-but-set-variable",
+                      "-DCMAKE_CXX_FLAGS=-fsigned-char",
                       "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-z,max-page-size=16384"],
                      f"{abi}-client-{variant}", env=env)
             self.run([self.cmake, "--build", build, "--parallel", str(self.jobs), "--target", "proxmark3"],
@@ -630,7 +643,8 @@ class Builder:
                 if re.search(rf"{feature}:\s*.*(not found|disabled|skipped)", summary, re.I):
                     raise SystemExit(f"client built without {feature}, see the {abi}-client-{variant} log")
 
-        return self.step(f"{abi}-client-{variant}", [self.source_key, deps_key, platform], [binary], compile_client)
+        return self.step(f"{abi}-client-{variant}", [self.source_key, deps_key, platform, "signed-char"],
+                         [binary], compile_client)
 
     # ---------------------------------------------------------- launcher, tools
 
@@ -654,7 +668,7 @@ class Builder:
             out.mkdir(parents=True)
             for name, (sources, includes, libraries) in tools.items():
                 cxx = any(s.endswith(".cpp") for s in sources)
-                flags = ["-O3", "-D_GNU_SOURCE", "-fPIE", "-pie", "-Wl,-z,max-page-size=16384"]
+                flags = ["-O3", "-D_GNU_SOURCE", "-fsigned-char", "-fPIE", "-pie", "-Wl,-z,max-page-size=16384"]
                 for directory in ["include", "common", "common/mbedtls", "tools/mfc/card_only",
                                   "tools/mfc/card_reader", "tools/mfd_aes_brute", *includes]:
                     flags.append(f"-I{self.src / directory}")
@@ -678,8 +692,50 @@ class Builder:
                 for obj in objects:
                     obj.unlink()
 
-        inputs = [self.source_key, deps_key, {k: v for k, v in tools.items()}]
+        inputs = [self.source_key, deps_key, {k: v for k, v in tools.items()}, "signed-char"]
         return self.step(f"{abi}-tools", inputs, [out / n for n in tools], compile_tools)
+
+    def shell_programs(self, abi):
+        """bash and awk, which the desktop has and the tools directory's scripts use."""
+        out = self.work / abi / "shell"
+        sources = self.work / "deps"
+
+        def compile_programs():
+            shutil.rmtree(out, ignore_errors=True)
+            out.mkdir(parents=True)
+
+            awk = self.unpack("awk", sources / f"awk-{abi}")
+            host = os.environ.get("HOSTCC", "cc")
+            self.run(["bison", "-d", "-o", "awkgram.tab.c", "awkgram.y"], f"{abi}-shell", cwd=awk)
+            self.run([host, "-O2", "maketab.c", "-o", "maketab"], f"{abi}-shell", cwd=awk)
+            table = subprocess.check_output([str(awk / "maketab"), "awkgram.tab.h"], cwd=awk)
+            (awk / "proctab.c").write_bytes(table)
+            files = ["awkgram.tab.c", "b.c", "lex.c", "lib.c", "main.c", "parse.c", "proctab.c", "run.c", "tran.c"]
+            self.run([self.cc(abi), "-O2", "-fPIE", "-pie", "-Wl,-z,max-page-size=16384", "-I.", *files,
+                      "-lm", "-o", out / "awk"], f"{abi}-shell", cwd=awk)
+
+            bash = self.unpack("bash", sources / f"bash-{abi}")
+            build = self.work / abi / "build/bash"
+            shutil.rmtree(build, ignore_errors=True)
+            build.mkdir(parents=True)
+            # written for older compilers
+            quiet = "-O2 -std=gnu89 -w"
+            env = {"CC": str(self.cc(abi)), "AR": str(self.tc / "llvm-ar"), "RANLIB": str(self.tc / "llvm-ranlib"),
+                   "CC_FOR_BUILD": host, "CFLAGS_FOR_BUILD": quiet,
+                   "CFLAGS": f"{quiet} -Wno-implicit-function-declaration -Wno-int-conversion",
+                   "LDFLAGS": "-Wl,-z,max-page-size=16384",
+                   # what configure cannot find out when cross compiling; its guess for getcwd
+                   # makes bash walk the parent directories, which an app may not read
+                   "bash_cv_getcwd_malloc": "yes", "bash_cv_job_control_missing": "present",
+                   "bash_cv_sys_named_pipes": "present", "bash_cv_func_sigsetjmp": "present",
+                   "bash_cv_dev_fd": "standard", "bash_cv_dev_stdin": "present"}
+            self.run([bash / "configure", f"--host={ABIS[abi]['host']}", "--without-bash-malloc", "--disable-nls"],
+                     f"{abi}-shell", cwd=build, env=env)
+            self.run(["make", f"-j{self.jobs}"], f"{abi}-shell", cwd=build, env=env)
+            shutil.copy2(build / "bash", out / "bash")
+
+        return self.step(f"{abi}-shell", [PINS["bash"][1], PINS["awk"][1], "getcwd"],
+                         [out / n for n in SHELL_PROGRAMS], compile_programs)
 
     def python_launcher(self, abi, deps_key):
         binary = self.work / abi / "python3"
@@ -881,6 +937,8 @@ class Builder:
         }
         for name in _tools():
             binaries[f"lib{name}.so"] = self.work / abi / "tools" / name
+        for name in SHELL_PROGRAMS:
+            binaries[f"lib{name}.so"] = self.work / abi / "shell" / name
         libraries = ["libpython3.11.so", "libpython3.so", "libcrypto_python.so", "libssl_python.so",
                      "libsqlite3_python.so"]
 
@@ -1133,7 +1191,8 @@ class Builder:
         manifest = {
             "upstream": self.commit,
             "version": self.version,
-            "tools": sorted([*_tools(), "tesseract"]),
+            # OUT/jniLibs/<abi>/lib<name>.so, to be found on PATH as <name>
+            "tools": sorted([*_tools(), "tesseract", *SHELL_PROGRAMS]),
             "files": files,
         }
         manifest_path.write_text(json.dumps(manifest, indent=1, sort_keys=True))
@@ -1172,6 +1231,7 @@ class Builder:
                 self.launcher(abi),
                 self.python_launcher(abi, deps),
                 self.tools(abi, deps),
+                self.shell_programs(abi),
                 self.ocr(abi),
             ]
             python_keys[abi] = self.modules(abi, deps)

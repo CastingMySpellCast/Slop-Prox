@@ -1,0 +1,19 @@
+Android: keep the no-line-feed marker in format strings
+
+diff --git a/include/ansi.h b/include/ansi.h
+index 906dcf7..4f91300 100644
+--- a/include/ansi.h
++++ b/include/ansi.h
+@@ -17,7 +17,12 @@
+ #define __ANSI_H
+ 
+ // Not ANSI but dirty trick to specify we don't want a \n
++#if defined(__ANDROID__)
++// bionic stops reading a format string at a byte that is not UTF-8, "\xff" got lost
++#define NOLF "\x1f"
++#else
+ #define NOLF "\xff"
++#endif
+ 
+ #define AEND  "\x1b[0m"
+ 
