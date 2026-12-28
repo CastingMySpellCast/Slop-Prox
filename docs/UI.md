@@ -14,9 +14,9 @@ The app is organised around what a person wants to do with a card, not around co
 | --- | --- | --- |
 | Home | Quick menu | The connection and the ways to connect, phone NFC shortcuts, and the guided scan card, where each result decides what is offered next |
 | Cards | Quick menu | The saved tag wallet. Under it: **Dumps and keys** (files, key dictionaries, inspector, editor, compare) and **History** |
-| Tools | Quick menu | **Search commands** and the command categories, which open **Commands and scripts**; the diagnostics. Under it: **Reader bench**, **Firmware**, **Phone NFC** |
+| Tools | Quick menu | **Search commands** and the command categories, which open **Commands and scripts**; the diagnostics. Under it: **Reader bench**, **Firmware**, **Passport**, **Phone NFC** |
 | Terminal | Quick menu | The console, macros, traces, the scope and the plotters |
-| Guide | Quick menu until switched off | Pairing steps, with **Hardware commands** and **Connection problems** under it |
+| Guide | Quick menu until switched off | Pairing steps, with **Hardware commands**, **Connection problems** and **Documentation** under it |
 | Settings | The gear in the top bar | Interface mode, appearance, palette, engine and data notes, the switches for Guide and the 3D model, About and licenses. Under it: **3D model** (also the card on Home) |
 
 **Field** in the top bar of those pages replaces them with Field Mode, a one-screen cockpit. Settings, the Guide and the pages under them open over the cockpit, with Back to return to it. Debug builds add **UI kit** under Settings.
@@ -133,6 +133,8 @@ Add a control to `screens/SettingsScreen.kt`, under a `SectionTitle`. Keep the v
 | One of a few | `Choice(options, selected, label, columns = 3) { }`. Past six it becomes a `Select` |
 | One of many | `Select(options, selected, label) { }` |
 | Text input | `Field(value, label, icon = …, error = …) { }` |
+| A code copied from a document | `CodeField(value, label, digits = …) { }` |
+| Command output, dumps and code | `Output(text)` |
 | A labelled reading | `Fact(label, value)`, with `block = true` for long text |
 | Explanation | `Note(text)` |
 | Warning before an action | `Banner(text)` |

@@ -48,6 +48,8 @@ fun KitScreen() {
             Select(List(8) { "Option ${it + 1}" }, many, { "Select: $it" }) { many = it }
             Field("Text", "Field") {}
             Field("Text", "Field with an error", error = "What went wrong and how to fix it") {}
+            CodeField("L898902C3", "CodeField") {}
+            Output("Output: preformatted text\nthat scrolls sideways instead of wrapping")
         }
     }
     SwitchRow("SwitchRow", "detail", on, R.drawable.ic_tune) { on = it }

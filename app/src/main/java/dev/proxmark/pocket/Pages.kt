@@ -75,6 +75,8 @@ enum class Page(
         content = { ReaderScreen(it) }),
     FIRMWARE("Firmware", R.drawable.ic_memory, Place.Under(TOOLS, "Reader"), "Flash bootloader and firmware images",
         content = { FirmwarePage(it) }),
+    PASSPORT("Passport", R.drawable.ic_badge, Place.Under(TOOLS, "Reader"), "Read an e-passport chip and check its signature",
+        scrolls = false, content = { PassportPage(it.model) }),
     PHONE_NFC("Phone NFC", R.drawable.ic_nfc, Place.Under(TOOLS, "This phone"),
         "Read, clone and emulate tags without a Proxmark", whileBusy = true, content = { PhoneNfcScreen(it) }),
 
@@ -82,6 +84,8 @@ enum class Page(
         status = false, content = { CommandsHelp() }),
     HELP_CONNECTION("Connection problems", R.drawable.ic_bluetooth_disabled, Place.Under(GUIDE, "Help"),
         "If the reader won’t respond", status = false, content = { ConnectionHelp() }),
+    DOCS("Documentation", R.drawable.ic_description, Place.Under(GUIDE, "Reference"), "The Iceman guides, offline",
+        scrolls = false, status = false, whileBusy = true, content = { DocumentationPage() }),
 
     SETTINGS("Settings", R.drawable.ic_settings, Place.Linked, status = false, whileBusy = true,
         content = { SettingsScreen(it) }),

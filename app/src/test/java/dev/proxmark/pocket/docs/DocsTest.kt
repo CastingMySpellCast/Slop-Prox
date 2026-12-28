@@ -2,6 +2,11 @@ package dev.proxmark.pocket.docs
 
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -14,7 +19,8 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.core.view.drawToBitmap
 import dev.proxmark.pocket.ComposeHost
-import dev.proxmark.pocket.PocketTheme
+import dev.proxmark.pocket.screens.DocsBrowser
+import dev.proxmark.pocket.ui.PocketTheme
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -49,6 +55,18 @@ class DocsTest {
         val image = ui.runOnIdle { ui.activity.window.decorView.drawToBitmap() }
         File(path, "$name.png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
     }
+
+    /** The page body as the shell shows it, with the shell's way out when the page has nothing left to retrace. */
+    private fun page(night: Boolean, onClose: () -> Unit = {}, content: @Composable () -> Unit) {
+        ui.setContent {
+            PocketTheme(night) {
+                BackHandler { onClose() }
+                Surface(Modifier.fillMaxSize()) { content() }
+            }
+        }
+    }
+
+    private fun back() = ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
 
     @Test fun markdownBlocksAndInlineStyles() {
         val document = parseMarkdown(
@@ -153,14 +171,14 @@ class DocsTest {
     @Test fun browsingFromTheIndexThroughSearchAndBack() {
         val library = library()
         var closed = false
-        ui.setContent { PocketTheme(false) { DocsBrowser(library) { closed = true } } }
-        ui.onNodeWithText("Documentation").assertExists()
+        page(night = false, onClose = { closed = true }) { DocsBrowser(library) }
+        ui.onNodeWithTag("docs_index").assertExists()
         screen("docs-index")
 
         ui.onNodeWithTag("docs_search").performTextInput("T5577 block 0")
         ui.waitUntil(20_000) { ui.onAllNodesWithText("T5577", substring = true).fetchSemanticsNodes().size > 1 }
         screen("docs-search")
-        ui.onNodeWithContentDescription("Clear search").performClick()
+        ui.onNodeWithContentDescription("Clear").performClick()
 
         ui.onNodeWithTag("docs_index").performScrollToNode(hasText("doc/T5577_Guide.md"))
         ui.onNodeWithText("doc/T5577_Guide.md").performClick()
@@ -169,9 +187,9 @@ class DocsTest {
         val table = requireNotNull(library.document("doc/T5577_Guide.md")).blocks.filterIsInstance<MdBlock.Table>().first()
         ui.onNodeWithTag("docs_page").performScrollToNode(hasText(plainInline(table.header.last())))
         screen("docs-t5577-table")
-        ui.onNodeWithContentDescription("Back").performClick()
+        back()
         ui.onNodeWithTag("docs_index").assertExists()
-        ui.onNodeWithContentDescription("Back").performClick()
+        back()
         ui.runOnIdle { assertTrue(closed) }
     }
 
@@ -180,7 +198,7 @@ class DocsTest {
         val document = requireNotNull(library.document("doc/T5577_Guide.md"))
         val image = document.blocks.indexOfFirst { it is MdBlock.Image }
         assertTrue(image > 0)
-        ui.setContent { PocketTheme(true) { DocsBrowser(library) {} } }
+        page(night = true) { DocsBrowser(library) }
         ui.onNodeWithTag("docs_index").performScrollToNode(hasText("doc/T5577_Guide.md"))
         ui.onNodeWithText("doc/T5577_Guide.md").performClick()
         ui.onNodeWithTag("docs_page").performScrollToNode(androidx.compose.ui.test.hasContentDescription((document.blocks[image] as MdBlock.Image).alt.ifEmpty { "Picture" }))

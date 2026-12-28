@@ -1,6 +1,7 @@
 package dev.proxmark.pocket
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
@@ -99,6 +100,10 @@ private fun Shell(app: AppScope, back: () -> Unit) {
     val cramped = cramped()
     // On the start page too while a command runs, where Back would otherwise leave the app without asking.
     BackHandler(nested || page != Page.start || model.progress != null) { back() }
+    // The top bar's arrow goes the same way as the system gesture, so a page that has its own
+    // steps to retrace (an open document, a passport) handles them first.
+    val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+    val arrow: () -> Unit = { dispatcher?.onBackPressed() ?: back() }
 
     Surface(color = colorScheme.surface) {
         Row {
@@ -112,7 +117,7 @@ private fun Shell(app: AppScope, back: () -> Unit) {
                     CappedTextScale {
                         TopBar(check?.title ?: page.heading, Modifier.windowInsetsPadding(
                             WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
-                            back = if (nested) back else null) {
+                            back = if (nested) arrow else null) {
                             if (model.detail) {
                                 model.result?.let { report ->
                                     IconButton(onClick = { app.share(report) }) { Symbol(R.drawable.ic_share, "Share report") }
