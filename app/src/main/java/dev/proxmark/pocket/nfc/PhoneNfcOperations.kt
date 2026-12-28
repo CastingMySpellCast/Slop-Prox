@@ -7,7 +7,6 @@ import android.nfc.NdefMessage
 import android.nfc.NdefRecord
 import android.nfc.NfcAdapter
 import android.nfc.Tag
-import android.nfc.TagLostException
 import android.nfc.tech.IsoDep
 import android.nfc.tech.MifareClassic
 import android.nfc.tech.MifareUltralight
@@ -17,9 +16,8 @@ import android.nfc.tech.NfcA
 import android.nfc.tech.NfcV
 import dev.proxmark.pocket.PhoneNfcScanResult
 import dev.proxmark.pocket.PhoneNfcScanner
-import dev.proxmark.pocket.tools.DumpInspector
+import dev.proxmark.pocket.tools.DumpInterop
 import dev.proxmark.pocket.tools.KeyDictionaryStore
-import java.io.ByteArrayOutputStream
 import java.io.File
 
 data class PhoneNfcCapabilities(
@@ -60,7 +58,11 @@ sealed interface PhoneNfcTask {
         val dumpBytes: ByteArray,
         val writeBlock0Cuid: Boolean,
         val writeTrailers: Boolean,
-        val dictName: String?
+        val dictName: String?,
+        /** Byte offsets of [dumpBytes] that the source file marked as never read. */
+        val unknown: Set<Int> = emptySet(),
+        /** Also write trailers that lock the keys or access bits for good. */
+        val allowIrreversible: Boolean = false
     ) : PhoneNfcTask {
         override val title = if (writeBlock0Cuid) "Clone MIFARE → Gen2/CUID" else "Write MIFARE Dump"
         override val instruction = if (writeBlock0Cuid) {
@@ -79,7 +81,9 @@ sealed interface PhoneNfcTask {
         val sourceName: String,
         val dumpBytes: ByteArray,
         val passwordHex: String?,
-        val includeConfigPages: Boolean
+        val includeConfigPages: Boolean,
+        /** Byte offsets of [dumpBytes] that the source file marked as never read. */
+        val unknown: Set<Int> = emptySet()
     ) : PhoneNfcTask {
         override val title = "Write NTAG / Ultralight"
         override val instruction = "Place a blank or unlocked NTAG / Ultralight tag steady against your phone’s NFC antenna."
@@ -224,7 +228,8 @@ object PhoneNfcOperations {
                     val ver = nfcA.transceive(byteArrayOf(0x60))
                     PhoneNfcProtocol.parseGetVersion(ver)?.let { info ->
                         scan = scan.copy(cardTypeHint = info.chipName)
-                        sb.appendLine("[+] Type 2 Chip: ${info.chipName} (${info.totalPages} pages · user ${info.firstUserPage}..${info.lastUserPage})")
+                        val pages = if (info.totalPages > 0) " (${info.totalPages} pages · user ${info.firstUserPage}..${info.lastUserPage})" else ""
+                        sb.appendLine("[+] Type 2 Chip: ${info.chipName}$pages")
                     }
                 }
             }
@@ -264,28 +269,6 @@ object PhoneNfcOperations {
         )
     }
 
-    private fun tryAuthKeyA(card: MifareClassic, sec: Int, key: ByteArray): Boolean {
-        if (!card.isConnected) throw TagLostException("Card moved off phone NFC antenna")
-        return try {
-            card.authenticateSectorWithKeyA(sec, key)
-        } catch (e: TagLostException) {
-            throw e
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    private fun tryAuthKeyB(card: MifareClassic, sec: Int, key: ByteArray): Boolean {
-        if (!card.isConnected) throw TagLostException("Card moved off phone NFC antenna")
-        return try {
-            card.authenticateSectorWithKeyB(sec, key)
-        } catch (e: TagLostException) {
-            throw e
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
     private fun runDumpMifareClassic(
         tag: Tag,
         task: PhoneNfcTask.DumpMifareClassic,
@@ -308,18 +291,9 @@ object PhoneNfcOperations {
         val totalBytes = mfc.size
         val resume = task.resumeState?.takeIf { it.canResumeFor(scan.uidCompact, sectorCount, totalBytes) }
 
-        val dump = resume?.dumpBytes?.copyOf() ?: ByteArray(totalBytes)
-        val keyBin = resume?.keyBin?.copyOf() ?: ByteArray(sectorCount * 12)
-        val foundKeyAHex = Array(sectorCount) { i -> resume?.foundKeyAHex?.getOrNull(i) }
-        val foundKeyBHex = Array(sectorCount) { i -> resume?.foundKeyBHex?.getOrNull(i) }
-        val completedSectors = resume?.completedSectors?.copyOf() ?: BooleanArray(sectorCount)
-        val discoveredUnique = LinkedHashSet<String>().apply {
-            resume?.discoveredKeys?.let(::addAll)
-        }
-
         val sb = StringBuilder()
         if (resume != null) {
-            sb.appendLine("[=] Resuming Phone NFC MIFARE Classic Dump: UID ${scan.uidHex} (${resume.completedCount}/$sectorCount already saved)")
+            sb.appendLine("[=] Resuming Phone NFC MIFARE Classic Dump: UID ${scan.uidHex} (${resume.completedCount}/$sectorCount already read)")
         } else {
             sb.appendLine("[=] Phone NFC MIFARE Classic Dump: UID ${scan.uidHex}, $sectorCount sectors ($totalBytes B)")
         }
@@ -327,214 +301,53 @@ object PhoneNfcOperations {
             "[=] Testing up to ${keys.size} prioritized keys (${if (task.exhaustiveKeyB) "exhaustive Key B" else "fast smart-key mode"})…"
         )
 
-        var tagLostAtSector: Int? = null
-        try {
-            mfc.use { card ->
-                card.connect()
-                card.timeout = 800
-                for (sec in 0 until sectorCount) {
-                    if (completedSectors[sec]) {
-                        sb.appendLine(
-                            "  Sec %02d: KeyA=%-12s KeyB=%-12s (resumed)".format(
-                                sec,
-                                foundKeyAHex[sec] ?: "------------",
-                                foundKeyBHex[sec] ?: "------------"
-                            )
-                        )
-                        continue
-                    }
-                    onProgress("Sector ${sec + 1}/$sectorCount · Found ${discoveredUnique.size} key(s)…")
-                    val seenHex = LinkedHashSet<String>(keys.size + discoveredUnique.size)
-                    val trialOrder = buildList {
-                        discoveredUnique.forEach { h ->
-                            if (seenHex.add(h)) PhoneNfcProtocol.hexToBytes(h)?.let(::add)
-                        }
-                        for (k in keys) {
-                            if (seenHex.add(PhoneNfcProtocol.bytesToCompactHex(k))) add(k)
-                        }
-                    }
-
-                    var keyA: ByteArray? = foundKeyAHex[sec]?.let(PhoneNfcProtocol::hexToBytes)
-                    var keyB: ByteArray? = foundKeyBHex[sec]?.let(PhoneNfcProtocol::hexToBytes)
-
-                    // Phase 1: Unlock the sector as fast as possible (stop dictionary sweep once ANY key unlocks!)
-                    if (keyA == null && keyB == null) {
-                        for (candidate in trialOrder) {
-                            if (tryAuthKeyA(card, sec, candidate)) {
-                                keyA = candidate
-                                val h = PhoneNfcProtocol.bytesToCompactHex(candidate)
-                                foundKeyAHex[sec] = h
-                                discoveredUnique.add(h)
-                                break
-                            }
-                            if (tryAuthKeyB(card, sec, candidate)) {
-                                keyB = candidate
-                                val h = PhoneNfcProtocol.bytesToCompactHex(candidate)
-                                foundKeyBHex[sec] = h
-                                discoveredUnique.add(h)
-                                break
-                            }
-                        }
-                    }
-
-                    // Phase 2: Immediately read blocks while authenticated, and grab trailer bytes 10..15 for Key B shortcut.
-                    val firstBlock = card.sectorToBlock(sec)
-                    val blkCount = card.getBlockCountInSector(sec)
-                    var trailerBlock: ByteArray? = null
-                    var okSector = false
-
-                    val authKey = keyA ?: keyB
-                    if (authKey != null) {
-                        val authed = if (keyA != null) {
-                            tryAuthKeyA(card, sec, keyA)
-                        } else {
-                            tryAuthKeyB(card, sec, keyB!!)
-                        }
-                        if (authed) {
-                            okSector = true
-                            for (b in 0 until blkCount) {
-                                val blkIdx = firstBlock + b
-                                val blockData = try {
-                                    card.readBlock(blkIdx)
-                                } catch (e: TagLostException) {
-                                    throw e
-                                } catch (_: Throwable) {
-                                    null
-                                }
-                                if (blockData != null && blockData.size == 16) {
-                                    if (b == blkCount - 1) {
-                                        trailerBlock = blockData.copyOf()
-                                    }
-                                    System.arraycopy(blockData, 0, dump, blkIdx * 16, 16)
-                                } else {
-                                    okSector = false
-                                }
-                            }
-                        }
-                    }
-
-                    // Phase 3: Fast Key B recovery (or exhaustive if user toggled it):
-                    // If Key A unlocked the sector, test bytes 10..15 of the trailer first (~10 ms 1-shot verify!)
-                    // then only Key A + discovered keys + top 6 defaults instead of burning 300+ failed auths.
-                    if (keyA != null && keyB == null) {
-                        val rawTrailerB = trailerBlock?.copyOfRange(10, 16)
-                        val keyBCandidates = if (task.exhaustiveKeyB) {
-                            (PhoneNfcProtocol.fastKeyBCandidates(keyA, rawTrailerB, discoveredUnique) + trialOrder)
-                                .distinctBy(PhoneNfcProtocol::bytesToCompactHex)
-                        } else {
-                            PhoneNfcProtocol.fastKeyBCandidates(keyA, rawTrailerB, discoveredUnique)
-                        }
-                        for (cand in keyBCandidates) {
-                            if (tryAuthKeyB(card, sec, cand)) {
-                                keyB = cand
-                                val h = PhoneNfcProtocol.bytesToCompactHex(cand)
-                                foundKeyBHex[sec] = h
-                                discoveredUnique.add(h)
-                                break
-                            }
-                        }
-                    } else if (keyB != null && keyA == null) {
-                        // Also try fast Key A match (Key B itself + discovered + defaults)
-                        val keyACandidates = if (task.exhaustiveKeyB) {
-                            (PhoneNfcProtocol.fastKeyBCandidates(keyB, null, discoveredUnique) + trialOrder)
-                                .distinctBy(PhoneNfcProtocol::bytesToCompactHex)
-                        } else {
-                            PhoneNfcProtocol.fastKeyBCandidates(keyB, null, discoveredUnique)
-                        }
-                        for (cand in keyACandidates) {
-                            if (tryAuthKeyA(card, sec, cand)) {
-                                keyA = cand
-                                val h = PhoneNfcProtocol.bytesToCompactHex(cand)
-                                foundKeyAHex[sec] = h
-                                discoveredUnique.add(h)
-                                break
-                            }
-                        }
-                    }
-
-                    // Inject recovered Key A and Key B back into the saved sector trailer.
-                    val trailerAbs = firstBlock + blkCount - 1
-                    val trailerOff = trailerAbs * 16
-                    if (okSector && trailerOff + 16 <= dump.size) {
-                        keyA?.copyInto(dump, trailerOff)
-                        keyB?.copyInto(dump, trailerOff + 10)
-                        completedSectors[sec] = true
-                    }
-
-                    keyA?.copyInto(keyBin, sec * 6)
-                    keyB?.copyInto(keyBin, sectorCount * 6 + sec * 6)
-                    sb.appendLine(
-                        "  Sec %02d: KeyA=%-12s KeyB=%-12s".format(
-                            sec,
-                            foundKeyAHex[sec] ?: "------------",
-                            foundKeyBHex[sec] ?: "------------"
-                        )
-                    )
-                }
-            }
-        } catch (_: TagLostException) {
-            tagLostAtSector = completedSectors.indexOfFirst { !it }.takeIf { it >= 0 } ?: sectorCount
-            sb.appendLine("[!] Card moved off the phone NFC antenna at Sector ${tagLostAtSector + 1}/$sectorCount — stopped cleanly (hold steady and tap Resume).")
+        val result = mfc.use {
+            val card = AndroidClassicCard(mfc)
+            card.open()
+            ClassicDumper.dump(card, keys, task.exhaustiveKeyB, resume, onProgress)
+        }
+        result.log.forEach { sb.appendLine(it) }
+        val goneAt = result.goneAt
+        if (goneAt != null) {
+            sb.appendLine("[!] The card moved off the antenna at sector ${goneAt + 1}/$sectorCount. Hold it steady and tap Resume.")
         }
 
-        val sectorsRead = completedSectors.count { it }
-        var dumpFile: File? = null
-        var keyFile: File? = null
+        val saved = PhoneDumpFiles.saveClassic(pm3Dir, scan.uidCompact, scan.sakHex, scan.atqaHex, result)
         var synced = 0
-
-        if (sectorsRead > 0) {
-            pm3Dir.mkdirs()
-            val uidTag = scan.uidCompact.ifBlank { "unknown" }
-            dumpFile = File(pm3Dir, "hf-mf-$uidTag-phone-dump.bin").apply { writeBytes(dump) }
-            keyFile = File(pm3Dir, "hf-mf-$uidTag-phone-key.bin").apply { writeBytes(keyBin) }
-            if (discoveredUnique.isNotEmpty()) {
-                val customDic = File(dictDir, "custom_keys.dic")
-                if (!customDic.exists()) KeyDictionaryStore.createDictionary(dictDir, "custom_keys")
-                synced = KeyDictionaryStore.addKeys(customDic, discoveredUnique.joinToString("\n")).first
-            }
-            sb.appendLine("[+] Dumped $sectorsRead / $sectorCount sectors via Phone NFC")
-            sb.appendLine("[+] Saved dump to `${dumpFile.name}`")
-            sb.appendLine("[+] Saved keys to `${keyFile.name}` (synced $synced new key(s) → custom_keys.dic)")
+        if (result.discovered.isNotEmpty()) {
+            val customDic = File(dictDir, "custom_keys.dic")
+            if (!customDic.exists()) KeyDictionaryStore.createDictionary(dictDir, "custom_keys")
+            synced = KeyDictionaryStore.addKeys(customDic, result.discovered.joinToString("\n")).first
         }
-
-        val partialState = if (sectorsRead < sectorCount) {
-            PartialMfcDumpState(
-                uidCompact = scan.uidCompact,
-                sectorCount = sectorCount,
-                dumpBytes = dump,
-                keyBin = keyBin,
-                foundKeyAHex = foundKeyAHex.toList(),
-                foundKeyBHex = foundKeyBHex.toList(),
-                completedSectors = completedSectors,
-                discoveredKeys = discoveredUnique.toSet()
-            )
-        } else null
-
-        if (sectorsRead < sectorCount && tagLostAtSector == null) {
-            sb.appendLine("[!] ${sectorCount - sectorsRead} sector(s) had unknown keys — connect a Proxmark for Smart Autopwn (nested/hardnested).")
+        val sectorsRead = result.sectorsRead
+        if (saved.dump != null) {
+            sb.appendLine("[+] Read $sectorsRead / $sectorCount sectors via Phone NFC")
+            sb.appendLine("[+] Saved ${if (saved.complete) "dump" else "partial dump"} to `${saved.dump.name}`")
+            saved.keys?.let { sb.appendLine("[+] Saved keys to `${it.name}` ($synced new key(s) added to custom_keys.dic)") }
+        }
+        if (saved.dump != null && !saved.complete) {
+            sb.appendLine("[!] The dump is not complete: unread blocks are marked, and missing keys are FF in the key file.")
+            if (goneAt == null) sb.appendLine("[=] Sectors with unknown keys need the Proxmark: run autopwn on this card.")
         }
 
         val headline = when {
-            tagLostAtSector != null && sectorsRead > 0 ->
-                "Card moved at Sector ${tagLostAtSector + 1}/$sectorCount ($sectorsRead dumped) — tap Resume"
-            tagLostAtSector != null ->
-                "Card moved off antenna — hold steady and retry"
-            sectorsRead > 0 && dumpFile != null ->
-                "Dumped $sectorsRead/$sectorCount sectors → ${dumpFile.name}"
-            else ->
-                "0/$sectorCount sectors unlocked with dictionary keys"
+            goneAt != null && saved.dump != null -> "Card moved at sector ${goneAt + 1}/$sectorCount. Tap Resume to finish."
+            goneAt != null -> "Card moved off the antenna. Hold it steady and retry."
+            saved.complete -> "Dumped all $sectorCount sectors to ${saved.dump?.name}"
+            saved.dump != null -> "Partial dump ($sectorsRead/$sectorCount sectors) saved as ${saved.dump.name}"
+            else -> "No sector opened with the dictionary keys"
         }
 
         return PhoneNfcOpResult(
-            ok = sectorsRead > 0 && tagLostAtSector == null,
+            ok = saved.dump != null && goneAt == null,
             headline = headline,
             logText = sb.toString(),
             scan = scan,
-            savedDumpFile = dumpFile,
-            savedKeyFile = keyFile,
+            savedDumpFile = saved.dump,
+            savedKeyFile = saved.keys,
             syncedKeyCount = synced,
-            partialMfcState = partialState,
-            tagLost = tagLostAtSector != null
+            partialMfcState = result.resumeState(scan.uidCompact).takeUnless { it.isComplete },
+            tagLost = goneAt != null
         )
     }
 
@@ -552,89 +365,56 @@ object PhoneNfcOperations {
                 logText = "[-] Target tag does not support Android MifareClassic writes.\n",
                 scan = scan
             )
-        if (mfc.size != task.dumpBytes.size) {
-            return PhoneNfcOpResult(
-                ok = false,
-                headline = "Card Size Mismatch",
-                logText = "[-] Target card is ${mfc.size} bytes, but dump `${task.sourceName}` is ${task.dumpBytes.size} bytes.\n",
-                scan = scan
-            )
-        }
-
         val dictDir = File(pm3Dir, "dictionaries").apply { mkdirs() }
-        val dumpKeys = DumpInspector.inspectBytes(task.dumpBytes)?.sectors
-            ?.flatMap { listOfNotNull(PhoneNfcProtocol.hexToBytes(it.keyA), PhoneNfcProtocol.hexToBytes(it.keyB)) }
-            .orEmpty()
-        val keys = (dumpKeys + PhoneNfcProtocol.loadPrioritizedMfcKeys(dictDir, task.dictName))
-            .distinctBy { PhoneNfcProtocol.bytesToCompactHex(it) }
+        val plan = ClassicWritePlan(
+            dump = task.dumpBytes,
+            unknown = task.unknown,
+            writeBlock0 = task.writeBlock0Cuid,
+            writeTrailers = task.writeTrailers,
+            allowIrreversible = task.allowIrreversible,
+            targetUidLength = tag.id.size,
+            keys = PhoneNfcProtocol.loadPrioritizedMfcKeys(dictDir, task.dictName)
+        )
+        val report = mfc.use {
+            val card = AndroidClassicCard(mfc)
+            card.open()
+            ClassicWriter.write(card, plan, onProgress)
+        }
 
         val sb = StringBuilder()
-        sb.appendLine("[=] Writing `${task.sourceName}` → Target UID ${scan.uidHex} (Gen2 Block0=${task.writeBlock0Cuid}, Trailers=${task.writeTrailers})")
-        var writtenBlocks = 0
-        var failedBlocks = 0
-        var block0Status = "skipped"
-        var lostTag = false
-
-        try {
-            mfc.use { card ->
-                card.connect()
-                card.timeout = 800
-                for (sec in 0 until card.sectorCount) {
-                    onProgress("Writing sector ${sec + 1}/${card.sectorCount}…")
-                    val authed = keys.any { k ->
-                        tryAuthKeyB(card, sec, k) || tryAuthKeyA(card, sec, k)
-                    }
-                    if (!authed) {
-                        sb.appendLine("[-] Sector $sec: authentication failed with available keys")
-                        failedBlocks += card.getBlockCountInSector(sec)
-                        continue
-                    }
-                    val firstBlock = card.sectorToBlock(sec)
-                    val blkCount = card.getBlockCountInSector(sec)
-                    for (b in 0 until blkCount) {
-                        val blkIdx = firstBlock + b
-                        val isBlock0 = blkIdx == 0
-                        val isTrailer = b == blkCount - 1
-                        if (isBlock0 && !task.writeBlock0Cuid) continue
-                        if (isTrailer && !task.writeTrailers) continue
-
-                        val payload = task.dumpBytes.copyOfRange(blkIdx * 16, (blkIdx + 1) * 16)
-                        if (isTrailer && !PhoneNfcProtocol.isSafeMifareTrailer(payload)) {
-                            sb.appendLine("[!] Skipped trailer block $blkIdx (invalid access-bit complements — prevented bricking!)")
-                            failedBlocks++
-                            continue
-                        }
-                        val ok = try {
-                            card.writeBlock(blkIdx, payload)
-                            true
-                        } catch (e: TagLostException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            false
-                        }
-                        if (ok) {
-                            writtenBlocks++
-                            if (isBlock0) block0Status = "OK (Gen2/CUID UID written!)"
-                        } else {
-                            failedBlocks++
-                            if (isBlock0) block0Status = "FAILED (card is not Gen2/CUID writable)"
-                        }
-                    }
-                }
-            }
-        } catch (_: TagLostException) {
-            lostTag = true
-            sb.appendLine("[!] Card moved off antenna mid-write after $writtenBlocks block(s) — hold steady and retry.")
+        sb.appendLine("[=] Writing `${task.sourceName}` → Target UID ${scan.uidHex} (Block0=${task.writeBlock0Cuid}, Trailers=${task.writeTrailers})")
+        report.refusal?.let { sb.appendLine("[-] $it") }
+        report.skipped.forEach { sb.appendLine("[!] Block ${it.block} skipped: ${it.reason}") }
+        report.failed.forEach { sb.appendLine("[-] Block ${it.block} failed: ${it.reason}") }
+        if (report.cardGone) {
+            sb.appendLine("[!] The card moved off the antenna after ${report.written.size} block(s). Hold it steady and write again.")
         }
-
-        sb.appendLine("[+] Blocks written: $writtenBlocks · Failed/skipped: $failedBlocks · Block 0: $block0Status")
+        sb.appendLine(
+            "[+] Blocks written: ${report.written.size} · failed: ${report.failed.size} · " +
+                "skipped: ${report.skipped.size} · block 0: ${report.block0}"
+        )
+        val headline = when {
+            report.refusal != null -> "Nothing written: ${report.refusal}"
+            report.cardGone -> "Card moved mid-write (${report.written.size} blocks written). Write again."
+            report.failed.isNotEmpty() -> "Wrote ${report.written.size} blocks, ${report.failed.size} failed"
+            report.written.isEmpty() -> "Nothing written"
+            else -> "Wrote ${report.written.size} blocks" +
+                if (report.skipped.isEmpty()) "" else ", ${report.skipped.size} skipped"
+        }
         return PhoneNfcOpResult(
-            ok = writtenBlocks > 0 && !lostTag,
-            headline = if (lostTag) "Card moved mid-write ($writtenBlocks blocks written) — retry" else "Wrote $writtenBlocks blocks ($failedBlocks failed)",
+            ok = report.ok,
+            headline = headline,
             logText = sb.toString(),
             scan = scan,
-            tagLost = lostTag
+            tagLost = report.cardGone
         )
+    }
+
+    /** NfcA is preferred; some phones expose a Type 2 tag only as MifareUltralight. */
+    private fun type2Card(tag: Tag): Pair<android.nfc.tech.TagTechnology, AndroidRawCard>? {
+        NfcA.get(tag)?.let { tech -> return tech to AndroidRawCard(tech, tech::transceive) { tech.timeout = 800 } }
+        MifareUltralight.get(tag)?.let { tech -> return tech to AndroidRawCard(tech, tech::transceive) { tech.timeout = 800 } }
+        return null
     }
 
     private fun runDumpNtag(
@@ -644,96 +424,54 @@ object PhoneNfcOperations {
         onProgress: (String) -> Unit
     ): PhoneNfcOpResult {
         val scan = PhoneNfcScanner.parseTag(tag)
-        val nfcA = NfcA.get(tag)
+        val (tech, card) = type2Card(tag)
             ?: return PhoneNfcOpResult(
                 ok = false,
                 headline = "Not an ISO 14443-A / NTAG Tag",
                 logText = "[-] NTAG / Ultralight dump requires an NfcA tag.\n",
                 scan = scan
             )
-
+        val password = passwordHex?.takeIf { it.isNotBlank() }?.let {
+            PhoneNfcProtocol.buildPwdAuth(it)?.copyOfRange(1, 5)
+                ?: return PhoneNfcOpResult(
+                    ok = false,
+                    headline = "The password must be 4 bytes of hex",
+                    logText = "[-] Enter 8 hex digits, or leave the password empty.\n",
+                    scan = scan
+                )
+        }
+        val result = tech.use {
+            card.open()
+            Type2Ops.dump(card, password, onProgress)
+        }
+        val file = PhoneDumpFiles.saveType2(pm3Dir, scan.uidCompact, result)
+        val count = result.pages.size / 4
+        val total = result.identity.layout?.pages
         val sb = StringBuilder()
-        var versionInfo: NtagVersionInfo? = null
-        val out = ByteArrayOutputStream()
-        var lostTag = false
-
-        try {
-            nfcA.use { a ->
-                a.connect()
-                a.timeout = 800
-                onProgress("Probing NTAG/Ultralight version…")
-                try {
-                    val ver = a.transceive(byteArrayOf(0x60))
-                    versionInfo = PhoneNfcProtocol.parseGetVersion(ver)
-                } catch (e: TagLostException) {
-                    throw e
-                } catch (_: Throwable) {
-                    // Older Ultralight cards don't implement GET_VERSION
-                }
-                if (!passwordHex.isNullOrBlank()) {
-                    val authCmd = PhoneNfcProtocol.buildPwdAuth(passwordHex)
-                    if (authCmd != null) {
-                        onProgress("Authenticating PWD_AUTH…")
-                        val pack = try {
-                            a.transceive(authCmd)
-                        } catch (e: TagLostException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            null
-                        }
-                        if (pack != null && pack.size >= 2) {
-                            sb.appendLine("[+] PWD_AUTH succeeded · PACK: ${PhoneNfcProtocol.bytesToSpacedHex(pack, 0, 2)}")
-                        } else {
-                            sb.appendLine("[!] PWD_AUTH failed or unsupported — continuing public pages")
-                        }
-                    }
-                }
-
-                val targetPages = versionInfo?.totalPages ?: 45
-                sb.appendLine("[=] Dumping ${versionInfo?.chipName ?: "NTAG/Ultralight"} ($targetPages pages) · UID ${scan.uidHex}")
-                var page = 0
-                while (page < targetPages) {
-                    onProgress("Reading pages $page..${(page + 3).coerceAtMost(targetPages - 1)} / $targetPages…")
-                    val resp = try {
-                        a.transceive(byteArrayOf(0x30, page.toByte()))
-                    } catch (e: TagLostException) {
-                        throw e
-                    } catch (_: Throwable) {
-                        null
-                    }
-                    if (resp == null || resp.size < 16) break
-                    val takePages = minOf(4, targetPages - page)
-                    out.write(resp, 0, takePages * 4)
-                    page += takePages
-                }
+        sb.appendLine("[=] ${result.identity.name}${total?.let { " ($it pages)" } ?: ""} · UID ${scan.uidHex}")
+        result.notes.forEach { sb.appendLine("[!] $it") }
+        if (result.cardGone) sb.appendLine("[!] The tag moved off the antenna after $count page(s). Hold it steady and retry.")
+        if (file == null) {
+            sb.appendLine("[-] Could not read pages from the tag.")
+        } else {
+            sb.appendLine("[+] Read $count pages")
+            sb.appendLine("[+] Saved ${if (result.complete) "dump" else "partial dump"} to `${file.name}`")
+            if (!result.complete && !result.cardGone && password == null) {
+                sb.appendLine("[=] Protected pages need the tag's password.")
             }
-        } catch (_: TagLostException) {
-            lostTag = true
-            sb.appendLine("[!] Tag moved off antenna after ${out.size() / 4} page(s) — hold steady and retry.")
         }
-
-        val raw = out.toByteArray()
-        if (raw.size < 16) {
-            return PhoneNfcOpResult(
-                ok = false,
-                headline = if (lostTag) "Tag moved off antenna — retry" else "Failed to read NTAG pages",
-                logText = sb.appendLine("[-] Could not read pages from tag.").toString(),
-                scan = scan,
-                tagLost = lostTag
-            )
-        }
-        pm3Dir.mkdirs()
-        val uidTag = scan.uidCompact.ifBlank { "unknown" }
-        val dumpFile = File(pm3Dir, "hf-mfu-$uidTag-phone-dump.bin").apply { writeBytes(raw) }
-        sb.appendLine("[+] Read ${raw.size / 4} pages (${raw.size} bytes)")
-        sb.appendLine("[+] Saved dump to `${dumpFile.name}`")
         return PhoneNfcOpResult(
-            ok = !lostTag,
-            headline = if (lostTag) "Partial dump (${raw.size / 4} pages, tag moved) → ${dumpFile.name}" else "Dumped ${raw.size / 4} pages → ${dumpFile.name}",
+            ok = result.complete,
+            headline = when {
+                file == null && result.cardGone -> "Tag moved off the antenna. Retry."
+                file == null -> "Failed to read NTAG pages"
+                result.complete -> "Dumped $count pages to ${file.name}"
+                else -> "Partial dump ($count pages) saved as ${file.name}"
+            },
             logText = sb.toString(),
             scan = scan,
-            savedDumpFile = dumpFile,
-            tagLost = lostTag
+            savedDumpFile = file,
+            tagLost = result.cardGone
         )
     }
 
@@ -743,73 +481,56 @@ object PhoneNfcOperations {
         onProgress: (String) -> Unit
     ): PhoneNfcOpResult {
         val scan = PhoneNfcScanner.parseTag(tag)
-        val ul = MifareUltralight.get(tag)
-        val nfcA = NfcA.get(tag)
-        if (ul == null && nfcA == null) {
-            return PhoneNfcOpResult(
+        val (tech, card) = type2Card(tag)
+            ?: return PhoneNfcOpResult(
                 ok = false,
                 headline = "Not a Type 2 NTAG/Ultralight Tag",
                 logText = "[-] Target tag does not expose MifareUltralight/NfcA.\n",
                 scan = scan
             )
+        val password = task.passwordHex?.takeIf { it.isNotBlank() }?.let {
+            PhoneNfcProtocol.buildPwdAuth(it)?.copyOfRange(1, 5)
+                ?: return PhoneNfcOpResult(
+                    ok = false,
+                    headline = "The password must be 4 bytes of hex",
+                    logText = "[-] Nothing was written. Enter 8 hex digits, or leave the password empty.\n",
+                    scan = scan
+                )
         }
-        val totalDumpPages = task.dumpBytes.size / 4
+        val header = DumpInterop.mfuHeaderLength(task.dumpBytes)
+        val plan = Type2WritePlan(
+            dump = task.dumpBytes.copyOfRange(header, task.dumpBytes.size),
+            unknown = task.unknown,
+            password = password,
+            includeConfigPages = task.includeConfigPages
+        )
+        val report = tech.use {
+            card.open()
+            Type2Ops.write(card, plan, onProgress)
+        }
+
         val sb = StringBuilder()
-        var written = 0
-        var failed = 0
-        var lostTag = false
-
-        val detectedVersion = runCatching {
-            nfcA?.use { a ->
-                a.connect()
-                a.timeout = 600
-                PhoneNfcProtocol.parseGetVersion(a.transceive(byteArrayOf(0x60)))
-            }
-        }.getOrNull()
-
-        val lastSafePage = if (task.includeConfigPages) {
-            (totalDumpPages - 1).coerceAtMost((detectedVersion?.totalPages ?: totalDumpPages) - 1)
-        } else {
-            minOf(totalDumpPages - 1, detectedVersion?.lastUserPage ?: (totalDumpPages - 6).coerceAtLeast(4))
+        sb.appendLine("[=] Writing `${task.sourceName}` → ${report.target} · UID ${scan.uidHex}")
+        report.refusal?.let { sb.appendLine("[-] $it") }
+        report.notes.forEach { sb.appendLine("[!] $it") }
+        report.skipped.forEach { sb.appendLine("[!] Page ${it.page} skipped: ${it.reason}") }
+        report.failed.forEach { sb.appendLine("[-] Page ${it.page} failed: ${it.reason}") }
+        if (report.cardGone) {
+            sb.appendLine("[!] The tag moved off the antenna after ${report.written.size} page(s). Hold it steady and write again.")
         }
-
-        sb.appendLine("[=] Writing `${task.sourceName}` pages 4..$lastSafePage → UID ${scan.uidHex}")
-        try {
-            if (ul != null) {
-                ul.use { card ->
-                    card.connect()
-                    card.timeout = 800
-                    if (!task.passwordHex.isNullOrBlank()) {
-                        PhoneNfcProtocol.buildPwdAuth(task.passwordHex)?.let { cmd ->
-                            runCatching { card.transceive(cmd) }
-                        }
-                    }
-                    for (p in 4..lastSafePage) {
-                        onProgress("Writing page $p / $lastSafePage…")
-                        val pageBytes = task.dumpBytes.copyOfRange(p * 4, (p + 1) * 4)
-                        val ok = try {
-                            card.writePage(p, pageBytes)
-                            true
-                        } catch (e: TagLostException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            false
-                        }
-                        if (ok) written++ else failed++
-                    }
-                }
-            }
-        } catch (_: TagLostException) {
-            lostTag = true
-            sb.appendLine("[!] Tag moved off antenna mid-write after $written page(s) — hold steady and retry.")
-        }
-        sb.appendLine("[+] Wrote $written page(s) · Failed: $failed")
+        sb.appendLine("[+] Wrote ${report.written.size} page(s) · failed: ${report.failed.size}")
         return PhoneNfcOpResult(
-            ok = written > 0 && !lostTag,
-            headline = if (lostTag) "Tag moved mid-write ($written pages written) — retry" else "Wrote $written NTAG pages ($failed failed)",
+            ok = report.ok,
+            headline = when {
+                report.refusal != null -> "Nothing written: ${report.refusal}"
+                report.cardGone -> "Tag moved mid-write (${report.written.size} pages written). Write again."
+                report.failed.isNotEmpty() -> "Wrote ${report.written.size} pages, ${report.failed.size} failed"
+                report.written.isEmpty() -> "Nothing written"
+                else -> "Wrote ${report.written.size} pages"
+            },
             logText = sb.toString(),
             scan = scan,
-            tagLost = lostTag
+            tagLost = report.cardGone
         )
     }
 
@@ -989,43 +710,41 @@ object PhoneNfcOperations {
                 logText = "[-] Tag ${scan.uidHex} does not expose NfcV.\n",
                 scan = scan
             )
-        val sb = StringBuilder()
-        val out = ByteArrayOutputStream()
-        var sysInfo: Iso15693SystemInfo? = null
-
-        nfcV.use { v ->
-            v.connect()
-            onProgress("Querying ISO 15693 system info…")
-            runCatching {
-                val resp = v.transceive(byteArrayOf(0x02, 0x2B))
-                sysInfo = PhoneNfcProtocol.parseIso15693SystemInfo(resp)
-            }
-            val blocks = sysInfo?.blockCount ?: 28
-            val blkSize = sysInfo?.blockSize ?: 4
-            sb.appendLine("[=] ISO 15693 Dump · UID ${sysInfo?.uidHex ?: scan.uidHex} · $blocks blocks × $blkSize B")
-            for (b in 0 until blocks) {
-                onProgress("Reading block ${b + 1}/$blocks…")
-                val resp = runCatching { v.transceive(byteArrayOf(0x02, 0x20, b.toByte())) }.getOrNull()
-                if (resp != null && resp.size > 1 && resp[0] == 0x00.toByte()) {
-                    val data = resp.copyOfRange(1, resp.size)
-                    out.write(data)
-                    sb.appendLine("  Blk %02d: %s".format(b, PhoneNfcProtocol.bytesToSpacedHex(data)))
-                } else {
-                    sb.appendLine("  Blk %02d: <read error>".format(b))
-                }
-            }
+        val result = nfcV.use {
+            val card = AndroidRawCard(nfcV, nfcV::transceive)
+            card.open()
+            Iso15693Ops.dump(card, tag.id, onProgress)
         }
-        val bytes = out.toByteArray()
-        pm3Dir.mkdirs()
-        val uidTag = scan.uidCompact.ifBlank { "unknown" }
-        val file = File(pm3Dir, "hf-15-$uidTag-phone-dump.bin").apply { writeBytes(bytes) }
-        sb.appendLine("[+] Saved ${bytes.size} bytes → `${file.name}`")
+        val file = PhoneDumpFiles.saveIso15693(pm3Dir, scan.uidCompact, result)
+        val sb = StringBuilder()
+        sb.appendLine(
+            "[=] ISO 15693 · UID ${PhoneNfcProtocol.bytesToSpacedHex(result.uid.reversedArray())} · " +
+                "${result.declaredBlocks?.let { "$it blocks" } ?: "size not reported"} × ${result.blockSize} B"
+        )
+        for ((index, data) in result.blocks) {
+            sb.appendLine("  Blk %02d: %s".format(index, PhoneNfcProtocol.bytesToSpacedHex(data)))
+        }
+        result.declaredBlocks?.let { declared ->
+            val missing = (0 until declared).filter { it !in result.blocks }
+            if (missing.isNotEmpty()) sb.appendLine("[!] Not read: blocks ${missing.joinToString()}")
+        }
+        if (result.cardGone) sb.appendLine("[!] The tag moved off the antenna. Hold it steady and retry.")
+        if (file == null) {
+            sb.appendLine("[-] Block 0 could not be read, so nothing was saved.")
+        } else {
+            sb.appendLine("[+] Saved ${if (result.complete) "dump" else "partial dump"} to `${file.name}`")
+        }
         return PhoneNfcOpResult(
-            ok = bytes.isNotEmpty(),
-            headline = "Dumped ISO 15693 (${bytes.size} B) → ${file.name}",
+            ok = result.complete,
+            headline = when {
+                file == null -> "Could not read the ISO 15693 tag"
+                result.complete -> "Dumped ${result.leading} blocks to ${file.name}"
+                else -> "Partial dump (${result.leading} blocks) saved as ${file.name}"
+            },
             logText = sb.toString(),
             scan = scan,
-            savedDumpFile = file
+            savedDumpFile = file,
+            tagLost = result.cardGone
         )
     }
 

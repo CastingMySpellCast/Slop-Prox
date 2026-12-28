@@ -145,35 +145,52 @@ object PhoneNfcProtocol {
         return seen.mapNotNull { hexToBytes(it) }.filter { it.size == 6 }
     }
 
-    /** Parses NXP NTAG / Ultralight EV1 8-byte `GET_VERSION` (`0x60`) reply. */
+    /** `GET_VERSION` prefixes and part sizes, as the client's `GetHF14AMfU_Type` matches them. */
+    private val type2Versions: List<Pair<String, Pair<String, Int>>> = listOf(
+        "0004030101000B" to ("MIFARE Ultralight EV1 (MF0UL11)" to 20),
+        "0004030102000B" to ("MIFARE Ultralight Nano" to 11),
+        "0004030201000B" to ("MIFARE Ultralight EV1 (MF0ULH11)" to 20),
+        "0004030101000E" to ("MIFARE Ultralight EV1 (MF0UL21)" to 41),
+        "0004030201000E" to ("MIFARE Ultralight EV1 (MF0ULH21)" to 41),
+        "0004030104000F03" to ("MIFARE Ultralight AES" to 56),
+        "0004030204000F03" to ("MIFARE Ultralight AES" to 56),
+        "0004030304000F03" to ("MIFARE Ultralight AES" to 56),
+        "0034210101000E" to ("Mikron Ultralight EV1" to 41),
+        "0004040101000B" to ("NTAG210" to 20),
+        "0004040102000B" to ("NTAG210u" to 20),
+        "0004040202000B" to ("NTAG210u" to 20),
+        "0004040101000E" to ("NTAG212" to 41),
+        "0004040201000F" to ("NTAG213" to 45),
+        "0053040201000F" to ("NTAG213" to 45),
+        "0004040201010F" to ("NTAG213C" to 45),
+        "0004040401000F" to ("NTAG213F" to 45),
+        "0004040203000F" to ("NTAG213TT" to 45),
+        "00040402010011" to ("NTAG215" to 135),
+        "00053402010011" to ("NTAG215" to 135),
+        "00040402010013" to ("NTAG216" to 231),
+        "00040404010013" to ("NTAG216F" to 231),
+        "0004040204000F" to ("NTAG 223 DNA" to 60),
+        "0004040804000F" to ("NTAG 223 DNA" to 60),
+        "00040402050010" to ("NTAG 224 DNA" to 76),
+        "00040408050010" to ("NTAG 224 DNA" to 76),
+        "00040405020113" to ("NTAG I2C" to 234),
+        "00040405020115" to ("NTAG I2C" to 234),
+        "00040405020213" to ("NTAG I2C" to 234),
+        "00040405020215" to ("NTAG I2C" to 234)
+    )
+
+    /**
+     * Parses the 8-byte `GET_VERSION` (`0x60`) reply of an NTAG / Ultralight EV1. An unlisted version has
+     * [NtagVersionInfo.totalPages] 0 and only the user pages every Type 2 tag has.
+     */
     fun parseGetVersion(resp: ByteArray): NtagVersionInfo? {
         if (resp.size < 8) return null
-        val vendor = resp[1].toInt() and 0xFF
-        val type = resp[2].toInt() and 0xFF
-        val storage = resp[6].toInt() and 0xFF
+        val compact = bytesToCompactHex(resp.copyOf(8))
         val hex = bytesToSpacedHex(resp, 0, 8)
-        if (vendor != 0x04) {
-            return NtagVersionInfo("Type 2 Tag (Vendor %02X)".format(vendor), 45, 4, 39, hex)
-        }
-        return when {
-            type == 0x04 && storage == 0x0F -> NtagVersionInfo("NTAG213", 45, 4, 39, hex)
-            type == 0x04 && storage == 0x11 -> NtagVersionInfo("NTAG215", 135, 4, 129, hex)
-            type == 0x04 && storage == 0x13 -> NtagVersionInfo("NTAG216", 231, 4, 225, hex)
-            type == 0x03 && storage == 0x0B -> NtagVersionInfo("MIFARE Ultralight EV1 (MF0UL11)", 20, 4, 15, hex)
-            type == 0x03 && storage == 0x0E -> NtagVersionInfo("MIFARE Ultralight EV1 (MF0UL21)", 41, 4, 35, hex)
-            type == 0x04 && storage == 0x12 -> NtagVersionInfo("NTAG210 / 212", 41, 4, 35, hex)
-            else -> {
-                val approxPages = when (storage) {
-                    0x0B -> 20
-                    0x0E -> 41
-                    0x0F -> 45
-                    0x11 -> 135
-                    0x13 -> 231
-                    else -> 45
-                }
-                NtagVersionInfo("NXP Type 2 (type=%02X stor=%02X)".format(type, storage), approxPages, 4, (approxPages - 6).coerceAtLeast(4), hex)
-            }
-        }
+        val (name, pages) = type2Versions.firstOrNull { compact.startsWith(it.first) }?.second
+            ?: return NtagVersionInfo("Type 2 tag with unlisted version $compact", 0, 4, 15, hex)
+        val userLast = dev.proxmark.pocket.tools.MfuLayout.forPageCount(pages)?.userLast ?: 15
+        return NtagVersionInfo(name, pages, 4, userLast, hex)
     }
 
     fun buildPwdAuth(pwdHex: String): ByteArray? {
@@ -535,7 +552,9 @@ data class PartialMfcDumpState(
     val foundKeyAHex: List<String?>,
     val foundKeyBHex: List<String?>,
     val completedSectors: BooleanArray,
-    val discoveredKeys: Set<String>
+    val discoveredKeys: Set<String>,
+    /** Offsets in [dumpBytes] not read yet. */
+    val unknown: Set<Int> = emptySet()
 ) {
     val completedCount: Int get() = completedSectors.count { it }
     val isComplete: Boolean get() = completedSectors.isNotEmpty() && completedSectors.all { it }

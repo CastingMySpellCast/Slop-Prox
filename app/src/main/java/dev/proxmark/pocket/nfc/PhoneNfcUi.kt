@@ -33,8 +33,9 @@ import dev.proxmark.pocket.R
 import dev.proxmark.pocket.Symbol
 import dev.proxmark.pocket.groupShape
 import dev.proxmark.pocket.nativebridge.Pm3Resources
-import dev.proxmark.pocket.tools.DumpInspector
-import dev.proxmark.pocket.tools.StructuredDump
+import dev.proxmark.pocket.tools.WriteSource
+import dev.proxmark.pocket.tools.DumpKind
+import dev.proxmark.pocket.tools.CardVault
 import java.io.File
 
 /**
@@ -421,8 +422,7 @@ internal fun PhoneNfcTaskSheet(
         val f = result?.savedDumpFile
         value = if (f != null && f.isFile) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                dev.proxmark.pocket.tools.DumpInspector.readDumpBytes(f)
-                    ?.let(dev.proxmark.pocket.tools.DumpIntelligence::analyze)
+                dev.proxmark.pocket.tools.DumpIntelligence.analyzeFile(f)
             }
         } else null
     }
@@ -720,13 +720,9 @@ private fun MfcWriteConfigSheet(
     onStart: (PhoneNfcTask.WriteMifareClassic) -> Unit
 ) {
     val pm3Dir = remember { Pm3Resources.pm3Dir(model.getApplication()) }
-    val mfcFiles by produceState<List<Pair<File, ByteArray>>>(emptyList(), model.savedDumps) {
+    val mfcFiles by produceState<List<WriteSource>>(emptyList(), model.savedDumps) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            model.savedDumps.mapNotNull { rel ->
-                val f = File(pm3Dir, rel)
-                val bytes = DumpInspector.readDumpBytes(f)
-                if (bytes != null && DumpInspector.inspectBytes(bytes) != null) f to bytes else null
-            }
+            CardVault(pm3Dir).writeSources(DumpKind.MIFARE_CLASSIC)
         }
     }
     var selectedIdx by remember { mutableIntStateOf(0) }
@@ -750,11 +746,11 @@ private fun MfcWriteConfigSheet(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    mfcFiles.forEachIndexed { idx, (file, _) ->
+                    mfcFiles.forEachIndexed { idx, source ->
                         FilterChip(
                             selected = selectedIdx == idx,
                             onClick = { selectedIdx = idx },
-                            label = { Text(file.name, fontSize = 11.sp) }
+                            label = { Text(source.file.name, fontSize = 11.sp) }
                         )
                     }
                 }
@@ -777,11 +773,12 @@ private fun MfcWriteConfigSheet(
                     onClick = {
                         onStart(
                             PhoneNfcTask.WriteMifareClassic(
-                                sourceName = chosen.first.name,
-                                dumpBytes = chosen.second,
+                                sourceName = chosen.file.name,
+                                dumpBytes = chosen.document.bytes,
                                 writeBlock0Cuid = writeBlock0,
                                 writeTrailers = writeTrailers,
-                                dictName = null
+                                dictName = null,
+                                unknown = chosen.document.unknown
                             )
                         )
                     },
@@ -830,13 +827,9 @@ private fun NtagWriteConfigSheet(
     onStart: (PhoneNfcTask.WriteNtagUltralight) -> Unit
 ) {
     val pm3Dir = remember { Pm3Resources.pm3Dir(model.getApplication()) }
-    val ntagFiles by produceState<List<Pair<File, ByteArray>>>(emptyList(), model.savedDumps) {
+    val ntagFiles by produceState<List<WriteSource>>(emptyList(), model.savedDumps) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            model.savedDumps.mapNotNull { rel ->
-                val f = File(pm3Dir, rel)
-                val bytes = DumpInspector.readDumpBytes(f)
-                if (bytes != null && DumpInspector.inspectAnyBytes(bytes) is StructuredDump.Ntag) f to bytes else null
-            }
+            CardVault(pm3Dir).writeSources(DumpKind.MIFARE_ULTRALIGHT)
         }
     }
     var selectedIdx by remember { mutableIntStateOf(0) }
@@ -859,11 +852,11 @@ private fun NtagWriteConfigSheet(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    ntagFiles.forEachIndexed { idx, (file, _) ->
+                    ntagFiles.forEachIndexed { idx, source ->
                         FilterChip(
                             selected = selectedIdx == idx,
                             onClick = { selectedIdx = idx },
-                            label = { Text(file.name, fontSize = 11.sp) }
+                            label = { Text(source.file.name, fontSize = 11.sp) }
                         )
                     }
                 }
@@ -879,10 +872,11 @@ private fun NtagWriteConfigSheet(
                     onClick = {
                         onStart(
                             PhoneNfcTask.WriteNtagUltralight(
-                                sourceName = chosen.first.name,
-                                dumpBytes = chosen.second,
+                                sourceName = chosen.file.name,
+                                dumpBytes = chosen.document.bytes,
                                 passwordHex = pwd.trim().ifBlank { null },
-                                includeConfigPages = false
+                                includeConfigPages = false,
+                                unknown = chosen.document.unknown
                             )
                         )
                     },

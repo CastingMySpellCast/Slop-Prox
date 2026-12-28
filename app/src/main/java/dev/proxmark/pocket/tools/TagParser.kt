@@ -1189,9 +1189,9 @@ internal object TagParser {
         """(?:Saved|Wrote)[^\n`']*?(?:to\s+|file\s+)[`']?([^\s`'",)]+\.(?:bin|eml|json|mfd|trace))[`']?""",
         RegexOption.IGNORE_CASE
     )
-    // key dumps are binary; dictionaries (.dic) are not key files
-    private val keyFileRe = Regex("""([A-Za-z0-9_./-]*key[A-Za-z0-9_.-]*\.bin)\b""", RegexOption.IGNORE_CASE)
     private val dumpFileRe = Regex("""([A-Za-z0-9_./-]+dump[A-Za-z0-9_.-]*\.(?:bin|eml|json|mfd))""", RegexOption.IGNORE_CASE)
+    // fileutils.c: "Found keys have been dumped to `hf-mf-UID-key.bin`" -- `hf mf chk`'s own save path
+    private val keysDumpedRe = Regex("""Found keys have been dumped to\s+`([^`\n]+\.bin)`""", RegexOption.IGNORE_CASE)
 
     private fun baseName(path: String): String = path.substringAfterLast('/')
 
@@ -1205,7 +1205,9 @@ internal object TagParser {
         }
         val foundDump = dumpCandidates.lastOrNull { it.endsWith(".bin", ignoreCase = true) }
             ?: dumpCandidates.lastOrNull()
-        val foundKey = keyFileRe.findAll(clean).map { it.groupValues[1] }.lastOrNull()
+        // a key file counts only where the client actually just saved or dumped one -- a line that
+        // merely names a `.bin` it loaded from (a dictionary, a decryption key) must not count.
+        val foundKey = keysDumpedRe.findAll(clean).lastOrNull()?.groupValues?.get(1)
             ?: saved.lastOrNull {
                 baseName(it).contains("key", ignoreCase = true) && it.endsWith(".bin", ignoreCase = true)
             }

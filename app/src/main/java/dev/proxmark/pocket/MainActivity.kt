@@ -152,7 +152,7 @@ class MainActivity : ComponentActivity() {
             if (imported != null) {
                 model.importWorkspaceFile(imported.first, imported.second)
             } else {
-                model.error = "Could not import file (unreadable or larger than 16 MiB)."
+                model.vaultNotice = "Could not import file (unreadable or larger than 16 MiB)."
             }
         }
     }

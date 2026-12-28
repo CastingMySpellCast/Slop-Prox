@@ -387,6 +387,7 @@ fun ColumnScope.ToolsScreen(
     if (creatingDict) {
         CreateDictionarySheet(
             onDismiss = { creatingDict = false },
+            existingNames = model.dictionaries.toSet(),
             onCreate = { name, initialKeys ->
                 val created = model.createKeyDictionary(name, initialKeys)
                 creatingDict = false
@@ -477,7 +478,8 @@ fun ColumnScope.ToolsScreen(
                 model.saveModifiedDump(suggestedName, bytes, cloneCmd)
             },
             onSyncKeysToDictionary = { file -> model.syncKeysFromFileToDictionary(file) },
-            onWriteViaPhoneNfc = { name, bytes, structured ->
+            busy = model.busy,
+            onWriteViaPhoneNfc = { name, bytes, structured, unknown ->
                 model.closePreview()
                 model.activePhoneNfcTask = when (structured) {
                     is dev.proxmark.pocket.tools.StructuredDump.Mifare ->
@@ -486,14 +488,16 @@ fun ColumnScope.ToolsScreen(
                             dumpBytes = bytes,
                             writeBlock0Cuid = true,
                             writeTrailers = false,
-                            dictName = null
+                            dictName = null,
+                            unknown = unknown
                         )
                     is dev.proxmark.pocket.tools.StructuredDump.Ntag ->
                         dev.proxmark.pocket.nfc.PhoneNfcTask.WriteNtagUltralight(
                             sourceName = name,
                             dumpBytes = bytes,
                             passwordHex = null,
-                            includeConfigPages = false
+                            includeConfigPages = false,
+                            unknown = unknown
                         )
                     else -> null
                 }

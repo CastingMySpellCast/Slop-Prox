@@ -37,6 +37,9 @@ data class MifareDumpSummary(
     val sectors: List<MifareSector>
 )
 
+/** UID, SAK and ATQA (block order) as block 0 lays them out for 4- and 7-byte cards. */
+class MifareIdentity(val uid: ByteArray, val sak: Int, val atqa: ByteArray)
+
 data class NtagPage(
     val index: Int,
     val role: String,
@@ -202,6 +205,7 @@ object DumpInspector {
     private val mifareSizes = mapOf(
         320 to "MIFARE Classic Mini (320 B · 5 sectors)",
         1024 to "MIFARE Classic 1K (1024 B · 16 sectors)",
+        1152 to "MIFARE Classic EV1 1K (1152 B · 18 sectors)",
         2048 to "MIFARE Classic 2K (2048 B · 32 sectors)",
         4096 to "MIFARE Classic 4K (4096 B · 40 sectors)"
     )
@@ -210,10 +214,15 @@ object DumpInspector {
         64 to "MIFARE Ultralight (64 B · 16 pages)",
         80 to "MIFARE Ultralight EV1 MF0UL11 (80 B · 20 pages)",
         164 to "MIFARE Ultralight EV1 MF0UL21 (164 B · 41 pages)",
+        168 to "NTAG203 (168 B · 42 pages)",
         180 to "NTAG213 (180 B · 45 pages)",
         192 to "MIFARE Ultralight C (192 B · 48 pages)",
+        224 to "MIFARE Ultralight AES (224 B · 56 pages)",
+        240 to "NTAG223 DNA (240 B · 60 pages)",
+        304 to "NTAG224 DNA (304 B · 76 pages)",
         540 to "NTAG215 (540 B · 135 pages)",
-        924 to "NTAG216 (924 B · 231 pages)"
+        924 to "NTAG216 (924 B · 231 pages)",
+        936 to "NTAG I2C (936 B · 234 pages)"
     )
 
     private val t55xxSizes = mapOf(
@@ -222,7 +231,7 @@ object DumpInspector {
     )
 
     fun readDumpBytes(file: File): ByteArray? {
-        if (!file.isFile || file.length() > 131_072L) return null
+        if (!file.isFile || file.length() > 524_288L) return null
         val ext = file.extension.lowercase()
         val raw = when (ext) {
             "bin", "mfd", "dump" -> runCatching { file.readBytes() }.getOrNull()
@@ -258,7 +267,22 @@ object DumpInspector {
             }
         }
         val bytes = readDumpBytes(file) ?: return null
-        return inspectAnyBytes(bytes)
+        val kind = DumpType.identify(file).kind
+        if (kind == DumpKind.UNKNOWN && file.extension.lowercase() !in DumpDocument.CARD_ONLY_FORMATS) return null
+        return inspectAs(bytes, kind)
+    }
+
+    /**
+     * Decodes [bytes] the way the identified [kind] lays them out. Only an unidentified file falls
+     * back to guessing from the length; other card families have no structured view.
+     */
+    fun inspectAs(bytes: ByteArray, kind: DumpKind): StructuredDump? = when (kind) {
+        DumpKind.MIFARE_CLASSIC -> inspectBytes(bytes)?.let { StructuredDump.Mifare(it) }
+        DumpKind.MIFARE_ULTRALIGHT -> inspectNtagBytes(DumpInterop.stripIcemanMfuHeaderIfPresent(bytes), anySize = true)
+            ?.let { StructuredDump.Ntag(it) }
+        DumpKind.T55XX -> inspectT55xxBytes(bytes)?.let { StructuredDump.T55xx(it) }
+        DumpKind.UNKNOWN -> inspectAnyBytes(bytes)
+        else -> null
     }
 
     fun inspectAnyBytes(bytes: ByteArray): StructuredDump? {
@@ -301,6 +325,19 @@ object DumpInspector {
         }
     }.trimEnd()
 
+    /** Upstream `pm3_save_mf_dump`: 4-byte UIDs need a matching BCC, 7-byte UIDs the ATQA size bits. */
+    fun mifareIdentity(block0: ByteArray): MifareIdentity? {
+        if (block0.size < 10) return null
+        fun at(i: Int) = block0[i].toInt() and 0xFF
+        return when {
+            (at(0) xor at(1) xor at(2) xor at(3)) == at(4) && (at(6) and 0xC0) == 0 ->
+                MifareIdentity(block0.copyOfRange(0, 4), at(5), block0.copyOfRange(6, 8))
+            (at(8) and 0xC0) == 0x40 ->
+                MifareIdentity(block0.copyOfRange(0, 7), at(7), block0.copyOfRange(8, 10))
+            else -> null
+        }
+    }
+
     fun computeBcc(uid4: ByteArray): Byte {
         require(uid4.size >= 4) { "4-byte UID required for BCC" }
         return ((uid4[0].toInt() xor uid4[1].toInt() xor uid4[2].toInt() xor uid4[3].toInt()) and 0xFF).toByte()
@@ -327,6 +364,7 @@ object DumpInspector {
         atqaHex: String? = null
     ): ByteArray? {
         if (bytes.size !in mifareSizes) return null
+        if (mifareIdentity(bytes)?.uid?.size == 7) return null
         val uid = parseHexBytes(uid4Hex, 4) ?: return null
         val sak = sakHex?.takeIf { it.isNotBlank() }?.let { parseHexBytes(it, 1) ?: return null }
         val atqa = atqaHex?.takeIf { it.isNotBlank() }?.let { parseHexBytes(it, 2) ?: return null }
@@ -338,6 +376,20 @@ object DumpInspector {
             copy[6] = atqa[0]
             copy[7] = atqa[1]
         }
+        return copy
+    }
+
+    /** The 7-byte counterpart of [withUpdatedUid4]: no BCC, SAK at byte 7, ATQA at bytes 8..9. */
+    fun withUpdatedUid7(bytes: ByteArray, uid7Hex: String, sakHex: String? = null, atqaHex: String? = null): ByteArray? {
+        if (bytes.size !in mifareSizes || mifareIdentity(bytes)?.uid?.size != 7) return null
+        val uid = parseHexBytes(uid7Hex, 7) ?: return null
+        val sak = sakHex?.takeIf { it.isNotBlank() }?.let { parseHexBytes(it, 1) ?: return null }
+        val atqa = atqaHex?.takeIf { it.isNotBlank() }?.let { parseHexBytes(it, 2) ?: return null }
+        if (atqa != null && (atqa[0].toInt() and 0xC0) != 0x40) return null
+        val copy = bytes.copyOf()
+        System.arraycopy(uid, 0, copy, 0, 7)
+        if (sak != null) copy[7] = sak[0]
+        if (atqa != null) System.arraycopy(atqa, 0, copy, 8, 2)
         return copy
     }
 
@@ -372,7 +424,7 @@ object DumpInspector {
     }
 
     fun withUpdatedNtagPage(bytes: ByteArray, pageIndex: Int, hex4: String): ByteArray? {
-        if (bytes.size !in ntagSizes) return null
+        if (bytes.size % 4 != 0) return null
         val totalPages = bytes.size / 4
         if (pageIndex !in 0 until totalPages) return null
         val parsed = parseHexBytes(hex4, 4) ?: return null
@@ -394,16 +446,18 @@ object DumpInspector {
     fun inspectBytes(bytes: ByteArray): MifareDumpSummary? {
         val label = mifareSizes[bytes.size] ?: return null
         val block0 = bytes.copyOfRange(0, 16)
-        val bccExpected = computeBcc(block0).toInt() and 0xFF
-        val bccActual = block0[4].toInt() and 0xFF
-        val is4ByteUid = bccExpected == bccActual
-        val uidHex = if (is4ByteUid) hexSpaced(block0, 0, 4) else hexSpaced(block0, 0, 7)
-        val sakHex = "%02X".format(block0[5].toInt() and 0xFF)
-        val atqaHex = hexSpaced(block0, 6, 2)
+        val identity = mifareIdentity(block0)
+        // A block 0 that fits neither layout is shown with the 4-byte offsets, flagged by a null BCC.
+        val bccMatches = computeBcc(block0) == block0[4]
+        val uid = identity?.uid ?: block0.copyOfRange(0, if (bccMatches) 4 else 7)
+        val uidHex = hexSpaced(uid, 0, uid.size)
+        val sakHex = "%02X".format(identity?.sak ?: (block0[5].toInt() and 0xFF))
+        val atqaHex = identity?.let { hexSpaced(it.atqa, 0, 2) } ?: hexSpaced(block0, 6, 2)
 
         val sectorCount = when (bytes.size) {
             320 -> 5
             1024 -> 16
+            1152 -> 18
             2048 -> 32
             else -> 40
         }
@@ -452,15 +506,21 @@ object DumpInspector {
             cardSizeLabel = label,
             totalBytes = bytes.size,
             uidHex = uidHex,
-            bccValid = if (is4ByteUid) true else null,
+            bccValid = if (uid.size == 4 && bccMatches) true else null,
             sakHex = sakHex,
             atqaHex = atqaHex,
             sectors = sectors
         )
     }
 
-    fun inspectNtagBytes(bytes: ByteArray): NtagDumpSummary? {
-        val label = ntagSizes[bytes.size] ?: return null
+    fun inspectNtagBytes(bytes: ByteArray, anySize: Boolean = false): NtagDumpSummary? {
+        // Dumps of protected or partly read tags stop early, so their length matches no chip.
+        val label = ntagSizes[bytes.size]
+            ?: if (anySize && bytes.size % 4 == 0 && bytes.size in 16..1024) {
+                "Ultralight / NTAG (${bytes.size} B · ${bytes.size / 4} pages)"
+            } else {
+                return null
+            }
         val pageCount = bytes.size / 4
         // 7-byte UID spans page 0 bytes 0..2 and page 1 bytes 0..3.
         val uidBytes = byteArrayOf(
@@ -474,29 +534,18 @@ object DumpInspector {
         val staticLock = hexSpaced(bytes, 10, 2)
         val cc = hexSpaced(bytes, 12, 4)
 
-        val userEndPage = when (pageCount) {
-            45 -> 39   // NTAG213: user pages 4..39, 40=DynLock, 41=CFG0, 42=CFG1, 43=PWD, 44=PACK
-            135 -> 129 // NTAG215: user pages 4..129
-            231 -> 225 // NTAG216: user pages 4..225
-            48 -> 39   // Ultralight C: user pages 4..39, 40..47 lock/cnt/3DES keys
-            else -> pageCount - 1
-        }
+        val layout = MfuLayout.forPageCount(pageCount)
+        val userEndPage = layout?.userLast ?: (pageCount - 1)
 
         val pages = ArrayList<NtagPage>(pageCount)
         for (p in 0 until pageCount) {
             val off = p * 4
-            val role = when {
-                p == 0 -> "UID0–2 / BCC0"
-                p == 1 -> "UID3–6"
-                p == 2 -> "BCC1 / Int / Lock"
-                p == 3 -> "CC (NDEF)"
-                p <= userEndPage -> "User"
-                pageCount in setOf(45, 135, 231) && p == pageCount - 5 -> "DynLock"
-                pageCount in setOf(45, 135, 231) && p == pageCount - 4 -> "CFG0"
-                pageCount in setOf(45, 135, 231) && p == pageCount - 3 -> "CFG1"
-                pageCount in setOf(45, 135, 231) && p == pageCount - 2 -> "PWD"
-                pageCount in setOf(45, 135, 231) && p == pageCount - 1 -> "PACK"
-                else -> "Config / Key"
+            val role = layout?.role(p) ?: when (p) {
+                0 -> "UID0–2 / BCC0"
+                1 -> "UID3–6"
+                2 -> "BCC1 / Int / Lock"
+                3 -> "CC (NDEF)"
+                else -> "Page"
             }
             pages += NtagPage(
                 index = p,

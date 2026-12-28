@@ -104,9 +104,11 @@ class SmartBrainAndRecoveryTest {
             "[+] UID: 01020304 Sector 03 key B [ AABBCCDDEEFF ]\n" +
             "[=] Reader is trying authenticate with: Key A, sector 00: [665544332211]\n" +
             "[=] --[ 000000000001 ]-- has been inserted for unknown keys where res is 0\n" +
-            "[+]  002 | 011 | ------------ | 0 | ------------ | 0"
+            "[+]  002 | 011 | ------------ | 0 | ------------ | 0\n" +
+            // the `Key A:`/`Key B=` labeled form (distinct from the three-dot "key A..." form above)
+            "[+] Key A: 010203040506"
         assertEquals(
-            setOf("8829DA9DAF76", "112233445566", "AABBCCDDEEFF", "665544332211"),
+            setOf("8829DA9DAF76", "112233445566", "AABBCCDDEEFF", "665544332211", "010203040506"),
             SmartKeyring.extractKeysFromOutput(others).toSet()
         )
     }
