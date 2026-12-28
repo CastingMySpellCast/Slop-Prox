@@ -36,7 +36,7 @@ index c501ebf..9e21f6f 100644
  int main(int argc, char *argv[]) {
 +    // before anything can start a process or a thread
 +    app_markers_init();
- #if defined(__ANDROID__)
+ #if !defined(_WIN32)
      // the app closes its end of the link on unplug, write() then has to fail instead
      signal(SIGPIPE, SIG_IGN);
 @@ -1450,7 +1452,7 @@ int main(int argc, char *argv[]) {

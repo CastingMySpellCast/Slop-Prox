@@ -126,7 +126,7 @@ index f7e6b3f..68f7979 100644
  
  #ifndef LIBPM3
  int main(int argc, char *argv[]) {
-+#if defined(__ANDROID__)
++#if !defined(_WIN32)
 +    // the app closes its end of the link on unplug, write() then has to fail instead
 +    signal(SIGPIPE, SIG_IGN);
 +#endif
