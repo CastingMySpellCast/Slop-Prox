@@ -5,10 +5,21 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 jobs:
   test-and-build:
     runs-on: ubuntu-latest
+    # an uncached run builds every firmware image and the native code for each ABI
+    timeout-minutes: 180
     steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/.ghcup /opt/ghc /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL /usr/local/lib/node_modules
+          sudo docker image prune --all --force >/dev/null
+          df -h /
       - uses: actions/checkout@v4
         with:
           submodules: true
@@ -16,12 +27,56 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install host native test deps (libbz2-dev, liblz4-dev, zlib1g-dev, pkg-config, ninja)
-        run: sudo apt-get update && sudo apt-get install -y libbz2-dev liblz4-dev zlib1g-dev pkg-config ninja-build
+      - name: Install firmware toolchain and native build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib ccache nasm \
+            libbz2-dev liblz4-dev zlib1g-dev pkg-config ninja-build
       - name: Install Android NDK and CMake
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "cmake;3.22.1"
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "cmake;3.31.6" >/dev/null
+      - name: Add the Rust Android targets
+        run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - name: Identify the pinned Proxmark3 sources
+        id: pm3
+        run: echo "commit=$(git -C third_party/proxmark3 rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Cache native downloads and compiler cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pm3-android
+          key: pm3-android-${{ steps.pm3.outputs.commit }}-${{ hashFiles('native/build.py', 'native/patches/**') }}
+          restore-keys: pm3-android-
+      - name: Cache Rust crates
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/build/pm3/work/cargo-target
+          key: cargo-${{ runner.os }}-${{ hashFiles('native/build.py') }}
+          restore-keys: cargo-${{ runner.os }}-
+      # native/build.py skips the firmware step when its stamp matches these inputs
+      - name: Restore firmware images
+        id: firmware
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            app/build/pm3/assets/pm3/firmware
+            app/build/pm3/work/stamps/firmware
+          key: firmware-${{ steps.pm3.outputs.commit }}-${{ hashFiles('native/build.py', 'native/patches/**') }}
+      # on its own and saved at once, so a later failure does not throw away this slow step
+      - name: Build firmware for every platform and standalone mode
+        run: python3 native/build.py --abis "" --firmware all
+      - name: Save firmware images
+        if: steps.firmware.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            app/build/pm3/assets/pm3/firmware
+            app/build/pm3/work/stamps/firmware
+          key: ${{ steps.firmware.outputs.cache-primary-key }}
       - uses: gradle/actions/setup-gradle@v4
       - name: Configure optional private release keystore
         env:
@@ -69,6 +124,14 @@ jobs:
             app/build/outputs/apk/release/app-release.apk
             app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          compression-level: 0
+      - name: Keep the native build logs of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-build-logs
+          path: app/build/pm3/work/logs
+          if-no-files-found: ignore
       - name: Publish GitHub Release with APKs (on v* tags)
         if: startsWith(github.ref, 'refs/tags/v')
         env:
