@@ -53,6 +53,24 @@ internal object FileViewerKind {
         else -> ViewerKind.BINARY
     }
 
+    /**
+     * One MIME-type mapping for every "Open With…"/Share action in the app, built from the same
+     * extension sets [detect] uses so the two classifications can never drift apart the way two
+     * independently hand-written `when` blocks (this file's old `openWith` and MainActivity's
+     * `shareWorkspaceFile`) silently had.
+     */
+    fun mimeType(file: File): String = when (val ext = file.extension.lowercase()) {
+        "json" -> "application/json"
+        "html", "htm" -> "text/html"
+        "svg" -> "image/svg+xml"
+        "csv" -> "text/csv"
+        "tsv" -> "text/tab-separated-values"
+        "jpg" -> "image/jpeg"
+        in imageExtensions -> "image/$ext" // png, jpeg, webp, bmp, gif
+        in textExtensions -> "text/plain"
+        else -> "application/octet-stream"
+    }
+
     /** Re-indents JSON for readability; returns the original text unchanged if it does not parse. */
     fun prettyJson(text: String): String = runCatching {
         val trimmed = text.trim()
@@ -186,16 +204,7 @@ private fun ImageFileView(file: File) {
 private fun openWith(context: android.content.Context, file: File) {
     runCatching {
         val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        val mime = when (file.extension.lowercase()) {
-            "json" -> "application/json"
-            "html", "htm" -> "text/html"
-            "svg" -> "image/svg+xml"
-            "csv" -> "text/csv"
-            "png" -> "image/png"
-            "jpg", "jpeg" -> "image/jpeg"
-            "lua", "cmd", "py", "txt", "log" -> "text/plain"
-            else -> "application/octet-stream"
-        }
+        val mime = FileViewerKind.mimeType(file)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, mime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
