@@ -536,7 +536,8 @@ class TagWorkflowEngineTest {
             "hf mf ndefread -f note" to savedLine("/d/note.bin", 32) + "[+] Saved to json file /d/note.json",
             "mad read --aid 03e1 -f app" to savedLine("/d/app.bin", 48),
             "hw readmem -f flash" to savedLine("/d/flash.bin", 4096),
-            "hf fido reg -f mine" to "[+] Saved to json file /d/mine.json"
+            "hf fido reg -f mine" to "[+] Saved to json file /d/mine.json",
+            "hf seos managekeys --save -f keys.bin" to savedLine("/d/keys.bin", 128)
         )) {
             val after = ingest(dumped, command, output)
             assertEquals(command, "/d/hf-mf-DEADBEEF-dump.bin", after.lastDumpFile)

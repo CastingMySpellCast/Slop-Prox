@@ -1244,7 +1244,7 @@ internal object TagParser {
     // commands whose files are not a card to write: settings, flash, samples, NDEF and MAD data,
     // passport files, loclass keys and decrypted copies
     private val notACardCommandRe = Regex(
-        """^(?:prefs|hw|mem|data|trace|mad|nfc|hf (?:emrtd|fido|iclass (?:managekeys|loclass|decrypt)))\b|\bndefread\b"""
+        """^(?:prefs|hw|mem|data|trace|mad|nfc|hf (?:emrtd|fido|seos managekeys|iclass (?:managekeys|loclass|decrypt)))\b|\bndefread\b"""
     )
     private val dumpExtensions = setOf("bin", "eml", "json", "mfd")
 
