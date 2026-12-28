@@ -517,11 +517,24 @@ class TagWorkflowEngineTest {
         assertNull(fresh.lastHfDump)
     }
 
-    @Test fun savingSettingsDoesNotReplaceThePendingDump() {
+    @Test fun savingSomethingElseDoesNotReplaceThePendingDump() {
         val dumped = ingest(scanned(), "hf mf dump --1k", savedLine("/d/hf-mf-DEADBEEF-dump.bin"))
-        val after = ingest(dumped, "prefs set color --off", "[+] Saved to json file /d/.proxmark3/preferences.json")
-        assertEquals("/d/hf-mf-DEADBEEF-dump.bin", after.lastDumpFile)
-        assertEquals("/d/hf-mf-DEADBEEF-dump.bin", after.lastHfDump?.dumpFile)
+        for ((command, output) in listOf(
+            "prefs set color --off" to "[+] Saved to json file /d/.proxmark3/preferences.json",
+            "hf mf ndefread -f note" to savedLine("/d/note.bin", 32) + "[+] Saved to json file /d/note.json",
+            "mad read --aid 03e1 -f app" to savedLine("/d/app.bin", 48),
+            "hw readmem -f flash" to savedLine("/d/flash.bin", 4096),
+            "hf fido reg -f mine" to "[+] Saved to json file /d/mine.json"
+        )) {
+            val after = ingest(dumped, command, output)
+            assertEquals(command, "/d/hf-mf-DEADBEEF-dump.bin", after.lastDumpFile)
+            assertEquals(command, "/d/hf-mf-DEADBEEF-dump.bin", after.lastHfDump?.dumpFile)
+        }
+    }
+
+    @Test fun chainedCommandsStillSayWhichCardWasRead() {
+        val after = ingest(WorkflowContext(), "hf mf info; hf mf sim --1k", fixture("hf/mf-info-mfc1k"))
+        assertEquals("DEADBEEF", after.detectedTag?.uidOrId)
     }
 
     @Test fun aDumpNamedLikeAKeyIsADumpAndNeverTheKeyFile() {

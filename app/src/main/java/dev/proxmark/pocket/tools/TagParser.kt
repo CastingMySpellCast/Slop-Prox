@@ -1241,8 +1241,11 @@ internal object TagParser {
         """^preferences\.json$|-nonces|keyroll|^(?:hf|lf)-[a-z0-9]{1,12}-[0-9a-f]{8,20}-key[-.]""",
         RegexOption.IGNORE_CASE
     )
-    // commands whose files hold reader settings, flash or samples, loclass keys or a decrypted copy
-    private val notACardCommandRe = Regex("""^(?:prefs|mem|data|trace|hf iclass (?:managekeys|loclass|decrypt))\b""")
+    // commands whose files are not a card to write: settings, flash, samples, NDEF and MAD data,
+    // passport files, loclass keys and decrypted copies
+    private val notACardCommandRe = Regex(
+        """^(?:prefs|hw|mem|data|trace|mad|nfc|hf (?:emrtd|fido|iclass (?:managekeys|loclass|decrypt)))\b|\bndefread\b"""
+    )
     private val dumpExtensions = setOf("bin", "eml", "json", "mfd")
 
     private fun baseName(path: String): String = path.substringAfterLast('/')
@@ -1264,7 +1267,7 @@ internal object TagParser {
         // a write is given keys to put on the card, which are not read off it
         val loaded = if (isWriteCommand(lowerCmd)) emptyList() else paths(keysLoadedRe).map { it.second }.toList()
 
-        val dumps = if (notACardCommandRe.containsMatchIn(lowerCmd)) emptyList() else {
+        val dumps = if (lowerCmd.split(';').all { notACardCommandRe.containsMatchIn(it.trim()) }) emptyList() else {
             (saved.asSequence().map { it.range.first to it.groupValues[2] } + paths(savedJsonRe) + paths(dataDumpedRe))
                 .sortedBy { it.first }
                 .map { it.second }

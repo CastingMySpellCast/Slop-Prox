@@ -123,18 +123,19 @@ object TagWorkflowEngine {
     private val t55xxPasswordVerbs = setOf("chk", "bruteforce", "recoverpw")
 
     private fun identifiedTag(known: DetectedTag?, cmd: String, clean: String): DetectedTag? {
-        val words = cmd.split(whitespaceRe).takeWhile { !it.startsWith("-") }
-        val verb = words.lastOrNull() ?: return null
-        return when {
-            verb in identifyingVerbs -> TagParser.parseTag(clean)
-            cmd.startsWith("lf t55xx ") && verb in t55xxPasswordVerbs -> TagParser.parseTag(clean)
-            // A dump or autopwn keeps a card it could have read. With none shown, or another kind of
-            // card, its output says which card it was.
-            verb == "autopwn" || verb == "dump" ->
-                if (known != null && isReadBy(words, known)) null
-                else TagParser.parseTag(clean)?.takeIf { isReadBy(words, it) }
-            else -> null
-        }
+        // an automation rule can chain commands, whose output comes in one piece
+        val commands = cmd.split(';').map { part -> part.trim().split(whitespaceRe).takeWhile { !it.startsWith("-") } }
+        if (commands.any(::identifies)) return TagParser.parseTag(clean)
+        // A dump or autopwn keeps a card it could have read. With none shown, or another kind of
+        // card, its output says which card it was.
+        val read = commands.firstOrNull { it.lastOrNull() == "autopwn" || it.lastOrNull() == "dump" } ?: return null
+        if (known != null && isReadBy(read, known)) return null
+        return TagParser.parseTag(clean)?.takeIf { isReadBy(read, it) }
+    }
+
+    private fun identifies(words: List<String>): Boolean {
+        val verb = words.lastOrNull() ?: return false
+        return verb in identifyingVerbs || verb in t55xxPasswordVerbs && words.take(2) == listOf("lf", "t55xx")
     }
 
     // the cards the `hf <name> dump` commands read
