@@ -49,14 +49,29 @@ internal class MdDocument(val blocks: List<MdBlock>, anchors: Map<String, Int>) 
 
     val title: String? get() = blocks.filterIsInstance<MdBlock.Heading>().firstOrNull()?.plain?.takeIf { it.isNotBlank() }
 
-    fun anchorIndex(anchor: String): Int? = anchors[anchor] ?: anchors[anchor.lowercase()]
-        // hand written tables of contents are not always exact about punctuation
-        ?: anchors.entries.firstOrNull { it.key.replace("-", "") == anchor.lowercase().replace("-", "") }?.value
-        // a heading that grew since the link was written
-        ?: anchors.entries.filter { it.key.startsWith("${anchor.lowercase()}-") }.minByOrNull { it.value }?.value
-        // GitHub gives every page this one
-        ?: 0.takeIf { anchor.equals("top", ignoreCase = true) }
+    /** The block [anchor], already percent decoded, leads to; null when the document has no such place. */
+    fun anchorIndex(anchor: String): Int? {
+        val wanted = composed(anchor)
+        val lower = wanted.lowercase()
+        val letters = bare(lower)
+        return anchors[anchor] ?: anchors[wanted] ?: anchors[lower]
+            // hand written tables of contents are not always exact about punctuation
+            ?: anchors.entries.firstOrNull { letters.isNotEmpty() && bare(it.key) == letters }?.value
+            // a heading that grew since the link was written
+            ?: anchors.entries.filter { it.key.startsWith("$lower-") }.minByOrNull { it.value }?.value
+            // GitHub gives every page this one
+            ?: 0.takeIf { lower == "top" }
+    }
+
+    private fun bare(anchor: String) = anchor.lowercase().filter { it.isLetterOrDigit() || it == '_' }
 }
+
+/** One spelling for an accented letter, however a file or a link wrote it. */
+private fun composed(text: String) = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFC)
+
+private val MARKS = setOf(
+    CharCategory.NON_SPACING_MARK, CharCategory.COMBINING_SPACING_MARK, CharCategory.ENCLOSING_MARK
+)
 
 private val FENCE = Regex("^(\\s*)(`{3,}|~{3,})\\s*([^`]*)$")
 private val HEADING = Regex("^ {0,3}(#{1,6})(?:\\s+(.*?))?\\s*$")
@@ -76,9 +91,9 @@ private fun attribute(tag: String, name: String): String? =
 
 /** GitHub's anchor for a heading. */
 internal fun slug(heading: String): String = buildString {
-    for (c in heading.trim().lowercase()) {
+    for (c in composed(heading).trim().lowercase()) {
         when {
-            c.isLetterOrDigit() || c == '-' || c == '_' -> append(c)
+            c.isLetterOrDigit() || c == '-' || c == '_' || c.category in MARKS -> append(c)
             c == ' ' -> append('-')
         }
     }
@@ -353,7 +368,11 @@ internal data class MdSpan(
     val link: String? = null
 )
 
-private val URL = Regex("^https?://[^\\s<>()\\[\\]`\"']+(\\([^\\s()]*\\))?[^\\s<>()\\[\\]`\"'.,;:!?*]*")
+/** A bare address, with the parentheses that pair up inside it. */
+private val URL = Regex("^https?://(?:[^\\s<>()\\[\\]`\"'“”‘’]|\\([^\\s()]*\\))+")
+
+/** What ends a sentence, not the address written at its end. */
+private const val AFTER_URL = ".,;:!?*…"
 
 internal fun parseInline(text: String): List<MdSpan> {
     val out = ArrayList<MdSpan>()
@@ -417,8 +436,8 @@ private fun inline(text: String, style: MdSpan, out: MutableList<MdSpan>) {
             }
         }
         if (c == 'h' && style.link == null && (i == 0 || !text[i - 1].isLetterOrDigit())) {
-            val url = URL.find(text.substring(i))?.value
-            if (url != null) {
+            val url = URL.find(text.substring(i))?.value?.trimEnd { it in AFTER_URL }
+            if (url != null && !url.endsWith("//")) {
                 flush()
                 out.add(style.copy(text = url, link = url))
                 i += url.length

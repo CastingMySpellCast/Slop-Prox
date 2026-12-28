@@ -12,6 +12,9 @@ internal sealed interface DocTarget {
     data object Nothing : DocTarget
 }
 
+/** What to say when a link names a section that is not there. */
+internal fun sectionMissing(target: DocTarget.Document) = "No section “${target.anchor}” in this document"
+
 internal data class DocEntry(val path: String, val title: String, val section: String)
 
 internal data class DocHit(val entry: DocEntry, val block: Int, val snippet: String)
@@ -73,11 +76,18 @@ internal class DocLibrary(val root: File) {
 
     @Synchronized
     fun document(path: String): MdDocument? = parsed[path] ?: file(path)?.let { file ->
-        val text = file.readText()
-        val markdown = file.extension.equals("md", true)
-        val document = if (markdown) parseMarkdown(text) else MdDocument(listOf(MdBlock.Code(text)), emptyMap())
+        val document = when (file.extension.lowercase()) {
+            // a picture is a page holding itself, never its bytes as text
+            in PICTURES -> MdDocument(listOf(MdBlock.Image("/" + escape(path), file.name)), emptyMap())
+            "md" -> parseMarkdown(file.readText())
+            else -> MdDocument(listOf(MdBlock.Code(file.readText())), emptyMap())
+        }
         document.also { parsed[path] = it }
     }
+
+    /** The block [target] leads to, or null when it names a section its document does not have. */
+    fun block(target: DocTarget.Document): Int? =
+        if (target.anchor == null) 0 else document(target.path)?.anchorIndex(target.anchor)
 
     /** Resolves [link] as written in the document at [from]. */
     fun resolve(from: String, link: String): DocTarget {
@@ -86,11 +96,12 @@ internal class DocLibrary(val root: File) {
         if (target.startsWith("http://") || target.startsWith("https://")) {
             // links to the repository itself open the bundled copy
             val local = UPSTREAM.matchEntire(target) ?: return DocTarget.Web(target)
-            val (path, anchor) = local.groupValues[1] to local.groupValues[2]
-            return if (file(path) != null) DocTarget.Document(path, anchor.ifEmpty { null }) else DocTarget.Web(target)
+            val path = decode(local.groupValues[1])
+            val anchor = decode(local.groupValues[2]).ifEmpty { null }
+            return if (file(path) != null) DocTarget.Document(path, anchor) else DocTarget.Web(target)
         }
         if (target.startsWith("mailto:")) return DocTarget.Web(target)
-        val anchor = target.substringAfter('#', "").ifEmpty { null }
+        val anchor = decode(target.substringAfter('#', "")).ifEmpty { null }
         var path = decode(target.substringBefore('#').substringBefore('?'))
         if (path.isEmpty()) return DocTarget.Document(from, anchor)
         val base = if (path.startsWith("/")) emptyList() else from.split('/').dropLast(1)
@@ -142,11 +153,16 @@ internal class DocLibrary(val root: File) {
         return (if (start > 0 && plain[start - 1] != '\n') "…" else "") + line + (if (start + 140 < end) "…" else "")
     }
 
-    private fun decode(path: String) = runCatching {
-        java.net.URLDecoder.decode(path.replace("+", "%2B"), "UTF-8")
-    }.getOrDefault(path)
+    private fun decode(text: String) = runCatching {
+        java.net.URLDecoder.decode(text.replace("+", "%2B"), "UTF-8")
+    }.getOrDefault(text)
+
+    /** What [decode] and the split at a fragment or query would otherwise take from a file name. */
+    private fun escape(path: String) = path.replace("%", "%25").replace("#", "%23").replace("?", "%3F")
 
     private companion object {
+        val PICTURES = setOf("png", "jpg", "jpeg", "gif", "webp", "bmp")
+
         val UPSTREAM = Regex("https://github\\.com/(?:RfidResearchGroup|Proxmark)/proxmark3/(?:blob|tree)/(?:master|main)/([^#?]+)(?:#(.*))?")
     }
 }

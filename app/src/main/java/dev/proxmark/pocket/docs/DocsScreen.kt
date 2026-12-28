@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -168,8 +169,12 @@ internal fun DocsBrowser(library: DocLibrary, onClose: () -> Unit) {
                     is DocTarget.Upstream -> missing = target.path
                     DocTarget.Nothing -> {}
                     is DocTarget.Document -> {
-                        val there = target.anchor?.let { library.document(target.path)?.anchorIndex(it) } ?: 0
-                        if (target.path == current.path) {
+                        val found = library.block(target)
+                        if (found == null) Toast.makeText(context, sectionMissing(target), Toast.LENGTH_SHORT).show()
+                        val there = found ?: 0
+                        if (target.path == current.path && found == null) {
+                            // stays where the reader is
+                        } else if (target.path == current.path) {
                             jump = there
                         } else {
                             val here = Visit(current.path, state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset)
