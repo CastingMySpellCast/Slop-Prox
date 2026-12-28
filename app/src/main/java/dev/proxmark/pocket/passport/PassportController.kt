@@ -329,6 +329,8 @@ internal class PassportController(
         }
         val number = mrz.documentNumber.value
         if (number.length > PassportKey.NUMBER_LENGTH) {
+            // what the form holds is another document's: Read must not send it to this one
+            key = PassportKey(mode = key.mode)
             scanNote = PassportKey.longNumber(number.length)
             return
         }

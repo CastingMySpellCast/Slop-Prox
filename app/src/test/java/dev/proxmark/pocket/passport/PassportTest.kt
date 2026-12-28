@@ -337,6 +337,16 @@ class PassportTest {
         assertNull(PassportKey(line2 = SyntheticPassport.LINE2).problem())
     }
 
+    @Test fun aLongNumberInAPhotoClearsTheFormOfTheDocumentBefore() {
+        val passport = controller { error("must not run") }
+        passport.key = PassportKey(mode = AuthMode.PACE)
+        passport.fill(MrzText.read(SyntheticPassport.LINE1 + "\n" + SyntheticPassport.LINE2))
+        assertEquals("L898902C3", passport.key.documentNumber)
+        passport.fill(MrzText.read("I<UTOD23145890<7349<<<<<<<<<<<\n7408122F1204159UTO<<<<<<<<<<<6\nERIKSSON<<ANNA<MARIA<<<<<<<<<<"))
+        assertEquals(PassportKey(mode = AuthMode.PACE), passport.key)
+        assertTrue(passport.scanNote, "CAN" in passport.scanNote)
+    }
+
     /** The folder a `hf emrtd dump` command writes to. */
     private fun target(command: String) = File(command.substringAfter("--dir ").trim('"'))
 
