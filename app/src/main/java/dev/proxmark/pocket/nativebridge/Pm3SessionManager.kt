@@ -195,6 +195,12 @@ class Pm3SessionManager(
             engine.runTool(name, args, onChunk)
         }
 
+    /** Names of the bundled host tools, from the real native engine (host tools run outside Demo mode). */
+    suspend fun toolNames(): List<String> = withContext(Dispatchers.IO) {
+        ensureReady()
+        nativeEngine.toolNames()
+    }
+
     /**
      * Flashes over USB OTG through a [ReconnectableSocketBridge], so the flasher can
      * send CMD_START_FLASH, close the port and find the bootloader again.

@@ -1,0 +1,297 @@
+package dev.proxmark.pocket
+
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.webkit.WebView
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.material3.MaterialTheme.colorScheme
+import androidx.compose.material3.MaterialTheme.typography
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import dev.proxmark.pocket.nativebridge.Pm3Resources
+import dev.proxmark.pocket.tools.SampleTrace
+import dev.proxmark.pocket.tools.SampleTraceKind
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** How [ProducedFileViewerSheet] renders a file, chosen from its extension alone — the same
+ *  signal `script`/tool output file names already carry (e.g. `data_mf_bin2html.lua`'s `.html`,
+ *  the battery-test graph script's `.svg`/`.png` fallback, a `.csv`/`.json` analysis export). */
+internal enum class ViewerKind { TEXT, JSON, CSV, HTML, SVG, IMAGE, BINARY }
+
+internal object FileViewerKind {
+    private val textExtensions = setOf("txt", "log", "md", "lua", "cmd", "py", "nfc", "rfid", "mct", "eml", "dic")
+    private val imageExtensions = setOf("png", "jpg", "jpeg", "webp", "bmp", "gif")
+
+    fun detect(file: File): ViewerKind = when (file.extension.lowercase()) {
+        "json" -> ViewerKind.JSON
+        "csv", "tsv" -> ViewerKind.CSV
+        "html", "htm" -> ViewerKind.HTML
+        "svg" -> ViewerKind.SVG
+        in imageExtensions -> ViewerKind.IMAGE
+        in textExtensions -> ViewerKind.TEXT
+        else -> ViewerKind.BINARY
+    }
+
+    /** Re-indents JSON for readability; returns the original text unchanged if it does not parse. */
+    fun prettyJson(text: String): String = runCatching {
+        val trimmed = text.trim()
+        when {
+            trimmed.startsWith("[") -> JSONArray(trimmed).toString(2)
+            trimmed.startsWith("{") -> JSONObject(trimmed).toString(2)
+            else -> text
+        }
+    }.getOrDefault(text)
+}
+
+/**
+ * Format-aware viewer for a file a command or script produced: plain text, pretty-printed JSON
+ * and CSV as monospace text, HTML/SVG rendered in a WebView, PNG/JPEG decoded as an image, and
+ * anything else via [Pm3Resources.formatPreview]'s existing hex dump. Shares via the app's
+ * existing FileProvider-backed [shareFile], and opens with another app the same way.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ProducedFileViewerSheet(
+    file: File,
+    shareFile: (File) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val kind = remember(file) { FileViewerKind.detect(file) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+            Text(file.name, fontFamily = FontFamily.Monospace, style = typography.titleLarge)
+            Text(
+                formatBytes(file.length()),
+                Modifier.padding(top = 2.dp, bottom = 10.dp),
+                style = typography.bodySmall,
+                color = colorScheme.onSurfaceVariant
+            )
+            when (kind) {
+                ViewerKind.HTML, ViewerKind.SVG -> HtmlFileView(file)
+                ViewerKind.IMAGE -> ImageFileView(file)
+                ViewerKind.JSON -> MonospaceTextView(FileViewerKind.prettyJson(Pm3Resources.formatPreview(file, 65536)))
+                ViewerKind.CSV, ViewerKind.TEXT, ViewerKind.BINARY -> MonospaceTextView(Pm3Resources.formatPreview(file, 65536))
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = { openWith(context, file) }, modifier = Modifier.weight(1f)) {
+                    Text("Open With…")
+                }
+                Button(onClick = { shareFile(file) }, modifier = Modifier.weight(1f)) {
+                    Symbol(R.drawable.ic_share, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Share")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonospaceTextView(text: String) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = Color(0xFF1A1614),
+        modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)
+    ) {
+        Text(
+            text.ifBlank { "(empty file)" },
+            Modifier.padding(10.dp).verticalScroll(rememberScrollState()),
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            color = Color(0xFFBFBFBF)
+        )
+    }
+}
+
+@Composable
+private fun HtmlFileView(file: File) {
+    Surface(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(420.dp)) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    settings.allowFileAccess = true
+                    settings.javaScriptEnabled = false
+                }
+            },
+            update = { webView -> webView.loadUrl("file://${file.absolutePath}") }
+        )
+    }
+}
+
+@Composable
+private fun ImageFileView(file: File) {
+    val bitmap = remember(file) { runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull() }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = colorScheme.surfaceContainerLowest,
+        modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)
+    ) {
+        if (bitmap == null) {
+            Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
+                Text("Couldn't decode this image.", color = colorScheme.onSurfaceVariant)
+            }
+        } else {
+            Image(
+                bitmap.asImageBitmap(),
+                contentDescription = file.name,
+                modifier = Modifier.fillMaxWidth().padding(8.dp)
+            )
+        }
+    }
+}
+
+private fun openWith(context: android.content.Context, file: File) {
+    runCatching {
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val mime = when (file.extension.lowercase()) {
+            "json" -> "application/json"
+            "html", "htm" -> "text/html"
+            "svg" -> "image/svg+xml"
+            "csv" -> "text/csv"
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "lua", "cmd", "py", "txt", "log" -> "text/plain"
+            else -> "application/octet-stream"
+        }
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "Open ${file.name} with"))
+    }
+}
+
+/**
+ * Lists the read-only sample captures bundled under the share directory's `traces/` folder.
+ * Tapping one loads it with the client command upstream's own traces/README.md documents for
+ * its kind: `trace load` for a protocol capture, `data load` for a raw analog signal file.
+ */
+internal fun LazyListScope.sampleTraceItems(
+    samples: List<SampleTrace>,
+    onSelect: (SampleTrace) -> Unit
+) {
+    if (samples.isEmpty()) return
+    itemsIndexed(
+        items = samples,
+        key = { _, s -> "sample_trace_${s.relativePath}" },
+        contentType = { _, _ -> "sample_trace_row" }
+    ) { idx, sample ->
+        Surface(
+            onClick = { onSelect(sample) },
+            shape = groupShape(idx, samples.size),
+            color = colorScheme.surfaceContainerLowest,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 3.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Symbol(R.drawable.ic_folder, tint = colorScheme.onSurfaceVariant)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        sample.relativePath,
+                        fontFamily = FontFamily.Monospace,
+                        style = typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        if (sample.kind == SampleTraceKind.PROTOCOL) "trace load" else "data load",
+                        style = typography.labelSmall,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                }
+                Symbol(R.drawable.ic_play_arrow, tint = colorScheme.primary)
+            }
+        }
+    }
+}
+
+/** A lightweight, non-recursive scan of the workspace root for the extensions
+ *  [ProducedFileViewerSheet] renders specially — the files a script or tool is most likely to
+ *  have just written (e.g. `data_mf_bin2html.lua`'s `.html`, the battery-test graph's `.svg`). */
+private fun listProducedFiles(context: android.content.Context): List<File> {
+    val base = Pm3Resources.pm3Dir(context)
+    if (!base.isDirectory) return emptyList()
+    val extensions = setOf("html", "htm", "svg", "png", "jpg", "jpeg", "csv")
+    return base.listFiles().orEmpty()
+        .filter { it.isFile && it.extension.lowercase() in extensions }
+        .sortedByDescending { it.lastModified() }
+        .take(20)
+}
+
+/**
+ * "Output Files" row: the viewable files above, re-scanned whenever the resource snapshot
+ * changes (any command finishing refreshes it, same as dumps/traces/scripts).
+ */
+internal fun LazyListScope.producedFileItems(model: PocketModel, onOpen: (File) -> Unit) {
+    item(key = "produced_files", contentType = "produced_files") {
+        val context = LocalContext.current
+        var files by remember { mutableStateOf<List<File>>(emptyList()) }
+        LaunchedEffect(model.savedDumps, model.savedTraces, model.toolCategory) {
+            files = withContext(Dispatchers.IO) { listProducedFiles(context) }
+        }
+        if (files.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth()) {
+                Text(
+                    "Output Files",
+                    Modifier.padding(start = 4.dp, top = 14.dp, bottom = 6.dp),
+                    style = typography.titleMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                files.forEachIndexed { idx, file ->
+                    Surface(
+                        onClick = { onOpen(file) },
+                        shape = groupShape(idx, files.size),
+                        color = colorScheme.surfaceContainerLowest,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 3.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                file.name,
+                                Modifier.weight(1f),
+                                fontFamily = FontFamily.Monospace,
+                                style = typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(formatBytes(file.length()), style = typography.labelSmall, color = colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

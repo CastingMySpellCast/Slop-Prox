@@ -1216,6 +1216,42 @@ class SessionController(
         }
     }
 
+    /**
+     * Runs one bundled host tool (mfkey32, hitag2crack helpers, …) to completion as a standalone
+     * process. Independent of the client/device link, so it can run whether or not a reader is
+     * connected; its working directory is the user's workspace, same as every client command.
+     */
+    fun runHostTool(name: String, args: List<String>, onLog: (String) -> Unit = {}) {
+        if (busy || flashing) return
+        probeJob?.cancel()
+        val label = (listOf(name) + args).joinToString(" ")
+        appendOutput("\u001B[1;36m[tool]\u001B[0m $label\n")
+        progress = "Running $name…"
+        activeCommandLabel = name
+        cancelRequested = false
+        syncForegroundService()
+        task = scope.launch {
+            try {
+                val res = session.runTool(name, args) { chunk -> enqueueStreamChunk(chunk) }
+                flushPendingOutput()
+                if (!res.ok) {
+                    appendOutput("\u001B[31m[-] ${res.error ?: "$name failed"}\u001B[0m\n")
+                }
+                onResourcesChanged?.invoke()
+            } catch (e: IOException) {
+                flushPendingOutput()
+                appendOutput("\u001B[31m[-] ${e.message ?: "$name failed"}\u001B[0m\n")
+                onLog("Failed • ${e.message ?: "$name failed"}")
+            } finally {
+                flushPendingOutput()
+                progress = null
+                activeCommandLabel = null
+                cancelRequested = false
+                syncForegroundService()
+            }
+        }
+    }
+
     internal fun launchAction(onLog: (String) -> Unit = {}, action: suspend () -> Unit) {
         task = scope.launch {
             try {

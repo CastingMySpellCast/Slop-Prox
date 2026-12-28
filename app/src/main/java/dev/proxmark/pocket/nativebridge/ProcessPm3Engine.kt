@@ -181,6 +181,8 @@ class ProcessPm3Engine(
 
     override fun lastGraph(): Pm3Graph? = Pm3Graph.read(File(launcher.guiDir, "graph.bin"))
 
+    override fun toolNames(): List<String> = if (isNativeAvailable) launcher.toolNames() else emptyList()
+
     override fun runTool(name: String, args: List<String>, onChunk: (String) -> Unit): Pm3Result {
         unavailable()?.let { return it }
         return runOnce(name, args, emptyMap(), onChunk)

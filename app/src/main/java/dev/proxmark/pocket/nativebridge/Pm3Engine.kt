@@ -77,6 +77,8 @@ interface Pm3Engine {
         val demod = graph()?.demod ?: return ByteArray(0)
         return if (demod.size <= maxBits) demod else demod.copyOf(maxBits)
     }
+    /** Names of the bundled host tools (mfkey32, hitag2crack helpers, …) available on this device's ABI. */
+    fun toolNames(): List<String> = emptyList()
     /** Runs a bundled host tool to completion. */
     fun runTool(name: String, args: List<String>, onChunk: (String) -> Unit = {}): Pm3Result =
         Pm3Result(-1, "", "Host tools need the native client.")

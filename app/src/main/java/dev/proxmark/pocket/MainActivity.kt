@@ -393,7 +393,12 @@ class MainActivity : ComponentActivity() {
             )
             val mime = when (file.extension.lowercase()) {
                 "json" -> "application/json"
-                "eml", "dic", "lua", "cmd", "txt", "log", "nfc", "rfid", "mct" -> "text/plain"
+                "html", "htm" -> "text/html"
+                "svg" -> "image/svg+xml"
+                "csv" -> "text/csv"
+                "png" -> "image/png"
+                "jpg", "jpeg" -> "image/jpeg"
+                "eml", "dic", "lua", "cmd", "py", "txt", "log", "nfc", "rfid", "mct" -> "text/plain"
                 else -> "application/octet-stream"
             }
             val intent = Intent(Intent.ACTION_SEND).apply {
