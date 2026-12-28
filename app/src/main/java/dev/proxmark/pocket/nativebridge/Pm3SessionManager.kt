@@ -24,7 +24,9 @@ class Pm3SessionManager(
         val b = AbstractSocketBridge(link) { onDisc() }
         b.start()
         b.pm3PortSpec to b
-    }
+    },
+    private val flashBridgeFactory: ((attempt: Int) -> HardwareLink?) -> ReconnectableSocketBridge =
+        { ReconnectableSocketBridge(it) }
 ) {
     @Volatile private var bridge: Closeable? = null
     @Volatile private var activeTransport: TransportKind = TransportKind.OFFLINE
@@ -231,7 +233,7 @@ class Pm3SessionManager(
         checkNotFlashing()
         closeInternal()
         usingDemo = false
-        val flashBridge = ReconnectableSocketBridge(linkProvider)
+        val flashBridge = flashBridgeFactory(linkProvider)
         bridge = flashBridge
         isFlashing = true
         flashBridge.start()
