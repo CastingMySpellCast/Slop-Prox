@@ -14,6 +14,8 @@ import androidx.lifecycle.viewModelScope
 import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 import dev.proxmark.pocket.nativebridge.WorkspaceEntry
+import dev.proxmark.pocket.terminal.CommandHistory
+import dev.proxmark.pocket.terminal.Completion
 import dev.proxmark.pocket.terminal.TerminalLine
 import dev.proxmark.pocket.terminal.TerminalMacro
 import dev.proxmark.pocket.terminal.TerminalMacroStore
@@ -48,7 +50,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 
 enum class Page(val title: String, val icon: Int) {
     DEVICE("Device", R.drawable.ic_developer_board),
@@ -102,7 +103,6 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     internal val session: Pm3SessionManager get() = controller.session
 
     private var stopBleScan: (() -> Unit)? = null
-    private var historyCursor = -1
 
     // UI navigation & sheet state
     var theme by mutableStateOf(
@@ -214,7 +214,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var terminalMacros by mutableStateOf(macroStore.load())
         private set
     var terminalInput by mutableStateOf("")
-    var commandHistory by mutableStateOf(loadCommandHistory())
+    private val consoleHistory = CommandHistory(prefs)
+    var commandHistory by mutableStateOf(consoleHistory.entries)
         private set
 
     // Tools, Wallet, Scripts & Workspace Vault state
@@ -1032,8 +1033,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val lowerCmd = cmd.lowercase()
-        recordCommandHistory(cmd)
-        historyCursor = -1
+        consoleHistory.record(cmd)
+        commandHistory = consoleHistory.entries
         terminalInput = ""
 
         // Legacy Radio Diagnostics fallback (JVM tests without native .so)
@@ -1056,20 +1057,18 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun sendTerminalEnter() = controller.sendEnter()
 
     fun historyPrevious() {
-        if (commandHistory.isEmpty()) return
-        historyCursor = (historyCursor + 1).coerceAtMost(commandHistory.lastIndex)
-        terminalInput = commandHistory[historyCursor]
+        terminalInput = consoleHistory.older(terminalInput)
     }
 
     fun historyNext() {
-        if (historyCursor <= 0) {
-            historyCursor = -1
-            terminalInput = ""
-            return
-        }
-        historyCursor--
-        terminalInput = commandHistory[historyCursor]
+        terminalInput = consoleHistory.newer(terminalInput)
     }
+
+    /** Earlier command lines containing [query], newest first. */
+    fun searchHistory(query: String): List<String> = consoleHistory.matching(query)
+
+    /** What could follow [line]: commands, options, choices and file names. */
+    suspend fun complete(line: String): Completion = controller.complete(line)
 
     private fun vocabIndex(): List<Pair<String, String>> {
         val current = vocabulary
@@ -1224,17 +1223,6 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 history.save(reports)
             }
         }
-    }
-
-    private fun loadCommandHistory(): List<String> = runCatching {
-        val arr = JSONArray(prefs.getString("cmd_history", "[]"))
-        List(arr.length()) { arr.getString(it) }
-    }.getOrDefault(emptyList())
-
-    private fun recordCommandHistory(cmd: String) {
-        val next = (listOf(cmd) + commandHistory.filterNot { it == cmd }).take(100)
-        commandHistory = next
-        prefs.edit().putString("cmd_history", JSONArray(next).toString()).apply()
     }
 
     override fun onCleared() {

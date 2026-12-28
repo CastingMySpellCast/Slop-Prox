@@ -35,6 +35,8 @@ class ProcessPm3Engine(
         if (isNativeAvailable) launcher.prepare(onProgress)
     }
 
+    override val commandsFile: File? get() = if (isNativeAvailable) launcher.commandsFile else null
+
     override fun observe(observer: Pm3Observer?) {
         this.observer = observer
         client.listener = observer?.let { target ->

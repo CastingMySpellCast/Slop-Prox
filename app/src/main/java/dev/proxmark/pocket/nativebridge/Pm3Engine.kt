@@ -74,6 +74,8 @@ interface Pm3Engine {
     /** Whether stopping it ends the client, because Enter would answer a question of its. */
     val enterAnswers: Boolean get() = false
     fun vocabulary(onlyAvailable: Boolean = true): List<String>
+    /** The client's commands.json, which describes every command, or null without a client. */
+    val commandsFile: File? get() = null
     /** The client's plot, or null when there is nothing to show. */
     fun graph(): Pm3Graph? = null
     /** The plot as last reported, without asking the client (safe while a command runs). */

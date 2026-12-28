@@ -10,9 +10,15 @@ import dev.proxmark.pocket.nativebridge.Pm3Event
 import dev.proxmark.pocket.nativebridge.Pm3FlashRequest
 import dev.proxmark.pocket.nativebridge.Pm3Graph
 import dev.proxmark.pocket.nativebridge.Pm3Key
+import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nativebridge.Pm3Observer
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
+import dev.proxmark.pocket.terminal.CommandCompleter
+import dev.proxmark.pocket.terminal.Completion
+import dev.proxmark.pocket.terminal.CompletionCommand
+import dev.proxmark.pocket.terminal.CompletionFiles
+import dev.proxmark.pocket.terminal.CompletionIndex
 import dev.proxmark.pocket.terminal.TerminalLine
 import dev.proxmark.pocket.terminal.TerminalLineBuffer
 import dev.proxmark.pocket.tools.DeviceCapabilities
@@ -209,6 +215,20 @@ class SessionController(
                 resourcesReady = false
                 appendNotice("\u001B[31m[!] Engine initialization failed: ${t.message ?: t::class.java.simpleName}\u001B[0m\n")
             }
+        }
+    }
+
+    private var completionIndex: Map<String, CompletionCommand>? = null
+
+    /** What could follow [line] at the console, with the commands the client offers now. */
+    suspend fun complete(line: String): Completion {
+        val available = session.vocabulary(onlyAvailable = true)
+        return withContext(Dispatchers.IO) {
+            val index = completionIndex ?: runCatching {
+                session.commandsFile()?.let { CompletionIndex.parse(it.readText()) }
+            }.getOrNull()?.also { completionIndex = it }
+            val files = CompletionFiles(Pm3Resources.pm3Dir(appContext), Pm3Resources.shareDir(appContext))
+            CommandCompleter(available, index.orEmpty(), files::list).complete(line)
         }
     }
 
