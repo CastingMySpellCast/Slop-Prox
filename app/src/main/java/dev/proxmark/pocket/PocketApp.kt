@@ -118,7 +118,7 @@ fun PocketApp(
                                 else -> colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
                             }
                             val badgeLabel = when {
-                                model.connected -> model.transport.shortLabel
+                                model.connected -> model.linkLabel
                                 model.connecting -> "…"
                                 else -> "Phone NFC"
                             }

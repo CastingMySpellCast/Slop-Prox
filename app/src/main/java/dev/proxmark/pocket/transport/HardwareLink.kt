@@ -41,11 +41,28 @@ internal interface BridgeServer : Closeable {
     override fun close()
 }
 
+/**
+ * Accepts until the peer belongs to [uid]. Any app that learns an abstract socket's
+ * name can connect to it, and only our own client may reach the reader.
+ */
+internal fun <T> acceptFromUid(uid: Int, accept: () -> T, uidOf: (T) -> Int, reject: (T) -> Unit): T {
+    while (true) {
+        val peer = accept()
+        if (runCatching { uidOf(peer) }.getOrNull() == uid) return peer
+        reject(peer)
+    }
+}
+
 internal class AndroidLocalBridgeServer(name: String) : BridgeServer {
     private val server = LocalServerSocket(name)
 
     override fun accept(): BridgeEndpoint {
-        val client: LocalSocket = server.accept()
+        val client: LocalSocket = acceptFromUid(
+            uid = android.os.Process.myUid(),
+            accept = { server.accept() },
+            uidOf = { it.peerCredentials.uid },
+            reject = { runCatching { it.close() } }
+        )
         return object : BridgeEndpoint {
             override val input: InputStream = client.inputStream
             override val output: OutputStream = client.outputStream

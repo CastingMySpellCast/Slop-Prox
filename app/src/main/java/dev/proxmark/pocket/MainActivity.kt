@@ -123,7 +123,6 @@ internal object FileStaging {
 
 class MainActivity : ComponentActivity() {
     private val model: PocketModel by viewModels()
-    private var pendingUsbReader: UsbReaderDevice? = null
     private var pendingFlashUnlock = false
     private var pendingFlashForce = false
 
@@ -224,8 +223,8 @@ class MainActivity : ComponentActivity() {
                 // SessionController.openBootloaderUsbLink polls UsbSerialFinder.hasPermission() and resumes.
                 return
             }
-            val target = pendingUsbReader
-            pendingUsbReader = null
+            val target = model.pendingUsbReader
+            model.pendingUsbReader = null
             if (target == null) return
             if (granted && UsbSerialFinder.hasPermission(context, target.device)) {
                 model.connectUsb(target)
@@ -252,7 +251,9 @@ class MainActivity : ComponentActivity() {
         )
 
         model.setUsbBootloaderPermissionHandler { dev -> requestBootloaderUsbPermission(dev) }
-        handleUsbAttachIntent(intent)
+        // a recreated activity, or one reopened from recents, still carries the attach that first started it
+        val replayed = savedInstanceState != null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (!replayed) handleUsbAttachIntent(intent)
 
         setContent {
             val dark = resolveEffectiveDark(model.theme, model.themeStyle, isSystemInDarkTheme())
@@ -357,7 +358,7 @@ class MainActivity : ComponentActivity() {
         if (manager.hasPermission(reader.device)) {
             model.connectUsb(reader)
         } else {
-            pendingUsbReader = reader
+            model.pendingUsbReader = reader
             val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
             val intent = Intent(UsbSerialFinder.ACTION_USB_PERMISSION).setPackage(packageName)
             val pi = PendingIntent.getBroadcast(this, 0, intent, flags)
@@ -427,6 +428,13 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         model.refresh()
+        model.onAppForegrounded()
+        // the permission result is lost when it arrives while the activity is being recreated
+        val pending = model.pendingUsbReader ?: return
+        if (UsbSerialFinder.hasPermission(this, pending.device)) {
+            model.pendingUsbReader = null
+            if (!model.connected && !model.busy && !model.flashing) model.connectUsb(pending)
+        }
     }
 
     override fun onDestroy() {

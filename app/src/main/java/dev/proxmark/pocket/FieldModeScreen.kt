@@ -408,7 +408,7 @@ private fun FieldTopBar(
                 else -> colorScheme.primary
             }
             val statusText = when {
-                model.connected -> "PM3 · ${model.transport.shortLabel}" + (model.latency?.let { " · ${it}ms" } ?: "")
+                model.connected -> "PM3 · ${model.linkLabel}" + (model.latency?.let { " · ${it}ms" } ?: "")
                 model.connecting -> "Connecting…"
                 else -> "Phone NFC · Connect PM3"
             }

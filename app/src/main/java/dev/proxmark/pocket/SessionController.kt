@@ -19,6 +19,9 @@ import dev.proxmark.pocket.tools.WorkflowContext
 import dev.proxmark.pocket.transport.BleDeviceInfo
 import dev.proxmark.pocket.transport.BleScanner
 import dev.proxmark.pocket.transport.HardwareLink
+import dev.proxmark.pocket.transport.NetworkEndpoint
+import dev.proxmark.pocket.transport.NetworkLossWatcher
+import dev.proxmark.pocket.transport.NetworkProtocol
 import dev.proxmark.pocket.transport.TransportKind
 import dev.proxmark.pocket.transport.UsbReaderDevice
 import dev.proxmark.pocket.transport.UsbSerialFinder
@@ -99,6 +102,19 @@ class SessionController(
     var latency by mutableStateOf<Int?>(null)
     var demo by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
+    /** The network reader in use while [transport] is [TransportKind.WIFI_TCP]. */
+    var networkEndpoint by mutableStateOf<NetworkEndpoint?>(null)
+        private set
+    private val networkWatcher = NetworkLossWatcher(appContext)
+    private var linkDroppedWhileConnecting = false
+    private var verifyingLink = false
+    private var verifyAfterCommand = false
+    private var idleTail = ""
+
+    /** "USB", "TCP", "UDP"… for the current link. */
+    val linkLabel: String
+        get() = networkEndpoint?.takeIf { transport == TransportKind.WIFI_TCP }?.protocol?.shortLabel
+            ?: transport.shortLabel
 
     val hardwareConnected get() = activeDeviceLabel != null && !connecting && !demo
     val connected get() = demo || hardwareConnected
@@ -111,7 +127,7 @@ class SessionController(
                 TransportKind.BLUETOOTH_CLASSIC -> "bt"
                 TransportKind.USB_OTG -> "usb"
                 TransportKind.BLE -> "ble"
-                TransportKind.WIFI_TCP -> "tcp"
+                TransportKind.WIFI_TCP -> linkLabel.lowercase()
                 else -> "pm3"
             }
             else -> "offline"
@@ -160,7 +176,14 @@ class SessionController(
         override fun onIdleOutput(text: String) {
             scope.launch {
                 appendOutput(text)
-                if (LINK_LOST in text) syncClientConnection()
+                val recent = idleTail + text
+                idleTail = recent.takeLast(LINK_LOST.length - 1)
+                if (LINK_LOST in recent) {
+                    idleTail = ""
+                    // no new prompt follows while idle, so the client still looks connected.
+                    // While connecting, this is the link that was just replaced.
+                    if (!connecting && !flashing) lostConnection()
+                }
             }
         }
 
@@ -173,6 +196,14 @@ class SessionController(
         session.observe(clientObserver)
         Pm3ForegroundService.onStopRequested = {
             scope.launch { cancel() }
+        }
+        Pm3ForegroundService.onBackgroundTimeLimit = {
+            scope.launch {
+                appendOutput(
+                    "\u001B[33m[!] Android ended background protection after its daily limit. " +
+                        "Keep the app open while long commands run.\u001B[0m\n"
+                )
+            }
         }
         scope.launch {
             try {
@@ -328,16 +359,48 @@ class SessionController(
     private fun syncClientConnection(command: String = "") {
         if (demo || connecting || flashing || !session.hasNativeEngine) return
         val online = session.isConnected()
+        val port = command.substringAfter(" -p ", command.substringAfter(" --port ", "")).trim().substringBefore(' ')
+        val endpoint = NetworkEndpoint.fromPortSpec(port)
         if (hardwareConnected && !online) {
             appendOutput("\u001B[33m[!] The client closed the connection to the reader.\u001B[0m\n")
             disconnect()
-        } else if (!hardwareConnected && online) {
-            val port = command.substringAfter(" -p ", "").trim().substringBefore(' ')
-            activeDeviceLabel = port.ifEmpty { "Proxmark" }
+        } else if (online && (!hardwareConnected || endpoint != null && command.startsWith("hw connect"))) {
+            // `hw connect` typed while connected moves the client; the old link is not needed
+            if (hardwareConnected) session.abortBridgeNonBlocking()
+            networkEndpoint = endpoint
+            activeDeviceLabel = endpoint?.label ?: port.ifEmpty { "Proxmark" }
             transport = TransportKind.WIFI_TCP
             isPm5 = session.isPm5()
             syncConnectedCapabilities(fromNative = true)
             syncForegroundService()
+            if (endpoint != null) watchNetwork()
+        }
+    }
+
+    private fun watchNetwork() {
+        networkWatcher.start { scope.launch { verifyNetworkLink() } }
+    }
+
+    // a network link can die with nothing to tell the client, so ask the reader
+    private fun verifyNetworkLink() {
+        if (!hardwareConnected || transport != TransportKind.WIFI_TCP || flashing || verifyingLink) return
+        if (progress != null) {
+            verifyAfterCommand = true
+            return
+        }
+        verifyingLink = true
+        val checked = networkEndpoint
+        scope.launch {
+            try {
+                // twice, a slow network can miss the one second the client waits
+                val answers = session.execute("hw ping") {}.ok || session.execute("hw ping") {}.ok
+                if (!answers && hardwareConnected && networkEndpoint == checked) {
+                    appendOutput("\u001B[33m[!] The reader stopped answering over the network.\u001B[0m\n")
+                    lostConnection()
+                }
+            } finally {
+                verifyingLink = false
+            }
         }
     }
 
@@ -536,14 +599,15 @@ class SessionController(
     fun syncForegroundService() {
         if (hardwareConnected || flashing || (activeCommandLabel != null && !demo)) {
             val title = if (flashing) "Flashing Proxmark firmware"
-            else "$deviceName (${transport.shortLabel})"
+            else "$deviceName ($linkLabel)"
             val detail = activeCommandLabel?.let { "Running: $it" }
                 ?: progress
                 ?: "Connected — tap to open"
             val preferConnectedDevice = transport in setOf(
                 TransportKind.USB_OTG,
                 TransportKind.BLUETOOTH_CLASSIC,
-                TransportKind.BLE
+                TransportKind.BLE,
+                TransportKind.WIFI_TCP
             )
             Pm3ForegroundService.update(
                 context = appContext,
@@ -680,18 +744,22 @@ class SessionController(
         }
     }
 
-    fun connectTcp(host: String, portNum: Int, onLog: (String) -> Unit = {}) {
+    fun connectTcp(host: String, portNum: Int, onLog: (String) -> Unit = {}) =
+        connectNetwork(NetworkEndpoint(NetworkProtocol.TCP, host, portNum), onLog)
+
+    fun connectNetwork(endpoint: NetworkEndpoint, onLog: (String) -> Unit = {}) {
         if (busy || connected) return
         probeJob?.cancel()
         clearOutput()
-        activeDeviceLabel = "$host:$portNum"
+        networkEndpoint = endpoint
+        activeDeviceLabel = endpoint.label
         transport = TransportKind.WIFI_TCP
         connecting = true
         launchAction(onLog) {
             awaitPendingDisconnect()
             val start = System.nanoTime()
             if (session.hasNativeEngine) {
-                val openRes = session.openTcp(host, portNum) { chunk ->
+                val openRes = session.openNetwork(endpoint) { chunk ->
                     enqueueStreamChunk(chunk)
                 }
                 flushPendingOutput()
@@ -701,10 +769,11 @@ class SessionController(
                 ensureVocabularyLoaded()
                 syncConnectedCapabilities(fromNative = true, handshakeOutput = openRes.output)
             } else {
-                throw IOException("Wi-Fi TCP requires the native Proxmark3 engine.")
+                throw IOException("Network connections require the native Proxmark3 engine.")
             }
-            onLastConnectionSaved?.invoke(TransportKind.WIFI_TCP, "$host:$portNum", host, portNum)
+            onLastConnectionSaved?.invoke(TransportKind.WIFI_TCP, endpoint.label, endpoint.portSpec, endpoint.port)
             connecting = false
+            watchNetwork()
             syncForegroundService()
             schedulePostConnectTelemetryProbe()
         }
@@ -742,6 +811,10 @@ class SessionController(
             return
         }
         reopenLink = null
+        networkWatcher.stop()
+        networkEndpoint = null
+        verifyAfterCommand = false
+        idleTail = ""
         pictures = emptyList()
         showPictures = false
         flashPercent = null
@@ -850,8 +923,25 @@ class SessionController(
         }
     }
 
+    /** Ends the client process so new start options apply; the next one starts offline. */
+    fun restartClient() {
+        if (flashing) return
+        disconnect()
+        val closing = disconnectJob
+        disconnectJob = scope.launch {
+            closing?.join()
+            session.killClient()
+            if (!connected && !connecting) runCatching { session.openOffline() }
+        }
+    }
+
     fun lostConnection(onLog: (String) -> Unit = {}) {
         if (!hardwareConnected && !connecting) return
+        if (connecting) {
+            // the connect attempt fails by itself, and says why
+            linkDroppedWhileConnecting = true
+            return
+        }
         onLog("Connection closed.")
         disconnect()
         error = "The reader connection closed. Check power, cable or wireless range and reconnect."
@@ -967,6 +1057,7 @@ class SessionController(
                     }
                     flushPendingOutput()
                     lastRes = res
+                    if (res.status == PM3_ETIMEOUT) verifyAfterCommand = true
                     if (res.output.isNotEmpty()) {
                         combinedOutput.append(res.output)
                         if (!res.output.endsWith("\n")) combinedOutput.append('\n')
@@ -1083,6 +1174,10 @@ class SessionController(
                 activeCommandLabel = null
                 cancelRequested = false
                 syncForegroundService()
+                if (verifyAfterCommand) {
+                    verifyAfterCommand = false
+                    verifyNetworkLink()
+                }
             }
         }
     }
@@ -1188,8 +1283,9 @@ class SessionController(
                             output
                         )
                     }
-                    transport == TransportKind.WIFI_TCP ->
-                        session.flashOverTcp(tcpHost, tcpPort, request, output)
+                    transport == TransportKind.WIFI_TCP -> networkEndpoint?.let {
+                        session.flashOverNetwork(it.portSpec, request, output)
+                    } ?: session.flashOverTcp(tcpHost, tcpPort, request, output)
                     else -> throw IOException("Plug the reader in by USB, or connect it first.")
                 }
                 finished = true
@@ -1217,13 +1313,17 @@ class SessionController(
     }
 
     internal fun launchAction(onLog: (String) -> Unit = {}, action: suspend () -> Unit) {
+        linkDroppedWhileConnecting = false
         task = scope.launch {
             try {
                 action()
             } catch (e: IOException) {
+                val dropped = linkDroppedWhileConnecting
                 onLog("Failed • ${e.message ?: "No reply"}")
                 disconnect()
-                error = e.message?.takeIf { it.isNotBlank() } ?: "The reader stopped responding. Reconnect and try again."
+                val reason = e.message?.takeIf { it.isNotBlank() }
+                    ?: "The reader stopped responding. Reconnect and try again."
+                error = if (dropped) "The reader link closed while connecting.\n$reason" else reason
             } catch (_: SecurityException) {
                 onLog("Nearby devices permission required.")
                 disconnect()
@@ -1250,7 +1350,9 @@ class SessionController(
     /** Tears down standalone test controllers (never called on the PocketApplication singleton). */
     fun shutdown() {
         Pm3ForegroundService.onStopRequested = null
+        Pm3ForegroundService.onBackgroundTimeLimit = null
         Pm3ForegroundService.stop(appContext)
+        networkWatcher.stop()
         probeJob?.cancel()
         task?.cancel()
         disconnectJob?.cancel()
@@ -1271,6 +1373,7 @@ class SessionController(
         private const val BOOTLOADER_WAIT_MS = 25_000L
         private const val REBOOT_SETTLE_MS = 2_500L
         private const val LINK_LOST = "Communicating with Proxmark3 device failed"
+        private const val PM3_ETIMEOUT = -4
 
         /**
          * Splits semicolon-chained Proxmark CLI commands (e.g. `hf mf eload -f dump.bin; hf mf sim --1k`)

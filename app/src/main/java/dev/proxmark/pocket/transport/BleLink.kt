@@ -112,6 +112,7 @@ internal class BleWriteGate(
     private val lock = Object()
     private val inFlight = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
+    private var ackStatus = BluetoothGatt.GATT_SUCCESS
 
     @Throws(IOException::class)
     fun performWrite(submit: () -> Boolean) {
@@ -124,6 +125,7 @@ internal class BleWriteGate(
             }
             if (closed.get()) throw IOException("BLE link closed")
             inFlight.set(true)
+            ackStatus = BluetoothGatt.GATT_SUCCESS
             val accepted = try {
                 submit()
             } catch (t: Throwable) {
@@ -147,11 +149,16 @@ internal class BleWriteGate(
                 lock.wait(wait)
             }
             if (closed.get()) throw IOException("BLE link closed")
+            // part of a frame is missing now, so the link cannot carry on
+            if (ackStatus != BluetoothGatt.GATT_SUCCESS) {
+                throw IOException("BLE write failed (GATT status $ackStatus)")
+            }
         }
     }
 
-    fun onWriteComplete() {
+    fun onWriteComplete(status: Int = BluetoothGatt.GATT_SUCCESS) {
         synchronized(lock) {
+            ackStatus = status
             inFlight.set(false)
             lock.notifyAll()
         }
@@ -504,7 +511,7 @@ class BleLink private constructor(
                     characteristic: BluetoothGattCharacteristic,
                     status: Int
                 ) {
-                    writeGate.onWriteComplete()
+                    writeGate.onWriteComplete(status)
                 }
             }
 

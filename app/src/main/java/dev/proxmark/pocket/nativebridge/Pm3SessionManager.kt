@@ -3,6 +3,8 @@ package dev.proxmark.pocket.nativebridge
 import android.content.Context
 import dev.proxmark.pocket.transport.AbstractSocketBridge
 import dev.proxmark.pocket.transport.HardwareLink
+import dev.proxmark.pocket.transport.NetworkEndpoint
+import dev.proxmark.pocket.transport.NetworkProtocol
 import dev.proxmark.pocket.transport.ReconnectableSocketBridge
 import dev.proxmark.pocket.transport.TransportKind
 import java.io.Closeable
@@ -95,28 +97,28 @@ class Pm3SessionManager(
         result
     }
 
-    suspend fun openTcp(
-        host: String,
-        port: Int,
-        onChunk: (String) -> Unit
-    ): Pm3Result = withContext(Dispatchers.IO) {
-        ensureReady()
-        checkNotFlashing()
-        closeInternal()
-        usingDemo = false
-        val cleanHost = host.trim()
-        if (cleanHost.isEmpty() || port !in 1..65535) {
-            throw IOException("Enter a valid host and TCP port (1–65535).")
-        }
-        val spec = "tcp:$cleanHost:$port"
-        val result = engine.open(spec, onChunk)
-        if (!result.ok) {
+    suspend fun openTcp(host: String, port: Int, onChunk: (String) -> Unit): Pm3Result =
+        openNetwork(NetworkEndpoint(NetworkProtocol.TCP, host.trim(), port), onChunk)
+
+    /** A reader the client connects to by itself, over TCP, UDP or WebSocket. */
+    suspend fun openNetwork(endpoint: NetworkEndpoint, onChunk: (String) -> Unit): Pm3Result =
+        withContext(Dispatchers.IO) {
+            ensureReady()
+            checkNotFlashing()
             closeInternal()
-            throw IOException(result.error ?: "Could not reach Proxmark at $cleanHost:$port.")
+            usingDemo = false
+            if (endpoint.host.isEmpty() || endpoint.port !in 1..65535) {
+                throw IOException("Enter a valid host and port (1–65535).")
+            }
+            val result = engine.open(endpoint.portSpec, onChunk)
+            if (!result.ok) {
+                closeInternal()
+                val reason = result.error ?: "Proxmark3 did not answer."
+                throw IOException("Could not connect to ${endpoint.label}.\n$reason")
+            }
+            activeTransport = TransportKind.WIFI_TCP
+            result
         }
-        activeTransport = TransportKind.WIFI_TCP
-        result
-    }
 
     suspend fun openOffline(onChunk: (String) -> Unit = {}): Pm3Result = withContext(Dispatchers.IO) {
         ensureReady()
@@ -248,6 +250,12 @@ class Pm3SessionManager(
         port: Int,
         request: Pm3FlashRequest,
         onChunk: (String) -> Unit
+    ): Pm3Result = flashOverNetwork(NetworkEndpoint(NetworkProtocol.TCP, host.trim(), port).portSpec, request, onChunk)
+
+    suspend fun flashOverNetwork(
+        portSpec: String,
+        request: Pm3FlashRequest,
+        onChunk: (String) -> Unit
     ): Pm3Result = withContext(Dispatchers.IO) {
         ensureReady()
         if (usingDemo) {
@@ -258,7 +266,7 @@ class Pm3SessionManager(
         usingDemo = false
         isFlashing = true
         try {
-            nativeEngine.flash(request.copy(port = "tcp:${host.trim()}:$port"), onChunk)
+            nativeEngine.flash(request.copy(port = portSpec), onChunk)
         } finally {
             isFlashing = false
         }

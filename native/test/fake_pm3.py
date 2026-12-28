@@ -4,9 +4,11 @@
 
     python3 native/test/fake_pm3.py --socket pm3-test     # client: -p socket:pm3-test
     python3 native/test/fake_pm3.py --tcp 18888           # client: -p tcp:127.0.0.1:18888
+    python3 native/test/fake_pm3.py --udp 18888           # client: -p udp:127.0.0.1:18888
 
 Answers ping, capabilities, version and antenna tuning; other commands get no
-reply.  Every request is logged to stderr.
+reply.  Every request is logged to stderr.  --silent answers nothing and
+--caps-version N claims another firmware generation, to fail the handshake.
 """
 
 import argparse
@@ -30,7 +32,7 @@ CMD_MEASURE_ANTENNA_TUNING = 0x0400
 CAPABILITIES_VERSION = 14
 
 
-def capabilities(baudrate=115200, max_data=624, is_rdv4=True):
+def capabilities(baudrate=115200, max_data=624, is_rdv4=True, version=CAPABILITIES_VERSION):
     # packed struct capabilities_t of include/pm3_cmd.h
     bits = 0
     names = ["via_fpc", "via_usb", "flash", "smartcard", "fpc_usart", "fpc_dev", "fpc_host", "lf", "hitag",
@@ -44,7 +46,7 @@ def capabilities(baudrate=115200, max_data=624, is_rdv4=True):
     for index, name in enumerate(names):
         if name in on:
             bits |= 1 << index
-    return struct.pack("<BIIIHHB12s", CAPABILITIES_VERSION, baudrate, 40000, bits, max_data, 4096, 0, b"2s30vq100")
+    return struct.pack("<BIIIHHB12s", version, baudrate, 40000, bits, max_data, 4096, 0, b"2s30vq100")
 
 
 def response(cmd, data=b"", status=0, reason=0):
@@ -62,7 +64,7 @@ def read_exact(conn, count):
     return data
 
 
-def serve(conn, log=True):
+def serve(conn, log=True, silent=False, caps_version=CAPABILITIES_VERSION):
     try:
         while True:
             magic = read_exact(conn, 4)
@@ -75,10 +77,12 @@ def serve(conn, log=True):
             read_exact(conn, 2)
             if log:
                 print(f"fake pm3: cmd 0x{cmd:04x} len {len(payload)}", file=sys.stderr, flush=True)
+            if silent:
+                continue
             if cmd == CMD_PING:
                 conn.sendall(response(cmd, payload))
             elif cmd == CMD_CAPABILITIES:
-                conn.sendall(response(cmd, capabilities()))
+                conn.sendall(response(cmd, capabilities(version=caps_version)))
             elif cmd == CMD_VERSION:
                 text = b" [ ARM ]\n  Bootrom: Iceman/fake\n  OS:      Iceman/fake v4.0\n\0"
                 body = struct.pack("<III", 0x270B0A40, 327680, len(text)) + text
@@ -93,6 +97,49 @@ def serve(conn, log=True):
         pass
     finally:
         conn.close()
+
+
+class UdpPeer:
+    """One client of the UDP server, read as the byte stream serve() expects."""
+
+    def __init__(self, server, address):
+        self.server = server
+        self.address = address
+        self.pending = bytearray()
+        self.arrived = threading.Condition()
+
+    def feed(self, data):
+        with self.arrived:
+            self.pending += data
+            self.arrived.notify()
+
+    def recv(self, count):
+        with self.arrived:
+            while not self.pending:
+                self.arrived.wait()
+            data = bytes(self.pending[:count])
+            del self.pending[:count]
+            return data
+
+    def sendall(self, data):
+        self.server.sendto(data, self.address)
+
+    def close(self):
+        pass
+
+
+def serve_udp(port, **options):
+    server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    server.bind(("127.0.0.1", port))
+    print("fake pm3: listening", file=sys.stderr, flush=True)
+    peers = {}
+    while True:
+        data, address = server.recvfrom(65536)
+        peer = peers.get(address)
+        if peer is None:
+            peer = peers[address] = UdpPeer(server, address)
+            threading.Thread(target=serve, args=(peer,), kwargs=options, daemon=True).start()
+        peer.feed(data)
 
 
 def listen(args):
@@ -112,12 +159,18 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--socket", help="abstract namespace unix socket name")
     group.add_argument("--tcp", type=int, help="TCP port on 127.0.0.1")
+    group.add_argument("--udp", type=int, help="UDP port on 127.0.0.1")
+    parser.add_argument("--silent", action="store_true", help="read requests but never answer")
+    parser.add_argument("--caps-version", type=int, default=CAPABILITIES_VERSION)
     args = parser.parse_args()
+    options = {"silent": args.silent, "caps_version": args.caps_version}
+    if args.udp:
+        serve_udp(args.udp, **options)
     server = listen(args)
     print("fake pm3: listening", file=sys.stderr, flush=True)
     while True:
         conn, _ = server.accept()
-        threading.Thread(target=serve, args=(conn,), daemon=True).start()
+        threading.Thread(target=serve, args=(conn,), kwargs=options, daemon=True).start()
 
 
 if __name__ == "__main__":

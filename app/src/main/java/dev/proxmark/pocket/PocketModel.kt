@@ -32,6 +32,8 @@ import dev.proxmark.pocket.tools.ToolCategory
 import dev.proxmark.pocket.tools.WorkflowContext
 import dev.proxmark.pocket.transport.BleDeviceInfo
 import dev.proxmark.pocket.transport.BleScanner
+import dev.proxmark.pocket.transport.NetworkEndpoint
+import dev.proxmark.pocket.transport.NetworkProtocol
 import dev.proxmark.pocket.transport.TransportKind
 import dev.proxmark.pocket.transport.UsbReaderDevice
 import dev.proxmark.pocket.transport.UsbSerialFinder
@@ -136,6 +138,14 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         private set
     var tcpHost by mutableStateOf(prefs.getString("tcp_host", "192.168.4.1") ?: "192.168.4.1")
     var tcpPort by mutableStateOf(prefs.getString("tcp_port", "18888") ?: "18888")
+    var networkProtocol by mutableStateOf(
+        NetworkProtocol.entries.firstOrNull { it.name == prefs.getString("net_protocol", null) } ?: NetworkProtocol.TCP
+    )
+        private set
+    var networkPath by mutableStateOf(prefs.getString("net_path", "") ?: "")
+    var networkBind by mutableStateOf(prefs.getString("net_bind", "") ?: "")
+    // kept here so a rotation while Android asks for permission does not forget the reader
+    internal var pendingUsbReader: UsbReaderDevice? = null
     var lastConnection by mutableStateOf(loadLastConnection())
         private set
 
@@ -154,6 +164,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     val activeUsbDevice get() = controller.activeUsbDevice
     val activeDeviceLabel get() = controller.activeDeviceLabel
     val transport get() = controller.transport
+    val linkLabel get() = controller.linkLabel
     val isPm5 get() = controller.isPm5
     val clientVersion get() = controller.clientVersion
     val resourcesReady get() = controller.resourcesReady
@@ -889,7 +900,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 }
                 connectBle(BleDeviceInfo(last.label, last.address, 0))
             }
-            TransportKind.WIFI_TCP -> connectTcp(last.address, last.port.toString())
+            TransportKind.WIFI_TCP -> NetworkEndpoint.fromSaved(last.address, last.port)?.let { openEndpoint(it) }
+                ?: showDevices(PickerTab.TCP)
             else -> showDevices(last.toPickerTab())
         }
     }
@@ -912,18 +924,55 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         controller.connectBle(device, ::log)
     }
 
-    fun connectTcp(host: String = tcpHost, portText: String = tcpPort) {
+    fun connectTcp(host: String = tcpHost, portText: String = tcpPort) =
+        connectNetwork(NetworkProtocol.TCP, host, portText)
+
+    fun connectNetwork(
+        protocol: NetworkProtocol = networkProtocol,
+        host: String = tcpHost,
+        portText: String = tcpPort,
+        path: String = networkPath,
+        bind: String = networkBind
+    ) {
         if (busy || connected) return
-        val portNum = portText.trim().toIntOrNull()
-        if (host.trim().isEmpty() || portNum == null || portNum !in 1..65535) {
-            error = "Enter a valid IP/hostname and TCP port (1–65535)."
+        val endpoint = try {
+            NetworkEndpoint.parse(protocol, host, portText, path, bind)
+        } catch (e: IllegalArgumentException) {
+            error = e.message
             return
         }
-        tcpHost = host.trim()
-        tcpPort = portNum.toString()
-        prefs.edit().putString("tcp_host", tcpHost).putString("tcp_port", tcpPort).apply()
+        openEndpoint(endpoint)
+    }
+
+    private fun openEndpoint(endpoint: NetworkEndpoint) {
+        if (busy || connected) return
+        selectProtocol(endpoint.protocol)
+        tcpHost = endpoint.host
+        tcpPort = endpoint.port.toString()
+        networkPath = endpoint.path
+        networkBind = endpoint.bind
+        prefs.edit()
+            .putString("tcp_host", tcpHost)
+            .putString("tcp_port", tcpPort)
+            .putString("net_protocol", endpoint.protocol.name)
+            .putString("net_path", networkPath)
+            .putString("net_bind", networkBind)
+            .apply()
         dismissPicker()
-        controller.connectTcp(tcpHost, portNum, ::log)
+        controller.connectNetwork(endpoint, ::log)
+    }
+
+    /** Switches the protocol, moving a default port along with it. */
+    fun selectProtocol(protocol: NetworkProtocol) {
+        if (tcpPort.isBlank() || tcpPort == networkProtocol.defaultPort.toString()) {
+            tcpPort = protocol.defaultPort.toString()
+        }
+        networkProtocol = protocol
+    }
+
+    fun onAppForegrounded() {
+        Pm3ForegroundService.onAppForegrounded()
+        controller.syncForegroundService()
     }
 
     fun startDemo() {

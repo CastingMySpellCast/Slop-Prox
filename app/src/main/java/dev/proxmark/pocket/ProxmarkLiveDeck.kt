@@ -56,7 +56,7 @@ internal fun ProxmarkLiveDeck(
                         Box(Modifier.size(8.dp).background(extras.statusConnected, CircleShape))
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            "LIVE · ${model.transport.shortLabel}" + (model.latency?.let { " · ${it}ms" } ?: ""),
+                            "LIVE · ${model.linkLabel}" + (model.latency?.let { " · ${it}ms" } ?: ""),
                             fontFamily = FontFamily.Monospace,
                             style = typography.labelSmall,
                             fontWeight = FontWeight.Bold,

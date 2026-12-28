@@ -52,7 +52,7 @@ fun ColumnScope.Commands(
 ) {
     val status = when {
         model.connecting -> "Checking connection…"
-        model.hardwareConnected -> "${model.deviceName}  ·  ${model.transport.shortLabel}"
+        model.hardwareConnected -> "${model.deviceName}  ·  ${model.linkLabel}"
         else -> "Offline Iceman Engine  ·  ${model.clientVersion}"
     }
     var showQuickChecks by remember { mutableStateOf(false) }

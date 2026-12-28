@@ -20,6 +20,8 @@ class ProcessPm3Engine(
     @Volatile private var flashing = false
     // the flasher asks before it writes anything with an outdated bootloader
     @Volatile private var awaitingConfirmation = false
+    // the client keeps reopening a lost link until `hw disconnect`
+    @Volatile private var hadLink = false
     @Volatile private var observer: Pm3Observer? = null
 
     override val isNativeAvailable: Boolean get() = launcher.unavailableReason == null
@@ -61,13 +63,14 @@ class ProcessPm3Engine(
                 val run = client.execute("hw connect -p $port", sink, CONNECT_TIMEOUT_MS)
                 val output = collector.finish()
                 if (client.connected) {
+                    hadLink = true
                     Pm3Result(0, output)
                 } else {
                     if (run.timedOut) client.kill()
                     Pm3Result(
                         if (run.status != 0) run.status else -1,
                         output,
-                        lastProblem(output) ?: "Proxmark3 did not answer."
+                        connectProblem(output) ?: "Proxmark3 did not answer."
                     )
                 }
             }
@@ -79,7 +82,9 @@ class ProcessPm3Engine(
     override fun close() {
         if (!client.isRunning) return
         if (client.isBusy && !stopRunningCommand()) return
-        if (!client.connected) return
+        // also when already offline, to stop the client looking for a link it lost
+        if (!client.connected && !hadLink) return
+        hadLink = false
         runCatching {
             if (client.execute("hw disconnect", {}, DISCONNECT_TIMEOUT_MS).timedOut) client.kill()
         }
@@ -107,6 +112,8 @@ class ProcessPm3Engine(
         return try {
             val run = client.execute(command, { collector.onOutputBytes(it, it.size) })
             val output = collector.finish()
+            // a typed `hw connect` opens a link too
+            if (client.connected) hadLink = true
             val error = when {
                 run.exited -> "The client stopped. It restarts with the next command."
                 run.status != 0 -> lastProblem(output)
@@ -270,10 +277,24 @@ class ProcessPm3Engine(
         ?.trim()
         ?.takeIf { it.isNotEmpty() }
 
+    // a failed `hw connect` ends by saying only that it failed; the reasons come before that
+    private fun connectProblem(output: String): String? {
+        val problems = output.substringAfter("hw connect -p ", output).lineSequence()
+            .map { ANSI.replace(it, "").trim() }
+            .filter { it.startsWith("[!!]") || it.startsWith("[!]") || it.startsWith("[-]") }
+            .map { it.substringAfter(']').trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .toList()
+        val reasons = problems.filterNot { problem -> GENERIC_CONNECT_PROBLEMS.any { it in problem } }
+        return reasons.ifEmpty { problems }.joinToString("\n").ifEmpty { null }
+    }
+
     private companion object {
         const val CONNECT_TIMEOUT_MS = 60_000L
         const val DISCONNECT_TIMEOUT_MS = 15_000L
         const val INTERRUPT_TIMEOUT_MS = 3_000L
         val ANSI = Regex("\u001B\\[[0-9;]*[A-Za-z]|\r")
+        val GENERIC_CONNECT_PROBLEMS = listOf("cannot communicate with the Proxmark3", "invalid serial port")
     }
 }

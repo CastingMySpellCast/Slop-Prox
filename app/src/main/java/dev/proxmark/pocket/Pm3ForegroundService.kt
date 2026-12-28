@@ -9,7 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -21,6 +23,8 @@ import androidx.core.content.ContextCompat
  */
 class Pm3ForegroundService : Service() {
     private var cpuWakeLock: PowerManager.WakeLock? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val renewWakeLock = Runnable { acquireWakeLock() }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -53,11 +57,23 @@ class Pm3ForegroundService : Service() {
         ensureChannel()
         val notification = buildNotification(title, detail, showStop)
         val started = startForegroundSafely(notification, preferConnectedDevice)
-        if (!started) {
+        startPending = false
+        if (!started || stopPending) {
+            stopPending = false
             releaseWakeLock()
+            if (started) stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    // Android 15 limits how long a dataSync service may run in the background each day
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        dataSyncExhausted = true
+        releaseWakeLock()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+        onBackgroundTimeLimit?.invoke()
     }
 
     private fun acquireWakeLock() {
@@ -67,14 +83,15 @@ class Pm3ForegroundService : Service() {
                 PowerManager.PARTIAL_WAKE_LOCK,
                 "ProxmarkPocket:ActiveRfCompute"
             ).apply { setReferenceCounted(false) }.also { cpuWakeLock = it }
-            if (!wl.isHeld) {
-                // 15-minute safety cap ensures WakeLock can never leak indefinitely.
-                wl.acquire(15L * 60L * 1000L)
-            }
+            // The timeout keeps the lock from leaking; renewing it covers jobs that run for hours.
+            wl.acquire(WAKE_LOCK_TIMEOUT_MS)
+            handler.removeCallbacks(renewWakeLock)
+            handler.postDelayed(renewWakeLock, WAKE_LOCK_RENEW_MS)
         }
     }
 
     private fun releaseWakeLock() {
+        handler.removeCallbacks(renewWakeLock)
         runCatching {
             cpuWakeLock?.let { if (it.isHeld) it.release() }
         }
@@ -155,9 +172,29 @@ class Pm3ForegroundService : Service() {
         private const val EXTRA_DETAIL = "detail"
         private const val EXTRA_BUSY = "busy"
         private const val EXTRA_PREFER_CONNECTED_DEVICE = "prefer_connected_device"
+        private const val WAKE_LOCK_TIMEOUT_MS = 15L * 60L * 1000L
+        private const val WAKE_LOCK_RENEW_MS = 10L * 60L * 1000L
 
         @Volatile
         var onStopRequested: (() -> Unit)? = null
+
+        @Volatile
+        var onBackgroundTimeLimit: (() -> Unit)? = null
+
+        // from startForegroundService until the service has answered with startForeground
+        @Volatile
+        private var startPending = false
+
+        @Volatile
+        private var stopPending = false
+
+        @Volatile
+        private var dataSyncExhausted = false
+
+        /** Opening the app restores the dataSync allowance. */
+        fun onAppForegrounded() {
+            dataSyncExhausted = false
+        }
 
         fun update(
             context: Context,
@@ -166,18 +203,27 @@ class Pm3ForegroundService : Service() {
             busy: Boolean,
             preferConnectedDevice: Boolean = true
         ) {
+            stopPending = false
+            // Android would refuse the start, and a refused start crashes the app
+            if (dataSyncExhausted && !preferConnectedDevice) return
             val intent = Intent(context, Pm3ForegroundService::class.java).apply {
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_DETAIL, detail)
                 putExtra(EXTRA_BUSY, busy)
                 putExtra(EXTRA_PREFER_CONNECTED_DEVICE, preferConnectedDevice)
             }
+            startPending = true
             runCatching {
                 ContextCompat.startForegroundService(context, intent)
-            }
+            }.onFailure { startPending = false }
         }
 
         fun stop(context: Context) {
+            if (startPending) {
+                // stopping before startForeground crashes the app, so the service stops itself
+                stopPending = true
+                return
+            }
             val intent = Intent(context, Pm3ForegroundService::class.java).apply {
                 action = ACTION_STOP_SERVICE
             }
