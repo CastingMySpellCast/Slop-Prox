@@ -50,7 +50,11 @@ Last full run: 705 app, 37 flashing, 8 client, 40 card data and 8 clone tests pa
 
 ## Open work
 
-- The bugs from the code review and the release audit (F01-F18) are fixed.
+- The release audit (F01-F18) and the first batch of the code review (4 critical, 15 high, 5 medium)
+  are fixed. The other 100 or so review findings are only now being checked and fixed. Among them:
+  viewing another dump in the Vault makes it the source of the guided clone, a card decoder's "UID"
+  line can replace the scanned card and drop the clone steps, and the antenna tune meter can report
+  a tag when there is none.
 - `native/test/audit-findings.md` on `claude/iceman-parity-tests` still lists test gaps.
 - `ToolsScreen.kt`, `VaultUi.kt`, `Commands.kt` and the other larger screens still style themselves
   instead of using `ui/`.
