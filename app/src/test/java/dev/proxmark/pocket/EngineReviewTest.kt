@@ -56,6 +56,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -254,6 +255,26 @@ class EngineReviewTest {
         client.ensureStarted()
         launcher.client.emit(launcher.client.marker("prompt") + "[offline] pm3 --> \n[!!] link lost\n")
         eventually("the message after the prompt") { "[!!] link lost" in idle }
+        client.kill()
+    }
+
+    @Test
+    fun aClientThatHangsWhileStartingIsStoppedSoTheNextOneStartsAfresh() {
+        val launcher = FakeLauncher()
+        // the first one never shows a prompt
+        val hung = FakeProcess()
+        var starts = 0
+        val client = Pm3Client(object : Pm3Launcher by launcher {
+            override fun start(columns: Int, extra: Map<String, String>): Process =
+                if (starts++ == 0) hung else launcher.start(columns, extra)
+        })
+        val failure = assertThrows(IOException::class.java) { client.ensureStarted(timeoutMs = 200) }
+        assertEquals("The Proxmark3 client did not start in time.", failure.message)
+        assertFalse(client.isRunning)
+
+        client.ensureStarted()
+        assertTrue(client.isRunning)
+        assertEquals(2, starts)
         client.kill()
     }
 

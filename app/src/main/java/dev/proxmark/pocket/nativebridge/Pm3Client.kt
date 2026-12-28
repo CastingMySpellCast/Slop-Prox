@@ -102,7 +102,7 @@ class Pm3Client(
     /** Starts the client if needed and waits for its first prompt. Startup output goes to [sink]. */
     @Throws(IOException::class)
     fun ensureStarted(sink: (ByteArray) -> Unit = {}, timeoutMs: Long = 120_000) {
-        lock.withLock {
+        val late = lock.withLock {
             if (state == State.IDLE || state == State.BUSY || (state == State.PROMPT && startup == null)) return
             if (state == State.STOPPED) {
                 val secret = newMarkerSecret()
@@ -118,9 +118,15 @@ class Pm3Client(
                 read(started, secret)
             }
             val run = startup ?: return
-            if (!await(run, timeoutMs)) throw IOException("The Proxmark3 client did not start in time.")
-            if (run.exited) throw IOException("The Proxmark3 client exited (${exitCode ?: "?"}) while starting.")
+            if (await(run, timeoutMs)) {
+                if (run.exited) throw IOException("The Proxmark3 client exited (${exitCode ?: "?"}) while starting.")
+                return
+            }
+            run
         }
+        // left running, one that hangs while starting would hold up every command after it
+        kill(late)
+        throw IOException("The Proxmark3 client did not start in time.")
     }
 
     /**
@@ -261,8 +267,14 @@ class Pm3Client(
 
     /** Stops the client without blocking. The next command starts a new one, offline. */
     fun kill() {
+        kill(null)
+    }
+
+    /** [hung] limits this to the start that was waited for: another may be under way by now. */
+    private fun kill(hung: Run?) {
         // forget it at once, so a command sent right now starts a fresh client
         val running = lock.withLock {
+            if (hung != null && startup !== hung) return
             cancels++
             val alive = process ?: return
             stopped(EXITED)
