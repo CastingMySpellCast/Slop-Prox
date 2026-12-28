@@ -151,6 +151,16 @@ def iso14443a_reader(dev, pkt):
         dev.reply("CMD_HF_ISO14443A_READER", struct.pack("<HBB", len(reply), 0, 0) + reply)
 
 
+@on("CMD_HF_ISO14443A_ENUM")
+def iso14443a_enum(dev, pkt):
+    """Replies iso14a_enum_t: count, flags, then uid[10], uidlen, sak, atqa[2], type per tag."""
+    cards = b""
+    if hasattr(dev.hf, "atqa"):  # one 14a card at most; the firmware reads ATQA only with several
+        uid = dev.hf.uid
+        cards = uid + bytes(10 - len(uid)) + bytes([len(uid), dev.hf.sak, 0, 0, 0])
+    dev.reply("CMD_HF_ISO14443A_ENUM", bytes([1 if cards else 0, 0]) + cards)
+
+
 def _weak_nonce(seed):
     """A 32-bit nonce that `validate_prng_nonce` (common/crapto1/crypto1.c)
     accepts: feed the swapped top half through its 16-bit filter and put the
