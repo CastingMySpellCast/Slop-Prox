@@ -57,7 +57,11 @@ internal data class PassportKey(
         }
         // all three or none: with less the client silently tries without a key
         if (documentNumber.isEmpty()) return "Enter the document number."
-        if (documentNumber.length > NUMBER_LENGTH) return longNumber(documentNumber.length)
+        // typed by hand this is most often a slip: the check digit that follows the number came along
+        if (documentNumber.length > NUMBER_LENGTH) {
+            return "The document number is up to $NUMBER_LENGTH characters: leave out the check digit that follows " +
+                "it in the MRZ. If the printed number really is longer, the MRZ cannot open this chip, so use the CAN."
+        }
         if (!documentNumber.all(::mrzCharacter)) return "The document number is up to 9 of 0-9, A-Z and <."
         dateProblem(dateOfBirth)?.let { return "Date of birth: $it." }
         dateProblem(dateOfExpiry)?.let { return "Date of expiry: $it." }

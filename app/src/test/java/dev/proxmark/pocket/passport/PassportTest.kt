@@ -345,6 +345,11 @@ class PassportTest {
         val line2 = PassportKey(line2 = "D23145890<UTO7408122F12041597349<<<<<<<<<<<<")
         assertTrue(line2.problem().orEmpty(), "CAN" in line2.problem().orEmpty())
         assertNull(PassportKey(line2 = SyntheticPassport.LINE2).problem())
+        // a number typed with the check digit behind it is a slip to correct first
+        for (slip in listOf("L898902C36", "L898902C<3")) {
+            val problem = PassportKey(slip, "740812", "120415").problem().orEmpty()
+            assertTrue(problem, "leave out the check digit" in problem)
+        }
     }
 
     @Test fun aLongNumberInAPhotoClearsTheFormOfTheDocumentBefore() {
