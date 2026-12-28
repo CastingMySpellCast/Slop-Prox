@@ -8,12 +8,16 @@ permissions:
 concurrency:
   # per event too: a manual run builds everything, and a later push must not cancel it
   group: android-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  # a push does not cancel the run before it: the APKs and caches only come out of a run that
+  # gets to the end, and pushes arrive faster than that.  One run waits, a newer one replaces it.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test-and-build:
-    runs-on: ubuntu-latest
-    # an uncached run builds the firmware and the native code for each ABI
-    timeout-minutes: 180
+    # pinned: the image decides which arm-none-eabi-gcc compiles what gets flashed
+    runs-on: ubuntu-26.04
+    # an uncached run builds the firmware and the native code for each ABI; with every
+    # standalone mode (releases and manual runs) the firmware alone takes hours
+    timeout-minutes: ${{ (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && 360 || 180 }}
     env:
       # the standalone-mode images are by far the slowest part to build: releases (v* tags)
       # and manual runs have them, branch and pull request builds only each platform's default
@@ -28,6 +32,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: true
+          # the build runs third-party code (pip, cargo, Gradle): leave no token in .git
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -36,7 +42,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib ccache nasm \
+            gcc-arm-none-eabi libnewlib-arm-none-eabi ccache nasm \
             libbz2-dev liblz4-dev zlib1g-dev pkg-config ninja-build bison
       - name: Install Android NDK and CMake
         run: |
@@ -47,14 +53,17 @@ jobs:
       - name: Identify the pinned Proxmark3 sources
         id: pm3
         run: echo "commit=$(git -C third_party/proxmark3 rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Cache native downloads and compiler cache
-        uses: actions/cache@v4
+      # restored here and saved at the end, also after a failed test (actions/cache would not)
+      - name: Restore native downloads and compiler cache
+        id: downloads
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/pm3-android
           key: pm3-android-${{ steps.pm3.outputs.commit }}-${{ hashFiles('native/build.py', 'native/patches/**') }}
           restore-keys: pm3-android-
-      - name: Cache Rust crates
-        uses: actions/cache@v4
+      - name: Restore Rust crates
+        id: cargo
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
@@ -62,6 +71,13 @@ jobs:
             app/build/pm3/work/cargo-target
           key: cargo-${{ runner.os }}-${{ hashFiles('native/build.py') }}
           restore-keys: cargo-${{ runner.os }}-
+      # a digest of the patched firmware sources, the platform table, the build code and the
+      # toolchain: a change to the client or the app alone does not rebuild the images
+      - name: Identify the firmware inputs
+        id: inputs
+        run: |
+          key="$(python3 native/build.py --firmware-key --firmware "$FIRMWARE")"
+          echo "firmware=firmware-$key" >> "$GITHUB_OUTPUT"
       # native/build.py skips the firmware step when its stamp matches these inputs
       - name: Restore firmware images
         id: firmware
@@ -70,7 +86,7 @@ jobs:
           path: |
             app/build/pm3/assets/pm3/firmware
             app/build/pm3/work/stamps/firmware
-          key: firmware-${{ env.FIRMWARE }}-${{ steps.pm3.outputs.commit }}-${{ hashFiles('native/build.py', 'native/patches/**') }}
+          key: ${{ steps.inputs.outputs.firmware }}
       # on its own and saved at once, so a later failure does not throw away this slow step
       - name: Build firmware
         run: python3 native/build.py --abis "" --firmware "$FIRMWARE"
@@ -135,13 +151,32 @@ jobs:
             app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           compression-level: 0
-      - name: Keep the native build logs of a failed run
+      - name: Keep the test reports and native build logs of a failed run
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: native-build-logs
-          path: app/build/pm3/work/logs
+          name: failure-logs
+          path: |
+            app/build/pm3/work/logs
+            app/build/pm3-host/build.log
+            app/build/reports/tests
+            app/build/test-results
           if-no-files-found: ignore
+      - name: Save native downloads and compiler cache
+        if: always() && steps.downloads.outputs.cache-primary-key != '' && steps.downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/pm3-android
+          key: ${{ steps.downloads.outputs.cache-primary-key }}
+      - name: Save Rust crates
+        if: always() && steps.cargo.outputs.cache-primary-key != '' && steps.cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/build/pm3/work/cargo-target
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
       - name: Publish GitHub Release with APKs (on v* tags)
         if: startsWith(github.ref, 'refs/tags/v')
         env:
