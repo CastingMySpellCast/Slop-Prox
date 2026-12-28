@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import dev.proxmark.pocket.screens.CheckScreen
 import dev.proxmark.pocket.screens.cramped
+import dev.proxmark.pocket.screens.icon
 import dev.proxmark.pocket.screens.signal
 import dev.proxmark.pocket.ui.*
 
@@ -161,7 +162,7 @@ private fun ConnectionChip(app: AppScope, cramped: Boolean) {
     // Nothing can be connected while an offline command runs.
     val usable = model.connected || !model.busy
     if (cramped) IconButton(onClick = connect, enabled = usable) {
-        Symbol(if (model.connected) R.drawable.ic_bluetooth_connected else R.drawable.ic_link,
+        Symbol(if (model.connected) model.transport.icon else R.drawable.ic_link,
             label, tint = if (model.connected) colorScheme.tertiary else colorScheme.onSurfaceVariant)
     } else Surface(onClick = connect, enabled = usable, shape = Corner.chip, color = colorScheme.surfaceContainer) {
         Status(model.signal, label, Modifier.padding(horizontal = 10.dp, vertical = 6.dp))

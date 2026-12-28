@@ -24,6 +24,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.core.view.drawToBitmap
 import androidx.lifecycle.ViewModelProvider
+import dev.proxmark.pocket.screens.icon
+import dev.proxmark.pocket.transport.TransportKind
 import dev.proxmark.pocket.ui.darkColors
 import dev.proxmark.pocket.ui.iconCatalog
 import dev.proxmark.pocket.ui.lightColors
@@ -178,6 +180,14 @@ class UiTest {
 
     private fun assertLaunchColor(expected: Color) =
         assertEquals(expected.toArgb(), ui.activity.getColor(R.color.launch_background))
+
+    @Test fun theConnectionIconMatchesTheLinkInUse() {
+        assertEquals(R.drawable.ic_usb, TransportKind.USB_OTG.icon)
+        assertEquals(R.drawable.ic_wifi, TransportKind.WIFI_TCP.icon)
+        assertEquals(R.drawable.ic_bluetooth_connected, TransportKind.BLUETOOTH_CLASSIC.icon)
+        assertEquals(R.drawable.ic_bluetooth_connected, TransportKind.BLE.icon)
+        assertEquals(R.drawable.ic_link, TransportKind.DEMO.icon)
+    }
 
     @Test fun iconCatalogIsComplete() {
         val shipped = R.drawable::class.java.fields.filter { it.name.startsWith("ic_") }.map { it.getInt(null) }

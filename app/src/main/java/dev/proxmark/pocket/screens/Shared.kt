@@ -6,6 +6,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import dev.proxmark.pocket.AppScope
 import dev.proxmark.pocket.PocketModel
+import dev.proxmark.pocket.R
+import dev.proxmark.pocket.transport.TransportKind
 import dev.proxmark.pocket.ui.Action
 import dev.proxmark.pocket.ui.Signal
 import dev.proxmark.pocket.ui.Tag
@@ -17,6 +19,15 @@ val PocketModel.signal get() = when {
     connecting -> Signal.Busy
     connected -> Signal.On
     else -> Signal.Off
+}
+
+/** The icon of the link a reader is connected over. */
+val TransportKind.icon get() = when (this) {
+    TransportKind.USB_OTG -> R.drawable.ic_usb
+    TransportKind.WIFI_TCP -> R.drawable.ic_wifi
+    TransportKind.BLUETOOTH_CLASSIC, TransportKind.BLE -> R.drawable.ic_bluetooth_connected
+    // The demo reader has no cable or radio to show.
+    TransportKind.DEMO, TransportKind.OFFLINE -> R.drawable.ic_link
 }
 
 /** A narrow phone or large text, where two things side by side get squeezed. */
