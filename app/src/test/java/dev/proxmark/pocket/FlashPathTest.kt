@@ -237,12 +237,15 @@ class FlashPathTest {
         assertFlashed(reader.flash(), fullimage)
     }
 
-    private fun flashOutdatedBootloader(act: () -> Unit): Pm3Result {
+    private fun flashOutdatedBootloader(whileWaiting: () -> Unit = {}, act: () -> Unit): Pm3Result {
         val image = File(firmware, "generic-256/fullimage.elf")
         var result: Pm3Result? = null
         val flashing = thread { result = flash(request(image)) }
         val deadline = System.nanoTime() + 60_000_000_000L
-        while ("CTRL-C to cancel" !in text() && flashing.isAlive && System.nanoTime() < deadline) Thread.sleep(20)
+        while ("CTRL-C to cancel" !in text() && flashing.isAlive && System.nanoTime() < deadline) {
+            whileWaiting()
+            Thread.sleep(20)
+        }
         assertTrue(text(), "CTRL-C to cancel" in text())
         Thread.sleep(300)
         assertTrue(reader!!.named("write").isEmpty())
@@ -259,6 +262,17 @@ class FlashPathTest {
 
         assertTrue(text(), result.ok)
         assertFlashed(reader!!.flash(), File(firmware, "generic-256/fullimage.elf"))
+    }
+
+    @Test
+    fun enterPressedBeforeTheQuestionDoesNotAnswerIt() {
+        reader("old_bootloader" to true, "flash_kb" to 256)
+        // the helper fails if anything is written before the answer to the question
+        val result = flashOutdatedBootloader(whileWaiting = { manager.sendInput("") }) {
+            assertTrue(manager.sendInput(""))
+        }
+
+        assertTrue(text(), result.ok)
     }
 
     @Test

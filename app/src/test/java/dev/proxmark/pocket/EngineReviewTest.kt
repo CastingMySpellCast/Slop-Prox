@@ -17,6 +17,7 @@ import dev.proxmark.pocket.nativebridge.StreamingUtf8Collector
 import dev.proxmark.pocket.transport.HardwareLink
 import dev.proxmark.pocket.transport.TransportKind
 import java.io.ByteArrayInputStream
+import android.content.pm.ServiceInfo
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -45,6 +46,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -484,6 +486,13 @@ class EngineReviewTest {
         Pm3ForegroundService.update(app, "Flashing", "no reader", busy = true)
         Pm3ForegroundService.stop(app)
         assertNull(shadowOf(app).nextStoppedService)
+    }
+
+    @Test
+    fun theServiceStopsWhenAndroidSaysItsTimeIsUp() {
+        val service = Robolectric.buildService(Pm3ForegroundService::class.java).create().get()
+        service.onTimeout(1, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        assertTrue(shadowOf(service).isStoppedBySelf)
     }
 
     @Test

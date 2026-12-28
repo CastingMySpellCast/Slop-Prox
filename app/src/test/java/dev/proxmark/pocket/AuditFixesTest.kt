@@ -341,6 +341,18 @@ class AuditFixesTest {
         }
     }
 
+    @Test fun p0_4_bleWriteGateReportsAWriteThePeripheralRefused() {
+        val gate = BleWriteGate(timeoutMs = 1_000L)
+        try {
+            gate.performWrite { gate.onWriteComplete(133); true }
+            fail("A failed write must not count as delivered")
+        } catch (expected: IOException) {
+            assertTrue(expected.message!!.contains("133"))
+        }
+        // and the next one starts clean
+        gate.performWrite { gate.onWriteComplete(); true }
+    }
+
     // ==================== P0-5: FileStaging traversal, null stream, size cap & workspace containment ====================
 
     @Test fun p0_5_fileStagingSanitizesTraversalRejectsNullStreamAndEnforcesSizeLimit() {

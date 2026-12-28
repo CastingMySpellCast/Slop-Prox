@@ -61,6 +61,13 @@ class Pm3ForegroundService : Service() {
         return START_NOT_STICKY
     }
 
+    // Android 15 gives dataSync six hours a day and crashes an app that does not stop when told
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        releaseWakeLock()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     private fun acquireWakeLock() {
         runCatching {
             val pm = getSystemService(PowerManager::class.java) ?: return
@@ -91,7 +98,11 @@ class Pm3ForegroundService : Service() {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
             )
         } else {
-            intArrayOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            // the other type once dataSync's hours are used up: stopping without startForeground crashes
+            intArrayOf(
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            )
         }
         for (fgsType in candidates) {
             val ok = try {

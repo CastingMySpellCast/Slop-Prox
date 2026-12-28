@@ -165,6 +165,8 @@ class ProcessPm3Engine(
 
     override fun sendInput(text: String): Boolean {
         val running = tool ?: return client.sendInput(text)
+        // a flasher reads its one answer when it asks: input before then would answer it unseen
+        if (flashing && !awaitingConfirmation) return false
         return try {
             running.outputStream.write((Pm3Client.sanitize(text.trimEnd('\r', '\n')) + "\n").toByteArray())
             running.outputStream.flush()
