@@ -553,8 +553,6 @@ class Reader:
         for pos in range(0, count, 512):
             piece = source[pos:pos + 512]
             self._send_old(conn, CMD_READ_MEM_DOWNLOADED, pos, len(piece), data=piece)
-            # no faster than full speed USB, or the client's reply buffer overflows
-            time.sleep(0.0004)
         self._send_old(conn, CMD_ACK, 1)
 
 
