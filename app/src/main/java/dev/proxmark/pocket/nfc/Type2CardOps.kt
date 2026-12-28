@@ -56,7 +56,9 @@ data class Type2WriteReport(
     /** Set when nothing was attempted. */
     val refusal: String? = null,
     /** User pages the dump holds that this tag was not given, because its user area ends before them. */
-    val leftOut: List<Int> = emptyList()
+    val leftOut: List<Int> = emptyList(),
+    /** The tag's kind could not be told, so it was only trusted with pages 4..15. It may hold more. */
+    val unidentified: Boolean = false
 ) {
     val ok: Boolean
         get() = refusal == null && !cardGone && failed.isEmpty() && leftOut.isEmpty() && written.isNotEmpty()
@@ -122,6 +124,7 @@ object Type2Ops {
         val skipped = ArrayList<PageIssue>()
         val notes = ArrayList<String>()
         var leftOut = emptyList<Int>()
+        var unidentified = false
         var target = "Type 2 tag"
         var gone = false
         try {
@@ -150,11 +153,13 @@ object Type2Ops {
             val ownTail = !noVersion && (sourcePages ?: 0) == 0 && !MfuLayout.isKnownPageCount(dumpPages) &&
                 dumpPages <= (identity.layout?.pages ?: 0)
             leftOut = if (ownTail) emptyList() else (range.last + 1..minOf(sourceUserLast, dumpPages - 1)).filterNot(::unread)
-            if (leftOut.isNotEmpty()) {
+            unidentified = identity.layout == null
+            if (unidentified) {
+                notes += "The tag was not identified, so only pages 4..15 were written."
+            } else if (leftOut.isNotEmpty()) {
                 notes += "The tag holds user pages up to $targetUserLast; " +
                     "pages ${leftOut.first()}..${leftOut.last()} of the dump were not written."
             }
-            if (identity.layout == null) notes += "The tag was not identified, so only pages 4..15 were written."
             // A dump of part of a tag does not hold the rest of its user area. Without a version nothing says how
             // large that was, so a file that stops short of page 39 is measured against the largest such part.
             val absent = dumpPages..minOf(if (noVersion && dumpPages < 40) 39 else sourceUserLast, targetUserLast)
@@ -186,7 +191,7 @@ object Type2Ops {
         } catch (_: CardGone) {
             gone = true
         }
-        return Type2WriteReport(target, written, failed, skipped, notes, gone, leftOut = leftOut)
+        return Type2WriteReport(target, written, failed, skipped, notes, gone, leftOut = leftOut, unidentified = unidentified)
     }
 
     private fun writeConfig(

@@ -458,6 +458,28 @@ class PhoneCardOpsTest {
     }
 
     @Test
+    fun aTagThatCouldNotBeIdentifiedIsNotCalledTooSmall() {
+        // An NTAG213 that loses both version replies, and a 45-page tag that has none.
+        val genuine = FakeType2Card()
+        var unanswered = 2
+        val flaky = object : RawCard by genuine {
+            override fun transceive(command: ByteArray): ByteArray? =
+                if (command[0] == 0x60.toByte() && command.size == 1 && unanswered-- > 0) null else genuine.transceive(command)
+        }
+        for (card in listOf(flaky, FakeType2Card(45, null))) {
+            val report = Type2Ops.write(card, Type2WritePlan(ntagDump()))
+            assertEquals((4..15).toList(), report.written)
+            assertFalse(report.ok)
+            val headline = PhoneNfcOperations.type2Headline(report)
+            assertTrue(headline, "could not be identified" in headline && "too small" !in headline)
+            assertTrue(report.notes.toString(), report.notes.none { "holds user pages" in it })
+        }
+        // A tag known to be small still is one.
+        val small = PhoneNfcOperations.type2Headline(Type2Ops.write(FakeType2Card(16, null), Type2WritePlan(ntagDump())))
+        assertTrue(small, "too small for pages 16..39" in small)
+    }
+
+    @Test
     fun aLostVersionReplyDoesNotPutUserDataOnAConfigurationPage() {
         for (lost in 1..2) {
             // An NTAG212: user pages end at 35, and configuration starts right after.

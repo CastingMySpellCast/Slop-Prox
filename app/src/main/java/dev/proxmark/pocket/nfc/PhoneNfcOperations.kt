@@ -546,21 +546,25 @@ object PhoneNfcOperations {
         sb.appendLine("[+] Wrote ${report.written.size} page(s) · failed: ${report.failed.size}")
         return PhoneNfcOpResult(
             ok = report.ok,
-            headline = when {
-                report.refusal != null -> "Nothing written: ${report.refusal}"
-                report.cardGone -> "Tag moved mid-write (${report.written.size} pages written). Write again."
-                report.failed.isNotEmpty() -> "Wrote ${report.written.size} pages, ${report.failed.size} failed"
-                report.leftOut.isNotEmpty() ->
-                    "Wrote ${report.written.size} pages; the tag is too small for pages " +
-                        "${report.leftOut.first()}..${report.leftOut.last()}"
-                report.written.isEmpty() -> "Nothing written"
-                report.skipped.isNotEmpty() -> "Wrote ${report.written.size} pages, ${report.skipped.size} skipped"
-                else -> "Wrote ${report.written.size} pages"
-            },
+            headline = type2Headline(report),
             logText = sb.toString(),
             scan = scan,
             tagLost = report.cardGone
         )
+    }
+
+    internal fun type2Headline(report: Type2WriteReport): String = when {
+        report.refusal != null -> "Nothing written: ${report.refusal}"
+        report.cardGone -> "Tag moved mid-write (${report.written.size} pages written). Write again."
+        report.failed.isNotEmpty() -> "Wrote ${report.written.size} pages, ${report.failed.size} failed"
+        report.leftOut.isNotEmpty() && report.unidentified ->
+            "The tag could not be identified, so nothing past page 15 was written. Try again."
+        report.leftOut.isNotEmpty() ->
+            "Wrote ${report.written.size} pages; the tag is too small for pages " +
+                "${report.leftOut.first()}..${report.leftOut.last()}"
+        report.written.isEmpty() -> "Nothing written"
+        report.skipped.isNotEmpty() -> "Wrote ${report.written.size} pages, ${report.skipped.size} skipped"
+        else -> "Wrote ${report.written.size} pages"
     }
 
     private fun runWriteNdef(
