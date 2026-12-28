@@ -1,8 +1,10 @@
 package dev.proxmark.pocket
 
 import android.content.Intent
-import android.graphics.BitmapFactory
+import android.net.Uri
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
@@ -26,6 +28,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.proxmark.pocket.nativebridge.Pm3Resources
+import dev.proxmark.pocket.plot.LoadedPicture
+import dev.proxmark.pocket.plot.decodePicture
 import dev.proxmark.pocket.tools.SampleTrace
 import dev.proxmark.pocket.tools.SampleTraceKind
 import java.io.File
@@ -160,28 +164,46 @@ private fun MonospaceTextView(text: String) {
     }
 }
 
+/**
+ * Shows an HTML or SVG file. The workspace also holds imported files, so the page may not run
+ * scripts, load anything from the network or go anywhere else.
+ */
+internal fun WebView.showWorkspaceFile(file: File) {
+    val page = Uri.fromFile(file).toString()
+    settings.apply {
+        allowFileAccess = true
+        allowContentAccess = false
+        blockNetworkLoads = true
+        javaScriptEnabled = false
+    }
+    webViewClient = object : WebViewClient() {
+        // only jumps within the page: a link or redirect would leave the app for a browser
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
+            request.url.toString().substringBefore('#') != page
+    }
+    loadUrl(page)
+}
+
 @Composable
 private fun HtmlFileView(file: File) {
     Surface(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(420.dp)) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    settings.allowFileAccess = true
-                    settings.javaScriptEnabled = false
-                }
-            },
-            update = { webView -> webView.loadUrl("file://${file.absolutePath}") }
+            factory = { ctx -> WebView(ctx) },
+            update = { webView -> webView.showWorkspaceFile(file) }
         )
     }
 }
 
 @Composable
 private fun ImageFileView(file: File) {
-    val bitmapState by produceState<android.graphics.Bitmap?>(initialValue = null, file) {
-        value = withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull() }
+    var decoding by remember(file) { mutableStateOf(true) }
+    val picture by produceState<LoadedPicture?>(initialValue = null, file) {
+        // scaled down if it is very large, which would otherwise end the app
+        value = withContext(Dispatchers.IO) { runCatching { decodePicture(file) }.getOrNull() }
+        decoding = false
     }
-    val bitmap = bitmapState
+    val bitmap = picture?.bitmap
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = colorScheme.surfaceContainerLowest,
@@ -189,7 +211,10 @@ private fun ImageFileView(file: File) {
     ) {
         if (bitmap == null) {
             Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
-                Text("Couldn't decode this image.", color = colorScheme.onSurfaceVariant)
+                Text(
+                    if (decoding) "Loading…" else "Couldn't decode this image.",
+                    color = colorScheme.onSurfaceVariant
+                )
             }
         } else {
             Image(
