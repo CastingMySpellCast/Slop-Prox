@@ -395,6 +395,17 @@ class FlagshipFeaturesTest {
         targetDic.delete()
     }
 
+    @Test fun savingAWaveformKeepsTheWholeTraceNotOnlyWhatTheCardShows() {
+        val model = PocketModel(RuntimeEnvironment.getApplication())
+        val trace = IntArray(70_000) { it % 200 - 100 }
+        model.controller.plotGraph = dev.proxmark.pocket.plot.graph(samples = trace)
+        model.controller.waveformSamples = trace.copyOf(65_536)
+        val file = model.saveWaveformToVault()
+        assertNotNull(file)
+        assertEquals(70_000, file!!.readLines().size)
+        file.delete()
+    }
+
     @Test fun phoneNfcScannerDecodesNdefAndFeedsGuidedWorkflow() {
         assertEquals("MIFARE Classic 1K", PhoneNfcScanner.inferCardType("08", listOf("NfcA"), null, null))
         assertEquals("MIFARE Classic 4K", PhoneNfcScanner.inferCardType("18", listOf("NfcA"), null, null))

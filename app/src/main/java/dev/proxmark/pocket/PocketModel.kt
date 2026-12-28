@@ -1181,8 +1181,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun refreshWaveform(autoShow: Boolean = true) = controller.refreshWaveform(autoShow)
 
     fun saveWaveformToVault(): File? {
-        val samples = waveformSamples
-        if (samples.isEmpty()) return null
+        if (waveformSamples.isEmpty()) return null
+        // the card shows only the start of a long trace, the whole of it is saved
+        val samples = controller.plotGraph?.samples ?: waveformSamples
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val base = Pm3Resources.pm3Dir(getApplication()).apply { mkdirs() }
         val file = File(base, "lf_capture_$stamp.pm3")
