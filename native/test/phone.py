@@ -142,6 +142,7 @@ class Phone(emulate.Runtime):
     def popen_arguments(self, binary, args, cwd=None, env=None):
         environment = self.environment()
         environment.update(env or {})
+        environment = {k: v for k, v in environment.items() if v is not None}  # None removes one
         root, directory = str(self.root), cwd or self.inside(self.home)
 
         def enter():
@@ -165,6 +166,7 @@ def main():
     parser.add_argument("--abi", default="arm64-v8a", choices=emulate.IMAGES)
     parser.add_argument("--out", type=Path, default=emulate.ROOT / "app/build/pm3")
     parser.add_argument("--cwd", help="directory inside the phone, default the app's home")
+    parser.add_argument("--no-markers", action="store_true", help="output as on a desktop, without the app's markers")
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("-c", "--command", action="append", default=[], help="client command, repeatable")
     parser.add_argument("--exec", nargs=argparse.REMAINDER, help="run a binary with this process's stdio")
@@ -173,7 +175,8 @@ def main():
     if SHARED.is_dir():
         phone.share_directory()
     if args.exec:
-        run = phone.popen_arguments(args.exec[0], args.exec[1:], args.cwd)
+        env = {"PM3_APP_MARKERS": None} if args.no_markers else None
+        run = phone.popen_arguments(args.exec[0], args.exec[1:], args.cwd, env)
         raise SystemExit(subprocess.run(**run).returncode)
     sys.stdout.write(phone.client(args.command or ["hw version"], timeout=args.timeout))
 

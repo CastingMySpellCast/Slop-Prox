@@ -64,7 +64,7 @@ class Sides:
         try:
             if side == "android":
                 result = self.device.run(args=[], stdin=text, timeout=timeout, cwd=str(work),
-                                         env={"HOME": str(home), "PM3_APP_MARKERS": ""})
+                                         env={"HOME": str(home), "PM3_APP_MARKERS": None})
             else:
                 env = {"HOME": str(home), "PM3_SHARE_DIR": str(BASE / "share"), "PATH": os.environ["PATH"],
                        "PYTHONPATH": self.pythonpath or "", "TMPDIR": str(home), "LANG": "C.UTF-8"}

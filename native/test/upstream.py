@@ -45,7 +45,7 @@ def prepare(args):
     here = Path(__file__).resolve().parent
     # the test script's own mktemp and redirections run as root, the app does not
     run = (f"chown -R {phone.UID}:{phone.UID} {phone.SHARED}\nexec {shlex.quote(sys.executable)} {shlex.quote(str(here / 'phone.py'))} --abi {args.abi} "
-           f"--out {shlex.quote(str(args.out))} --cwd \"$PWD\" --exec")
+           f"--out {shlex.quote(str(args.out))} --cwd \"$PWD\" --no-markers --exec")
 
     client = phone.SHARED / "bin/proxmark3"
     wrapper(client, f'{run} libpm3.so "$@"')
