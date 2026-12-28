@@ -1,6 +1,9 @@
 package dev.proxmark.pocket.nfc
 
+import android.nfc.Tag
+import android.os.Bundle
 import dev.proxmark.pocket.HostPm3Launcher
+import dev.proxmark.pocket.PhoneNfcScanner
 import dev.proxmark.pocket.nfc.FakeClassicCard.Companion.TRANSPORT
 import dev.proxmark.pocket.nfc.FakeClassicCard.Companion.hex
 import dev.proxmark.pocket.tools.DumpDocument
@@ -21,6 +24,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 /** Robolectric only provides org.json here. */
 @RunWith(RobolectricTestRunner::class)
@@ -535,5 +539,36 @@ class PhoneCardOpsTest {
         val output = client("hf 15 view -f ${file.absolutePath}")
         assertTrue(output, output.contains("E0 04 33 44 55 66 77 88"))
         assertTrue(output, output.contains("1B 01 02 03"))
+    }
+
+    @Test
+    fun withoutAReportedSizeOnlyTheEndOfMemoryMakesADumpComplete() {
+        // "Block locked" is not the end of memory, and neither is silence.
+        val refusing = FakeVicinityTag(reportsSize = false).also { it.refused += 5; it.refusal = 0x11 }
+        val silent = FakeVicinityTag(reportsSize = false).also { it.unanswered += 5 }
+        for (tag in listOf(refusing, silent)) {
+            val result = Iso15693Ops.dump(tag, tag.uid)
+            assertEquals(5, result.leading)
+            assertFalse(result.complete)
+            assertTrue(PhoneDumpFiles.saveIso15693(root, "E0", result)!!.name.contains("partial"))
+        }
+        val whole = FakeVicinityTag(reportsSize = false)
+        assertTrue(Iso15693Ops.dump(whole, whole.uid).complete)
+    }
+
+    @Test
+    fun anIso15693UidFromThePhoneIsShownTheWayTheClientWritesIt() {
+        val wire = FakeVicinityTag().uid
+        val tag = ReflectionHelpers.callStaticMethod<Tag>(
+            Tag::class.java, "createMockTag",
+            ReflectionHelpers.ClassParameter.from(ByteArray::class.java, wire),
+            // TagTechnology.NFC_V
+            ReflectionHelpers.ClassParameter.from(IntArray::class.java, intArrayOf(5)),
+            ReflectionHelpers.ClassParameter.from(Array<Bundle>::class.java, arrayOf(Bundle())),
+            ReflectionHelpers.ClassParameter.from(Long::class.javaPrimitiveType, 0L)
+        )
+        val scan = PhoneNfcScanner.parseTag(tag)
+        assertEquals("E004334455667788", scan.uidCompact)
+        assertEquals("E0 04 33 44 55 66 77 88", scan.uidHex)
     }
 }

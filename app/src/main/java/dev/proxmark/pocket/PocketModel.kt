@@ -553,8 +553,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun ingestPhoneNfcScan(scan: PhoneNfcScanResult) {
         val text = PhoneNfcScanner.toSyntheticScanOutput(scan)
-        controller.appendOutput(text)
-        controller.setGuidedOutput(text)
+        val shown = text + scan.ndefPreview?.let { PhoneNfcScanner.ndefLine(it) + "\n" }.orEmpty()
+        controller.appendOutput(shown)
+        controller.setGuidedOutput(shown)
         controller.workflow = TagWorkflowEngine.ingest(controller.workflow, "hf 14a info", text)
         controller.checkKnownVaultUidAsync(
             controller.workflow.detectedTag?.uidOrId,

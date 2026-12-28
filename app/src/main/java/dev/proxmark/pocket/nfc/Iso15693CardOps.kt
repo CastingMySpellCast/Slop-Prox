@@ -3,6 +3,8 @@ package dev.proxmark.pocket.nfc
 import org.json.JSONObject
 
 private const val MAX_BLOCKS = 256
+/** READ errors that mean there is no such block, as the client takes them. */
+private val NO_SUCH_BLOCK = setOf(0x0F, 0x10)
 
 /** What a phone read from an ISO 15693 tag. */
 class Iso15693DumpResult(
@@ -17,12 +19,14 @@ class Iso15693DumpResult(
     /** The size the tag reports, or null when it does not say. */
     val declaredBlocks: Int?,
     val locks: Map<Int, Int>,
-    val cardGone: Boolean
+    val cardGone: Boolean,
+    /** For a tag that does not say its size: it was read until it answered that there is no further block. */
+    val reachedEnd: Boolean = false
 ) {
     /** Blocks from 0 without a gap. Only these go into the client's image, so no unread block is restored. */
     val leading: Int = generateSequence(0) { it + 1 }.first { it !in blocks }
 
-    val complete: Boolean get() = !cardGone && leading > 0 && (declaredBlocks == null || leading >= declaredBlocks)
+    val complete: Boolean get() = !cardGone && leading > 0 && (declaredBlocks?.let { leading >= it } ?: reachedEnd)
 
     /** The client's `15693 v5` JSON, or null when block 0 was not read. */
     fun json(): String? {
@@ -70,6 +74,7 @@ object Iso15693Ops {
         val locks = HashMap<Int, Int>()
         var gone = false
         var silent = 0
+        var reachedEnd = false
 
         fun send(command: ByteArray): ByteArray? {
             repeat(2) {
@@ -109,11 +114,15 @@ object Iso15693Ops {
                 if (data != null) {
                     if (blocks.isEmpty()) blockSize = data.size
                     if (data.size == blockSize) blocks[block] = data
-                } else if (declared == null) {
-                    // Without a reported size, the first refused block is the end of memory.
+                }
+                if (declared == null && block !in blocks) {
+                    // Without a reported size only "no such block" marks the end; anything else is a failed read.
+                    reachedEnd = answer != null && answer.size > 1 && answer[0].toInt() and 0x01 != 0 &&
+                        answer[1].toInt() and 0xFF in NO_SUCH_BLOCK
                     break
                 }
             }
+            if (blocks.size == MAX_BLOCKS) reachedEnd = true
 
             // Lock status of each block, where the tag offers it.
             var first = 0
@@ -127,6 +136,6 @@ object Iso15693Ops {
         } catch (_: CardGone) {
             gone = true
         }
-        return Iso15693DumpResult(uid, dsfid, afi, icReference, blockSize, blocks, declared, locks, gone)
+        return Iso15693DumpResult(uid, dsfid, afi, icReference, blockSize, blocks, declared, locks, gone, reachedEnd)
     }
 }

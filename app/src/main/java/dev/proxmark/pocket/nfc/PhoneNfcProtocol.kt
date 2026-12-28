@@ -62,6 +62,7 @@ object PhoneNfcProtocol {
     val DESFIRE_GET_VERSION_1 = hexToBytes("9060000000")!!
     val DESFIRE_MORE = hexToBytes("90AF000000")!!
     val DESFIRE_GET_AIDS = hexToBytes("906A000000")!!
+    val DESFIRE_SELECT_PICC = hexToBytes("905A00000300000000")!!
     val EMV_SELECT_PPSE = hexToBytes("00A404000E325041592E5359532E444446303100")!!
     val NDEF_T4T_AID = hexToBytes("D2760000850101")!!
 

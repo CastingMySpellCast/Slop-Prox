@@ -248,6 +248,10 @@ class FakeVicinityTag(
     /** Wire order: the last byte is E0. */
     val uid = PhoneNfcProtocol.hexToBytes("88776655443304E0")!!
     val refused = HashSet<Int>()
+    /** The READ error the [refused] blocks get; blocks past the end always get 10. */
+    var refusal = 0x10
+    /** Blocks whose READ gets no answer at all. */
+    val unanswered = HashSet<Int>()
     var leaveAfter = -1
 
     override fun transceive(command: ByteArray): ByteArray? {
@@ -258,8 +262,12 @@ class FakeVicinityTag(
                 (if (reportsSize) byteArrayOf((blockCount - 1).toByte(), 3) else ByteArray(0)) + byteArrayOf(0x01)
             0x20 -> {
                 val block = command[2].toInt() and 0xFF
-                if (block >= blockCount || block in refused) byteArrayOf(1, 0x10)
-                else byteArrayOf(0, block.toByte(), 1, 2, 3)
+                when {
+                    block >= blockCount -> byteArrayOf(1, 0x10)
+                    block in refused -> byteArrayOf(1, refusal.toByte())
+                    block in unanswered -> null
+                    else -> byteArrayOf(0, block.toByte(), 1, 2, 3)
+                }
             }
             0x2C -> {
                 val count = (command[3].toInt() and 0xFF) + 1

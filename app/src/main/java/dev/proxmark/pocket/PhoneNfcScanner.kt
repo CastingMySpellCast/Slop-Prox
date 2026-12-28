@@ -62,7 +62,10 @@ object PhoneNfcScanner {
     }
 
     fun parseTag(tag: Tag): PhoneNfcScanResult {
-        val id = tag.id ?: ByteArray(0)
+        val techs = tag.techList.orEmpty().map { it.substringAfterLast('.') }
+        val raw = tag.id ?: ByteArray(0)
+        // Android hands over an ISO 15693 UID as it is sent, E0 last; the client writes it E0 first.
+        val id = if ("NfcV" in techs && raw.size == 8 && raw[7] == 0xE0.toByte()) raw.reversedArray() else raw
         val uidHex = if (id.isNotEmpty()) DumpInspector.hexSpaced(id, 0, id.size) else ""
         val uidCompact = if (id.isNotEmpty()) DumpInspector.hexCompact(id, 0, id.size) else ""
         val nfcA = runCatching { NfcA.get(tag) }.getOrNull()
@@ -73,7 +76,6 @@ object PhoneNfcScanner {
         } else null
         val sakHex = nfcA?.sak?.let { "%02X".format(it.toInt() and 0xFF) }
 
-        val techs = tag.techList.orEmpty().map { it.substringAfterLast('.') }
         val mfcSize = runCatching { MifareClassic.get(tag)?.size }.getOrNull()
         val ulType = runCatching { MifareUltralight.get(tag)?.type }.getOrNull()
         val ndefPreview = runCatching {
@@ -156,6 +158,11 @@ object PhoneNfcScanner {
         scan.atqaHex?.let { appendLine("[+] ATQA: $it") }
         scan.sakHex?.let { appendLine("[+]  SAK: $it") }
         appendLine("[+] ${scan.cardTypeHint}")
-        scan.ndefPreview?.let { appendLine("[+] NDEF: $it") }
     }
+
+    /**
+     * The NDEF content as one line to show. It is whatever the tag holds, so it is not part of
+     * [toSyntheticScanOutput], which is parsed.
+     */
+    fun ndefLine(preview: String): String = "[+] NDEF: " + preview.replace(Regex("\\p{Cntrl}+"), " ")
 }

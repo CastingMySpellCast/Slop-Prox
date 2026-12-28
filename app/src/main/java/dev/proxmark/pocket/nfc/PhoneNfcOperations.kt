@@ -154,13 +154,7 @@ object PhoneNfcOperations {
     ): () -> Unit {
         val adapter = runCatching { NfcAdapter.getDefaultAdapter(activity) }.getOrNull() ?: return {}
         if (!adapter.isEnabled) return {}
-        // The NDEF check is what gives a tag its Ndef or NdefFormatable technology, so writing NDEF needs it.
-        val skipNdef = if (task is PhoneNfcTask.WriteNdef) 0 else NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK
-        val flags = NfcAdapter.FLAG_READER_NFC_A or
-            NfcAdapter.FLAG_READER_NFC_B or
-            NfcAdapter.FLAG_READER_NFC_F or
-            NfcAdapter.FLAG_READER_NFC_V or
-            skipNdef
+        val flags = readerFlags(task)
 
         val handled = java.util.concurrent.atomic.AtomicBoolean(false)
         runCatching {
@@ -187,6 +181,19 @@ object PhoneNfcOperations {
         return { runCatching { adapter.disableReaderMode(activity) } }
     }
 
+    /**
+     * The NDEF check is what gives a tag its Ndef or NdefFormatable technology, so reading or writing NDEF
+     * needs it.
+     */
+    internal fun readerFlags(task: PhoneNfcTask): Int {
+        val needsNdef = task is PhoneNfcTask.Identify || task is PhoneNfcTask.WriteNdef
+        return NfcAdapter.FLAG_READER_NFC_A or
+            NfcAdapter.FLAG_READER_NFC_B or
+            NfcAdapter.FLAG_READER_NFC_F or
+            NfcAdapter.FLAG_READER_NFC_V or
+            (if (needsNdef) 0 else NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK)
+    }
+
     private fun executeOnTag(
         tag: Tag,
         task: PhoneNfcTask,
@@ -209,7 +216,7 @@ object PhoneNfcOperations {
         var scan = PhoneNfcScanner.parseTag(tag)
         val sb = StringBuilder(PhoneNfcScanner.toSyntheticScanOutput(scan))
 
-        // Try reading live NDEF if cached NDEF was skipped due to SKIP_NDEF_CHECK
+        // Read the NDEF message from the tag when discovery did not cache it.
         if (scan.ndefPreview == null) {
             runCatching {
                 Ndef.get(tag)?.use { ndef ->
@@ -217,11 +224,11 @@ object PhoneNfcOperations {
                     val msg = ndef.ndefMessage ?: ndef.cachedNdefMessage
                     msg?.let { PhoneNfcScanner.extractNdefPreview(it) }?.let { preview ->
                         scan = scan.copy(ndefPreview = preview)
-                        sb.appendLine("[+] NDEF: $preview")
                     }
                 }
             }
         }
+        scan.ndefPreview?.let { sb.appendLine(PhoneNfcScanner.ndefLine(it)) }
 
         // Probe NXP GET_VERSION (0x60) for exact NTAG213/215/216 / EV1 identification
         if ("NfcA" in scan.techNames && scan.sakHex == "00") {
@@ -627,6 +634,8 @@ object PhoneNfcOperations {
     }
 
     private fun probeDesfireOnOpenIsoDep(iso: IsoDep): Pair<DesfireVersionInfo, List<String>>? {
+        // The NDEF check can leave a DESFire application selected, and the AID list is read at card level.
+        runCatching { iso.transceive(PhoneNfcProtocol.DESFIRE_SELECT_PICC) }
         val r1 = runCatching { iso.transceive(PhoneNfcProtocol.DESFIRE_GET_VERSION_1) }.getOrNull() ?: return null
         if (r1.size < 9 || (r1[r1.size - 2].toInt() and 0xFF) != 0x91 || (r1[r1.size - 1].toInt() and 0xFF) != 0xAF) return null
         val r2 = runCatching { iso.transceive(PhoneNfcProtocol.DESFIRE_MORE) }.getOrNull() ?: return null
@@ -739,6 +748,9 @@ object PhoneNfcOperations {
             if (missing.isNotEmpty()) sb.appendLine("[!] Not read: blocks ${missing.joinToString()}")
         }
         if (result.cardGone) sb.appendLine("[!] The tag moved off the antenna. Hold it steady and retry.")
+        if (result.declaredBlocks == null && !result.complete && !result.cardGone && file != null) {
+            sb.appendLine("[!] Block ${result.leading} could not be read and the tag does not say its size: more may follow.")
+        }
         if (file == null) {
             sb.appendLine("[-] Block 0 could not be read, so nothing was saved.")
         } else {

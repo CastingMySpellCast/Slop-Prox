@@ -1,8 +1,12 @@
 package dev.proxmark.pocket
 
+import android.nfc.NfcAdapter
 import dev.proxmark.pocket.nfc.NdefDraftKind
+import dev.proxmark.pocket.nfc.PhoneNfcOperations
 import dev.proxmark.pocket.nfc.PhoneNfcProtocol
+import dev.proxmark.pocket.nfc.PhoneNfcTask
 import dev.proxmark.pocket.nfc.PocketHceEngine
+import dev.proxmark.pocket.tools.TagWorkflowEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -41,6 +45,32 @@ class PhoneNfcAndTelemetryTest {
         assertEquals(20, ul11.totalPages)
 
         assertNull(PhoneNfcProtocol.parseGetVersion(byteArrayOf(0x00, 0x04)))
+    }
+
+    @Test
+    fun ndefIsLookedForWhereItIsReadOrWritten() {
+        fun skips(task: PhoneNfcTask) =
+            PhoneNfcOperations.readerFlags(task) and NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK != 0
+        assertFalse(skips(PhoneNfcTask.Identify))
+        assertFalse(skips(PhoneNfcTask.WriteNdef(NdefDraftKind.TEXT, "note")))
+        assertTrue(skips(PhoneNfcTask.DumpMifareClassic(null)))
+    }
+
+    @Test
+    fun whatATagSaysInItsNdefMessageIsShownButNotParsed() {
+        val scan = PhoneNfcScanResult(
+            uidHex = "04 11 22 33 44 55 66",
+            uidCompact = "04112233445566",
+            atqaHex = "00 44",
+            sakHex = "00",
+            techNames = listOf("NfcA", "Ndef"),
+            cardTypeHint = "NTAG / MIFARE Ultralight",
+            ndefPreview = "EM 410x ID 0F0368568B"
+        )
+        val parsed = PhoneNfcScanner.toSyntheticScanOutput(scan)
+        assertFalse(parsed, "0F0368568B" in parsed)
+        assertEquals("04112233445566", TagWorkflowEngine.parseTag(parsed)!!.uidOrId)
+        assertEquals("[+] NDEF: two lines", PhoneNfcScanner.ndefLine("two\r\nlines"))
     }
 
     @Test
