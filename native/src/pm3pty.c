@@ -292,6 +292,13 @@ int main(int argc, char **argv) {
                 break; // every writer of the terminal has closed it
             }
         }
+        // the app closed its end while the program was not taking input: poll would
+        // report that over and over, and the session is over anyway
+        if (n > 0 && pending && (fds[0].revents & (POLLHUP | POLLERR))) {
+            pending = 0;
+            fds[0].fd = -1;
+            kill(-child, SIGHUP);
+        }
         if (n > 0 && !pending && fds[0].fd >= 0 && (fds[0].revents & (POLLIN | POLLHUP | POLLERR))) {
             ssize_t got = read(STDIN_FILENO, input, sizeof(input));
             if (got > 0) {
