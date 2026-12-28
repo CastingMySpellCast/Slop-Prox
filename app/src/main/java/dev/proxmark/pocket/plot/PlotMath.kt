@@ -35,11 +35,19 @@ data class DemodSegment(val bit: Int, val from: Int, val to: Int, val label: Int
 /** What the T key cuts the graph to, and the zoom that shows it. */
 data class TrimPlan(val from: Int, val to: Int, val zoom: Double)
 
+/** What a line under the plot is about, which gives it its colour. */
+enum class InfoRole { GRAPH, OVERLAY, TEXT }
+
+data class InfoLine(val text: String, val role: InfoRole)
+
 /**
  * The arithmetic of the desktop plot window. Widths and heights are those of the
  * plot area, without the y axes, in logical pixels.
  */
 object PlotMath {
+    /** The demodulated bits are drawn at -100 and 100 on an axis of their own, this tall. */
+    const val DEMOD_SCALE = 106
+
     fun pageWidth(zoom: Double, width: Int): Int = (width / zoom).toInt()
 
     /** The furthest the window scrolls, the last samples stay 40 px short of the right edge. */
@@ -134,7 +142,7 @@ object PlotMath {
         if (offset < 0) offset += spacing
         val columns = mutableListOf<Int>()
         var at = offset * view.zoom
-        while (at < width - 1) {
+        while (at < width) {
             columns.add(at.toInt())
             at += spacing * view.zoom
         }
@@ -155,26 +163,55 @@ object PlotMath {
         return rows
     }
 
+    /** The desktop draws demodulated bits only with a grid and more than eight of them. */
+    fun demodVisible(graph: Pm3Graph): Boolean = graph.demod.size > 8 && graph.gridX > 0
+
+    /** The height a demodulated value is drawn at, on the axis [DEMOD_SCALE] tall. */
+    fun demodValue(bit: Byte): Int = (bit.toInt() and 0xff) * 200 - 100
+
     /**
-     * Bit i covers `start + i * spacing` to `start + (i + 1) * spacing`, like the
-     * desktop's PlotDemod, cut to the samples `from until to`.
+     * The bits to draw over samples `from until to`, cell by cell as the desktop's
+     * PlotDemod does: bit i covers `start + i * spacing` onwards, the first bit on
+     * the plot is cut at its left edge, and the cells are whole samples even when
+     * the grid is not.
      */
     fun demodSegments(count: Int, start: Int, spacing: Double, from: Int, to: Int): List<DemodSegment> {
-        val step = spacing.toInt()
-        if (step < 1 || from >= to) return emptyList()
-        var bit = if (from > start) (from - start) / step else 0
+        val grid = spacing.toInt()
+        if (grid < 1 || from >= to) return emptyList()
+        var bit: Int
+        var position: Long
+        var width: Long
+        if (start >= 0) {
+            position = max(from, start).toLong()
+            val first = grid - max(from - start, 0)
+            bit = if (position > start) ((position - start + (spacing - 1)) / spacing).toInt() - 1 else 0
+            width = (first + bit * spacing).toLong()
+        } else {
+            // trim and '<' can move the start left of the data: bit i stays at start + i * grid
+            bit = if (from > start) (from - start) / grid else 0
+            position = start + bit.toLong() * grid
+            width = grid.toLong()
+        }
         val segments = mutableListOf<DemodSegment>()
-        while (bit < count) {
-            val begin = start + bit.toLong() * step
-            if (begin >= to) break
-            val end = begin + step
-            if (end > from) {
-                val first = max(begin, from.toLong()).toInt()
-                segments.add(DemodSegment(bit, first, min(end, to.toLong()).toInt(), first + ((end - first) / 2).toInt()))
+        while (bit < count && position < to) {
+            val end = position + width
+            val first = max(position, from.toLong())
+            if (width > 0 && end > first) {
+                val label = first + (end - first) / 2
+                segments.add(DemodSegment(bit, first.toInt(), min(end, to.toLong()).toInt(), label.toInt()))
             }
+            position = end
+            width = grid.toLong()
             bit++
         }
         return segments
+    }
+
+    /** The column a marker's line is drawn at, null when the desktop would not draw it. */
+    fun markerColumn(position: Int, length: Int, view: PlotViewport, width: Int): Int? {
+        val at = if (position < 0 || position > length) 0 else position
+        if (at <= view.start) return null
+        return x(at, view).takeIf { it < width - 1 }
     }
 
     /** The sample under a click or tap at column [x], clamped like the desktop's marker placement. */
@@ -286,6 +323,27 @@ object PlotMath {
             if (locked(graph, view)) "Locked" else "Unlocked",
             graph.gridOffset + view.offsetShift
         )
+    }
+
+    /**
+     * The text under the plot, in the order the desktop writes it. [operation] is
+     * the operation buffer's value at marker A when the app changed it.
+     */
+    fun infoLines(graph: Pm3Graph, view: PlotViewport, width: Int, operation: Int? = null): List<InfoLine> {
+        val stop = stop(graph.samples.size, view, width)
+        val lines = mutableListOf<InfoLine>()
+        fun add(text: String?, role: InfoRole) {
+            if (text != null) lines.add(InfoLine(text, role))
+        }
+        add(stats(graph.samples, view.start, stop)?.toString(), InfoRole.GRAPH)
+        if (graph.overlaysOn) add(stats(graph.overlay, view.start, stop)?.toString(), InfoRole.OVERLAY)
+        add(statusText(graph, view, stop), InfoRole.GRAPH)
+        add(gridText(graph, view), InfoRole.TEXT)
+        add(markerText("A", graph.markerA, graph, operation), InfoRole.TEXT)
+        add(markerText("B", graph.markerB, graph), InfoRole.TEXT)
+        add(markerText("C", graph.markerC, graph), InfoRole.TEXT)
+        add(markerText("D", graph.markerD, graph), InfoRole.TEXT)
+        return lines
     }
 
     /**

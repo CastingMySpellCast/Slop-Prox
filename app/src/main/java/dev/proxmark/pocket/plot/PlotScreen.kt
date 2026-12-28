@@ -119,8 +119,6 @@ internal object PlotColors {
 
 private const val AXIS_WIDTH = 48
 private const val OVERLAY_AXIS_WIDTH = 84
-// the desktop draws demodulated bits at +-100 on an axis of their own
-private const val DEMOD_MAX = 106
 
 /** What a tap places and where a one finger drag goes. */
 internal enum class TouchMode(val label: String) { PAN("Pan"), A("Marker A"), B("Marker B") }
@@ -421,15 +419,11 @@ private fun DrawScope.drawPlot(
         }
 
         drawTrace(graph.samples, view, stop, scaleMax, height, PlotColors.graph, left)
-        if (graph.demod.size > 8 && graph.gridX > 0) drawDemod(graph, view, width, height, left, paint)
+        if (PlotMath.demodVisible(graph)) drawDemod(graph, view, width, height, left, paint)
         if (graph.overlaysOn) drawTrace(graph.overlay, view, stop, overlayMax, height, PlotColors.overlay, left)
 
         fun marker(position: Int, color: Color, label: String = "") {
-            // markers past the end are not drawn
-            val at = if (position < 0 || position > length) 0 else position
-            if (at <= view.start) return
-            val column = PlotMath.x(at, view)
-            if (column >= width - 1) return
+            val column = PlotMath.markerColumn(position, length, view, width) ?: return
             drawLine(color, Offset(px(column), 0f), Offset(px(column), bottom), dp)
             if (label.isNotEmpty()) drawText(label, px(column + 1), 12 * dp, color, paint)
         }
@@ -519,7 +513,7 @@ private fun DrawScope.drawDemod(
     val labels = graph.gridX.toInt() * view.zoom >= 6
     for ((n, segment) in segments.withIndex()) {
         val value = graph.demod[segment.bit].toInt() and 0xff
-        val row = PlotMath.y(value * 200 - 100, DEMOD_MAX, height)
+        val row = PlotMath.y(PlotMath.demodValue(graph.demod[segment.bit]), PlotMath.DEMOD_SCALE, height)
         val y = row.coerceIn(-height, 2 * height) * dp
         val x = left + PlotMath.x(segment.from, view) * dp
         if (n == 0) path.moveTo(x, y) else path.lineTo(x, y)
@@ -553,7 +547,6 @@ private fun DrawScope.drawAxis(column: Int, scaleMax: Int, height: Int, color: C
 /** The text the desktop writes under the plot. */
 @Composable
 private fun PlotInfo(plot: PlotSession, graph: Pm3Graph, view: PlotViewport, width: Int) {
-    val stop = PlotMath.stop(graph.samples.size, view, width)
     Column(
         Modifier
             .fillMaxWidth()
@@ -563,21 +556,14 @@ private fun PlotInfo(plot: PlotSession, graph: Pm3Graph, view: PlotViewport, wid
             .padding(horizontal = 8.dp, vertical = 2.dp)
             .testTag("plot-info")
     ) {
-        InfoLine(PlotMath.stats(graph.samples, view.start, stop)?.toString(), PlotColors.graph)
-        if (graph.overlaysOn) InfoLine(PlotMath.stats(graph.overlay, view.start, stop)?.toString(), PlotColors.overlay)
-        InfoLine(PlotMath.statusText(graph, view, stop), PlotColors.graph)
-        InfoLine(PlotMath.gridText(graph, view), Color.White)
-        InfoLine(PlotMath.markerText("A", graph.markerA, graph, plot.operationValue(graph.markerA)), Color.White)
-        InfoLine(PlotMath.markerText("B", graph.markerB, graph), Color.White)
-        InfoLine(PlotMath.markerText("C", graph.markerC, graph), Color.White)
-        InfoLine(PlotMath.markerText("D", graph.markerD, graph), Color.White)
-    }
-}
-
-@Composable
-private fun InfoLine(text: String?, color: Color) {
-    if (text != null) {
-        Text(text, color = color, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 13.sp)
+        for (line in PlotMath.infoLines(graph, view, width, plot.operationValue(graph.markerA))) {
+            val color = when (line.role) {
+                InfoRole.GRAPH -> PlotColors.graph
+                InfoRole.OVERLAY -> PlotColors.overlay
+                InfoRole.TEXT -> Color.White
+            }
+            Text(line.text, color = color, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 13.sp)
+        }
     }
 }
 

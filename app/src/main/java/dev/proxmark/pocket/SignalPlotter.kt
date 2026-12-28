@@ -400,7 +400,8 @@ fun WaveformPlotCard(
                     if (count <= cols * 2) {
                         val path = Path()
                         for (i in startIdx until endIdx) {
-                            val x = ((i - startIdx).toFloat() / (count - 1).coerceAtLeast(1)) * w
+                            // the scale of the grid, cursors and demod strip
+                            val x = ((i - startIdx).toFloat() / count) * w
                             val y = h - ((samples[i] - minVal) / span) * (h - 12f) - 6f
                             if (i == startIdx) path.moveTo(x, y) else path.lineTo(x, y)
                         }
