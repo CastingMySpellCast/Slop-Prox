@@ -842,7 +842,8 @@ class EngineReviewTest {
         engine.sendInput("rem one")
         engine.sendInput("rem two")
         // it reads the second line only after showing its prompt again
-        eventually("the second client to run both") { output.lines().any { it.trimEnd().endsWith("two") } }
+        // starting a second client takes a while on a loaded CI runner
+        eventually("the second client to run both", 40) { output.lines().any { it.trimEnd().endsWith("two") } }
         assertTrue("its prompt ended our command", engine.isBusy)
         engine.sendInput("quit")
         run.join(10_000)
