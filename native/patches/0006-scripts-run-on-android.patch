@@ -1,0 +1,267 @@
+scripts: run on Android
+
+diff --git a/client/luascripts/hf_mfu_amiibo_restore.lua b/client/luascripts/hf_mfu_amiibo_restore.lua
+index a29dc76..99b562c 100644
+--- a/client/luascripts/hf_mfu_amiibo_restore.lua
++++ b/client/luascripts/hf_mfu_amiibo_restore.lua
+@@ -133,7 +133,7 @@ local function main(args)
+ 
+     print('generating new Amiibo binary for NTAG215 '..ansicolors.green..uid)
+     core.clearCommandBuffer()
+-    core.console(('script run amiibo_change_uid %s %s %s %s'):format(uid, tmp, tmp2, core.search_file('client/resources/key_retail', '.bin')))
++    core.console(('script run amiibo_change_uid %s %s %s %s'):format(uid, tmp, tmp2, core.search_file('client/resources/key_retail', '.bin') or core.search_file('key_retail', '.bin') or core.search_file('resources/key_retail', '.bin')))
+ 
+     -- let's sanity check the output
+     hex, err = utils.ReadDumpFile(tmp2)
+diff --git a/client/pyscripts/ntag22x_libsuncmac.py b/client/pyscripts/ntag22x_libsuncmac.py
+index 32673d7..4813ce3 100755
+--- a/client/pyscripts/ntag22x_libsuncmac.py
++++ b/client/pyscripts/ntag22x_libsuncmac.py
+@@ -13,7 +13,10 @@
+ import sys
+ import time
+ import multiprocessing
++import os
++import pickle
+ import queue
++import signal
+ from itertools import combinations
+ from math import comb
+ 
+@@ -26,6 +29,53 @@ except ImportError:
+     sys.exit(1)
+ 
+ 
++def have_semaphores():
++    """multiprocessing needs named semaphores, Android does not have them."""
++    try:
++        import multiprocessing.synchronize  # noqa: F401
++        multiprocessing.Value('i', 0)
++        return True
++    except (ImportError, OSError):
++        return False
++
++
++def fork_first_result(workers, run):
++    """Run run(i) in `workers` forked processes, return the first result that is not None."""
++    children = {}
++    for i in range(workers):
++        read_end, write_end = os.pipe()
++        pid = os.fork()
++        if pid == 0:
++            os.close(read_end)
++            try:
++                result = run(i)
++                os.write(write_end, pickle.dumps(result))
++            finally:
++                os._exit(0)
++        os.close(write_end)
++        children[read_end] = pid
++
++    found = None
++    try:
++        import select
++        while children and found is None:
++            for fd in select.select(list(children), [], [])[0]:
++                data = b''
++                while chunk := os.read(fd, 4096):
++                    data += chunk
++                os.close(fd)
++                os.waitpid(children.pop(fd), 0)
++                value = pickle.loads(data) if data else None
++                if value is not None:
++                    found = value
++    finally:
++        for fd, pid in children.items():
++            os.kill(pid, signal.SIGKILL)
++            os.waitpid(pid, 0)
++            os.close(fd)
++    return found
++
++
+ def hamming_weight(n):
+     """Compute the Hamming weight (number of set bits) of an integer."""
+     return bin(n).count('1')
+@@ -143,6 +193,22 @@ def bruteforce_suncmac(start_key, msg, segment, xor=False, candidates=2**32):
+                     return
+ 
+     def parallel_bruteforce(start_key, num_processes):
++        if not have_semaphores():
++            chunk = candidates // num_processes + 1
++
++            def run(slice_index):
++                first = slice_index * chunk
++                for i in range(first, min(first + chunk, candidates)):
++                    candidate = (start_key ^ (i << (32 * (3 - segment)))).to_bytes(16, byteorder='big')
++                    c = CMAC(algorithms.AES(candidate))
++                    c.update(data)
++                    if c.finalize()[1::2] == their_tag:
++                        return (i, i - first)
++                return None
++
++            found = fork_first_result(num_processes, run)
++            return found if found else (None, None)
++
+         chunk_size = 2**20  # Define a smaller chunk size
+         result = multiprocessing.Value('I', 0xFFFFFFFF)
+         result_index = multiprocessing.Value('I', 0xFFFFFFFF)
+@@ -228,6 +294,21 @@ def bruteforce_suncmac_low_hw(start_key, msg, segment, n_bits=32, bitflips=7, qu
+                 return
+ 
+     def parallel_bruteforce(start_key, num_processes):
++        if not have_semaphores():
++            def run(slice_index):
++                words = sliced_enumerate_words_with_k_bits_set(n_bits, bitflips, slice_index,
++                                                               num_processes, mask=0)
++                for n, i in enumerate(words):
++                    candidate = (start_key ^ (i << (32 * (3 - segment)))).to_bytes(16, byteorder='big')
++                    c = CMAC(algorithms.AES(candidate))
++                    c.update(data)
++                    if c.finalize()[1::2] == their_tag:
++                        return (i, n)
++                return None
++
++            found = fork_first_result(num_processes, run)
++            return found if found else (None, None)
++
+         result = multiprocessing.Value('I', 0xFFFFFFFF)
+         result_index = multiprocessing.Value('I', 0xFFFFFFFF)
+         stop_flag = multiprocessing.Value('b', False)
+diff --git a/client/pyscripts/pm5_battery_test_graph.py b/client/pyscripts/pm5_battery_test_graph.py
+index c6f0989..314c6b4 100755
+--- a/client/pyscripts/pm5_battery_test_graph.py
++++ b/client/pyscripts/pm5_battery_test_graph.py
+@@ -22,10 +22,13 @@ import sys
+ import csv
+ from datetime import datetime
+ 
+-import matplotlib
+-matplotlib.use("Agg")
+-import matplotlib.pyplot as plt
+-from PIL import Image
++try:
++    import matplotlib
++    matplotlib.use("Agg")
++    import matplotlib.pyplot as plt
++    from PIL import Image
++except ImportError:
++    plt = None  # Android app: no matplotlib, the graph is written as SVG instead
+ 
+ 
+ def load_and_downsample(csv_path, min_interval_s=10):
+@@ -60,6 +63,52 @@ def load_and_downsample(csv_path, min_interval_s=10):
+         return rows
+ 
+ 
++def plot_svg(rows, fields, elapsed_min, output_path):
++    """Same five panels as the matplotlib version, drawn without third party modules."""
++    if not output_path.lower().endswith(".svg"):
++        output_path = output_path.rsplit(".", 1)[0] + ".svg"
++    width, panel, left, right, top = 1000, 220, 90, 20, 40
++    height = top + panel * len(fields) + 30
++    span = max(elapsed_min[-1], 1e-9)
++
++    def x_of(minutes):
++        return left + (width - left - right) * minutes / span
++
++    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
++           f'viewBox="0 0 {width} {height}" font-family="sans-serif" font-size="13">',
++           f'<rect width="{width}" height="{height}" fill="white"/>',
++           f'<text x="{width / 2}" y="24" text-anchor="middle" font-size="17">Battery status over time</text>']
++    for index, (key, label) in enumerate(fields):
++        y0 = top + index * panel
++        points = [(t, r[key]) for t, r in zip(elapsed_min, rows) if r[key] is not None]
++        out.append(f'<rect x="{left}" y="{y0 + 10}" width="{width - left - right}" height="{panel - 30}" '
++                   'fill="none" stroke="#999"/>')
++        out.append(f'<text x="{left}" y="{y0 + 6}">{label}</text>')
++        if not points:
++            continue
++        low = min(v for _, v in points)
++        high = max(v for _, v in points)
++        if high == low:
++            high, low = high + 1, low - 1
++        bottom = y0 + panel - 20
++        scale = (panel - 30) / (high - low)
++        for step in range(5):
++            value = low + (high - low) * step / 4
++            y = bottom - (value - low) * scale
++            out.append(f'<line x1="{left}" x2="{width - right}" y1="{y:.1f}" y2="{y:.1f}" stroke="#eee"/>')
++            out.append(f'<text x="{left - 6}" y="{y + 4:.1f}" text-anchor="end">{value:g}</text>')
++        line = " ".join(f"{x_of(t):.1f},{bottom - (v - low) * scale:.1f}" for t, v in points)
++        out.append(f'<polyline points="{line}" fill="none" stroke="#1f77b4" stroke-width="1.5"/>')
++    for step in range(11):
++        minutes = span * step / 10
++        out.append(f'<text x="{x_of(minutes):.1f}" y="{height - 22}" text-anchor="middle">{minutes:.0f}</text>')
++    out.append(f'<text x="{width / 2}" y="{height - 6}" text-anchor="middle">Elapsed time (minutes)</text></svg>')
++    with open(output_path, "w") as f:
++        f.write("\n".join(out))
++    print(f"Saved plot to {output_path}")
++    return output_path
++
++
+ def plot(rows, output_path):
+     t0 = rows[0]["timestamp"]
+     elapsed_min = [(r["timestamp"] - t0).total_seconds() / 60.0 for r in rows]
+@@ -72,6 +121,9 @@ def plot(rows, output_path):
+         ("soc_percent", "Battery SoC (%)"),
+     ]
+ 
++    if plt is None:
++        return plot_svg(rows, fields, elapsed_min, output_path)
++
+     fig, axes = plt.subplots(len(fields), 1, figsize=(10, 12), sharex=True)
+ 
+     for ax, (key, label) in zip(axes, fields):
+@@ -101,8 +153,9 @@ def main():
+         print(f"{len(rows)} points after downsampling")
+ 
+     output_path = plot(rows, output_png)
+-    img = Image.open(output_path)
+-    img.show()
++    if plt is not None:
++        img = Image.open(output_path)
++        img.show()
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/client/pyscripts/theremin.py b/client/pyscripts/theremin.py
+index 8cb4173..c131c56 100755
+--- a/client/pyscripts/theremin.py
++++ b/client/pyscripts/theremin.py
+@@ -1,9 +1,14 @@
+ #!/usr/bin/python3
+ 
++import array
++import math
+ import os
+ import subprocess
+ import signal
+-import numpy as np
++try:
++    import numpy as np
++except ImportError:
++    np = None  # Android app: no NumPy, the tone is made with the standard library
+ from pyaudio import PyAudio, paFloat32, paContinue
+ 
+ # Sound output parameters
+@@ -20,6 +25,7 @@ pm3_tune_cmd = "hf tune --value"
+ 
+ frequency = 440
+ buffer = []
++phase = 0.0
+ 
+ 
+ def find_zero_crossing_index(array):
+@@ -42,6 +48,12 @@ def pyaudio_callback(in_data, frame_count, time_info, status):
+     #     return (in_data, pyaudio.paContinue)
+     global frequency
+     global buffer
++    global phase
++    if np is None:
++        step = 2 * math.pi * frequency / sampling_freq
++        samples = array.array('f', (volume * math.sin(phase + step * i) for i in range(frame_count)))
++        phase = (phase + step * frame_count) % (2 * math.pi)
++        return (samples.tobytes(), paContinue)
+     wave = generate_sine_wave(frequency, sampling_freq, 0.01, frame_count*2)
+     i = find_zero_crossing_index(buffer)
+     if i is None:

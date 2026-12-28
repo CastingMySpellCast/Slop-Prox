@@ -1,0 +1,23 @@
+cmake: allow prebuilt deps
+
+diff --git a/client/CMakeLists.txt b/client/CMakeLists.txt
+index a6265fd..6e0acb9 100644
+--- a/client/CMakeLists.txt
++++ b/client/CMakeLists.txt
+@@ -139,10 +139,12 @@ if (CMAKE_TOOLCHAIN_FILE)
+         # CFLAGS replaces the deps' own flags, so restore -O2
+         set(CFLAGS_EXTERNAL_LIB "CFLAGS=--target=${CMAKE_C_COMPILER_TARGET} -O2 -w")
+     endif (ANDROID)
+-    set(EMBED_READLINE ON)
+-    set(EMBED_BZIP2 ON)
+-    set(EMBED_LZ4 ON)
+-    set(EMBED_GD ON)
++    if (NOT PM3_PREBUILT_DEPS)
++        set(EMBED_READLINE ON)
++        set(EMBED_BZIP2 ON)
++        set(EMBED_LZ4 ON)
++        set(EMBED_GD ON)
++    endif (NOT PM3_PREBUILT_DEPS)
+ endif (CMAKE_TOOLCHAIN_FILE)
+ 
+ if (EMBED_READLINE OR EMBED_BZIP2 OR EMBED_LZ4 OR EMBED_GD)

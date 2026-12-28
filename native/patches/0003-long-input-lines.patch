@@ -1,0 +1,56 @@
+long input lines
+
+diff --git a/client/src/pm3line.c b/client/src/pm3line.c
+index 344d6f8..7f494f8 100644
+--- a/client/src/pm3line.c
++++ b/client/src/pm3line.c
+@@ -389,29 +389,41 @@ char *pm3line_read(const char *s) {
+     return line;
+ #else
+     printf("%s", s);
++#ifdef _WIN32
+     // MinGW/ProxSpace builds do not provide getline() in this fallback path.
+     char input[1024] = {0};
+     if (fgets(input, sizeof(input), stdin) == NULL) {
+         gs_at_prompt = 0;
+         return NULL;
+     }
+-
+-    gs_at_prompt = 0;
+-    if (gs_sigint_caught) {
++#else
++    // no fixed limit, long APDU / data arguments must survive
++    char *input = NULL;
++    size_t input_size = 0;
++    if (getline(&input, &input_size, stdin) < 0) {
++        free(input);
++        gs_at_prompt = 0;
+         return NULL;
+     }
++#endif
++
++    gs_at_prompt = 0;
+ 
+     size_t len = strlen(input);
+     while (len > 0 && (input[len - 1] == '\n' || input[len - 1] == '\r')) {
+         input[--len] = '\0';
+     }
+ 
+-    char *answer = calloc(len + 1, sizeof(char));
+-    if (answer == NULL) {
+-        return NULL;
++    char *answer = NULL;
++    if (gs_sigint_caught == 0) {
++        answer = calloc(len + 1, sizeof(char));
++        if (answer != NULL) {
++            memcpy(answer, input, len);
++        }
+     }
+-
+-    memcpy(answer, input, len);
++#ifndef _WIN32
++    free(input);
++#endif
+     return answer;
+ #endif
+ }

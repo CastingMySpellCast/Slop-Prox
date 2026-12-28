@@ -1,0 +1,157 @@
+share dir override
+
+diff --git a/client/src/cmdscript.c b/client/src/cmdscript.c
+index 335b18c..281b796 100644
+--- a/client/src/cmdscript.c
++++ b/client/src/cmdscript.c
+@@ -258,11 +258,11 @@ static void set_python_paths(void) {
+ 
+     }
+ 
+-    if (exec_path != NULL) {
++    const char *share_path = get_my_share_directory();
++    if (share_path != NULL) {
+         // from the $PREFIX/share/proxmark3/pyscripts/ directory
+-        char scripts_path[strlen(exec_path) + strlen(PM3_SHARE_RELPATH) + strlen(PYTHON_SCRIPTS_SUBDIR) + strlen(PYTHON_LIBRARIES_WILDCARD) + 1];
+-        strcpy(scripts_path, exec_path);
+-        strcat(scripts_path, PM3_SHARE_RELPATH);
++        char scripts_path[strlen(share_path) + strlen(PYTHON_SCRIPTS_SUBDIR) + strlen(PYTHON_LIBRARIES_WILDCARD) + 1];
++        strcpy(scripts_path, share_path);
+         strcat(scripts_path, PYTHON_SCRIPTS_SUBDIR);
+         // strcat(scripts_path, PYTHON_LIBRARIES_WILDCARD);
+         set_python_path(scripts_path);
+diff --git a/client/src/fileutils.c b/client/src/fileutils.c
+index ecc73f0..a972df0 100644
+--- a/client/src/fileutils.c
++++ b/client/src/fileutils.c
+@@ -5060,11 +5060,10 @@ int searchAndList(const char *pm3dir, const char *ext) {
+         filelist(script_directory_path, ext, false, false, 0, 0);
+     }
+     // try pm3 dirs in pm3 installation dir (install mode)
+-    const char *exec_path = get_my_executable_directory();
+-    if (exec_path != NULL) {
+-        char script_directory_path[strlen(exec_path) + strlen(PM3_SHARE_RELPATH) + strlen(pm3dir) + 1];
+-        strcpy(script_directory_path, exec_path);
+-        strcat(script_directory_path, PM3_SHARE_RELPATH);
++    const char *share_path = get_my_share_directory();
++    if (share_path != NULL) {
++        char script_directory_path[strlen(share_path) + strlen(pm3dir) + 1];
++        strcpy(script_directory_path, share_path);
+         strcat(script_directory_path, pm3dir);
+         filelist(script_directory_path, ext, true, false, 0, 0);
+     }
+@@ -5237,14 +5236,14 @@ static int searchFinalFile(char **foundpath, const char *pm3dir, const char *sea
+ 
+     // try pm3 dirs in pm3 installation dir (install mode)
+     PrintAndLogEx(DEBUG, "Searching PM3 installation dir paths");
+-    if (exec_path != NULL) {
+-        char *path = calloc(strlen(exec_path) + strlen(PM3_SHARE_RELPATH) + strlen(pm3dir) + strlen(filename) + 1, sizeof(char));
++    const char *share_path = get_my_share_directory();
++    if (share_path != NULL) {
++        char *path = calloc(strlen(share_path) + strlen(pm3dir) + strlen(filename) + 1, sizeof(char));
+         if (path == NULL) {
+             goto out;
+         }
+ 
+-        strcpy(path, exec_path);
+-        strcat(path, PM3_SHARE_RELPATH);
++        strcpy(path, share_path);
+         strcat(path, pm3dir);
+         strcat(path, filename);
+ 
+diff --git a/client/src/pm3line_vocabulary.c b/client/src/pm3line_vocabulary.c
+index e9fb9a6..f66c0d8 100644
+--- a/client/src/pm3line_vocabulary.c
++++ b/client/src/pm3line_vocabulary.c
+@@ -174,9 +174,10 @@ static void vocab_add_scripts(const char *pm3dir, const char *ext, const vocabul
+         }
+     }
+ 
+-    if (exec_path != NULL) {
++    const char *share_path = get_my_share_directory();
++    if (share_path != NULL) {
+         char path[VOCAB_MAX_PATH] = {0};
+-        int n = snprintf(path, sizeof(path), "%s%s%s", exec_path, PM3_SHARE_RELPATH, pm3dir);
++        int n = snprintf(path, sizeof(path), "%s%s", share_path, pm3dir);
+         if (n > 0 && (size_t)n < sizeof(path)) {
+             vocab_add_scripts_dir(path, "", ext, script_run);
+         }
+diff --git a/client/src/proxmark3.c b/client/src/proxmark3.c
+index 4904730..9b3ba84 100644
+--- a/client/src/proxmark3.c
++++ b/client/src/proxmark3.c
+@@ -737,6 +737,33 @@ const char *get_my_executable_directory(void) {
+     return my_executable_directory;
+ }
+ 
++// Installed share/proxmark3/ directory, with a trailing separator. A host that
++// cannot place files next to the executable (e.g. an Android app, whose native
++// library directory is read only) points PM3_SHARE_DIR at its own copy.
++const char *get_my_share_directory(void) {
++    static char *share_directory = NULL;
++    if (share_directory == NULL) {
++        const char *env = getenv("PM3_SHARE_DIR");
++        const char *exec_dir = get_my_executable_directory();
++        size_t len;
++        if (env != NULL && env[0] != '\0') {
++            len = strlen(env) + 2;
++            share_directory = calloc(len, sizeof(char));
++            if (share_directory != NULL) {
++                snprintf(share_directory, len, "%s%s", env,
++                         env[strlen(env) - 1] == PATHSEP[0] ? "" : PATHSEP);
++            }
++        } else if (exec_dir != NULL) {
++            len = strlen(exec_dir) + strlen(PM3_SHARE_RELPATH) + 1;
++            share_directory = calloc(len, sizeof(char));
++            if (share_directory != NULL) {
++                snprintf(share_directory, len, "%s%s", exec_dir, PM3_SHARE_RELPATH);
++            }
++        }
++    }
++    return share_directory;
++}
++
+ static void set_my_executable_path(void) {
+     int path_length = wai_getExecutablePath(NULL, 0, NULL);
+     if (path_length == -1) {
+diff --git a/client/src/proxmark3.h b/client/src/proxmark3.h
+index 68d7027..f2dda6e 100644
+--- a/client/src/proxmark3.h
++++ b/client/src/proxmark3.h
+@@ -63,6 +63,7 @@ int push_cmdscriptfile(char *path, bool stayafter);
+ int flash_pm3(char *serial_port_name, uint8_t num_files, const char *filenames[], bool can_write_bl, bool force, bool fpga, bool bwm);
+ const char *get_my_executable_path(void);
+ const char *get_my_executable_directory(void);
++const char *get_my_share_directory(void);
+ const char *get_my_user_directory(void);
+ void pm3_init(void);
+ void main_loop(const char *script_cmds_file, char *script_cmd, bool stayInCommandLoop);
+diff --git a/client/src/scripting.c b/client/src/scripting.c
+index 9d10b2f..851da1f 100644
+--- a/client/src/scripting.c
++++ b/client/src/scripting.c
+@@ -1489,18 +1489,17 @@ int set_pm3_libraries(lua_State *L) {
+         setLuaPath(L, libraries_path);
+     }
+ 
+-    if (exec_path != NULL) {
++    const char *share_path = get_my_share_directory();
++    if (share_path != NULL) {
+         // from the $PREFIX/share/proxmark3/luascripts/ directory
+-        char scripts_path[strlen(exec_path) + strlen(PM3_SHARE_RELPATH) + strlen(LUA_SCRIPTS_SUBDIR) + strlen(LUA_LIBRARIES_WILDCARD) + 1];
+-        strcpy(scripts_path, exec_path);
+-        strcat(scripts_path, PM3_SHARE_RELPATH);
++        char scripts_path[strlen(share_path) + strlen(LUA_SCRIPTS_SUBDIR) + strlen(LUA_LIBRARIES_WILDCARD) + 1];
++        strcpy(scripts_path, share_path);
+         strcat(scripts_path, LUA_SCRIPTS_SUBDIR);
+         strcat(scripts_path, LUA_LIBRARIES_WILDCARD);
+         setLuaPath(L, scripts_path);
+         // from the $PREFIX/share/proxmark3/lualib/ directory
+-        char libraries_path[strlen(exec_path) + strlen(PM3_SHARE_RELPATH) + strlen(LUA_LIBRARIES_SUBDIR) + strlen(LUA_LIBRARIES_WILDCARD) + 1];
+-        strcpy(libraries_path, exec_path);
+-        strcat(libraries_path, PM3_SHARE_RELPATH);
++        char libraries_path[strlen(share_path) + strlen(LUA_LIBRARIES_SUBDIR) + strlen(LUA_LIBRARIES_WILDCARD) + 1];
++        strcpy(libraries_path, share_path);
+         strcat(libraries_path, LUA_LIBRARIES_SUBDIR);
+         strcat(libraries_path, LUA_LIBRARIES_WILDCARD);
+         setLuaPath(L, libraries_path);

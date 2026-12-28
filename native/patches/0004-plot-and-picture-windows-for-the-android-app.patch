@@ -1,0 +1,609 @@
+plot and picture windows for the Android app
+
+diff --git a/client/CMakeLists.txt b/client/CMakeLists.txt
+index 6e0acb9..0074d7b 100644
+--- a/client/CMakeLists.txt
++++ b/client/CMakeLists.txt
+@@ -751,9 +751,19 @@ if ((NOT SKIPQT EQUAL 1) AND (Qt5_FOUND OR Qt6_FOUND))
+         endif (Qt5_FOUND)
+     endif (Qt6_FOUND)
+ else ((NOT SKIPQT EQUAL 1) AND (Qt5_FOUND OR Qt6_FOUND))
+-    set(TARGET_SOURCES
+-            ${PM3_ROOT}/client/src/guidummy.cpp
+-            ${TARGET_SOURCES})
++    if (PM3_APP_GUI)
++        # the Android app draws the plot and picture windows
++        set(TARGET_SOURCES
++                ${PM3_ROOT}/client/src/guiexport.c
++                ${PM3_ROOT}/client/src/imgjp2.c
++                ${TARGET_SOURCES})
++        set(ADDITIONAL_LNK pm3rrg_rdv4_openjpeg ${ADDITIONAL_LNK})
++        add_definitions("-DHAVE_APP_GUI")
++    else (PM3_APP_GUI)
++        set(TARGET_SOURCES
++                ${PM3_ROOT}/client/src/guidummy.cpp
++                ${TARGET_SOURCES})
++    endif (PM3_APP_GUI)
+ endif ((NOT SKIPQT EQUAL 1) AND (Qt5_FOUND OR Qt6_FOUND))
+ 
+ if (NOT SKIPBT EQUAL 1)
+diff --git a/client/deps/CMakeLists.txt b/client/deps/CMakeLists.txt
+index e9f95f1..b70fe08 100644
+--- a/client/deps/CMakeLists.txt
++++ b/client/deps/CMakeLists.txt
+@@ -28,7 +28,7 @@ endif()
+ # JPEG2000 is only decoded by the Qt picture viewer, so don't build it for
+ # targets without a GUI (experimental_lib links guidummy.cpp instead).
+ # Condition must match the one guarding proxgui.cpp in client/CMakeLists.txt
+-if ((NOT TARGET pm3rrg_rdv4_openjpeg) AND (NOT SKIPQT EQUAL 1) AND (Qt5_FOUND OR Qt6_FOUND))
++if ((NOT TARGET pm3rrg_rdv4_openjpeg) AND (PM3_APP_GUI OR ((NOT SKIPQT EQUAL 1) AND (Qt5_FOUND OR Qt6_FOUND))))
+   include(openjpeg.cmake)
+ endif()
+ if (NOT TARGET pm3rrg_rdv4_reveng)
+diff --git a/client/src/cmddata.c b/client/src/cmddata.c
+index 72abdff..1a421e8 100644
+--- a/client/src/cmddata.c
++++ b/client/src/cmddata.c
+@@ -29,6 +29,9 @@
+ #include "cmdparser.h"           // for command_t
+ #include "ui.h"                  // for show graph controls
+ #include "proxgui.h"
++#ifdef HAVE_APP_GUI
++#include "guiexport.h"
++#endif
+ #include "graph.h"               // for graph data
+ #include "comms.h"
+ #include "lfdemod.h"             // for demod code
+@@ -6219,5 +6222,10 @@ static int CmdHelp(const char *Cmd) {
+ 
+ int CmdData(const char *Cmd) {
+     clearCommandBuffer();
++#ifdef HAVE_APP_GUI
++    if (strncmp(Cmd, "gui ", 4) == 0) {
++        return CmdDataGui(Cmd + 4);
++    }
++#endif
+     return CmdsParse(CommandTable, Cmd);
+ }
+diff --git a/client/src/guiexport.c b/client/src/guiexport.c
+new file mode 100644
+index 0000000..1e28579
+--- /dev/null
++++ b/client/src/guiexport.c
+@@ -0,0 +1,478 @@
++//-----------------------------------------------------------------------------
++// Copyright (C) Proxmark3 contributors. See AUTHORS.md for details.
++//
++// This program is free software: you can redistribute it and/or modify
++// it under the terms of the GNU General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// This program is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++// GNU General Public License for more details.
++//
++// See LICENSE.txt for the text of the license.
++//-----------------------------------------------------------------------------
++// Plot and picture windows for the Android app.
++//
++// The window contents are written to files in $PM3_GUI_DIR and announced on
++// stdout with an OSC 5113 sequence, which the app draws.  The layout of
++// graph.bin is read by PlotData.kt in the app, keep the two in step.
++//-----------------------------------------------------------------------------
++
++#include "proxgui.h"
++#include "guiexport.h"
++
++#include <pthread.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <ctype.h>
++
++#include "cmddata.h"        // demod buffer, signal processing
++#include "graph.h"
++#include "ui.h"
++#include "util_posix.h"     // msclock
++#include "imgjp2.h"
++#include "mbedtls/base64.h"
++
++#define GUI_MAGIC           0x47334D50  // "PM3G"
++#define GUI_VERSION         1
++#define GUI_MIN_FRAME_MS    40
++#define GUI_PATH_SIZE       1024
++
++static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
++static bool s_plot_visible = false;
++static uint64_t s_last_export = 0;
++static uint64_t s_last_digest = 0;
++static uint32_t s_sequence = 0;
++static uint32_t s_picture_count = 0;
++
++static const char *gui_dir(void) {
++    const char *dir = getenv("PM3_GUI_DIR");
++    return (dir != NULL && dir[0] != '\0') ? dir : NULL;
++}
++
++// one write call, so other threads cannot split the sequence
++static void announce(const char *event) {
++    char line[GUI_PATH_SIZE + 64];
++    snprintf(line, sizeof(line), "\x1b]5113;%s\x07", event);
++    fputs(line, stdout);
++    fflush(stdout);
++}
++
++static uint64_t fnv1a(uint64_t h, const void *data, size_t len) {
++    const uint8_t *p = data;
++    for (size_t i = 0; i < len; i++) {
++        h = (h ^ p[i]) * 0x100000001b3ULL;
++    }
++    return h;
++}
++
++static uint64_t graph_digest(void) {
++    uint64_t h = 0xcbf29ce484222325ULL;
++    size_t n = g_GraphTraceLen;
++    h = fnv1a(h, &n, sizeof(n));
++    h = fnv1a(h, g_GraphBuffer, n * sizeof(int32_t));
++    if (g_useOverlays) {
++        h = fnv1a(h, g_OverlayBuffer, n * sizeof(int32_t));
++    }
++    h = fnv1a(h, g_DemodBuffer, g_DemodBufferLen);
++    h = fnv1a(h, &g_DemodStartIdx, sizeof(g_DemodStartIdx));
++    h = fnv1a(h, &g_DemodClock, sizeof(g_DemodClock));
++    h = fnv1a(h, &g_PlotGridX, sizeof(g_PlotGridX));
++    h = fnv1a(h, &g_PlotGridY, sizeof(g_PlotGridY));
++    h = fnv1a(h, &g_GridOffset, sizeof(g_GridOffset));
++    h = fnv1a(h, &g_CursorScaleFactor, sizeof(g_CursorScaleFactor));
++    h = fnv1a(h, &g_MarkerA.pos, sizeof(g_MarkerA.pos));
++    h = fnv1a(h, &g_MarkerB.pos, sizeof(g_MarkerB.pos));
++    h = fnv1a(h, &g_MarkerC.pos, sizeof(g_MarkerC.pos));
++    h = fnv1a(h, &g_MarkerD.pos, sizeof(g_MarkerD.pos));
++    for (uint32_t i = 0; i < g_TempMarkerSize; i++) {
++        h = fnv1a(h, &g_TempMarkers[i], sizeof(marker_t));
++    }
++    return h;
++}
++
++static bool put(FILE *f, const void *data, size_t len) {
++    return len == 0 || fwrite(data, 1, len, f) == len;
++}
++
++static bool put_u32(FILE *f, uint32_t v) {
++    return put(f, &v, sizeof(v));
++}
++
++static bool put_f64(FILE *f, double v) {
++    return put(f, &v, sizeof(v));
++}
++
++// Android is little endian on every ABI, the values are written as they are
++static bool write_graph(FILE *f, uint32_t sequence) {
++    size_t n = g_GraphTraceLen;
++    if (n > MAX_GRAPH_TRACE_LEN) {
++        n = MAX_GRAPH_TRACE_LEN;
++    }
++    size_t demod_len = g_DemodBufferLen;
++    if (demod_len > MAX_DEMOD_BUF_LEN) {
++        demod_len = MAX_DEMOD_BUF_LEN;
++    }
++
++    uint32_t flags = (g_useOverlays ? 1 : 0) | (g_GridLocked ? 2 : 0);
++    char unit[12] = {0};
++    snprintf(unit, sizeof(unit), "%s", g_CursorScaleFactorUnit);
++
++    bool ok = put_u32(f, GUI_MAGIC) && put_u32(f, GUI_VERSION) && put_u32(f, sequence) && put_u32(f, flags);
++    ok = ok && put_u32(f, (uint32_t)n) && put_u32(f, (uint32_t)demod_len);
++    ok = ok && put_u32(f, (uint32_t)g_DemodStartIdx) && put_u32(f, (uint32_t)g_DemodClock);
++    ok = ok && put_f64(f, g_PlotGridX) && put_f64(f, g_PlotGridY);
++    ok = ok && put_f64(f, g_DefaultGridX) && put_f64(f, g_DefaultGridY);
++    ok = ok && put_f64(f, g_GridOffset) && put_f64(f, g_CursorScaleFactor);
++    ok = ok && put(f, unit, sizeof(unit));
++    ok = ok && put_u32(f, g_MarkerA.pos) && put_u32(f, g_MarkerB.pos);
++    ok = ok && put_u32(f, g_MarkerC.pos) && put_u32(f, g_MarkerD.pos);
++
++    ok = ok && put_u32(f, g_TempMarkerSize);
++    for (uint32_t i = 0; ok && i < g_TempMarkerSize; i++) {
++        char label[32] = {0};
++        snprintf(label, sizeof(label), "%.*s", (int)sizeof(g_TempMarkers[i].label), g_TempMarkers[i].label);
++        ok = put_u32(f, g_TempMarkers[i].pos) && put(f, label, sizeof(label));
++    }
++
++    ok = ok && put(f, g_GraphBuffer, n * sizeof(int32_t));
++    if (flags & 1) {
++        ok = ok && put(f, g_OverlayBuffer, n * sizeof(int32_t));
++    }
++    return ok && put(f, g_DemodBuffer, demod_len);
++}
++
++// s_lock is held
++static bool export_graph(void) {
++    const char *dir = gui_dir();
++    if (dir == NULL) {
++        return false;
++    }
++
++    char tmp[GUI_PATH_SIZE];
++    char path[GUI_PATH_SIZE];
++    snprintf(tmp, sizeof(tmp), "%s/graph.tmp", dir);
++    snprintf(path, sizeof(path), "%s/graph.bin", dir);
++
++    FILE *f = fopen(tmp, "wb");
++    if (f == NULL) {
++        PrintAndLogEx(WARNING, "Could not write the plot to " _YELLOW_("%s"), tmp);
++        return false;
++    }
++
++    uint32_t sequence = s_sequence + 1;
++    bool ok = write_graph(f, sequence);
++    ok = (fclose(f) == 0) && ok;
++    if (ok == false || rename(tmp, path) != 0) {
++        remove(tmp);
++        PrintAndLogEx(WARNING, "Could not write the plot to " _YELLOW_("%s"), path);
++        return false;
++    }
++
++    s_sequence = sequence;
++    s_last_export = msclock();
++    s_last_digest = graph_digest();
++    return true;
++}
++
++static void publish_graph(const char *event) {
++    if (export_graph()) {
++        char line[64];
++        snprintf(line, sizeof(line), "plot;%s;%u", event, s_sequence);
++        announce(line);
++    }
++}
++
++void ShowGraphWindow(void) {
++    if (gui_dir() == NULL) {
++        static bool warned = false;
++        if (warned == false) {
++            PrintAndLogEx(WARNING, "No plot window, PM3_GUI_DIR is not set");
++            warned = true;
++        }
++        return;
++    }
++    pthread_mutex_lock(&s_lock);
++    s_plot_visible = true;
++    publish_graph("show");
++    pthread_mutex_unlock(&s_lock);
++}
++
++void HideGraphWindow(void) {
++    pthread_mutex_lock(&s_lock);
++    if (s_plot_visible) {
++        s_plot_visible = false;
++        announce("plot;hide");
++    }
++    pthread_mutex_unlock(&s_lock);
++}
++
++// live modes repaint in a tight loop, frames in between are dropped and
++// gui_export_flush() sends the last one when the command ends
++void RepaintGraphWindow(void) {
++    pthread_mutex_lock(&s_lock);
++    if (s_plot_visible && (msclock() - s_last_export >= GUI_MIN_FRAME_MS)) {
++        publish_graph("update");
++    }
++    pthread_mutex_unlock(&s_lock);
++}
++
++void gui_export_flush(void) {
++    pthread_mutex_lock(&s_lock);
++    if (s_plot_visible && graph_digest() != s_last_digest) {
++        publish_graph("update");
++    }
++    pthread_mutex_unlock(&s_lock);
++}
++
++// ---------------------------------------------------------------------------
++// pictures
++
++static bool write_file(const char *path, const uint8_t *data, size_t len) {
++    FILE *f = fopen(path, "wb");
++    if (f == NULL) {
++        return false;
++    }
++    bool ok = put(f, data, len);
++    return (fclose(f) == 0) && ok;
++}
++
++static void le32(uint8_t *p, uint32_t v) {
++    p[0] = v & 0xFF;
++    p[1] = (v >> 8) & 0xFF;
++    p[2] = (v >> 16) & 0xFF;
++    p[3] = (v >> 24) & 0xFF;
++}
++
++// Android decodes BMP, and it needs no library to write
++static bool write_bmp(const char *path, const uint8_t *rgb, int w, int h) {
++    uint32_t stride = ((uint32_t)w * 3 + 3) & ~3U;
++    uint32_t size = 54 + stride * (uint32_t)h;
++    uint8_t header[54] = {'B', 'M'};
++    le32(header + 2, size);
++    le32(header + 10, 54);
++    le32(header + 14, 40);
++    le32(header + 18, (uint32_t)w);
++    le32(header + 22, (uint32_t)h);
++    header[26] = 1;
++    header[28] = 24;
++
++    FILE *f = fopen(path, "wb");
++    if (f == NULL) {
++        return false;
++    }
++    uint8_t *row = calloc(stride, 1);
++    bool ok = (row != NULL) && put(f, header, sizeof(header));
++    for (int y = h - 1; ok && y >= 0; y--) {
++        const uint8_t *src = rgb + (size_t)y * (size_t)w * 3;
++        for (int x = 0; x < w; x++) {
++            row[x * 3 + 0] = src[x * 3 + 2];
++            row[x * 3 + 1] = src[x * 3 + 1];
++            row[x * 3 + 2] = src[x * 3 + 0];
++        }
++        ok = put(f, row, stride);
++    }
++    free(row);
++    return (fclose(f) == 0) && ok;
++}
++
++static const char *image_extension(const uint8_t *d, size_t len) {
++    if (len > 3 && d[0] == 0xFF && d[1] == 0xD8 && d[2] == 0xFF) return "jpg";
++    if (len > 8 && memcmp(d, "\x89PNG\r\n\x1a\n", 8) == 0) return "png";
++    if (len > 4 && memcmp(d, "GIF8", 4) == 0) return "gif";
++    if (len > 2 && memcmp(d, "BM", 2) == 0) return "bmp";
++    if (len > 12 && memcmp(d, "RIFF", 4) == 0 && memcmp(d + 8, "WEBP", 4) == 0) return "webp";
++    return "bin";
++}
++
++void ShowPictureWindow(const char *title, uint8_t *data, int len) {
++    const char *dir = gui_dir();
++    if (dir == NULL || data == NULL || len <= 0) {
++        return;
++    }
++
++    pthread_mutex_lock(&s_lock);
++
++    uint32_t index = s_picture_count + 1;
++    char name[64];
++    char path[GUI_PATH_SIZE];
++    bool ok = false;
++
++    if (jp2_is_jpeg2000(data, (size_t)len)) {
++        int w = 0, h = 0;
++        uint8_t *rgb = jp2_decode_rgb(data, (size_t)len, &w, &h);
++        snprintf(name, sizeof(name), "picture-%u.bmp", index);
++        snprintf(path, sizeof(path), "%s/%s", dir, name);
++        ok = (rgb != NULL) && write_bmp(path, rgb, w, h);
++        free(rgb);
++    } else {
++        snprintf(name, sizeof(name), "picture-%u.%s", index, image_extension(data, (size_t)len));
++        snprintf(path, sizeof(path), "%s/%s", dir, name);
++        ok = write_file(path, data, (size_t)len);
++    }
++
++    if (ok) {
++        s_picture_count = index;
++        // the title goes into a ';' separated sequence
++        char clean[64] = {0};
++        for (size_t i = 0; title != NULL && title[i] != '\0' && i < sizeof(clean) - 1; i++) {
++            uint8_t c = (uint8_t)title[i];
++            clean[i] = (c < 0x20 || c == ';' || c == 0x7F) ? '_' : (char)c;
++        }
++        char event[GUI_PATH_SIZE];
++        snprintf(event, sizeof(event), "picture;add;%s;%s", name, clean);
++        announce(event);
++    } else {
++        PrintAndLogEx(WARNING, "Could not show the picture");
++    }
++
++    pthread_mutex_unlock(&s_lock);
++}
++
++void ShowBase64PictureWindow(const char *title, char *b64) {
++    if (b64 == NULL) {
++        return;
++    }
++    size_t len = strlen(b64);
++    char *packed = calloc(len + 1, 1);
++    uint8_t *raw = calloc(len + 1, 1);
++    size_t packed_len = 0;
++    size_t raw_len = 0;
++
++    if (packed != NULL && raw != NULL) {
++        for (size_t i = 0; i < len; i++) {
++            if (isspace((unsigned char)b64[i]) == 0) {
++                packed[packed_len++] = b64[i];
++            }
++        }
++        if (mbedtls_base64_decode(raw, len, &raw_len, (const unsigned char *)packed, packed_len) == 0) {
++            ShowPictureWindow(title, raw, (int)raw_len);
++        } else {
++            PrintAndLogEx(WARNING, "Could not decode the picture");
++        }
++    }
++    free(packed);
++    free(raw);
++}
++
++void ClearPictureWindow(void) {
++    pthread_mutex_lock(&s_lock);
++    s_picture_count = 0;
++    if (gui_dir() != NULL) {
++        announce("picture;clear");
++    }
++    pthread_mutex_unlock(&s_lock);
++}
++
++void HidePictureWindow(void) {
++    if (gui_dir() != NULL) {
++        announce("picture;hide");
++    }
++}
++
++void RepaintPictureWindow(void) {}
++
++void MainGraphics(void) {}
++void InitGraphics(int argc, char **argv, char *script_cmds_file, char *script_cmd, bool stayInCommandLoop) {
++    (void)argc;
++    (void)argv;
++    (void)script_cmds_file;
++    (void)script_cmd;
++    (void)stayInCommandLoop;
++}
++void ExitGraphics(void) {}
++
++// ---------------------------------------------------------------------------
++// "data gui", the edits the desktop plot window makes on a key or slider
++
++static void trim_marker(marker_t *m, uint32_t lref) {
++    m->pos = (m->pos >= lref) ? m->pos - lref : 0;
++}
++
++int CmdDataGui(const char *Cmd) {
++    char verb[16] = {0};
++    char target[16] = {0};
++    long long a = 0, b = 0, c = 0, d = 0;
++    size_t n = g_GraphTraceLen;
++
++    if (sscanf(Cmd, "%15s", verb) != 1) {
++        return PM3_EINVARG;
++    }
++    const char *args = Cmd + strlen(verb);
++    bool changed = true;
++
++    if (strcmp(verb, "markers") == 0) {
++        if (sscanf(args, "%lld %lld %lld %lld", &a, &b, &c, &d) != 4) return PM3_EINVARG;
++        g_MarkerA.pos = (uint32_t)a;
++        g_MarkerB.pos = (uint32_t)b;
++        g_MarkerC.pos = (uint32_t)c;
++        g_MarkerD.pos = (uint32_t)d;
++
++    } else if (strcmp(verb, "poke") == 0) {
++        if (sscanf(args, "%15s %lld %lld", target, &a, &b) != 3) return PM3_EINVARG;
++        if (a < 0 || (size_t)a >= n) return PM3_EINVARG;
++        int32_t *buf = (strcmp(target, "op") == 0) ? g_OperationBuffer : g_GraphBuffer;
++        buf[a] += (int32_t)b;
++
++    } else if (strcmp(verb, "trim") == 0) {
++        if (sscanf(args, "%lld %lld", &a, &b) != 2) return PM3_EINVARG;
++        if (a < 0 || b <= a || (size_t)b > n) return PM3_EINVARG;
++        uint32_t lref = (uint32_t)a;
++        uint32_t rref = (uint32_t)b;
++        trim_marker(&g_MarkerA, lref);
++        trim_marker(&g_MarkerB, lref);
++        g_DemodStartIdx -= (int32_t)lref;
++        memmove(g_GraphBuffer, g_GraphBuffer + lref, (rref - lref) * sizeof(int32_t));
++        g_GraphTraceLen = rref - lref;
++        g_useOverlays = false;
++
++    } else if (strcmp(verb, "demodshift") == 0) {
++        if (sscanf(args, "%lld", &a) != 1) return PM3_EINVARG;
++        g_DemodStartIdx += (int32_t)a;
++
++    } else if (strcmp(verb, "autocorr") == 0) {
++        if (sscanf(args, "%lld", &a) != 1 || a < 1 || n == 0) return PM3_EINVARG;
++        AutoCorrelate(g_GraphBuffer, g_OverlayBuffer, n, (size_t)a, true, false);
++        g_useOverlays = true;
++
++    } else if (strcmp(verb, "askedge") == 0) {
++        if (sscanf(args, "%lld", &a) != 1 || n == 0) return PM3_EINVARG;
++        AskEdgeDetect(g_GraphBuffer, g_OverlayBuffer, (int)n, (int)a);
++        g_useOverlays = true;
++
++    } else if (strcmp(verb, "dirthr") == 0) {
++        if (sscanf(args, "%lld %lld", &a, &b) != 2 || n == 0) return PM3_EINVARG;
++        directionalThreshold(g_GraphBuffer, g_OverlayBuffer, n, (int8_t)a, (int8_t)b);
++        g_useOverlays = true;
++
++    } else if (strcmp(verb, "apply") == 0) {
++        if (g_useOverlays) {
++            memcpy(g_GraphBuffer, g_OverlayBuffer, n * sizeof(int32_t));
++        }
++
++    } else if (strcmp(verb, "overlayoff") == 0) {
++        g_useOverlays = false;
++
++    } else if (strcmp(verb, "show") == 0) {
++        ShowGraphWindow();
++        return PM3_SUCCESS;
++
++    } else if (strcmp(verb, "hide") == 0) {
++        pthread_mutex_lock(&s_lock);
++        s_plot_visible = false;
++        pthread_mutex_unlock(&s_lock);
++        changed = false;
++
++    } else {
++        return PM3_EINVARG;
++    }
++
++    if (changed) {
++        RepaintGraphWindow();
++        gui_export_flush();
++    }
++    return PM3_SUCCESS;
++}
+diff --git a/client/src/guiexport.h b/client/src/guiexport.h
+new file mode 100644
+index 0000000..16738da
+--- /dev/null
++++ b/client/src/guiexport.h
+@@ -0,0 +1,28 @@
++//-----------------------------------------------------------------------------
++// Copyright (C) Proxmark3 contributors. See AUTHORS.md for details.
++//
++// This program is free software: you can redistribute it and/or modify
++// it under the terms of the GNU General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// This program is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++// GNU General Public License for more details.
++//
++// See LICENSE.txt for the text of the license.
++//-----------------------------------------------------------------------------
++// Plot and picture windows drawn by the Android app
++//-----------------------------------------------------------------------------
++
++#ifndef GUIEXPORT_H__
++#define GUIEXPORT_H__
++
++// Write the graph again if a command changed it while the plot window is open
++void gui_export_flush(void);
++
++// "data gui ...", the edits the plot window makes. Sent by the app, not listed in help
++int CmdDataGui(const char *Cmd);
++
++#endif
+diff --git a/client/src/proxmark3.c b/client/src/proxmark3.c
+index 9b3ba84..f7e6b3f 100644
+--- a/client/src/proxmark3.c
++++ b/client/src/proxmark3.c
+@@ -27,6 +27,9 @@
+ #include "usart_defs.h"
+ #include "util_posix.h"
+ #include "proxgui.h"
++#ifdef HAVE_APP_GUI
++#include "guiexport.h"
++#endif
+ #include "cmdmain.h"
+ #include "ui.h"
+ #include "cmdhw.h"
+@@ -665,6 +668,9 @@ check_script:
+                 // process cmd
+                 g_pendingPrompt = false;
+                 mainret = CommandReceived(cmd);
++#ifdef HAVE_APP_GUI
++                gui_export_flush();
++#endif
+ 
+                 // exit or quit
+                 if (mainret == PM3_EFATAL) {

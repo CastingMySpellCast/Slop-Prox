@@ -1,0 +1,19 @@
+mkversion: allow the version string to be given
+
+diff --git a/tools/mkversion.sh b/tools/mkversion.sh
+index dc8a182..c246c27 100755
+--- a/tools/mkversion.sh
++++ b/tools/mkversion.sh
+@@ -83,6 +83,12 @@ else
+     # POSIX way...
+     ctime=${dl_time%.*}
+ fi
++# a build from an exported tree, like the Android app's, names its source itself
++if [ -n "$PM3_VERSION_STRING" ]; then
++    fullgitinfo="$PM3_VERSION_STRING"
++    ctime="${PM3_VERSION_DATE:-$ctime}"
++    clean=1
++fi
+ if $SHORT; then
+     echo "$fullgitinfo"
+     exit 0

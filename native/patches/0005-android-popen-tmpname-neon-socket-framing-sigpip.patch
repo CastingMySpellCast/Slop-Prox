@@ -1,0 +1,135 @@
+Android: popen, tmpname, NEON, socket framing, SIGPIPE, ready marker
+
+diff --git a/client/deps/hardnested/hardnested_bf_core.h b/client/deps/hardnested/hardnested_bf_core.h
+index 9e941c3..8b65b66 100644
+--- a/client/deps/hardnested/hardnested_bf_core.h
++++ b/client/deps/hardnested/hardnested_bf_core.h
+@@ -68,8 +68,13 @@ THE SOFTWARE.
+ // ARMv7 or older, NEON is optional and autodetection is difficult
+ #elif defined(__ARM_NEON)
+ #define COMPILER_HAS_SIMD_NEON
++#if defined(__ANDROID__)
++// the NDK builds everything for NEON, devices without it cannot run the client at all
++#define arm_has_neon() (true)
++#else
+ #define arm_has_neon() (false)
+ #endif
++#endif
+ 
+ typedef enum {
+     SIMD_AUTO,
+diff --git a/client/deps/liblua/loslib.c b/client/deps/liblua/loslib.c
+index 3c233db..7a61928 100644
+--- a/client/deps/liblua/loslib.c
++++ b/client/deps/liblua/loslib.c
+@@ -99,6 +99,18 @@
+ ** it uses mkstemp.
+ ** ===================================================================
+ */
++#if defined(__ANDROID__) && !defined(lua_tmpnam)	/* { */
++/* Android has no /tmp, the app points TMPDIR at its cache directory */
++#include <unistd.h>
++#define LUA_TMPNAMBUFSIZE	512
++#define lua_tmpnam(b,e) { \
++        const char *tmpdir = getenv("TMPDIR"); \
++        snprintf(b, LUA_TMPNAMBUFSIZE, "%s/lua_XXXXXX", tmpdir ? tmpdir : "."); \
++        e = mkstemp(b); \
++        if (e != -1) close(e); \
++        e = (e == -1); }
++#endif				/* } */
++
+ #if !defined(lua_tmpnam)	/* { */
+ 
+ #if defined(LUA_USE_POSIX)	/* { */
+diff --git a/client/deps/lua.cmake b/client/deps/lua.cmake
+index fb5138b..1611127 100644
+--- a/client/deps/lua.cmake
++++ b/client/deps/lua.cmake
+@@ -41,10 +41,9 @@ if (NOT MINGW)
+     elseif (ANDROID)
+         # Required:
+         add_definitions(-D"getlocaledecpoint\(\)='.'")
+-        # Same as for LUA_USE_LINUX except LUA_USE_POSIX and client-specific LUA_USE_READLINE
+-        target_compile_definitions(pm3rrg_rdv4_lua PRIVATE LUA_USE_DLOPEN LUA_USE_STRTODHEX LUA_USE_AFORMAT LUA_USE_LONGLONG)
+-        # Same as for LUA_USE_POSIX except client-specific LUA_USE_ISATTY. LUA_USE_MKSTEMP is needed.
+-        target_compile_definitions(pm3rrg_rdv4_lua PRIVATE LUA_USE_MKSTEMP LUA_USE_POPEN LUA_USE_ULONGJMP LUA_USE_GMTIME_R)
++        # io.popen, os.tmpname and friends as on Linux desktops
++        target_compile_definitions(pm3rrg_rdv4_lua PRIVATE LUA_USE_LINUX)
++        target_link_libraries(pm3rrg_rdv4_lua INTERFACE dl)
+     else (APPLE)
+         target_compile_definitions(pm3rrg_rdv4_lua PRIVATE LUA_USE_LINUX)
+         target_link_libraries(pm3rrg_rdv4_lua INTERFACE dl)
+diff --git a/client/src/cmdparser.c b/client/src/cmdparser.c
+index fb7b306..9c61483 100644
+--- a/client/src/cmdparser.c
++++ b/client/src/cmdparser.c
+@@ -123,6 +123,12 @@ bool IfPm3FpcUsartFromUsb(void) {
+ 
+ bool IfPm5(void) {
+     if (IfPm3Present() == false) {
++#if defined(__ANDROID__)
++        // app setting, the same as a client built with -DPLATFORM=PM5
++        if (getenv("PM3_ASSUME_PM5") != NULL) {
++            return (g_session.help_dump_mode == false);
++        }
++#endif
+ #ifdef DEFAULT_PM5
+         // client built for PM5 -> assume PM5 when offline, but not in help dumps
+         return (g_session.help_dump_mode == false);
+diff --git a/client/src/comms.c b/client/src/comms.c
+index f7364f9..c71ff68 100644
+--- a/client/src/comms.c
++++ b/client/src/comms.c
+@@ -460,6 +460,12 @@ bool IsReconnectedOk(void) {
+ 
+ // TCP delivers a stalled frame late. USB, serial and BLE deliver it whole, UDP may lose it
+ static bool frame_may_stall(void) {
++#if defined(__ANDROID__)
++    // the app relays USB and Bluetooth over a local socket, scheduling can split a frame
++    if (strncmp(g_conn.serial_port_name, "socket:", 7) == 0) {
++        return true;
++    }
++#endif
+     return (g_conn.send_via_ip == PM3_TCPv4) || (g_conn.send_via_ip == PM3_TCPv6);
+ }
+ 
+diff --git a/client/src/pm3line.c b/client/src/pm3line.c
+index 7f494f8..777b9e2 100644
+--- a/client/src/pm3line.c
++++ b/client/src/pm3line.c
+@@ -388,7 +388,12 @@ char *pm3line_read(const char *s) {
+     }
+     return line;
+ #else
++    // the app watches for this to know when it may send the next command
++    if (getenv("PM3_APP_MARKERS") != NULL && strstr(s, " --> ") != NULL) {
++        fputs("\x1b]5113;prompt\x07", stdout);
++    }
+     printf("%s", s);
++    fflush(stdout);
+ #ifdef _WIN32
+     // MinGW/ProxSpace builds do not provide getline() in this fallback path.
+     char input[1024] = {0};
+diff --git a/client/src/proxmark3.c b/client/src/proxmark3.c
+index f7e6b3f..68f7979 100644
+--- a/client/src/proxmark3.c
++++ b/client/src/proxmark3.c
+@@ -17,6 +17,7 @@
+ //-----------------------------------------------------------------------------
+ 
+ #include "proxmark3.h"
++#include <signal.h>
+ #include <stdlib.h>
+ #include <limits.h>
+ #include <unistd.h>
+@@ -1364,6 +1365,10 @@ void pm3_init(void) {
+ 
+ #ifndef LIBPM3
+ int main(int argc, char *argv[]) {
++#if defined(__ANDROID__)
++    // the app closes its end of the link on unplug, write() then has to fail instead
++    signal(SIGPIPE, SIG_IGN);
++#endif
+ #ifdef HAVE_COREBLUETOOTH
+     // The wrapper scans before opening a port or loading preferences.
+     if (argc > 1 && strcmp(argv[1], "--list-ble") == 0) {
