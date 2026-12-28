@@ -49,7 +49,8 @@ class DumpDocument(
 
     /** True when [format] has no way to say that a byte was not read. */
     fun hidesUnknown(format: DumpExportFormat): Boolean =
-        unknown.isNotEmpty() && format != DumpExportFormat.FLIPPER_NFC && format != DumpExportFormat.MCT
+        unknown.isNotEmpty() && format != DumpExportFormat.ICEMAN_JSON &&
+            format != DumpExportFormat.FLIPPER_NFC && format != DumpExportFormat.MCT
 
     /** Returns a copy holding [updated]; bytes in [edited] were set by the user and are no longer unknown. */
     fun edited(updated: ByteArray, edited: IntRange): DumpDocument =
@@ -63,7 +64,7 @@ class DumpDocument(
         if (!isMifare || unknown.isEmpty()) return bytes
         val out = bytes.copyOf()
         for (offset in unknown) {
-            if (isMifareKeyOffset(offset)) out[offset] = 0xFF.toByte()
+            if (DumpInterop.isMifareKeyOffset(offset)) out[offset] = 0xFF.toByte()
         }
         return out
     }
@@ -81,24 +82,16 @@ class DumpDocument(
         }
     }
 
-    private fun isMifareKeyOffset(offset: Int): Boolean {
-        val block = offset / 16
-        val trailer = if (block < 128) block % 4 == 3 else block % 16 == 15
-        val inBlock = offset % 16
-        return trailer && (inBlock < 6 || inBlock >= 10)
-    }
-
     private fun headerFor(header: ByteArray, data: ByteArray): ByteArray =
         header.copyOf().also { it[11] = (data.size / 4 - 1).toByte() }
 
     private fun toJson(data: ByteArray): String? {
         val original = json?.let { runCatching { JSONObject(it) }.getOrNull() }
         if (original == null) {
-            return when {
-                isUltralight -> DumpInterop.toIcemanJson(data, mfuHeader)
-                else -> DumpInterop.toIcemanJson(data)
-            }
+            return DumpInterop.toIcemanJson(data, mfuHeader.takeIf { isUltralight }, unknown)
         }
+        if (unknown.isEmpty()) original.remove(DumpInterop.UNREAD_FIELD)
+        else original.put(DumpInterop.UNREAD_FIELD, DumpInterop.formatRanges(unknown))
         val before = DumpInterop.parseIcemanJson(json) ?: ByteArray(0)
         patchBlocks(original, data, before)
         val card = original.optJSONObject("Card")
@@ -119,7 +112,7 @@ class DumpDocument(
             val key = index.toString()
             // Blocks the file lacked are added: the client stops loading at the first gap.
             if (!blocks.has(key) || changed(data, before, index * width, width)) {
-                blocks.put(key, hex(data, index * width, width))
+                blocks.put(key, row(data, index * width, width))
             }
         }
     }
@@ -146,6 +139,11 @@ class DumpDocument(
                 entry.remove("AccessConditionsText")
             }
         }
+    }
+
+    /** Hex for the JSON, keeping `??` on bytes that are still unread. */
+    private fun row(data: ByteArray, offset: Int, length: Int): String = (offset until offset + length).joinToString("") {
+        if (it in unknown && !(isMifare && DumpInterop.isMifareKeyOffset(it))) "??" else hex(data, it, 1)
     }
 
     private fun changed(data: ByteArray, before: ByteArray, offset: Int, length: Int): Boolean =

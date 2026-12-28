@@ -33,6 +33,8 @@ enum class DumpExportFormat(val label: String, val extension: String) {
  */
 object DumpInterop {
     private const val ICEMAN_MFU_PREFIX_BYTES = 56
+    /** JSON field listing byte offsets that were never read, for the ones `??` cannot mark. The client ignores it. */
+    const val UNREAD_FIELD = "PocketUnreadBytes"
     private val validNtagBodySizes = setOf(64, 80, 164, 168, 180, 192, 224, 240, 304, 540, 924, 936)
     private val validMfcKeyBinSizes = setOf(60, 192, 216, 384, 480) // Mini (5), 1K (16), EV1 (18), 2K (32), 4K (40) * 12 B
 
@@ -71,8 +73,39 @@ object DumpInterop {
         indexed.sortBy { it.first }
         val blockSize = indexed.first().second.length / 2
         if (blockSize !in setOf(4, 8, 16, 32)) return@runCatching null
-        assemble(indexed, blockSize, indexed.last().first + 1)
+        val parsed = assemble(indexed, blockSize, indexed.last().first + 1) ?: return@runCatching null
+        val listed = parseRanges(root.optString(UNREAD_FIELD), parsed.bytes.size)
+        if (listed.isEmpty()) return@runCatching parsed
+        for (offset in listed) parsed.bytes[offset] = 0
+        ParsedDump(parsed.bytes, parsed.unknown + listed)
     }.getOrNull()
+
+    /** `54-59,64` for the given offsets. */
+    fun formatRanges(offsets: Set<Int>): String {
+        val runs = ArrayList<IntRange>()
+        for (offset in offsets.sorted()) {
+            val last = runs.lastOrNull()
+            if (last != null && offset == last.last + 1) runs[runs.size - 1] = last.first..offset
+            else runs += offset..offset
+        }
+        return runs.joinToString(",") { if (it.first == it.last) "${it.first}" else "${it.first}-${it.last}" }
+    }
+
+    fun parseRanges(text: String, size: Int): Set<Int> = buildSet {
+        for (part in text.split(',')) {
+            val first = part.substringBefore('-').trim().toIntOrNull() ?: continue
+            val last = part.substringAfter('-').trim().toIntOrNull() ?: continue
+            for (offset in maxOf(0, first)..minOf(last, size - 1)) add(offset)
+        }
+    }
+
+    /** True for the Key A and Key B bytes of a MIFARE Classic sector trailer. */
+    fun isMifareKeyOffset(offset: Int): Boolean {
+        val block = offset / 16
+        val trailer = if (block < 128) block % 4 == 3 else block % 16 == 15
+        val inBlock = offset % 16
+        return trailer && (inBlock < 6 || inBlock >= 10)
+    }
 
     /** Parses Flipper Zero `.nfc` files (MIFARE Classic `Block N:` or NTAG/Ultralight `Page N:`) into raw bytes. */
     fun parseFlipperNfc(text: String): ByteArray? = parseFlipperNfcDetailed(text)?.bytes
@@ -240,40 +273,71 @@ object DumpInterop {
         return assemble(rows, 16, totalBlocks)
     }
 
-    /** Exports MIFARE Classic, NTAG/Ultralight, or T5577 bytes into upstream RRG/Iceman JSON format. */
-    fun toIcemanJson(bytes: ByteArray, mfuHeader: ByteArray? = null): String? {
+    /**
+     * Exports MIFARE Classic, NTAG/Ultralight, or T5577 bytes into upstream RRG/Iceman JSON format. Bytes in
+     * [unknown] are written as `??`, which the client refuses to load as data, except MIFARE keys, which
+     * get the client's `FF` filler. [card] overrides the `$.Card` identity fields of a MIFARE Classic dump.
+     */
+    fun toIcemanJson(
+        bytes: ByteArray,
+        mfuHeader: ByteArray? = null,
+        unknown: Set<Int> = emptySet(),
+        card: Map<String, String> = emptyMap()
+    ): String? {
         val structured = if (mfuHeader != null) {
             DumpInspector.inspectNtagBytes(bytes)?.let { StructuredDump.Ntag(it) } ?: return null
         } else {
             DumpInspector.inspectAnyBytes(bytes) ?: return null
         }
+        val classic = structured is StructuredDump.Mifare
+        fun row(offset: Int, length: Int) = buildString {
+            for (i in offset until offset + length) {
+                append(
+                    when {
+                        i !in unknown -> "%02X".format(bytes[i].toInt() and 0xFF)
+                        classic && isMifareKeyOffset(i) -> "FF"
+                        else -> "??"
+                    }
+                )
+            }
+        }
         return buildString {
             appendLine("{")
             appendLine("  \"Created\": \"proxmark3\",")
+            if (unknown.isNotEmpty()) appendLine("  \"$UNREAD_FIELD\": \"${formatRanges(unknown)}\",")
             when (structured) {
                 is StructuredDump.Mifare -> {
                     val s = structured.summary
                     appendLine("  \"FileType\": \"mfc v2\",")
                     appendLine("  \"Card\": {")
-                    appendLine("    \"UID\": \"${s.uidHex.replace(" ", "")}\",")
-                    appendLine("    \"ATQA\": \"${s.atqaHex.replace(" ", "")}\",")
-                    appendLine("    \"SAK\": \"${s.sakHex}\"")
+                    val block0Read = (0 until 16).none { it in unknown }
+                    val identity = buildList {
+                        for ((name, read) in listOf(
+                            "UID" to s.uidHex.replace(" ", ""),
+                            "ATQA" to s.atqaHex.replace(" ", ""),
+                            "SAK" to s.sakHex
+                        )) {
+                            val value = card[name] ?: read.takeIf { block0Read }
+                            if (value != null) add("    \"$name\": \"$value\"")
+                        }
+                    }
+                    if (identity.isNotEmpty()) appendLine(identity.joinToString(",\n"))
                     appendLine("  },")
                     appendLine("  \"blocks\": {")
                     val blkCount = bytes.size / 16
                     for (i in 0 until blkCount) {
                         val comma = if (i + 1 < blkCount) "," else ""
-                        appendLine("    \"$i\": \"${DumpInspector.hexCompact(bytes, i * 16, 16)}\"$comma")
+                        appendLine("    \"$i\": \"${row(i * 16, 16)}\"$comma")
                     }
                     appendLine("  },")
                     appendLine("  \"SectorKeys\": {")
                     s.sectors.forEachIndexed { idx, sec ->
                         val comma = if (idx + 1 < s.sectors.size) "," else ""
-                        val acc = sec.accessBytes.replace(" ", "") + sec.userByte
+                        val at = sec.trailerBlock * 16
                         appendLine("    \"${sec.index}\": {")
-                        appendLine("      \"KeyA\": \"${sec.keyA}\",")
-                        appendLine("      \"KeyB\": \"${sec.keyB}\",")
-                        appendLine("      \"AccessConditions\": \"$acc\"")
+                        appendLine("      \"KeyA\": \"${row(at, 6)}\",")
+                        appendLine("      \"KeyB\": \"${row(at + 10, 6)}\",")
+                        appendLine("      \"AccessConditions\": \"${row(at + 6, 4)}\"")
                         appendLine("    }$comma")
                     }
                     appendLine("  }")
@@ -293,7 +357,7 @@ object DumpInterop {
                     appendLine("  \"blocks\": {")
                     for (p in 0 until s.pageCount) {
                         val comma = if (p + 1 < s.pageCount) "," else ""
-                        appendLine("    \"$p\": \"${DumpInspector.hexCompact(bytes, p * 4, 4)}\"$comma")
+                        appendLine("    \"$p\": \"${row(p * 4, 4)}\"$comma")
                     }
                     appendLine("  }")
                 }
@@ -306,7 +370,7 @@ object DumpInterop {
                     appendLine("  \"blocks\": {")
                     s.blocks.forEachIndexed { b, _ ->
                         val comma = if (b + 1 < s.blocks.size) "," else ""
-                        appendLine("    \"$b\": \"${DumpInspector.hexCompact(bytes, b * 4, 4)}\"$comma")
+                        appendLine("    \"$b\": \"${row(b * 4, 4)}\"$comma")
                     }
                     appendLine("  }")
                 }
