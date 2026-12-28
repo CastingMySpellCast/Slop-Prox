@@ -126,34 +126,50 @@ internal object PassportErrors {
         "Lay the passport flat on the antenna and keep it still. Covers are shielded: open the book so the chip page is over the coil."
     )
     private val CAN = ReadError("Wrong CAN", "The document rejected that Card Access Number. The chip counts wrong attempts and will block the password.")
+    private val MRZ = ReadError(
+        "The chip rejected the MRZ",
+        "Check the document number and both dates. The chip counts wrong attempts and can block the password."
+    )
+    private val NO_PACE = ReadError(
+        "The CAN cannot open this chip",
+        "It offers no PACE, which a CAN needs. Use the MRZ: document number, date of birth and date of expiry."
+    )
     private val ALGORITHM = ReadError("PACE algorithm rejected", "The document wants an algorithm the client does not offer. Try the MRZ with BAC only.")
     private val PACE = ReadError("PACE authentication failed", "Keep the document still and try again. If it persists, use BAC only with the MRZ.")
     private val PACE_ONLY = ReadError("Document requires PACE", "Enter the Card Access Number printed on the document, or leave the mode on Automatic.")
     val NOTHING = ReadError("The read produced no files", "See the log for what the client said. A mismatched MRZ or CAN lands here.")
     val CANCELLED = ReadError("Cancelled", "The read was cancelled.")
 
+    /** The BAC fallback asks for the MRZ, which a read with a CAN does not have. */
+    private val NO_MRZ = Rule("enforces authentication, but you didn't supply MRZ data", INCOMPLETE, true)
+
     private val RULES = listOf(
         Rule("Waiting for Proxmark3 to appear|No port found|OFFLINE.*mode|Only offline mode", NO_DEVICE),
         Rule("APDU: no APDU response", SILENT),
         Rule("Did you supply the correct MRZ info|Challenge failed, rnd_ifd does not match|PACE: invalid MRZ data", BAC, true),
-        Rule("enforces authentication, but you didn't supply MRZ data", INCOMPLETE, true),
+        NO_MRZ,
         Rule("Couldn't get challenge|Couldn't reconnect to the document|Secure select got no response|Secure select response failed the MAC check|Failed to read EF_COM", LOST),
         Rule("Couldn't select the MRTD application|Can't select card|No ISO14443-[AB] Card in field|iso14443a card select failed|No known/supported 14a tag", NO_CARD),
         Rule("Couldn't build the MRZ information string|(Date of birth|Expiry) date format is incorrect", INCOMPLETE, true),
-        Rule("PACE.*wrong password|PACE: invalid CAN|CAN (has to be numeric|length is incorrect)", CAN, true),
+        Rule("PACE: invalid CAN|CAN (has to be numeric|length is incorrect)", CAN, true),
         Rule("PACE.*rejected the algorithm|PACE.*offers no algorithm we can do|PACE was forced.*no usable EF_CardAccess", ALGORITHM, true),
         Rule("PACE.*(authentication token is wrong|echoed our ephemeral)|PACE: .*(failed|got no response|malformed|missing data object)", PACE, true),
         Rule("PACE needs a password|mutually exclusive|BAC needs MRZ data", INCOMPLETE, true),
         Rule("PACE.*(only|required|not supported)", PACE_ONLY, true)
     )
-    private val SUCCESS = Regex("Authentication with PACE successful|Basic Access Control successful", RegexOption.IGNORE_CASE)
+    // EF_COM is only read once the chip let us in; the BAC line comes before its last check
+    private val SUCCESS = Regex("Authentication with PACE successful|Read EF_COM, len", RegexOption.IGNORE_CASE)
+    private val REJECTED = Regex("PACE: wrong password|step 4 \\(mutual authentication\\) failed \\(6300\\)", RegexOption.IGNORE_CASE)
 
-    fun classify(lines: List<String>): ReadError? {
+    fun classify(lines: List<String>, usedCan: Boolean = false): ReadError? {
+        fun said(regex: Regex) = lines.any { regex.containsMatchIn(it) }
         // the client tries PACE and falls back to BAC, a later success supersedes an attempt
-        val authenticated = lines.any { SUCCESS.containsMatchIn(it) }
-        return RULES.firstOrNull { rule ->
-            !(authenticated && rule.attempt) && lines.any { rule.regex.containsMatchIn(it) }
-        }?.error
+        val authenticated = said(SUCCESS)
+        // what the chip said about the password outranks whatever the fallback then ran into
+        if (!authenticated && said(REJECTED)) return if (usedCan) CAN else MRZ
+        val rules = if (usedCan) RULES - NO_MRZ else RULES
+        return rules.firstOrNull { !(authenticated && it.attempt) && said(it.regex) }?.error
+            ?: NO_PACE.takeIf { usedCan && !authenticated && said(NO_MRZ.regex) }
     }
 }
 
@@ -162,8 +178,15 @@ private val KEY_MATERIAL = Regex("(?<![\\w-])(--can|-[mnde])(\\s+)(\\S+)")
 
 internal fun plainLines(text: String): String = ANSI.replace(text, "").replace("\r", "")
 
-/** Blanks the key material of a command line, should the client ever echo one. */
-internal fun redact(text: String): String = KEY_MATERIAL.replace(text) { "${it.groupValues[1]}${it.groupValues[2]}<redacted>" }
+/**
+ * What of the client's output may be shown and kept. Debug lines go: with `client.debug`
+ * on they hold the key, what was derived from it and the raw files. Key material of a
+ * command line is blanked, should the client ever echo one.
+ */
+internal fun redact(text: String): String {
+    val kept = text.split('\n').filterNot { "[#] " in it }.joinToString("\n")
+    return KEY_MATERIAL.replace(kept) { "${it.groupValues[1]}${it.groupValues[2]}<redacted>" }
+}
 
 /** The passport dumps of the workspace, one folder per read, named by its time only. */
 internal class PassportStore(val userDir: File, private val remove: (File) -> Boolean = File::delete) {

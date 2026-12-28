@@ -104,9 +104,10 @@ internal class PassportController(
                 val result = reader.execute("@private hf emrtd dump ${typed.arguments()} --dir ${dir.absolutePath}") { chunk ->
                     synchronized(received) { received.append(chunk) }
                 }
-                val text = redact(plainLines(synchronized(received) { received.toString() }.ifEmpty { result.output }))
+                val printed = plainLines(synchronized(received) { received.toString() }.ifEmpty { result.output })
+                val text = redact(printed)
                 log = text.trim()
-                val failure = PassportErrors.classify(text.lines())
+                val failure = PassportErrors.classify(printed.lines(), usedCan = typed.can.isNotEmpty())
                 if (withContext(io) { holdsDump(dir) }) {
                     withContext(io) { File(dir, READ_LOG).writeText(text) }
                     load(dir)

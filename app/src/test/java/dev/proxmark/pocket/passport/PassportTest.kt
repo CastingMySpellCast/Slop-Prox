@@ -108,10 +108,43 @@ class PassportTest {
     }
 
     @Test fun clientMessagesBecomeAdvice() {
-        assertEquals("BAC authentication failed", PassportErrors.classify(listOf("[-] Did you supply the correct MRZ info?"))?.title)
+        // lines as the client prints them
+        val rejected = "[!!] PACE: step 4 (mutual authentication) failed (6300), the document rejected it"
+        val counted = "[!!] PACE: wrong password, 2 attempt(s) left before the password is blocked"
+        val fallBack = "[=] PACE failed, falling back to BAC"
+        val noMrz = "[!!] This eMRTD enforces authentication, but you didn't supply MRZ data. Cannot proceed."
+        val bac = "[=] External authentication with BAC successful"
+        val read = "[=] Read EF_COM, len 24"
+        fun title(vararg lines: String, can: Boolean = false) = PassportErrors.classify(lines.toList(), can)?.title
+
+        assertEquals("BAC authentication failed", title("[!!] Couldn't do external authentication. Did you supply the correct MRZ info?"))
+        // the BAC line is printed before the last check of the exchange
+        assertEquals("BAC authentication failed", title(bac, "[!!] Challenge failed, rnd_ifd does not match."))
+        assertEquals("No passport in the field", title("[!!] Couldn't select the MRTD application."))
         // a PACE attempt that BAC then made up for is no failure
-        assertNull(PassportErrors.classify(listOf("PACE: authentication failed", "[+] Basic Access Control successful")))
-        assertEquals("No passport in the field", PassportErrors.classify(listOf("Couldn't select the MRTD application"))?.title)
+        assertNull(title(rejected, fallBack, bac, read))
+        assertNull(title("[!!] PACE: MSE:Set AT failed (6985 - ...)", fallBack, bac, read))
+
+        // a rejected password is named for what was typed, whatever the fallback ran into
+        assertEquals("Wrong CAN", title(rejected, fallBack, noMrz, can = true))
+        assertEquals("Wrong CAN", title(counted, fallBack, noMrz, can = true))
+        assertEquals("Wrong CAN", title(counted, fallBack, "[!!] Couldn't select the MRTD application.", can = true))
+        assertEquals("The chip rejected the MRZ", title(counted, "[!!] PACE was forced, not falling back to BAC."))
+        assertEquals("The chip rejected the MRZ", title(rejected, "[!!] PACE was forced, not falling back to BAC."))
+        // a CAN and a chip that will not do PACE with it
+        assertEquals("The CAN cannot open this chip", title("[=] Couldn't read EF_CardAccess, card does not support PACE", noMrz, can = true))
+        assertEquals(
+            "PACE algorithm rejected",
+            title("[!!] PACE: the document rejected the algorithm we selected (6A80)", fallBack, noMrz, can = true)
+        )
+        assertEquals("Incomplete key", title(noMrz))
+    }
+
+    @Test fun debugOutputNeverReachesTheLog() {
+        // what `client.debug` adds to a read: the key and everything derived from it
+        val printed = "[=] Read EF_COM, len 24\n[#] doc............... L898902C<3\n[#] kmrz.............. L898902C<369080619406236\n" +
+            "[#] kseed............. 239AB9CB282DAF66231DC5A4DF6BFBAE\n[+] done\n"
+        assertEquals("[=] Read EF_COM, len 24\n[+] done\n", redact(printed))
     }
 
     @Test fun syntheticDumpDecodes() {
@@ -223,8 +256,12 @@ class PassportTest {
         var sent = ""
         val passport = controller { command ->
             sent = command
-            SyntheticPassport.write(File(command.substringAfter("--dir ")))
-            Pm3Result(0, "[+] Basic Access Control successful\n[+] Read EF_COM, len 24\n")
+            SyntheticPassport.write(File(command.substringAfter("--dir ").trim('"')))
+            // a client that echoes what it was told, with `client.debug` on
+            Pm3Result(
+                0, "[usb] pm3 --> $command\n[#] kmrz.............. L898902C<369080619406236\n" +
+                    "[=] External authentication with BAC successful\n[=] Read EF_COM, len 24\n"
+            )
         }
         passport.key = PassportKey("L898902C3", "740812", "120415")
         passport.read()
@@ -234,7 +271,12 @@ class PassportTest {
         assertEquals("ERIKSSON", record.mrz?.surname)
         assertTrue(record.directory.path.startsWith(File(launcher.userDir, "passports").path))
         assertArrayEquals(SyntheticPassport.files()["EF_DG1"], File(record.directory, "EF_DG1.bin").readBytes())
-        assertFalse("740812" in File(record.directory, "pm3.log").readText())
+        val kept = File(record.directory, "pm3.log").readText()
+        assertTrue(kept, "-d <redacted>" in kept && "Read EF_COM" in kept)
+        for (secret in listOf("740812", "120415", "kmrz")) {
+            assertFalse(kept, secret in kept)
+            assertFalse(passport.log, secret in passport.log)
+        }
         passport.delete(record.directory)
         assertFalse(record.directory.exists())
         assertNull(passport.record)

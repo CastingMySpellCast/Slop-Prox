@@ -70,7 +70,7 @@ class PassportScreenTest {
                 override fun unavailable() = unavailable
                 override suspend fun execute(command: String, onChunk: (String) -> Unit): Pm3Result {
                     SyntheticPassport.write(File(command.substringAfter("--dir ")))
-                    return Pm3Result(0, "[+] Basic Access Control successful\n")
+                    return Pm3Result(0, "[=] External authentication with BAC successful\n[=] Read EF_COM, len 24\n")
                 }
                 override fun cancel() {}
             }, Dispatchers.Unconfined
