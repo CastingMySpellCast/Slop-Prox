@@ -264,15 +264,15 @@ int main(int argc, char **argv) {
         if (n < 0 && errno != EINTR) {
             break;
         }
+        int relayed = 0;
         if (n > 0 && (fds[1].revents & (POLLIN | POLLHUP | POLLERR))) {
             ssize_t got = read(master, buf, sizeof(buf));
             if (got > 0) {
                 if (write_all(STDOUT_FILENO, buf, (size_t)got) < 0) {
                     break; // the app went away
                 }
-                continue; // drain before looking at the exit status
-            }
-            if (got == 0 || (got < 0 && errno != EINTR && errno != EAGAIN)) {
+                relayed = 1;
+            } else if (got == 0 || (errno != EINTR && errno != EAGAIN)) {
                 break; // every writer of the terminal has closed it
             }
         }
@@ -285,6 +285,9 @@ int main(int argc, char **argv) {
                 fds[0].fd = -1;
                 kill(-child, SIGHUP);
             }
+        }
+        if (relayed) {
+            continue; // drain before looking at the exit status
         }
         if (!exited) {
             pid_t w = waitpid(child, &status, WNOHANG);

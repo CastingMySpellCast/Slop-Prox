@@ -1028,13 +1028,6 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val lowerCmd = cmd.lowercase()
-        if (lowerCmd == "data plot") {
-            recordCommandHistory(cmd)
-            terminalInput = ""
-            appendOutput("\u001B[1;36m[$promptTag] pm3 -->\u001B[0m $cmd\n")
-            refreshWaveform(autoShow = true)
-            return
-        }
         recordCommandHistory(cmd)
         historyCursor = -1
         terminalInput = ""

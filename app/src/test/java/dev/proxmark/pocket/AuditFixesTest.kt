@@ -2,6 +2,7 @@ package dev.proxmark.pocket
 
 import dev.proxmark.pocket.nativebridge.DemoPm3Engine
 import dev.proxmark.pocket.nativebridge.Pm3Engine
+import dev.proxmark.pocket.nativebridge.Pm3FlashRequest
 import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
@@ -491,7 +492,7 @@ class AuditFixesTest {
         assertTrue(demoOpen.ok)
         assertTrue(session.isDemoActive)
         val flashChunks = StringBuilder()
-        val demoFlash = session.flashOverTcp("demo", 18888, listOf("/tmp/fullimage.elf"), false, false) {
+        val demoFlash = session.flashOverTcp("demo", 18888, Pm3FlashRequest("", listOf("/tmp/fullimage.elf"))) {
             flashChunks.append(it)
         }
         assertFalse("Demo flash must invoke DemoPm3Engine.flash() and refuse flashing", demoFlash.ok)

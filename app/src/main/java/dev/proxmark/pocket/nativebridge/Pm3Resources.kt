@@ -15,40 +15,13 @@ data class WorkspaceEntry(
 )
 
 /**
- * Extracts bundled RRG/Iceman resources (dictionaries, Lua libraries, Lua scripts,
- * cmdscripts, and JSON/hardnested resource tables) into private app storage at
- * `$HOME/.proxmark3/`, where upstream fileutils.c looks for them automatically.
+ * The user's Proxmark3 files in `$HOME/.proxmark3/`, where upstream fileutils.c
+ * looks first, and the bundled share directory it looks in next.
  */
 object Pm3Resources {
-    private const val ASSET_ARCHIVE = "pm3-resources.zip"
-    private const val ASSET_STAMP = "pm3-resources.stamp"
-    private const val LOCAL_STAMP = ".resources-stamp"
-
     fun homeDir(context: Context): File = File(context.filesDir, "pm3-home")
     fun pm3Dir(context: Context): File = File(homeDir(context), ".proxmark3")
-
-    @Throws(java.io.IOException::class)
-    fun ensureExtracted(context: Context, onProgress: ((Int) -> Unit)? = null): File {
-        val home = homeDir(context)
-        val pm3 = pm3Dir(context)
-        pm3.mkdirs()
-
-        val expectedStamp = context.assets.open(ASSET_STAMP).bufferedReader().use { it.readText().trim() }
-        val stampFile = File(pm3, LOCAL_STAMP)
-        val installedStamp = runCatching {
-            if (stampFile.isFile) stampFile.readText().trim() else null
-        }.getOrNull()
-
-        if (installedStamp == expectedStamp && File(pm3, "dictionaries").isDirectory) {
-            return home
-        }
-
-        context.assets.open(ASSET_ARCHIVE).use { raw ->
-            extractZipToDir(raw, pm3, onProgress)
-        }
-        stampFile.writeText(expectedStamp)
-        return home
-    }
+    fun shareDir(context: Context): File = File(context.filesDir, "pm3/share")
 
     @Throws(java.io.IOException::class)
     fun extractZipToDir(
@@ -95,38 +68,32 @@ object Pm3Resources {
         }
     }
 
-    fun listLuaScripts(context: Context): List<String> {
-        val root = File(pm3Dir(context), "luascripts")
-        if (!root.isDirectory) return emptyList()
-        return root.walkTopDown()
-            .filter { it.isFile && it.extension.equals("lua", ignoreCase = true) }
-            .map { it.relativeTo(root).path.replace('\\', '/') }
-            .sorted()
-            .toList()
-    }
+    fun listLuaScripts(context: Context): List<String> = listScripts(context, "luascripts", "lua")
 
-    fun listCmdScripts(context: Context): List<String> {
-        val root = File(pm3Dir(context), "cmdscripts")
-        if (!root.isDirectory) return emptyList()
-        return root.walkTopDown()
-            .filter { it.isFile && it.extension.equals("cmd", ignoreCase = true) }
-            .map { it.relativeTo(root).path.replace('\\', '/') }
-            .sorted()
-            .toList()
-    }
+    fun listCmdScripts(context: Context): List<String> = listScripts(context, "cmdscripts", "cmd")
+
+    fun listPyScripts(context: Context): List<String> = listScripts(context, "pyscripts", "py")
+
+    // the user's scripts and the bundled ones, as `script list` shows them
+    private fun listScripts(context: Context, folder: String, extension: String): List<String> =
+        listOf(pm3Dir(context), shareDir(context)).flatMap { base ->
+            val root = File(base, folder)
+            if (!root.isDirectory) emptyList() else root.walkTopDown()
+                .filter { it.isFile && it.extension.equals(extension, ignoreCase = true) }
+                .map { it.relativeTo(root).path.replace('\\', '/') }
+                .toList()
+        }.distinct().sorted()
 
     fun listDictionaries(context: Context): List<String> {
-        val root = File(pm3Dir(context), "dictionaries")
-        if (!root.isDirectory) {
-            return listOf("mfc_default_keys", "t55xx_default_pwds", "iclass_default_keys", "mf_ultralight_default_keys")
-        }
-        val priority = listOf("mfc_default_keys", "t55xx_default_pwds", "iclass_default_keys", "mf_ultralight_default_keys")
-        val all = root.listFiles().orEmpty()
-            .filter { it.isFile && it.extension.equals("dic", ignoreCase = true) }
-            .map { it.nameWithoutExtension }
-            .sorted()
+        val priority = listOf("mfc_default_keys", "t55xx_default_pwds", "iclass_default_keys", "mfulaes_default_keys")
+        val all = listOf(pm3Dir(context), shareDir(context)).flatMap { base ->
+            File(base, "dictionaries").listFiles().orEmpty()
+                .filter { it.isFile && it.extension.equals("dic", ignoreCase = true) }
+                .map { it.nameWithoutExtension }
+        }.distinct().sorted()
+        if (all.isEmpty()) return priority
         val head = priority.filter { it in all }
-        return (head + all.filterNot { it in head }).take(30)
+        return head + all.filterNot { it in head }
     }
 
     fun listDumps(context: Context): List<String> {

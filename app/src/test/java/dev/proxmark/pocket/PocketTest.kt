@@ -200,11 +200,11 @@ class PocketTest {
     @Test fun interactiveTerminalRunsCommandsWithHistoryAndAutocomplete() {
         tap("Terminal")
         ui.onNodeWithText("pm3 terminal").assertIsDisplayed()
-        // Without libpm3_jni.so on JVM and outside a connected reader, running fails loudly (P1-4).
+        // Without the bundled client on the JVM and outside a connected reader, running fails loudly (P1-4).
         ui.onNodeWithText("Type any pm3 command (e.g. hf search, help)").performTextInput("wiegand list")
         ui.onNodeWithContentDescription("Run command").performClick()
         ui.waitUntil(5000) {
-            ui.onAllNodesWithText("Native Proxmark3 library", substring = true).fetchSemanticsNodes().isNotEmpty()
+            ui.onAllNodesWithText("Proxmark3 client unavailable", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
 
         connectSimulatedReader()

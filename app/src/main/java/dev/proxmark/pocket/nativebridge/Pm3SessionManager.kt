@@ -12,12 +12,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Coordinates the embedded RRG/Iceman Pm3Engine, unpacked resources, and any
- * active socket bridge (Bluetooth Classic SPP, USB OTG, BLE, or Wi-Fi TCP).
+ * Coordinates the Iceman client (or the demo engine), its files and any active
+ * socket bridge (Bluetooth Classic SPP, USB OTG, BLE, or Wi-Fi TCP).
  */
 class Pm3SessionManager(
     private val context: Context,
-    private val nativeEngine: Pm3Engine = NativePm3Engine(),
+    private val nativeEngine: Pm3Engine = ProcessPm3Engine(Pm3Runtime(context)),
     private val demoEngine: Pm3Engine = DemoPm3Engine(),
     private val resourceExtractor: ((Context) -> File)? = null,
     private val bridgeFactory: (HardwareLink, () -> Unit) -> Pair<String, Closeable> = { link, onDisc ->
@@ -32,34 +32,34 @@ class Pm3SessionManager(
     @Volatile private var usingDemo: Boolean = false
     private val initMutex = kotlinx.coroutines.sync.Mutex()
 
+    /** While true the link belongs to the flasher and nothing may close it. */
+    @Volatile var isFlashing: Boolean = false
+        private set
+
     val hasNativeEngine: Boolean get() = nativeEngine.isNativeAvailable
     val currentTransport: TransportKind get() = activeTransport
     val isDemoActive: Boolean get() = usingDemo
+    val isBusy: Boolean get() = engine.isBusy
 
     /**
-     * Never silently fall back to DemoPm3Engine when native libpm3_jni.so is unavailable:
+     * Never silently fall back to DemoPm3Engine when the client is unavailable:
      * only use demoEngine when the user explicitly entered Demo mode.
      */
     private val engine: Pm3Engine
         get() = if (usingDemo) demoEngine else nativeEngine
+
+    /** Prompts, device capabilities, plot and picture requests and unsolicited output. */
+    fun observe(observer: Pm3Observer?) = nativeEngine.observe(observer)
 
     suspend fun ensureReady(onExtractProgress: ((Int) -> Unit)? = null): File = withContext(Dispatchers.IO) {
         initializedHome?.let { return@withContext it }
         initMutex.lock()
         try {
             initializedHome?.let { return@withContext it }
-            val home = if (nativeEngine.isNativeAvailable) {
-                val extracted = resourceExtractor?.invoke(context)
-                    ?: Pm3Resources.ensureExtracted(context, onExtractProgress)
-                extracted.also {
-                    nativeEngine.ensureInitialized(it)
-                }
-            } else {
-                Pm3Resources.homeDir(context).also {
-                    it.mkdirs()
-                    File(it, ".proxmark3").mkdirs()
-                }
+            val home = resourceExtractor?.invoke(context) ?: Pm3Resources.homeDir(context).also {
+                File(it, ".proxmark3").mkdirs()
             }
+            if (nativeEngine.isNativeAvailable) nativeEngine.ensureInitialized(home, onExtractProgress)
             demoEngine.ensureInitialized(home)
             initializedHome = home
             home
@@ -81,6 +81,7 @@ class Pm3SessionManager(
         onChunk: (String) -> Unit
     ): Pm3Result = withContext(Dispatchers.IO) {
         ensureReady()
+        checkNotFlashing()
         closeInternal()
         usingDemo = false
         val (portSpec, newBridge) = bridgeFactory(link, onDisconnected)
@@ -100,6 +101,7 @@ class Pm3SessionManager(
         onChunk: (String) -> Unit
     ): Pm3Result = withContext(Dispatchers.IO) {
         ensureReady()
+        checkNotFlashing()
         closeInternal()
         usingDemo = false
         val cleanHost = host.trim()
@@ -118,6 +120,7 @@ class Pm3SessionManager(
 
     suspend fun openOffline(onChunk: (String) -> Unit = {}): Pm3Result = withContext(Dispatchers.IO) {
         ensureReady()
+        checkNotFlashing()
         closeInternal()
         usingDemo = false
         activeTransport = TransportKind.OFFLINE
@@ -125,7 +128,7 @@ class Pm3SessionManager(
             return@withContext Pm3Result(
                 -1,
                 "",
-                "Native Proxmark3 library unavailable: ${Pm3NativeBridge.loadError ?: "unsupported ABI"}"
+                "Proxmark3 client unavailable: ${nativeEngine.unavailableReason ?: "unsupported ABI"}"
             )
         }
         nativeEngine.open(null, onChunk)
@@ -133,6 +136,7 @@ class Pm3SessionManager(
 
     suspend fun openDemo(onChunk: (String) -> Unit = {}): Pm3Result = withContext(Dispatchers.IO) {
         ensureReady()
+        checkNotFlashing()
         closeInternal()
         usingDemo = true
         activeTransport = TransportKind.DEMO
@@ -148,6 +152,11 @@ class Pm3SessionManager(
         engine.cancel()
     }
 
+    /** Stops the client; it starts again, offline, with the next command. */
+    fun killClient() {
+        if (!isFlashing) engine.kill()
+    }
+
     fun sendInput(text: String): Boolean = engine.sendInput(text)
 
     suspend fun vocabulary(onlyAvailable: Boolean = true): List<String> = withContext(Dispatchers.IO) {
@@ -161,6 +170,15 @@ class Pm3SessionManager(
         }
     }
 
+    suspend fun graph(): Pm3Graph? = withContext(Dispatchers.IO) {
+        ensureReady()
+        engine.graph()
+    }
+
+    suspend fun lastGraph(): Pm3Graph? = withContext(Dispatchers.IO) {
+        engine.lastGraph()
+    }
+
     suspend fun graphBuffer(maxSamples: Int = 65_536): IntArray = withContext(Dispatchers.IO) {
         ensureReady()
         engine.graphBuffer(maxSamples)
@@ -171,27 +189,56 @@ class Pm3SessionManager(
         engine.demodBuffer(maxBits)
     }
 
+    suspend fun runTool(name: String, args: List<String>, onChunk: (String) -> Unit): Pm3Result =
+        withContext(Dispatchers.IO) {
+            ensureReady()
+            engine.runTool(name, args, onChunk)
+        }
+
     /**
-     * Flashes firmware over USB OTG using a ReconnectableSocketBridge so upstream `pm3_flash`
-     * can trigger `CMD_START_FLASH`, close connection #1, and reconnect to the re-enumerated
-     * bootloader device on connection #2.
+     * Flashes over USB OTG through a [ReconnectableSocketBridge], so the flasher can
+     * send CMD_START_FLASH, close the port and find the bootloader again.
+     * [request]'s port is replaced by the bridge's.
      */
     suspend fun flashOverUsb(
         linkProvider: (attempt: Int) -> HardwareLink?,
-        imagePaths: List<String>,
-        unlockBootloader: Boolean,
-        force: Boolean,
+        request: Pm3FlashRequest,
         onChunk: (String) -> Unit
     ): Pm3Result = withContext(Dispatchers.IO) {
         ensureReady()
+        flashOverBridge(linkProvider, request, onChunk)
+    }
+
+    /**
+     * Flashes over Bluetooth or BLE, which needs a BWM capable bootloader on the
+     * reader. The flasher reconnects after the reader reboots, so the link is
+     * opened again by [linkProvider].
+     */
+    suspend fun flashWireless(
+        linkProvider: (attempt: Int) -> HardwareLink?,
+        request: Pm3FlashRequest,
+        onChunk: (String) -> Unit
+    ): Pm3Result = withContext(Dispatchers.IO) {
+        ensureReady()
+        flashOverBridge(linkProvider, request.copy(wireless = true), onChunk)
+    }
+
+    private fun flashOverBridge(
+        linkProvider: (attempt: Int) -> HardwareLink?,
+        request: Pm3FlashRequest,
+        onChunk: (String) -> Unit
+    ): Pm3Result {
+        checkNotFlashing()
         closeInternal()
         usingDemo = false
         val flashBridge = ReconnectableSocketBridge(linkProvider)
         bridge = flashBridge
+        isFlashing = true
         flashBridge.start()
-        try {
-            nativeEngine.flash(flashBridge.pm3PortSpec, imagePaths, unlockBootloader, force, onChunk)
+        return try {
+            nativeEngine.flash(request.copy(port = flashBridge.pm3PortSpec), onChunk)
         } finally {
+            isFlashing = false
             closeInternal()
         }
     }
@@ -199,32 +246,37 @@ class Pm3SessionManager(
     suspend fun flashOverTcp(
         host: String,
         port: Int,
-        imagePaths: List<String>,
-        unlockBootloader: Boolean,
-        force: Boolean,
+        request: Pm3FlashRequest,
         onChunk: (String) -> Unit
     ): Pm3Result = withContext(Dispatchers.IO) {
         ensureReady()
         if (usingDemo) {
-            return@withContext demoEngine.flash("demo", imagePaths, unlockBootloader, force, onChunk)
+            return@withContext demoEngine.flash(request, onChunk)
         }
+        checkNotFlashing()
         closeInternal()
         usingDemo = false
-        nativeEngine.flash("tcp:${host.trim()}:$port", imagePaths, unlockBootloader, force, onChunk)
+        isFlashing = true
+        try {
+            nativeEngine.flash(request.copy(port = "tcp:${host.trim()}:$port"), onChunk)
+        } finally {
+            isFlashing = false
+        }
     }
 
     /**
-     * Non-blocking abort safe to call from the Android Main Thread: signals soft cancel and
-     * tears down the underlying transport bridge immediately so blocked native I/O unblocks.
+     * Non-blocking abort safe to call from the Android Main Thread: asks the running
+     * command to stop and tears down the transport bridge so blocked I/O unblocks.
      */
     fun abortBridgeNonBlocking() {
-        runCatching { engine.cancel() }
+        if (isFlashing) return
+        runCatching { engine.interrupt() }
         val activeBridge = bridge
         bridge = null
         runCatching { activeBridge?.close() }
     }
 
-    /** Full close on Dispatchers.IO: aborts bridge first, then closes the native engine without blocking UI. */
+    /** Full close on Dispatchers.IO: aborts the bridge first, then the engine, without blocking UI. */
     suspend fun closeAsync() = withContext(Dispatchers.IO) {
         closeInternal()
     }
@@ -233,9 +285,13 @@ class Pm3SessionManager(
         closeInternal()
     }
 
+    private fun checkNotFlashing() {
+        if (isFlashing) throw IOException("Firmware flashing is in progress.")
+    }
+
     private fun closeInternal() {
-        // Order matters (P0-2): cancel + close the socket bridge FIRST so any blocked native
-        // read/uart_receive unblocks and releases g_api_lock BEFORE engine.close() acquires it.
+        if (isFlashing) return
+        // the bridge goes first so a command waiting on the link can return
         abortBridgeNonBlocking()
         val currentEngine = engine
         runCatching { currentEngine.close() }

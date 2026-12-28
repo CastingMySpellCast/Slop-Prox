@@ -18,68 +18,37 @@ data class Pm3Result(
     val ok: Boolean get() = status == 0
 }
 
-/**
- * JNI binding to libpm3_jni.so (upstream RRG/Iceman libpm3rrg_rdv4_static).
- */
-object Pm3NativeBridge {
-    @Volatile var loaded: Boolean = false
-        private set
-    @Volatile var loadError: String? = null
-        private set
+/** One firmware flashing run, the options of the client's `--flash` mode. */
+data class Pm3FlashRequest(
+    val port: String,
+    val images: List<String>,
+    val unlockBootloader: Boolean = false,
+    val force: Boolean = false,
+    /** PM5: leave the FPGA or the BWM module as they are. */
+    val skipFpga: Boolean = false,
+    val skipBwm: Boolean = false,
+    /** Bluetooth or BLE relayed through a local socket. */
+    val wireless: Boolean = false
+)
 
-    init {
-        try {
-            System.loadLibrary("pm3_jni")
-            loaded = true
-            loadError = null
-        } catch (t: Throwable) {
-            loaded = false
-            loadError = t.message ?: t::class.java.simpleName
-        }
-    }
+/** Things the client reports outside the output of a command. Calls arrive on reader threads. */
+interface Pm3Observer {
+    fun onEvent(event: Pm3Event) {}
 
-    /** Loads a host-compiled libpm3_jni.so in JVM integration tests without altering Android runtime behavior. */
-    internal fun loadHostLibrary(file: File): Boolean {
-        if (loaded) return true
-        return try {
-            System.load(file.absolutePath)
-            loaded = true
-            loadError = null
-            true
-        } catch (t: Throwable) {
-            loadError = t.message ?: t::class.java.simpleName
-            false
-        }
-    }
+    /** Output while no command runs, such as a lost link or a reconnect. */
+    fun onIdleOutput(text: String) {}
 
-    external fun nativeInit(homeDir: String)
-    external fun nativeOpen(port: String?, listener: Pm3OutputListener?): Int
-    external fun nativeClose()
-    external fun nativeIsConnected(): Boolean
-    external fun nativeIsPm5(): Boolean
-    external fun nativeIsRdv4Fw(): Boolean
-    external fun nativeHasFlash(): Boolean
-    external fun nativeHasSmartcard(): Boolean
-    external fun nativeVersion(): String
-    external fun nativeLastError(): String
-    external fun nativeExecuteStream(command: String, listener: Pm3OutputListener?): Int
-    external fun nativeCancel()
-    external fun nativeSendInput(text: String): Boolean
-    external fun nativeVocabulary(onlyAvailable: Boolean): Array<String>
-    external fun nativeFlash(
-        port: String,
-        imagePaths: Array<String>,
-        unlockBootloader: Boolean,
-        force: Boolean,
-        listener: Pm3OutputListener?
-    ): Int
-    external fun nativeGetGraphBuffer(maxSamples: Int): IntArray
-    external fun nativeGetDemodBuffer(maxBits: Int): ByteArray
+    fun onClientExit(code: Int) {}
 }
 
 interface Pm3Engine {
     val isNativeAvailable: Boolean
+    /** Why the client cannot run here, or null. */
+    val unavailableReason: String? get() = if (isNativeAvailable) null else "unsupported ABI"
+    val isBusy: Boolean get() = false
     fun ensureInitialized(homeDir: File)
+    fun ensureInitialized(homeDir: File, onProgress: ((Int) -> Unit)?) = ensureInitialized(homeDir)
+    fun observe(observer: Pm3Observer?) {}
     fun open(port: String?, onChunk: (String) -> Unit = {}): Pm3Result
     fun close()
     fun isConnected(): Boolean
@@ -90,10 +59,27 @@ interface Pm3Engine {
     fun clientVersion(): String
     fun execute(command: String, onChunk: (String) -> Unit = {}): Pm3Result
     fun cancel()
+    /** Stops the running command without ever killing the client. */
+    fun interrupt() = cancel()
+    /** Stops the client; the next command starts a fresh one. */
+    fun kill() {}
     fun sendInput(text: String): Boolean
     fun vocabulary(onlyAvailable: Boolean = true): List<String>
-    fun graphBuffer(maxSamples: Int = 65_536): IntArray = IntArray(0)
-    fun demodBuffer(maxBits: Int = 8192): ByteArray = ByteArray(0)
+    /** The client's plot, or null when there is nothing to show. */
+    fun graph(): Pm3Graph? = null
+    /** The plot as last reported, without asking the client (safe while a command runs). */
+    fun lastGraph(): Pm3Graph? = graph()
+    fun graphBuffer(maxSamples: Int = 65_536): IntArray {
+        val samples = graph()?.samples ?: return IntArray(0)
+        return if (samples.size <= maxSamples) samples else samples.copyOf(maxSamples)
+    }
+    fun demodBuffer(maxBits: Int = 8192): ByteArray {
+        val demod = graph()?.demod ?: return ByteArray(0)
+        return if (demod.size <= maxBits) demod else demod.copyOf(maxBits)
+    }
+    /** Runs a bundled host tool to completion. */
+    fun runTool(name: String, args: List<String>, onChunk: (String) -> Unit = {}): Pm3Result =
+        Pm3Result(-1, "", "Host tools need the native client.")
     fun flash(
         port: String,
         imagePaths: List<String>,
@@ -101,6 +87,8 @@ interface Pm3Engine {
         force: Boolean,
         onChunk: (String) -> Unit = {}
     ): Pm3Result
+    fun flash(request: Pm3FlashRequest, onChunk: (String) -> Unit): Pm3Result =
+        flash(request.port, request.images, request.unlockBootloader, request.force, onChunk)
 }
 
 /**
@@ -155,94 +143,5 @@ internal class StreamingUtf8Collector(
             onChunk(text)
         }
         return buffer.toString()
-    }
-}
-
-class NativePm3Engine : Pm3Engine {
-    override val isNativeAvailable: Boolean get() = Pm3NativeBridge.loaded
-
-    override fun ensureInitialized(homeDir: File) {
-        if (!Pm3NativeBridge.loaded) return
-        homeDir.mkdirs()
-        File(homeDir, ".proxmark3").mkdirs()
-        Pm3NativeBridge.nativeInit(homeDir.absolutePath)
-    }
-
-    override fun open(port: String?, onChunk: (String) -> Unit): Pm3Result {
-        if (!Pm3NativeBridge.loaded) {
-            return Pm3Result(-1, "", "Native Proxmark3 library unavailable: ${Pm3NativeBridge.loadError}")
-        }
-        val collector = StreamingUtf8Collector(onChunk)
-        val status = Pm3NativeBridge.nativeOpen(port, collector)
-        val output = collector.finish()
-        val err = if (status == 0) null else Pm3NativeBridge.nativeLastError().ifBlank { "Open failed ($status)" }
-        return Pm3Result(status, output, err)
-    }
-
-    override fun close() {
-        if (Pm3NativeBridge.loaded) {
-            Pm3NativeBridge.nativeClose()
-        }
-    }
-
-    override fun isConnected(): Boolean = Pm3NativeBridge.loaded && Pm3NativeBridge.nativeIsConnected()
-    override fun isPm5(): Boolean = Pm3NativeBridge.loaded && Pm3NativeBridge.nativeIsPm5()
-    override fun isRdv4Fw(): Boolean = Pm3NativeBridge.loaded && Pm3NativeBridge.nativeIsRdv4Fw()
-    override fun hasFlash(): Boolean = Pm3NativeBridge.loaded && Pm3NativeBridge.nativeHasFlash()
-    override fun hasSmartcard(): Boolean = Pm3NativeBridge.loaded && Pm3NativeBridge.nativeHasSmartcard()
-
-    override fun clientVersion(): String =
-        if (Pm3NativeBridge.loaded) Pm3NativeBridge.nativeVersion() else "Unavailable"
-
-    override fun execute(command: String, onChunk: (String) -> Unit): Pm3Result {
-        if (!Pm3NativeBridge.loaded) {
-            return Pm3Result(-1, "", "Native Proxmark3 library unavailable: ${Pm3NativeBridge.loadError}")
-        }
-        val collector = StreamingUtf8Collector(onChunk)
-        val status = Pm3NativeBridge.nativeExecuteStream(command, collector)
-        val output = collector.finish()
-        val err = if (status == 0) null else Pm3NativeBridge.nativeLastError().ifBlank { null }
-        return Pm3Result(status, output, err)
-    }
-
-    override fun cancel() {
-        if (Pm3NativeBridge.loaded) {
-            Pm3NativeBridge.nativeCancel()
-        }
-    }
-
-    override fun sendInput(text: String): Boolean =
-        Pm3NativeBridge.loaded && Pm3NativeBridge.nativeSendInput(text)
-
-    override fun vocabulary(onlyAvailable: Boolean): List<String> =
-        if (Pm3NativeBridge.loaded) Pm3NativeBridge.nativeVocabulary(onlyAvailable).toList() else emptyList()
-
-    override fun graphBuffer(maxSamples: Int): IntArray =
-        if (Pm3NativeBridge.loaded) Pm3NativeBridge.nativeGetGraphBuffer(maxSamples) else IntArray(0)
-
-    override fun demodBuffer(maxBits: Int): ByteArray =
-        if (Pm3NativeBridge.loaded) Pm3NativeBridge.nativeGetDemodBuffer(maxBits) else ByteArray(0)
-
-    override fun flash(
-        port: String,
-        imagePaths: List<String>,
-        unlockBootloader: Boolean,
-        force: Boolean,
-        onChunk: (String) -> Unit
-    ): Pm3Result {
-        if (!Pm3NativeBridge.loaded) {
-            return Pm3Result(-1, "", "Native Proxmark3 library unavailable: ${Pm3NativeBridge.loadError}")
-        }
-        val collector = StreamingUtf8Collector(onChunk)
-        val status = Pm3NativeBridge.nativeFlash(
-            port,
-            imagePaths.toTypedArray(),
-            unlockBootloader,
-            force,
-            collector
-        )
-        val output = collector.finish()
-        val err = if (status == 0) null else Pm3NativeBridge.nativeLastError().ifBlank { "Flash failed ($status)" }
-        return Pm3Result(status, output, err)
     }
 }

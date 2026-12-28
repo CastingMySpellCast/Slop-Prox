@@ -4,104 +4,34 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 
-def pm3SubmoduleDir = rootProject.file('third_party/proxmark3')
-def pm3GeneratedLuaDir = layout.buildDirectory.dir('generated/pm3-lualibs')
-def pm3GeneratedAssetsDir = layout.buildDirectory.dir('generated/pm3-assets')
+// The Iceman client, its tools, Python and firmware, built by native/build.py
+def pm3Abis = (project.findProperty('pm3.abis') ?: 'arm64-v8a,armeabi-v7a').toString()
+    .split(',').collect { it.trim() }.findAll { it }
+def pm3Firmware = (project.findProperty('pm3.firmware') ?: 'all').toString()
+def pm3SkipNative = project.hasProperty('pm3.skipNative')
+def pm3SkipHost = project.hasProperty('pm3.skipHost')
+def pm3Out = layout.buildDirectory.dir('pm3').get()
+def pm3HostOut = layout.buildDirectory.dir('pm3-host').get()
 
-tasks.register('generatePm3LuaLibs') {
-    def cmdHeader = new File(pm3SubmoduleDir, 'include/pm3_cmd.h')
-    def cmdAwk = new File(pm3SubmoduleDir, 'client/pm3_cmd_h2lua.awk')
-    def keysDic = new File(pm3SubmoduleDir, 'client/dictionaries/mfc_default_keys.dic')
-    def keysAwk = new File(pm3SubmoduleDir, 'client/default_keys_dic2lua.awk')
-    inputs.files(cmdHeader, cmdAwk, keysDic, keysAwk)
-    outputs.dir(pm3GeneratedLuaDir)
-    doLast {
-        [cmdHeader, cmdAwk, keysDic, keysAwk].each { required ->
-            if (!required.exists()) {
-                throw new GradleException("Missing upstream Proxmark3 file: ${required}. Run: git submodule update --init --recursive")
-            }
-        }
-        def outDir = pm3GeneratedLuaDir.get().asFile
-        outDir.mkdirs()
-        def procCmd = new ProcessBuilder('awk', '-f', cmdAwk.absolutePath, cmdHeader.absolutePath)
-            .redirectErrorStream(true).start()
-        new File(outDir, 'pm3_cmd.lua').text = procCmd.inputStream.getText('UTF-8')
-        if (procCmd.waitFor() != 0) throw new GradleException('Failed generating pm3_cmd.lua')
-
-        def procKeys = new ProcessBuilder('awk', '-f', keysAwk.absolutePath, keysDic.absolutePath)
-            .redirectErrorStream(true).start()
-        new File(outDir, 'mfc_default_keys.lua').text = procKeys.inputStream.getText('UTF-8')
-        if (procKeys.waitFor() != 0) throw new GradleException('Failed generating mfc_default_keys.lua')
-    }
+tasks.register('buildPm3', Exec) {
+    group = 'build'
+    description = 'Builds the client, host tools, Python and firmware for the APK.'
+    workingDir rootProject.projectDir
+    commandLine 'python3', 'native/build.py', '--out', pm3Out.asFile.absolutePath,
+        '--abis', pm3Abis.join(','), '--firmware', pm3Firmware
 }
 
-tasks.register('packagePm3Resources', Zip) {
-    dependsOn 'generatePm3LuaLibs'
-    archiveFileName.set('pm3-resources.zip')
-    destinationDirectory.set(pm3GeneratedAssetsDir)
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-
-    def clientDir = new File(pm3SubmoduleDir, 'client')
-    ['cmdscripts', 'dictionaries', 'lualibs', 'luascripts', 'resources'].each { sub ->
-        def dir = new File(clientDir, sub)
-        from(dir) { into(sub) }
-    }
-    from(pm3GeneratedLuaDir) { into('lualibs') }
-
-    doFirst {
-        if (!new File(clientDir, 'dictionaries').isDirectory()) {
-            throw new GradleException("Missing upstream Proxmark3 resources in ${clientDir}. Run: git submodule update --init --recursive")
-        }
-    }
-
-    doLast {
-        def stamp = 'pm3-' + archiveFile.get().asFile.length() + '-' +
-            new File(pm3SubmoduleDir, 'include/pm3_cmd.h').length()
-        new File(pm3GeneratedAssetsDir.get().asFile, 'pm3-resources.stamp').text = stamp + '\n'
-    }
-}
-
-def hostPm3BuildDir = layout.buildDirectory.dir('host-jni')
-def hostPm3LibName = System.getProperty('os.name').toLowerCase().contains('mac') ? 'libpm3_jni.dylib' : 'libpm3_jni.so'
-def hostPm3LibFile = layout.buildDirectory.file("host-jni/${hostPm3LibName}")
-
-tasks.register('buildHostPm3Jni') {
-    inputs.file(file('src/main/cpp/CMakeLists.txt'))
-    inputs.file(file('src/main/cpp/pm3_jni.c'))
-    inputs.file(new File(pm3SubmoduleDir, 'include/pm3_cmd.h'))
-    outputs.file(hostPm3LibFile)
-    doLast {
-        def buildDir = hostPm3BuildDir.get().asFile
-        buildDir.mkdirs()
-        def useNinja = ['sh', '-c', 'command -v ninja >/dev/null 2>&1'].execute().waitFor() == 0
-        def cfgCmd = ['cmake']
-        if (useNinja) cfgCmd.addAll(['-G', 'Ninja'])
-        cfgCmd.addAll([
-            '-S', file('src/main/cpp').absolutePath,
-            '-B', buildDir.absolutePath,
-            '-DCMAKE_BUILD_TYPE=Release',
-            "-DJAVA_HOME=${System.getProperty('java.home')}".toString()
-        ])
-        def cfgProc = new ProcessBuilder(cfgCmd).redirectErrorStream(true).start()
-        def cfgOut = cfgProc.inputStream.getText('UTF-8')
-        if (cfgProc.waitFor() != 0) {
-            throw new GradleException("Host CMake configure failed (ensure cmake, libbz2-dev, and liblz4-dev are installed):\n${cfgOut}")
-        }
-        def jobs = Runtime.runtime.availableProcessors().toString()
-        def buildProc = new ProcessBuilder(
-            'cmake', '--build', buildDir.absolutePath, '--target', 'pm3_jni', '-j', jobs
-        ).redirectErrorStream(true).start()
-        def buildOut = buildProc.inputStream.getText('UTF-8')
-        if (buildProc.waitFor() != 0) {
-            throw new GradleException("Host libpm3_jni build failed:\n${buildOut}")
-        }
-    }
+// the same patched client for this computer, which the unit tests drive
+tasks.register('buildPm3Host', Exec) {
+    group = 'verification'
+    workingDir rootProject.projectDir
+    commandLine 'python3', 'native/host.py', '--out', pm3HostOut.asFile.absolutePath
 }
 
 android {
     namespace 'dev.proxmark.pocket'
     compileSdk 35
-    ndkVersion '27.2.12479018'
+    ndkVersion '28.2.13676358'
 
     defaultConfig {
         applicationId 'dev.proxmark.pocket'
@@ -112,13 +42,7 @@ android {
 
         if (!project.hasProperty('splitAbis')) {
             ndk {
-                abiFilters 'arm64-v8a', 'armeabi-v7a'
-            }
-        }
-        externalNativeBuild {
-            cmake {
-                arguments '-DANDROID_STL=c++_static'
-                targets 'pm3_jni'
+                abiFilters(*pm3Abis)
             }
         }
     }
@@ -128,7 +52,7 @@ android {
             abi {
                 enable true
                 reset()
-                include 'arm64-v8a', 'armeabi-v7a'
+                include(*pm3Abis)
                 universalApk true
             }
         }
@@ -176,16 +100,24 @@ android {
         }
     }
 
-    externalNativeBuild {
-        cmake {
-            path file('src/main/cpp/CMakeLists.txt')
+    sourceSets {
+        main {
+            jniLibs.srcDirs += pm3Out.dir('jniLibs').asFile
+            assets.srcDirs += pm3Out.dir('assets').asFile
         }
     }
 
-    sourceSets {
-        main {
-            assets.srcDirs += pm3GeneratedAssetsDir
+    packaging {
+        jniLibs {
+            // the client and tools are run as programs, so they must be real files
+            useLegacyPackaging = true
+            // build.py strips what should be stripped
+            keepDebugSymbols += '**/*.so'
         }
+    }
+
+    androidResources {
+        noCompress += ['zip', 'xz']
     }
 
     buildFeatures {
@@ -201,23 +133,25 @@ android {
         unitTests {
             includeAndroidResources = true
             all {
-                systemProperty 'pm3.host.lib', hostPm3LibFile.get().asFile.absolutePath
-                systemProperty 'pm3.resources.zip', new File(pm3GeneratedAssetsDir.get().asFile, 'pm3-resources.zip').absolutePath
+                systemProperty 'pm3.host', pm3HostOut.asFile.absolutePath
+                systemProperty 'pm3.repository', rootProject.projectDir.absolutePath
             }
         }
     }
 }
 
 tasks.configureEach { t ->
-    if ((t.name.startsWith('merge') && t.name.endsWith('Assets')) ||
-        t.name.contains('Lint') ||
-        t.name.startsWith('lint')
-    ) {
-        t.dependsOn 'packagePm3Resources'
+    // APKs need the native build, unit tests must not
+    if (!pm3SkipNative) {
+        if (t.name ==~ /(assemble|bundle|install)(Debug|Release)?|package(Debug|Release)(Bundle)?/) {
+            t.dependsOn 'buildPm3'
+        }
+        if (t.name ==~ /merge\w*(Assets|JniLibFolders|NativeLibs)|\w*[Ll]int\w*/) {
+            t.mustRunAfter 'buildPm3'
+        }
     }
-    if (t.name.startsWith('test') && t.name.endsWith('UnitTest')) {
-        t.dependsOn 'packagePm3Resources'
-        t.dependsOn 'buildHostPm3Jni'
+    if (!pm3SkipHost && t.name ==~ /test\w*UnitTest/) {
+        t.dependsOn 'buildPm3Host'
     }
 }
 

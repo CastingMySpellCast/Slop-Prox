@@ -5,6 +5,10 @@ import android.hardware.usb.UsbDevice
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.proxmark.pocket.nativebridge.Pm3Event
+import dev.proxmark.pocket.nativebridge.Pm3FlashRequest
+import dev.proxmark.pocket.nativebridge.Pm3Graph
+import dev.proxmark.pocket.nativebridge.Pm3Observer
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 import dev.proxmark.pocket.terminal.TerminalLine
@@ -13,6 +17,7 @@ import dev.proxmark.pocket.tools.DeviceCapabilities
 import dev.proxmark.pocket.tools.TagWorkflowEngine
 import dev.proxmark.pocket.tools.WorkflowContext
 import dev.proxmark.pocket.transport.BleDeviceInfo
+import dev.proxmark.pocket.transport.BleScanner
 import dev.proxmark.pocket.transport.HardwareLink
 import dev.proxmark.pocket.transport.TransportKind
 import dev.proxmark.pocket.transport.UsbReaderDevice
@@ -21,14 +26,21 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+
+/** A picture the client opened, such as an e-passport face or an NDEF image. */
+data class Pm3Picture(val file: String, val title: String)
 
 /**
  * Process-scoped session & command execution controller owned by [PocketApplication].
@@ -126,8 +138,39 @@ class SessionController(
     var guidedLiveOutput by mutableStateOf("")
     var guidedLines by mutableStateOf<List<TerminalLine>>(emptyList())
     var telemetry by mutableStateOf(ProxmarkHardwareTelemetry())
+    /** The client's plot window, as far as it has been exported. */
+    var plotGraph by mutableStateOf<Pm3Graph?>(null)
+    var pictures by mutableStateOf<List<Pm3Picture>>(emptyList())
+    var showPictures by mutableStateOf(false)
+    var flashPercent by mutableStateOf<Int?>(null)
+
+    // how to open the current Bluetooth or BLE link again, for flashing over it
+    private var reopenLink: (() -> HardwareLink)? = null
+    private var plotRefreshPending = false
+
+    // incomplete last lines of the streams the meters parse
+    private val tuneCarry = StringBuilder()
+    private val hudCarry = StringBuilder()
+
+    private val clientObserver = object : Pm3Observer {
+        override fun onEvent(event: Pm3Event) {
+            scope.launch { handleClientEvent(event) }
+        }
+
+        override fun onIdleOutput(text: String) {
+            scope.launch {
+                appendOutput(text)
+                if (LINK_LOST in text) syncClientConnection()
+            }
+        }
+
+        override fun onClientExit(code: Int) {
+            scope.launch { handleClientExit() }
+        }
+    }
 
     init {
+        session.observe(clientObserver)
         Pm3ForegroundService.onStopRequested = {
             scope.launch { cancel() }
         }
@@ -217,17 +260,98 @@ class SessionController(
         if (chunkGuided.isNotEmpty() && chunkGuidedGen == execGeneration) {
             appendGuidedOutput(chunkGuided)
         }
-        if (chunkTune.isNotEmpty()) {
-            ingestTuneChunk(chunkTune)
-        }
-        if (chunkHud.isNotEmpty()) {
+        // the client writes through a terminal, so a read can end inside a number
+        wholeLines(tuneCarry, chunkTune)?.let(::ingestTuneChunk)
+        wholeLines(hudCarry, chunkHud)?.let { lines ->
             autopwnStage?.let { cur ->
-                autopwnStage = dev.proxmark.pocket.tools.AutopwnHudParser.ingest(cur, chunkHud)
+                autopwnStage = dev.proxmark.pocket.tools.AutopwnHudParser.ingest(cur, lines)
             }
         }
     }
 
+    private fun wholeLines(carry: StringBuilder, chunk: String): String? {
+        if (chunk.isEmpty()) return null
+        carry.append(chunk)
+        val end = carry.indexOfLast { it == '\n' || it == '\r' }
+        if (end < 0) return null
+        val lines = carry.substring(0, end + 1)
+        carry.delete(0, end + 1)
+        return lines
+    }
+
+    private fun handleClientEvent(event: Pm3Event) {
+        if (demo) return
+        when (event) {
+            is Pm3Event.Plot -> when (event.action) {
+                "show" -> {
+                    showWaveformPlot = true
+                    refreshPlot()
+                }
+                "hide" -> showWaveformPlot = false
+                else -> refreshPlot()
+            }
+            is Pm3Event.Picture -> when (event.action) {
+                "add" -> {
+                    pictures = pictures.filterNot { it.file == event.file } + Pm3Picture(event.file, event.title)
+                    showPictures = true
+                }
+                "clear" -> pictures = emptyList()
+                "hide" -> showPictures = false
+            }
+            is Pm3Event.Flash -> {
+                flashPercent = event.percent
+                if (flashing) progress = "Flashing firmware… ${event.percent}%"
+            }
+            else -> {}
+        }
+    }
+
+    // updates arrive far faster than the screen needs them
+    private fun refreshPlot() {
+        if (plotRefreshPending) return
+        plotRefreshPending = true
+        scope.launch {
+            delay(PLOT_REFRESH_MS)
+            plotRefreshPending = false
+            runCatching { session.lastGraph() }.getOrNull()?.let(::showGraph)
+        }
+    }
+
+    private fun showGraph(graph: Pm3Graph) {
+        plotGraph = graph
+        val samples = graph.samples
+        waveformSamples = if (samples.size <= WAVEFORM_MAX_SAMPLES) samples else samples.copyOf(WAVEFORM_MAX_SAMPLES)
+        waveformDemodBits = graph.demod
+    }
+
+    /** `hw connect`, `hw disconnect` or a lost link can change the connection behind the UI's back. */
+    private fun syncClientConnection(command: String = "") {
+        if (demo || connecting || flashing || !session.hasNativeEngine) return
+        val online = session.isConnected()
+        if (hardwareConnected && !online) {
+            appendOutput("\u001B[33m[!] The client closed the connection to the reader.\u001B[0m\n")
+            disconnect()
+        } else if (!hardwareConnected && online) {
+            val port = command.substringAfter(" -p ", "").trim().substringBefore(' ')
+            activeDeviceLabel = port.ifEmpty { "Proxmark" }
+            transport = TransportKind.WIFI_TCP
+            isPm5 = session.isPm5()
+            syncConnectedCapabilities(fromNative = true)
+            syncForegroundService()
+        }
+    }
+
+    private fun handleClientExit() {
+        if (demo || connecting || flashing) return
+        if (hardwareConnected) {
+            appendOutput("\u001B[33m[!] The client stopped, so the reader was disconnected.\u001B[0m\n")
+            disconnect()
+        }
+    }
+
     private fun clearPendingOutput() {
+        tuneCarry.setLength(0)
+        hudCarry.setLength(0)
         synchronized(pendingLock) {
             pendingAll.setLength(0)
             pendingGuided.setLength(0)
@@ -438,6 +562,16 @@ class SessionController(
         disconnectJob = null
     }
 
+    // a link that opens after the user gave up must not stay open
+    private suspend fun openLink(open: () -> HardwareLink): HardwareLink {
+        val link = withContext(Dispatchers.IO + NonCancellable) { open() }
+        if (!scope.isActive || task?.isActive == false) {
+            link.close()
+            throw CancellationException("Connection cancelled.")
+        }
+        return link
+    }
+
     fun connectClassic(device: Peer, onLog: (String) -> Unit = {}) {
         if (busy || connected) return
         probeJob?.cancel()
@@ -449,6 +583,7 @@ class SessionController(
         launchAction(onLog) {
             awaitPendingDisconnect()
             if (session.hasNativeEngine) {
+                reopenLink = { runBlocking { radio.openClassicLink(device) } }
                 val link = radio.openClassicLink(device)
                 val start = System.nanoTime()
                 val openRes = session.openHardwareLink(
@@ -485,9 +620,7 @@ class SessionController(
         connecting = true
         launchAction(onLog) {
             awaitPendingDisconnect()
-            val link = withContext(Dispatchers.IO) {
-                UsbSerialFinder.open(appContext, reader.device)
-            }
+            val link = openLink { UsbSerialFinder.open(appContext, reader.device) }
             val start = System.nanoTime()
             if (session.hasNativeEngine) {
                 val openRes = session.openHardwareLink(
@@ -521,9 +654,8 @@ class SessionController(
         connecting = true
         launchAction(onLog) {
             awaitPendingDisconnect()
-            val link = withContext(Dispatchers.IO) {
-                dev.proxmark.pocket.transport.BleScanner.connect(appContext, device.address, device.name)
-            }
+            reopenLink = { BleScanner.connect(appContext, device.address, device.name) }
+            val link = openLink { BleScanner.connect(appContext, device.address, device.name) }
             val start = System.nanoTime()
             if (session.hasNativeEngine) {
                 val openRes = session.openHardwareLink(
@@ -605,6 +737,14 @@ class SessionController(
     }
 
     fun disconnect() {
+        if (flashing || session.isFlashing) {
+            appendOutput("\u001B[33m[!] Firmware is being written. Wait for it to finish.\u001B[0m\n")
+            return
+        }
+        reopenLink = null
+        pictures = emptyList()
+        showPictures = false
+        flashPercent = null
         probeJob?.cancel()
         probeJob = null
         task?.cancel()
@@ -663,13 +803,24 @@ class SessionController(
 
     /** Hard-resets a wedged transport or hung native command immediately without restarting the app. */
     fun forceReset(onLog: (String) -> Unit = {}) {
+        if (flashing) {
+            appendOutput("\n\u001B[33m[!] Force reset is disabled while firmware is being written.\u001B[0m\n")
+            return
+        }
         appendOutput("\n\u001B[31m[!] Force reset requested — tearing down transport and resetting command state.\u001B[0m\n")
         onLog("Transport force-reset.")
+        session.killClient()
         disconnect()
     }
 
     fun cancel(onLog: (String) -> Unit = {}) {
         probeJob?.cancel()
+        if (flashing) {
+            // only stops the flasher while it asks before writing
+            session.cancel()
+            appendOutput("\n\u001B[33m[!] Stopping is ignored while firmware is being written.\u001B[0m\n")
+            return
+        }
         if (activeCommandLabel != null && !connecting && !cancelRequested) {
             cancelRequested = true
             session.cancel()
@@ -708,11 +859,14 @@ class SessionController(
 
     fun refreshWaveform(autoShow: Boolean = true) {
         scope.launch {
-            val samples = runCatching { session.graphBuffer() }.getOrDefault(IntArray(0))
-            val demod = runCatching { session.demodBuffer() }.getOrDefault(ByteArray(0))
-            waveformSamples = samples
-            waveformDemodBits = demod
-            if (autoShow && samples.isNotEmpty()) {
+            val graph = runCatching { session.graph() }.getOrNull()
+            if (graph != null) {
+                showGraph(graph)
+            } else {
+                waveformSamples = IntArray(0)
+                waveformDemodBits = ByteArray(0)
+            }
+            if (autoShow && waveformSamples.isNotEmpty()) {
                 showWaveformPlot = true
             }
         }
@@ -896,24 +1050,21 @@ class SessionController(
 
                     val needsGraphFetch = showWaveformPlot ||
                         lowerLast.startsWith("lf read") ||
-                        lowerLast.startsWith("data load") ||
-                        lowerLast.startsWith("data plot") ||
-                        lowerLast.startsWith("data rawdemod") ||
+                        lowerLast.startsWith("data ") ||
                         lowerLast.startsWith("lf sniff")
                     if (needsGraphFetch) {
-                        val samples = runCatching { session.graphBuffer() }.getOrDefault(IntArray(0))
-                        val demod = runCatching { session.demodBuffer() }.getOrDefault(ByteArray(0))
-                        if (samples.isNotEmpty()) {
-                            waveformSamples = samples
-                            waveformDemodBits = demod
-                            if (lowerLast.startsWith("lf read") || lowerLast.startsWith("data load")) {
+                        runCatching { session.graph() }.getOrNull()?.let { graph ->
+                            showGraph(graph)
+                            if (graph.samples.isNotEmpty() &&
+                                (lowerLast.startsWith("lf read") || lowerLast.startsWith("data load") ||
+                                    lowerLast.startsWith("data plot"))
+                            ) {
                                 showWaveformPlot = true
                             }
-                        } else if (demod.isNotEmpty()) {
-                            waveformDemodBits = demod
                         }
                     }
                     onResourcesChanged?.invoke()
+                    syncClientConnection(lastSubCmd)
                 }
             } catch (e: IOException) {
                 flushPendingOutput()
@@ -937,10 +1088,9 @@ class SessionController(
     }
 
     /**
-     * Opens the initial OS USB device on attempt 0, and after `CMD_START_FLASH` resets the
-     * Proxmark into bootloader mode, polls for the re-enumerated USB bootloader device.
-     * If Android assigns a new `deviceId` without pre-granted permission, triggers
-     * [onRequestUsbPermission] once per deviceId so the user can approve it mid-flash.
+     * Opens the reader for one flasher session: the device in use first, then, after
+     * CMD_START_FLASH, the bootloader the reader comes back as. Android asks for
+     * permission again for a device it has not seen.
      */
     internal fun openBootloaderUsbLink(
         initialDevice: UsbDevice,
@@ -950,19 +1100,23 @@ class SessionController(
         if (attempt == 0 && UsbSerialFinder.hasPermission(appContext, initialDevice)) {
             return runCatching { UsbSerialFinder.open(appContext, initialDevice) }.getOrNull()
         }
-        val deadline = System.currentTimeMillis() + 15_000L
-        while (System.currentTimeMillis() < deadline && flashing) {
+        val start = System.currentTimeMillis()
+        while (System.currentTimeMillis() - start < BOOTLOADER_WAIT_MS && flashing) {
             val devices = UsbSerialFinder.connectedDevices(appContext)
-            val permitted = devices.firstOrNull { UsbSerialFinder.hasPermission(appContext, it.device) }
-            if (permitted != null) {
-                val opened = runCatching { UsbSerialFinder.open(appContext, permitted.device) }.getOrNull()
-                if (opened != null) return opened
-            } else {
-                val unpermitted = devices.firstOrNull { it.isKnownProxmark } ?: devices.firstOrNull()
-                if (unpermitted != null && requestedDeviceIds.add(unpermitted.device.deviceId)) {
+            // the old device can linger for a moment while the reader restarts
+            val candidates = devices.filter {
+                attempt != 1 || it.device.deviceId != initialDevice.deviceId ||
+                    System.currentTimeMillis() - start > REBOOT_SETTLE_MS
+            }
+            val reader = candidates.firstOrNull { it.isKnownProxmark }
+                ?: candidates.singleOrNull()?.takeIf { devices.size == 1 }
+            if (reader != null) {
+                if (UsbSerialFinder.hasPermission(appContext, reader.device)) {
+                    runCatching { UsbSerialFinder.open(appContext, reader.device) }.getOrNull()?.let { return it }
+                } else if (onRequestUsbPermission != null && requestedDeviceIds.add(reader.device.deviceId)) {
                     scope.launch {
-                        appendOutput("\u001B[33m[flash] Bootloader USB detected (${unpermitted.vidPid}) — approve USB permission prompt to continue…\u001B[0m\n")
-                        onRequestUsbPermission?.invoke(unpermitted.device)
+                        appendOutput("\u001B[33m[flash] Bootloader USB detected (${reader.vidPid}) — approve USB permission prompt to continue…\u001B[0m\n")
+                        onRequestUsbPermission?.invoke(reader.device)
                     }
                 }
             }
@@ -976,54 +1130,74 @@ class SessionController(
         unlockBootloader: Boolean,
         force: Boolean,
         tcpHost: String,
-        tcpPort: Int
+        tcpPort: Int,
+        skipFpga: Boolean = false,
+        skipBwm: Boolean = false
     ) {
         if (busy || imagePaths.isEmpty()) return
         probeJob?.cancel()
         val names = imagePaths.joinToString(", ") { File(it).name }
         appendOutput("\u001B[1;33m[flash]\u001B[0m Flashing $names…\n")
         progress = "Flashing firmware…"
+        flashPercent = null
         activeCommandLabel = "pm3_flash"
         cancelRequested = false
         flashing = true
         syncForegroundService()
         val requestedIds = mutableSetOf<Int>()
+        val request = Pm3FlashRequest(
+            port = "",
+            images = imagePaths,
+            unlockBootloader = unlockBootloader,
+            force = force,
+            skipFpga = skipFpga,
+            skipBwm = skipBwm
+        )
+        val output: (String) -> Unit = { enqueueStreamChunk(it) }
         task = scope.launch {
+            var finished = false
             try {
                 awaitPendingDisconnect()
-                val res = when {
-                    demo -> session.flashOverTcp("demo", 18888, imagePaths, unlockBootloader, force) { c ->
-                        enqueueStreamChunk(c)
+                val wireless = reopenLink?.takeIf {
+                    transport == TransportKind.BLUETOOTH_CLASSIC || transport == TransportKind.BLE
+                }
+                // a reader that failed to connect, or waits in the bootloader, can still be flashed
+                val usb = activeUsbDevice
+                    ?: if (hardwareConnected || demo) null else {
+                        UsbSerialFinder.connectedDevices(appContext).firstOrNull { it.isKnownProxmark }?.device
                     }
-                    activeUsbDevice != null -> {
-                        val dev = activeUsbDevice!!
+                val res = when {
+                    demo -> session.flashOverTcp("demo", 18888, request, output)
+                    usb != null -> {
+                        if (!UsbSerialFinder.hasPermission(appContext, usb)) {
+                            onRequestUsbPermission?.invoke(usb)
+                            throw IOException("Allow USB access, then flash again.")
+                        }
                         session.closeAsync()
                         session.flashOverUsb(
-                            linkProvider = { attempt -> openBootloaderUsbLink(dev, attempt, requestedIds) },
-                            imagePaths = imagePaths,
-                            unlockBootloader = unlockBootloader,
-                            force = force
-                        ) { c ->
-                            enqueueStreamChunk(c)
-                        }
+                            { attempt -> openBootloaderUsbLink(usb, attempt, requestedIds) },
+                            request,
+                            output
+                        )
                     }
-                    transport == TransportKind.WIFI_TCP -> {
-                        session.flashOverTcp(tcpHost, tcpPort, imagePaths, unlockBootloader, force) { c ->
-                            enqueueStreamChunk(c)
-                        }
+                    wireless != null -> {
+                        session.closeAsync()
+                        session.flashWireless(
+                            { _ -> runCatching { wireless() }.getOrNull() },
+                            request,
+                            output
+                        )
                     }
-                    else -> {
-                        throw IOException("Connect via USB OTG or Wi-Fi TCP before flashing firmware.")
-                    }
+                    transport == TransportKind.WIFI_TCP ->
+                        session.flashOverTcp(tcpHost, tcpPort, request, output)
+                    else -> throw IOException("Plug the reader in by USB, or connect it first.")
                 }
+                finished = true
                 flushPendingOutput()
                 if (res.ok) {
                     appendOutput("\u001B[32m[+] Firmware flash finished. Reconnect to resume.\u001B[0m\n")
                 } else {
                     appendOutput("\u001B[31m[-] ${res.error ?: "Flash failed"}\u001B[0m\n")
-                }
-                if (!demo) {
-                    disconnect()
                 }
             } catch (e: IOException) {
                 flushPendingOutput()
@@ -1033,8 +1207,10 @@ class SessionController(
                 flushPendingOutput()
                 flashing = false
                 progress = null
+                flashPercent = null
                 activeCommandLabel = null
                 cancelRequested = false
+                if (finished && !demo) disconnect()
                 syncForegroundService()
             }
         }
@@ -1090,6 +1266,11 @@ class SessionController(
         private const val GUIDED_MAX_CHARS = 16_384
         private const val GUIDED_MAX_LINES = 64
         private const val STREAM_FLUSH_INTERVAL_MS = 24L
+        private const val PLOT_REFRESH_MS = 60L
+        private const val WAVEFORM_MAX_SAMPLES = 65_536
+        private const val BOOTLOADER_WAIT_MS = 25_000L
+        private const val REBOOT_SETTLE_MS = 2_500L
+        private const val LINK_LOST = "Communicating with Proxmark3 device failed"
 
         /**
          * Splits semicolon-chained Proxmark CLI commands (e.g. `hf mf eload -f dump.bin; hf mf sim --1k`)

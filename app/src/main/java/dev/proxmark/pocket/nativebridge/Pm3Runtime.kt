@@ -1,0 +1,203 @@
+package dev.proxmark.pocket.nativebridge
+
+import android.content.Context
+import android.os.Build
+import org.json.JSONObject
+import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.nio.file.Files
+import java.security.MessageDigest
+
+/** How to start the Iceman client. Tests use a client built for the host. */
+interface Pm3Launcher {
+    /** Null when the client can run, otherwise why it cannot. */
+    val unavailableReason: String?
+
+    /** "Iceman/pocket/…" of the bundled client. */
+    val version: String
+
+    /** Where the client writes graph.bin and pictures. */
+    val guiDir: File
+
+    /** HOME of the client. User files live in [userDir]. */
+    val homeDir: File
+    val userDir: File get() = File(homeDir, ".proxmark3")
+
+    /** Bundled dictionaries, scripts and resources. */
+    val shareDir: File
+
+    /** doc/commands.json of the client's source, for completion and the command browser. */
+    val commandsFile: File
+
+    /** Unpacks what the client needs. Cheap when already done. */
+    @Throws(IOException::class)
+    fun prepare(onProgress: ((Int) -> Unit)? = null)
+
+    /** Starts the interactive client on a pseudo terminal. */
+    @Throws(IOException::class)
+    fun start(columns: Int): Process
+
+    /** Starts the client, or one of the bundled host tools, with arguments of its own. */
+    @Throws(IOException::class)
+    fun startTool(name: String, args: List<String>, columns: Int, extra: Map<String, String> = emptyMap()): Process
+
+    /** Names of the bundled host tools (mfkey32, hardnested helpers, ht2crack…). */
+    fun toolNames(): List<String>
+}
+
+/**
+ * The bundle native/build.py puts into the APK: the client and host tools as
+ * native libraries (the only place Android lets an app run code from) and the
+ * share data, Python and firmware images as assets.
+ */
+class Pm3Runtime(
+    private val context: Context,
+    // null on a test runtime without an installed package
+    private val nativeDir: File = context.applicationInfo.nativeLibraryDir?.let(::File)
+        ?: File(context.filesDir, "no-native-libraries")
+) : Pm3Launcher {
+    override val homeDir: File = Pm3Resources.homeDir(context)
+    private val base = File(context.filesDir, "pm3")
+    override val shareDir: File = Pm3Resources.shareDir(context)
+    private val pythonDir = File(base, "python")
+    private val binDir = File(base, "bin")
+    private val tmpDir = File(context.cacheDir, "pm3-tmp")
+    override val guiDir: File = File(context.cacheDir, "pm3-gui")
+    val firmwareDir = File(base, "firmware")
+    override val commandsFile = File(base, "commands.json")
+
+    val client = File(nativeDir, "libpm3.so")
+    private val pty = File(nativeDir, "libpm3pty.so")
+
+    private val manifestText: String? by lazy {
+        try {
+            context.assets.open("$ASSETS/manifest.json").bufferedReader().use { it.readText() }
+        } catch (_: IOException) {
+            null
+        }
+    }
+    private val manifest: JSONObject? by lazy { manifestText?.let { runCatching { JSONObject(it) }.getOrNull() } }
+
+    override val unavailableReason: String?
+        get() = when {
+            manifest == null -> "This build does not include the Proxmark3 client."
+            !client.isFile || !pty.isFile ->
+                "This phone's processor (${Build.SUPPORTED_ABIS.firstOrNull()}) has no Proxmark3 client in this build."
+            else -> null
+        }
+
+    override val version: String get() = manifest?.optString("version").orEmpty().ifEmpty { "unknown" }
+
+    val upstreamCommit: String get() = manifest?.optString("upstream").orEmpty()
+
+    override fun toolNames(): List<String> {
+        val tools = manifest?.optJSONArray("tools") ?: return emptyList()
+        return List(tools.length()) { tools.getString(it) }.filter { File(nativeDir, "lib$it.so").isFile }
+    }
+
+    private val abi: String
+        get() = when (nativeDir.name) {
+            "arm64" -> "arm64-v8a"
+            "arm" -> "armeabi-v7a"
+            "x86_64" -> "x86_64"
+            "x86" -> "x86"
+            else -> Build.SUPPORTED_ABIS.first()
+        }
+
+    @Synchronized
+    override fun prepare(onProgress: ((Int) -> Unit)?) {
+        unavailableReason?.let { throw IOException(it) }
+        val text = manifestText ?: throw IOException("This build does not include the Proxmark3 client.")
+        // the library directory moves with every app update, links must follow it
+        val stamp = sha256(text) + "\n" + nativeDir.absolutePath
+        val stampFile = File(base, ".stamp")
+        tmpDir.mkdirs()
+        guiDir.mkdirs()
+        userDir.mkdirs()
+        if (stampFile.isFile && stampFile.readText() == stamp && shareDir.isDirectory) return
+
+        stampFile.delete()
+        for (directory in listOf(shareDir, pythonDir, binDir)) {
+            directory.deleteRecursively()
+            if (!directory.mkdirs()) throw IOException("Could not create ${directory.name}.")
+        }
+        context.assets.open("$ASSETS/share.zip").use { Pm3Resources.extractZipToDir(it, shareDir, onProgress) }
+        context.assets.open("$ASSETS/commands.json").use { input ->
+            commandsFile.outputStream().use { input.copyTo(it) }
+        }
+        val lib = File(pythonDir, "lib")
+        val modules = File(lib, "python3.11").apply { mkdirs() }
+        context.assets.open("$ASSETS/python-stdlib.zip").use { input ->
+            File(lib, "python311.zip").outputStream().use { input.copyTo(it) }
+        }
+        try {
+            context.assets.open("$ASSETS/python-$abi.zip").use { Pm3Resources.extractZipToDir(it, modules, onProgress) }
+        } catch (e: FileNotFoundException) {
+            throw IOException("No Python modules for $abi in this build.", e)
+        }
+
+        for (name in toolNames()) link(File(nativeDir, "lib$name.so"), File(binDir, name))
+        for (name in listOf("pm3", "proxmark3", "dir")) link(pty, File(binDir, name))
+        // some host tools look for dictionaries in the desktop source layout
+        val desktop = File(homeDir, "proxmark3/client").apply { mkdirs() }
+        for (name in listOf("dictionaries", "resources")) link(File(shareDir, name), File(desktop, name))
+        Pm3Migration.run(homeDir, userDir, shareDir)
+        stampFile.writeText(stamp)
+    }
+
+    private fun link(target: File, link: File) {
+        Files.deleteIfExists(link.toPath())
+        Files.createSymbolicLink(link.toPath(), target.toPath())
+    }
+
+    fun environment(): Map<String, String> = mapOf(
+        "HOME" to homeDir.absolutePath,
+        "PM3_SHARE_DIR" to shareDir.absolutePath,
+        "PM3_USER_DIR" to userDir.absolutePath,
+        "PYTHONHOME" to pythonDir.absolutePath,
+        "LD_LIBRARY_PATH" to nativeDir.absolutePath,
+        "TMPDIR" to tmpDir.absolutePath,
+        "PATH" to binDir.absolutePath + ":/system/bin",
+        "PM3_GUI_DIR" to guiDir.absolutePath,
+        "PM3_APP_MARKERS" to "1",
+        "PM3_CLIENT" to client.absolutePath,
+        // the bundled OpenSSL has no legacy provider, this stops a warning about it
+        "CRYPTOGRAPHY_OPENSSL_NO_LEGACY" to "1",
+        "TERM" to "xterm-256color"
+    )
+
+    override fun start(columns: Int): Process = launch(client, listOf(), columns, emptyMap())
+
+    override fun startTool(name: String, args: List<String>, columns: Int, extra: Map<String, String>): Process {
+        val program = when (name) {
+            "proxmark3" -> client
+            else -> {
+                if (name !in toolNames()) throw IOException("No bundled tool named $name.")
+                File(nativeDir, "lib$name.so")
+            }
+        }
+        return launch(program, args, columns, extra)
+    }
+
+    private fun launch(program: File, args: List<String>, columns: Int, extra: Map<String, String>): Process {
+        prepare()
+        val command = listOf(pty.absolutePath, "-n", "-c", columns.coerceIn(40, 500).toString(), "--",
+            program.absolutePath) + args
+        return ProcessBuilder(command)
+            .directory(userDir)
+            .redirectErrorStream(true)
+            .apply {
+                environment().putAll(this@Pm3Runtime.environment())
+                environment().putAll(extra)
+            }
+            .start()
+    }
+
+    private fun sha256(text: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    private companion object {
+        const val ASSETS = "pm3"
+    }
+}

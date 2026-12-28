@@ -1,18 +1,5 @@
 # Proxmark Pocket R8 / ProGuard rules
 
-# Keep native JNI bridge class and all native method signatures expected by libpm3_jni.so
--keep class dev.proxmark.pocket.nativebridge.Pm3NativeBridge {
-    *;
-}
-
-# Keep Pm3OutputListener and its onOutputBytes([BI)V callback invoked via JNI GetMethodID
--keep interface dev.proxmark.pocket.nativebridge.Pm3OutputListener {
-    public void onOutputBytes(byte[], int);
-}
--keep class * implements dev.proxmark.pocket.nativebridge.Pm3OutputListener {
-    public void onOutputBytes(byte[], int);
-}
-
 # Preserve Android entry points and diagnostic enums serialized by name
 -keep class dev.proxmark.pocket.PocketApplication
 -keep class dev.proxmark.pocket.MainActivity

@@ -9,6 +9,7 @@ import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 
 enum class TransportKind(val label: String, val shortLabel: String) {
     BLUETOOTH_CLASSIC("Bluetooth Classic (Blue Shark)", "BT"),
@@ -60,9 +61,13 @@ internal class AndroidLocalBridgeServer(name: String) : BridgeServer {
 }
 
 /**
- * Bridges a single Android HardwareLink (Bluetooth Classic SPP, USB OTG CDC-ACM, or BLE GATT)
- * to an Android abstract-namespace Unix domain socket (`socket:<name>`), which upstream
- * RRG/Iceman `uart_posix.c` opens natively with zero TCP/network overhead.
+ * Serves an Android HardwareLink (Bluetooth Classic SPP, USB OTG CDC-ACM or BLE GATT)
+ * as an abstract-namespace Unix socket (`socket:<name>`), which upstream uart_posix.c
+ * opens natively.
+ *
+ * The client may close the socket and connect again while the link stays up (`hw
+ * disconnect` then `hw connect`, or its own reconnect), so the listener keeps running
+ * until the link itself fails or the owner closes the bridge.
  */
 class AbstractSocketBridge internal constructor(
     private val link: HardwareLink,
@@ -92,53 +97,60 @@ class AbstractSocketBridge internal constructor(
 
     private val closed = AtomicBoolean(false)
     @Volatile private var clientSocket: BridgeEndpoint? = null
-    private var acceptThread: Thread? = null
-    private var rxThread: Thread? = null
-    private var txThread: Thread? = null
 
     fun start() {
-        acceptThread = Thread({
+        // Hardware link -> whoever is connected; runs for the life of the link
+        thread(name = "pm3-bridge-rx", isDaemon = true) {
+            val buffer = ByteArray(4096)
             try {
-                val client = server.accept()
+                while (!closed.get()) {
+                    val n = link.input.read(buffer)
+                    if (n <= 0) break
+                    val client = clientSocket ?: continue // nobody to tell
+                    try {
+                        client.output.write(buffer, 0, n)
+                        client.output.flush()
+                    } catch (_: IOException) {
+                        // the client went away, its thread cleans up
+                    }
+                }
+            } catch (_: IOException) {
+                // the link failed
+            }
+            closeInternal(notify = true)
+        }
+        // Client -> hardware link, one client at a time
+        thread(name = "pm3-bridge-accept", isDaemon = true) {
+            while (!closed.get()) {
+                val client = try {
+                    server.accept()
+                } catch (_: IOException) {
+                    closeInternal(notify = true)
+                    break
+                }
                 if (closed.get()) {
                     runCatching { client.close() }
-                    return@Thread
+                    break
                 }
                 clientSocket = client
-                val localIn = client.input
-                val localOut = client.output
-
-                // Client (libpm3) -> Hardware link
-                txThread = Thread({
-                    relay(localIn, link.output)
-                }, "pm3-bridge-tx").apply { isDaemon = true; start() }
-
-                // Hardware link -> Client (libpm3)
-                rxThread = Thread({
-                    relay(link.input, localOut)
-                }, "pm3-bridge-rx").apply { isDaemon = true; start() }
-            } catch (_: IOException) {
-                if (!closed.get()) closeInternal(notify = true)
+                try {
+                    val buffer = ByteArray(4096)
+                    while (!closed.get()) {
+                        val n = try {
+                            client.input.read(buffer)
+                        } catch (_: IOException) {
+                            -1
+                        }
+                        if (n <= 0) break
+                        link.output.write(buffer, 0, n)
+                        link.output.flush()
+                    }
+                } catch (_: IOException) {
+                    closeInternal(notify = true)
+                }
+                clientSocket = null
+                runCatching { client.close() }
             }
-        }, "pm3-bridge-accept").apply {
-            isDaemon = true
-            start()
-        }
-    }
-
-    private fun relay(src: InputStream, dst: OutputStream) {
-        val buf = ByteArray(4096)
-        try {
-            while (!closed.get()) {
-                val n = src.read(buf)
-                if (n <= 0) break
-                dst.write(buf, 0, n)
-                dst.flush()
-            }
-        } catch (_: IOException) {
-            // Link or local socket closed.
-        } finally {
-            closeInternal(notify = true)
         }
     }
 
@@ -159,103 +171,134 @@ class AbstractSocketBridge internal constructor(
 }
 
 /**
- * Multi-session abstract socket bridge for firmware flashing (`pm3_flash`).
+ * Socket bridge for firmware flashing.
  *
- * Upstream `enter_bootloader()` (`flash.c:627-664`) connects once in OS mode to send
- * `CMD_START_FLASH`, closes the socket, waits for the Proxmark to reboot its USB peripheral
- * into bootloader mode, and reconnects to the SAME `socket:<name>` path. This bridge keeps
- * listening across sequential sessions and asks [linkProvider] for a fresh [HardwareLink]
- * on each accepted connection until [close] is called.
+ * The flasher connects in OS mode, sends CMD_START_FLASH, closes the port, waits for the
+ * reader to come back as a bootloader and opens the same port again (flash.c
+ * enter_bootloader). [linkProvider] supplies the reader for each of those sessions.
+ *
+ * With [listenPerSession] the socket only listens while a link is ready, so the flasher
+ * keeps retrying its connect while the reader reboots or the user answers the USB
+ * permission prompt.
  */
 class ReconnectableSocketBridge internal constructor(
     private val linkProvider: (attempt: Int) -> HardwareLink?,
-    val socketName: String = "slop_prox_flash_${UUID.randomUUID().toString().replace("-", "").take(16)}",
-    private val server: BridgeServer = AndroidLocalBridgeServer(socketName)
+    val socketName: String = flashSocketName(),
+    private val openServer: (String) -> BridgeServer,
+    private val listenPerSession: Boolean
 ) : Closeable {
     constructor(linkProvider: (attempt: Int) -> HardwareLink?) : this(
         linkProvider = linkProvider,
-        socketName = "slop_prox_flash_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        socketName = flashSocketName(),
+        openServer = { AndroidLocalBridgeServer(it) },
+        listenPerSession = true
     )
+
+    /** One server for every session, for tests. */
+    internal constructor(
+        linkProvider: (attempt: Int) -> HardwareLink?,
+        socketName: String,
+        server: BridgeServer
+    ) : this(linkProvider, socketName, { server }, false)
 
     val pm3PortSpec: String get() = "socket:$socketName"
 
     private val closed = AtomicBoolean(false)
     private val attempts = AtomicInteger(0)
+    @Volatile private var activeServer: BridgeServer? = null
     @Volatile private var activeClient: BridgeEndpoint? = null
     @Volatile private var activeLink: HardwareLink? = null
-    private var acceptThread: Thread? = null
 
     fun start() {
-        acceptThread = Thread({
+        thread(name = "pm3-flash-accept", isDaemon = true) {
+            var server: BridgeServer? = null
             while (!closed.get()) {
-                val client = try {
-                    server.accept()
+                var link: HardwareLink? = null
+                var client: BridgeEndpoint? = null
+                try {
+                    if (listenPerSession) {
+                        // the reader first, then the socket
+                        link = runCatching { linkProvider(attempts.get()) }.getOrNull()
+                        if (link == null) {
+                            Thread.sleep(500)
+                            continue
+                        }
+                        activeLink = link
+                    }
+                    server = server ?: openServer(socketName)
+                    activeServer = server
+                    if (closed.get()) break
+                    client = server.accept()
+                    if (closed.get()) break
+                    val attempt = attempts.getAndIncrement()
+                    if (!listenPerSession) link = runCatching { linkProvider(attempt) }.getOrNull()
+                    if (link == null) continue
+                    activeClient = client
+                    activeLink = link
+                    if (listenPerSession) {
+                        server.close()
+                        server = null
+                    }
+                    relaySession(client, link, attempt)
                 } catch (_: IOException) {
-                    break
+                    if (!listenPerSession) break
+                    Thread.sleep(200)
+                } finally {
+                    runCatching { client?.close() }
+                    runCatching { link?.close() }
+                    activeClient = null
+                    activeLink = null
                 }
-                if (closed.get()) {
-                    runCatching { client.close() }
-                    break
-                }
-                val attempt = attempts.getAndIncrement()
-                val link = runCatching { linkProvider(attempt) }.getOrNull()
-                if (link == null) {
-                    runCatching { client.close() }
-                    continue
-                }
-                activeClient = client
-                activeLink = link
-                val sessionDone = AtomicBoolean(false)
-                fun endSession() {
-                    if (!sessionDone.compareAndSet(false, true)) return
-                    runCatching { client.close() }
-                    runCatching { link.close() }
-                }
-
-                val tx = Thread({
-                    relaySession(client.input, link.output, sessionDone, ::endSession)
-                }, "pm3-flash-tx-$attempt").apply { isDaemon = true; start() }
-                val rx = Thread({
-                    relaySession(link.input, client.output, sessionDone, ::endSession)
-                }, "pm3-flash-rx-$attempt").apply { isDaemon = true; start() }
-
-                runCatching { tx.join() }
-                runCatching { rx.join() }
-                endSession()
-                activeClient = null
-                activeLink = null
             }
-        }, "pm3-flash-accept").apply {
-            isDaemon = true
-            start()
+            runCatching { server?.close() }
         }
     }
 
-    private fun relaySession(
-        src: InputStream,
-        dst: OutputStream,
-        sessionDone: AtomicBoolean,
-        endSession: () -> Unit
-    ) {
-        val buf = ByteArray(4096)
-        try {
-            while (!closed.get() && !sessionDone.get()) {
-                val n = src.read(buf)
-                if (n <= 0) break
-                dst.write(buf, 0, n)
-                dst.flush()
-            }
-        } catch (_: IOException) {
-            // Session closed by either libpm3 (handover) or USB reset.
-        } finally {
-            endSession()
+    private fun relaySession(client: BridgeEndpoint, link: HardwareLink, attempt: Int) {
+        val done = AtomicBoolean(false)
+        fun end() {
+            if (!done.compareAndSet(false, true)) return
+            runCatching { client.close() }
+            runCatching { link.close() }
         }
+        val tx = thread(name = "pm3-flash-tx-$attempt", isDaemon = true) {
+            try {
+                // one write per command: the bootloader drops whatever follows a
+                // command inside the same USB packet
+                Pm3Frames.relay(client.input, link.output) { !closed.get() && !done.get() }
+            } catch (_: IOException) {
+                // closed by the flasher or by a USB reset
+            } finally {
+                end()
+            }
+        }
+        val rx = thread(name = "pm3-flash-rx-$attempt", isDaemon = true) {
+            val buffer = ByteArray(4096)
+            try {
+                while (!closed.get() && !done.get()) {
+                    val n = link.input.read(buffer)
+                    if (n <= 0) break
+                    client.output.write(buffer, 0, n)
+                    client.output.flush()
+                }
+            } catch (_: IOException) {
+                // same
+            } finally {
+                end()
+            }
+        }
+        tx.join()
+        rx.join()
     }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         runCatching { activeClient?.close() }
         runCatching { activeLink?.close() }
-        runCatching { server.close() }
+        runCatching { activeServer?.close() }
+    }
+
+    private companion object {
+        fun flashSocketName() = "slop_prox_flash_${UUID.randomUUID().toString().replace("-", "").take(16)}"
     }
 }

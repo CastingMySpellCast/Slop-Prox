@@ -212,14 +212,16 @@ class DemoPm3Engine : Pm3Engine {
     @Volatile private var demoSamples: IntArray = IntArray(0)
     @Volatile private var demoDemodBits: ByteArray = ByteArray(0)
 
-    override fun graphBuffer(maxSamples: Int): IntArray {
-        val buf = demoSamples
-        return if (buf.size <= maxSamples) buf.copyOf() else buf.copyOf(maxSamples)
-    }
-
-    override fun demodBuffer(maxBits: Int): ByteArray {
-        val buf = demoDemodBits
-        return if (buf.size <= maxBits) buf.copyOf() else buf.copyOf(maxBits)
+    override fun graph(): Pm3Graph? {
+        val samples = demoSamples
+        if (samples.isEmpty()) return null
+        return Pm3Graph(
+            sequence = samples.contentHashCode().toLong(), overlaysOn = false, gridLocked = false,
+            samples = samples, overlay = IntArray(0), demod = demoDemodBits, demodStart = 0, demodClock = 64,
+            gridX = 64.0, gridY = 0.0, defaultGridX = 64.0, defaultGridY = 0.0, gridOffset = 0.0,
+            cursorScale = 1.0, cursorUnit = "", markerA = 0, markerB = 0, markerC = 0, markerD = 0,
+            tempMarkers = emptyList()
+        )
     }
 
     override fun cancel() {
