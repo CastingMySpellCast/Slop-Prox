@@ -735,6 +735,48 @@
    }
   },
   {
+   "id": "bash",
+   "name": "GNU Bash",
+   "version": "5.2.21",
+   "license": "GPL-3.0-or-later",
+   "part": "tools",
+   "texts": [
+    {
+     "title": "COPYING",
+     "file": "texts/8ceb4b9ee5adedde.txt"
+    }
+   ],
+   "source": "https://archive.ubuntu.com/ubuntu/pool/main/b/bash/bash_5.2.21.orig.tar.xz",
+   "pins": {
+    "bash": {
+     "file": "bash-5.2.21.tar.xz",
+     "sha256": "ec21ab4efd6bd7a6e2802fbda622b81bfc43a8095d721234d4bf075797683014",
+     "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/bash/bash_5.2.21.orig.tar.xz"
+    }
+   }
+  },
+  {
+   "id": "awk",
+   "name": "One True Awk",
+   "version": "20240728",
+   "license": "SMLNJ",
+   "part": "tools",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/200230e6fbeee50b.txt"
+    }
+   ],
+   "source": "https://codeload.github.com/onetrueawk/awk/tar.gz/refs/tags/20240728",
+   "pins": {
+    "awk": {
+     "file": "onetrueawk-20240728.tar.gz",
+     "sha256": "2d479817f95d5997fc4348ecebb1d8a1b25c81cebedb46ca4f59434247e08543",
+     "url": "https://codeload.github.com/onetrueawk/awk/tar.gz/refs/tags/20240728"
+    }
+   }
+  },
+  {
    "id": "tesseract",
    "name": "Tesseract OCR",
    "version": "5.5.0",
