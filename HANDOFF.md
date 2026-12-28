@@ -5,15 +5,16 @@ Proxmark Pocket with full Iceman client parity. Read this before changing anythi
 
 ## Where things are
 
-- `main` holds the app with the new scan/copy interface, and is the branch to use.
-  `claude/iceman-full-parity` is a snapshot from before it, plus four later fixes. It lacks the
-  other fixes made since, including ones that stop data loss, so don't ship from it.
+- `main` holds the app with the new scan/copy interface. Later fixes are on
+  `claude/relaxed-einstein-dvycm1`, not yet in `main`: merge it before a release.
+  `claude/iceman-full-parity` is a snapshot from before the new interface, plus four later fixes. It
+  lacks the other fixes made since, including ones that stop data loss, so don't ship from it.
 - How the interface is put together: [docs/UI.md](docs/UI.md). Pages are listed in `Pages.kt`.
 - Upstream Iceman is pinned by the `third_party/proxmark3` submodule. After switching branches run
   `git submodule update --init --recursive` and never commit a submodule change by accident.
 - App changes to upstream C code are patches in `native/patches/`, applied in file-name order by
   `native/build.py` (Android) and `native/host.py` (desktop test build). The next free numbers are
-  0613 for app changes and 0960 for hardening.
+  0613 for app changes and 0962 for hardening.
 
 ## Build and test
 
@@ -28,7 +29,9 @@ python3 native/test/test_clone.py                      # the bundled pm3-clone.s
 ./gradlew assembleDebug                                # full app, needs the Android NDK
 ```
 
-Last full run: 705 app, 37 flashing, 8 client, 40 card data and 8 clone tests passed, none skipped.
+There are 800 app, 37 flashing, 10 client, 45 card data and 8 clone tests. CI runs these suites.
+`differential.py`, `online.py` and `upstream.py` in `native/test/` need an Android system image and
+are not part of that. `online.py` and `online_cases.py` are a draft that was never reviewed or run.
 
 ## Before the next release
 
@@ -51,14 +54,17 @@ Last full run: 705 app, 37 flashing, 8 client, 40 card data and 8 clone tests pa
 
 ## Open work
 
-- The release audit (F01-F18) and the first batch of the code review (4 critical, 15 high, 5 medium)
-  are fixed. The other 100 or so review findings are only now being checked and fixed. Among them:
-  viewing another dump in the Vault makes it the source of the guided clone, a card decoder's "UID"
-  line can replace the scanned card and drop the clone steps, and the antenna tune meter can report
-  a tag when there is none.
-- `native/test/audit-findings.md` on `claude/iceman-parity-tests` still lists test gaps.
+- The release audit (F01-F18), the first batch of the code review and the three findings named here
+  before (a Vault dump becoming the clone source, a decoder's "UID" line, the tune meter) are fixed.
+  The full list of the other review findings is not in the repository.
+- `native/test/audit-findings.md` lists the parity findings still open in its first table. Fuzzing also
+  left loads of invalid `bool` values in upstream's `mifarehost.c`, `cmdhficlass.c` and
+  `cmdlft55xx.c`, and a few simulator cases that run into its 40 s limit. Neither was looked into.
+- The flow engine (`flow/`) and `cards/CardsModel` are used only by tests.
+- An MCT file holding only sectors 0-4 is taken for a Mini. A partly read 1K card looks the same.
 - `ToolsScreen.kt`, `VaultUi.kt`, `Commands.kt` and the other larger screens still style themselves
   instead of using `ui/`.
+- The pages changed on this branch have not been looked at as pictures (`-Pscreens`).
 - Some patches fix problems in upstream Iceman that are worth reporting there, among them 0611
   (`pm3-clone` did not copy the source card's keys) and 0959 (bit shifts were cut to 32 bits on ARM).
 
@@ -66,10 +72,9 @@ Last full run: 705 app, 37 flashing, 8 client, 40 card data and 8 clone tests pa
 
 | Branch | State |
 |---|---|
-| `claude/fix-card-data` | Draft tests only for the parsing hardening. Never run. |
-| `claude/iceman-parity-tests` | Desktop-versus-phone comparison tests and findings. Barely tested since merging. |
-| `claude/ui-wip/*` | Merged through `claude/ui-wip/logic`. |
-| `claude/diagnostics-improvements` | Owner's earlier work, not reviewed. |
+| `claude/iceman-emulator-tests` | `native/test/android.py`, an emulator driver that never got past installing the app. Its app fix is in. |
+| `claude/fix-card-data`, `claude/fix-client-link`, `claude/fix-ci-notices` | Covered by later commits. |
+| `claude/diagnostics-improvements` | Ported. |
 | `codex/pocket-viewer-privacy` | Keep separate (owner's decision). Its useful parts were ported already. |
 
 ## Not possible on a phone
