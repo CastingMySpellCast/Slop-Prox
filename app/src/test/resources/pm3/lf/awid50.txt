@@ -1,0 +1,7 @@
+[=] Note: False Positives ARE possible
+[=]
+[=] Checking for known tags...
+[=]
+[+] AWID - len: 50 FC: 2001 Card: 13371337 - Wiegand: 20fa201980f92, Raw: 0128b12eb1811d7117e22111
+
+[+] Valid AWID ID found!

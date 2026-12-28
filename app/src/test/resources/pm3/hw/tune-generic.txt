@@ -1,0 +1,31 @@
+[=] -------- Reminder ----------------------------
+[=] `hw tune` doesn't actively tune your antennas.
+[=] It's only informative.
+[=] Measuring antenna characteristics...
+
+[\]  20
+
+[=] -------- LF Antenna ----------
+[+] 125.00 kHz ........... 24.10 V
+[+] 134.83 kHz ........... 21.97 V
+[+] 125.00 kHz optimal.... 24.80 V
+[+]
+[+] Approx. Q factor measurement
+[+] Frequency bandwidth... -0.4
+[+] Peak voltage.......... 7.2
+[+] LF antenna............ ok
+
+[=] -------- HF Antenna ----------
+[+] 13.56 MHz............. 24.58 V
+[+]
+[+] Approx. Q factor measurement
+[+] Peak voltage.......... 7.1
+[+] HF antenna ( ok )
+
+[=] -------- LF tuning graph ------------
+[+] Orange line - divisor 95 / 125.00 kHz
+[+] Blue line - divisor   88 / 134.83 kHz
+
+[!] No plot window, PM3_GUI_DIR is not set
+
+[=] Q factor must be measured without tag on the antenna

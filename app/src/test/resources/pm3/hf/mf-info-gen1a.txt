@@ -1,0 +1,15 @@
+[=] --- ISO14443-a Information -----------------------------
+[+]  UID: 01 02 03 04
+[+] ATQA: 00 04
+[+]  SAK: 08 [2]
+
+[=] --- Keys Information
+
+[=] --- Fingerprint
+[=] n/a
+
+[=] --- Magic Tag Information
+
+[+] Magic capabilities... Gen 1a
+
+[=] --- PRNG Information

@@ -1,0 +1,8 @@
+[=] Note: False Positives ARE possible
+[=]
+[=] Checking for known tags...
+[=]
+[+] KERI - Internal ID: 12345, Raw: E000000080003039
+[+] Descrambled MS - FC: 1 Card: 12544
+
+[+] Valid KERI ID found!

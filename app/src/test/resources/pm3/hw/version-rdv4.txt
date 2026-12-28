@@ -1,0 +1,38 @@
+ [ Proxmark3 ]
+
+ [ Client ]
+  Iceman/pocket/4f1fe428 2026-12-28 00:56:07 88f268b1d
+  Compiler.................. GCC 13.3.0
+  Platform.................. Linux / x86_64
+  Readline/Linenoise support.absent
+  QT GUI support............ absent
+  Native BT support......... absent
+  Python script support..... absent
+  Python SWIG support....... absent
+  Lua script support........ present ( 5.4.7 )
+  Lua SWIG support.......... present
+
+ [ Model ]
+[!] timeout while waiting for reply
+  External flash............ present
+  Smartcard reader.......... present
+  FPC USART for BT add-on... absent
+
+ [ ARM ]
+  Bootrom.... Iceman/master/v4.20728-118-g3f9c1a2b4 2026-10-01 12:00:00 3f9c1a2b4
+  OS......... Iceman/master/v4.20728-118-g3f9c1a2b4 2026-10-01 12:00:05 3f9c1a2b4
+  Compiler... GCC 13.2.1 20231009
+
+ [ FPGA ]
+ fpga_pm3_hf.ncd image 2s30vq100 2024-02-21 13:37:00
+ fpga_pm3_lf.ncd image 2s30vq100 2024-02-21 13:36:00
+
+ [ Hardware ]
+  --= uC: AT91SAM7S512 Rev A
+  --= Embedded Processor: ARM7TDMI
+  --= Internal SRAM size: 64K bytes
+  --= Architecture identifier: AT91SAM7Sxx Series
+  --= Embedded flash memory 512K bytes ( 59% used )
+
+[!] ARM firmware does not match the source at the time the client was compiled
+[!] Make sure to flash a correct and up-to-date version

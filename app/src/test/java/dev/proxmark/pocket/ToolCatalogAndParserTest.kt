@@ -117,24 +117,23 @@ class ToolCatalogAndParserTest {
     }
 
     @Test fun reportParserExtractsVerbatimPm3AndPm5FirmwareAndAntennaWithoutFabricatingCurve() {
-        val esc = 27.toChar()
-        // Verbatim upstream PM3 AT91 `hw version` output (cmdhw.c:442, 2210)
-        val pm3Out = """
-             [ Proxmark3 ]
-              External flash............ ${esc}[32mpresent${esc}[0m
-              Smartcard reader.......... ${esc}[32mpresent${esc}[0m
-             [ ARM ]
-              OS......... Iceman/master/v4.23346
-             [ Hardware ]
-              --= uC: AT91SAM7S512 Rev A
-              --= Embedded flash memory 512K bytes ( 62% used )
-              --= Processor Unique ID: 0x270B0A40
-        """.trimIndent()
-        val pm3 = ReportParser.parseFirmware("PM3_RDV4.0", pm3Out, demo = false)
+        // `hw version` of a simulated AT91 reader, as the client printed it
+        fun fixture(path: String): String =
+            requireNotNull(javaClass.classLoader?.getResourceAsStream("pm3/$path.txt")) { path }
+                .bufferedReader().readText()
+        val pm3 = ReportParser.parseFirmware("PM3_RDV4.0", fixture("hw/version-sim"), demo = false)
         assertEquals(TestKind.FIRMWARE, pm3.kind)
-        assertEquals("Firmware v4.23346", pm3.summary)
-        assertTrue(pm3.lines.any { it.first == "Unique ID" && it.second == "0x270B0A40" })
+        assertEquals("Firmware v4.0", pm3.summary)
+        assertTrue(pm3.lines.any { it.first == "Unique ID" && it.second == "0x1122334455667788" })
         assertTrue(pm3.lines.any { it.first == "Flash" && it.second == "317.4 of 512 KiB" })
+
+        // the device's "OS" line, not the client block above it which also says Iceman
+        val rdv4 = ReportParser.parseFirmware("PM3_RDV4.0", fixture("hw/version-rdv4"), demo = false)
+        assertEquals("Firmware v4.20728-118", rdv4.summary)
+        assertTrue(rdv4.lines.contains("Firmware" to "Iceman/master/v4.20728-118-g3f9c1a2b4"))
+        assertTrue(rdv4.lines.any { it.first == "Warning" })
+        assertTrue(ReportParser.parseFirmware("PM3", fixture("hw/version-generic"), demo = false)
+            .lines.contains("Model" to "PM3 GENERIC"))
 
         // Verbatim upstream PM5 AT32 `hw version` output (cmdhw.c:184)
         val pm5Out = """
@@ -149,21 +148,18 @@ class ToolCatalogAndParserTest {
         assertTrue(pm5.lines.any { it.first == "Unique ID" && it.second == "0x11223344AABBCCDD" })
         assertTrue(pm5.lines.any { it.first == "Flash" && it.second == "402.7 of 1024 KiB" })
 
-        // Verbatim upstream `hw tune` output (cmdhw.c:1183, 1186, 1192, 1272)
-        val tuneOut = """
-            [=] -------- LF Antenna ----------
-            ${esc}[32m[+]${esc}[0m 125.00 kHz ........... 24.10 V
-            ${esc}[32m[+]${esc}[0m 134.00 kHz ........... 21.97 V
-            ${esc}[32m[+]${esc}[0m 126.32 kHz optimal.... 24.58 V
-            [=] -------- HF Antenna ----------
-            ${esc}[32m[+]${esc}[0m 13.56 MHz............. 18.42 V
-        """.trimIndent()
-        val tune = ReportParser.parseAntenna("PM3_RDV4.0", tuneOut, demo = false)
+        // `hw tune` as the client printed it
+        val tune = ReportParser.parseAntenna("PM3_RDV4.0", fixture("hw/tune-generic"), demo = false)
         assertEquals(TestKind.ANTENNA, tune.kind)
-        assertEquals("LF 24.58 V · HF 18.42 V", tune.summary)
-        assertTrue(tune.lines.any { it.first == "LF at 125 kHz" && it.second == "24.10 V" })
-        assertTrue(tune.lines.any { it.first == "LF at 134 kHz" && it.second == "21.97 V" })
-        assertTrue(tune.lines.any { it.first == "HF at 13.56 MHz" && it.second == "18.42 V" })
+        assertEquals("LF 24.80 V · HF 24.58 V", tune.summary)
+        assertTrue(tune.lines.contains("LF at 125 kHz" to "24.10 V"))
+        assertTrue(tune.lines.contains("LF at 134 kHz" to "21.97 V"))
+        assertTrue(tune.lines.contains("Resonance" to "125.0 kHz"))
+        assertTrue(tune.lines.contains("HF at 13.56 MHz" to "24.58 V"))
+        assertTrue(tune.lines.contains("LF antenna" to "ok"))
+        assertTrue(tune.lines.contains("HF antenna" to "ok"))
+        assertEquals(2, ReportParser.pingMillis(fixture("hw/ping")))
+        assertEquals(null, ReportParser.pingMillis("[!] Ping response timeout"))
         // P1-2: Never fabricate a synthetic Gaussian sweep curve when text-mode `hw tune` has no samples.
         assertTrue("Text-mode hw tune must not fabricate synthetic curve samples", tune.samples.isEmpty())
     }

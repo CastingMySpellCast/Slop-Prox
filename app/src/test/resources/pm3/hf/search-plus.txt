@@ -1,0 +1,30 @@
+[-] Searching for ISO14443-A tag...
+[=] ---------- ISO14443-A Information ----------
+[+]  UID: 04 66 7A 9A C3 26 80   ( double )
+[+] ATQA: 00 44
+[+]  SAK: 20 [1]
+[+]       NXP Semiconductors Germany
+[+] Possible types:
+[+]    MIFARE Plus S 2K in SL0/SL3
+[=] -------------------------- ATS ----------------------------------
+[+] ATS: 0C 75 77 80 02 C1 05 2F 2F 00 35 C7 [ 60 D9 ]
+[=]      0C...............  TL    length is 12 bytes
+[=]      ...75............  T0    TA1 is present, TB1 is present, TC1 is present, FSCI is 5 (FSC = 64)
+[=]      ......77.........  TA1   different divisors are supported, DR: [2, 4, 8], DS: [2, 4, 8]
+[=]      .........80......  TB1   SFGI = 0 (SFGT = (not needed) 0/fc), FWI = 8 (FWT = 1048576/fc)
+[=]      ............02...  TC1   NAD is NOT supported, CID is supported
+
+[=] -------------------- Historical bytes ---------------------------
+[=]     C1 05 2F 2F 00 35 C7
+[+]     C1.....................   Mifare or (multiple) virtual cards of various type
+[+]        05..................   length is 5 bytes
+[+]           2x...............   MIFARE Plus
+[+]              2x............   Released
+[+]                 x0.........   Only VCSL supported
+
+[?] Hint: Try `hf mfp info`
+
+[+] Valid ISO 14443-A tag found
+
+[!] No ISO14443-B Card in field
+[=] Testing ISO14443-B... ( fail )

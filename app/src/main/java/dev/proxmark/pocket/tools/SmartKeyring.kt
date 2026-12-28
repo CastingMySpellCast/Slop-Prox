@@ -47,24 +47,27 @@ object SmartKeyring {
         "533CB6C723F6"
     )
 
-    // Matches upstream `hf mf chk` / `fchk` / `autopwn` / `nested` / `hardnested` recovered key lines:
-    // - `[+] found valid key [ A0A1A2A3A4A5 ]`
-    // - `[+]  000 | 003 | FFFFFFFFFFFF | 1 | FFFFFFFFFFFF | 1 `              (hf mf chk; sector | block)
-    // - `[+]  000 | 003 | FFFFFFFFFFFF | D | FFFFFFFFFFFF | D `             (autopwn, mixed strategies)
-    // - `[+] Key A: A0A1A2A3A4A5` / `Key B: FFFFFFFFFFFF`
-    //
-    // print_key_table's row format (cmdhfmf.c) is `" %03d | %03d | %s | %s | %s | %s"`
-    // (sector, block, keyA, resA, keyB, resB): no leading `|`, and a block column
-    // between the sector and the keys. Its result column is a plain digit only when
-    // every key in the run came from a dictionary/fast check; once any key came
-    // from another strategy it switches the whole table to single-letter codes
-    // (D/S/U/R/N/H/C/A/P...). Either way a missing key always prints "0" with a
-    // dashed key, so any non-zero result marks a found key.
-    private val bracketKeyRe = Regex("""found\s+(?:valid\s+)?key[^0-9A-Fa-f]{1,8}([0-9A-Fa-f]{12})\b""", RegexOption.IGNORE_CASE)
+    // The lines in which the client names a key it has confirmed
+    private val keyLineRes = listOf(
+        // every attack, `hf mf chk` and `autopwn`: "found valid key [ A0A1A2A3A4A5 ]"
+        """found\s+(?:valid\s+)?key\s*\[\s*([0-9A-F]{12})\s*]""",
+        // `hf mf hardnested`: "| Brute force completed. Key found: FFFFFFFFFFFF |"
+        """Brute force completed\. Key found:\s*([0-9A-F]{12})\b""",
+        // `hf mf info`: "Sector 0 key A... FFFFFFFFFFFF"
+        """\bSector \d+ key [AB]\.\.\.\s+([0-9A-F]{12})\b""",
+        // keys recovered from a reader, `hf mf sim` and `hf mf sniff`
+        """\bSector [0-9A-F]+ key [AB] \[\s*([0-9A-F]{12})\s*]""",
+        """trying authenticate with: Key [AB], sector \d+: \[([0-9A-F]{12})]""",
+        """\bKey\s*[AB]\s*[:=]\s*([0-9A-F]{12})\b"""
+    ).map { Regex(it, RegexOption.IGNORE_CASE) }
+
+    // rows of the key table of `chk`, `fchk`, `autopwn` and `nested`:
+    // "[+]  000 | 003 | FFFFFFFFFFFF | 1 | ------------ | 0", the result column is 0, 1 or a letter
     private val tableRowRe = Regex(
-        """\d{1,3}\s*\|\s*\d{1,3}\s*\|\s*([0-9A-Fa-f]{12}|-{12})\s*\|\s*([0-9A-Za-z])\s*\|\s*([0-9A-Fa-f]{12}|-{12})\s*\|\s*([0-9A-Za-z])\b"""
+        """^(?:\[\+])?\s*\d{3} \| \d{3} \| ([0-9A-F]{12}|-{12}) \| [^|\s] \| ([0-9A-F]{12}|-{12}) \| [^|\s]""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE)
     )
-    private val labeledKeyRe = Regex("""\bKey\s*[AB]\s*[:=]\s*([0-9A-Fa-f]{12})\b""", RegexOption.IGNORE_CASE)
+    private val keyFileNameRe = Regex("""-KEY(?:-\d+)?\.""")
     private val validHex12 = Regex("""^[0-9A-F]{12}$""")
 
     @Volatile private var lastSignature: String = ""
@@ -156,19 +159,14 @@ object SmartKeyring {
         val clean = AnsiParser.stripAnsi(rawOutput)
         if (clean.isBlank()) return emptyList()
         val found = LinkedHashSet<String>()
-        for (m in bracketKeyRe.findAll(clean)) {
-            found.add(m.groupValues[1].uppercase(Locale.US))
+        for (re in keyLineRes) {
+            for (m in re.findAll(clean)) found.add(m.groupValues[1].uppercase(Locale.US))
         }
         for (m in tableRowRe.findAll(clean)) {
-            val kA = m.groupValues[1].uppercase(Locale.US)
-            val okA = m.groupValues[2] != "0"
-            val kB = m.groupValues[3].uppercase(Locale.US)
-            val okB = m.groupValues[4] != "0"
-            if (okA && validHex12.matches(kA)) found.add(kA)
-            if (okB && validHex12.matches(kB)) found.add(kB)
-        }
-        for (m in labeledKeyRe.findAll(clean)) {
-            found.add(m.groupValues[1].uppercase(Locale.US))
+            for (key in listOf(m.groupValues[1], m.groupValues[2])) {
+                val upper = key.uppercase(Locale.US)
+                if (validHex12.matches(upper)) found.add(upper)
+            }
         }
         return found.toList()
     }
@@ -219,7 +217,7 @@ object SmartKeyring {
             .filter { f ->
                 val upper = f.name.uppercase(Locale.US)
                 upper.contains(cleanUid) &&
-                    !upper.contains("-KEY.") &&
+                    !keyFileNameRe.containsMatchIn(upper) &&
                     f.extension.lowercase(Locale.US) in setOf("bin", "mfd", "eml", "json", "nfc", "mct")
             }
             .sortedWith(

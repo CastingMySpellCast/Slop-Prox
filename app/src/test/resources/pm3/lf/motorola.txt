@@ -1,0 +1,1 @@
+[+] Motorola - fmt: 26 FC: 437 Card: 72, Raw: A0000000E308C0C1

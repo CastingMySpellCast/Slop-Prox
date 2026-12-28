@@ -1,0 +1,10 @@
+[=]  Chip type......... T55x7
+[=]  Modulation........ FSK2a
+[=]  Bit rate.......... 4 - RF/50
+[=]  Inverted.......... Yes
+[=]  Offset............ 33
+[=]  Seq. terminator... No
+[=]  Block0............ 001070E0 (auto detect)
+[=]  Downlink mode..... default/fixed bit length
+[=]  Password set...... No
+

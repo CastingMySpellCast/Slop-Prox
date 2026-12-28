@@ -152,13 +152,8 @@ class SimMifareParserTest {
             "hf mf wrbl --blk 1 -k FFFFFFFFFFFF -d 112233445566778899AABBCCDDEEFF00",
             "mfc1k/hf_mf_wrbl_blk_1_k_FFFFFFFFFFFF_d_112233445566778899AABBCCDDEEFF00"
         )
-        // `hf mf wrbl` is not one of TagParser.isWriteCommand's recognized write
-        // commands (cload/restore/csetuid/clone), so a bare block write does not
-        // register as a guided-workflow "write succeeded" -- this is the actual
-        // boundary TagParser.isWriteCommand draws, exercised against a real,
-        // genuinely-successful "Write ( ok )" line rather than asserted in the
-        // abstract.
-        assertEquals(false, context.lastWriteSucceeded)
+        // a block write that the client reports as "Write ( ok )" counts, so the next step offered is to check it
+        assertEquals(true, context.lastWriteSucceeded)
     }
 
     @Test

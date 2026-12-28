@@ -1,110 +1,1128 @@
 package dev.proxmark.pocket.tools
 
 /**
- * Verbatim upstream RRG/Iceman console output parser extracted from [TagWorkflowEngine]
- * for LF credentials, HF tags, hardware capability flags, and saved dump/key artifacts.
+ * Reads what the Iceman client printed: which tag it found, what the Proxmark has, what it saved and
+ * whether a write went through. Every format here is the client's own (cmdlf*.c, cmdhf*.c, cmdhw.c).
  */
 internal object TagParser {
     /** [DetectedTag.uidOrId] after a `lf t55xx detect` that could not read anything. */
     const val T55XX_UNREAD = "T55XX-UNREAD"
 
-    // HF patterns (supports both colon `UID:` and upstream dot-padded `UID.......` / `PUPI.....` / `CSN...` / `IDm....`)
-    private val uidRe = Regex("""\bUID\s*(?::|\.{2,})\s*([0-9A-Fa-f]{2}(?:[\s:][0-9A-Fa-f]{2}){2,9}|[0-9A-Fa-f]{8,20})""")
-    private val pupiRe = Regex("""\bPUPI\s*(?::|\.{2,})\s*([0-9A-Fa-f]{2}(?:[\s:][0-9A-Fa-f]{2}){3}|[0-9A-Fa-f]{8})""")
-    private val atqaRe = Regex("""\bATQA\s*:\s*([0-9A-Fa-f]{2}\s+[0-9A-Fa-f]{2})""")
-    private val sakRe = Regex("""\bSAK\s*:\s*([0-9A-Fa-f]{2})""")
-    private val csnRe = Regex("""\bCSN\s*(?::|\.{2,})\s*([0-9A-Fa-f]{2}(?:\s+[0-9A-Fa-f]{2}){7}|[0-9A-Fa-f]{16})""")
-    private val idmRe = Regex("""\bIDm\s*(?::|\.{2,})\s*([0-9A-Fa-f]{2}(?:\s+[0-9A-Fa-f]{2}){7}|[0-9A-Fa-f]{16})""")
-    private val tagHeaderRe = Regex("""\bTag\s+\d+\s*/\s*\d+\s+\|\s+UID\b[^\n]*""")
-    // `hf mf info`'s own line is `Prng............... weak` (cmdhfmf.c), with no
-    // "detection" word; keep that word optional for the older lua-script phrasing
-    // ("PRNG detection : WEAK nonce detected") some scripts still print under -d.
-    private val prngRe = Regex("""Prng\s*(?:detection\s*)?[:.]+\s*(\w+)""", RegexOption.IGNORE_CASE)
+    // "[+] ", "[=] ", "[-] ", "[!] ", "[!!] ", "[#] " or "[?] " in front of a log line
+    private val logPrefixRe = Regex("""^\s*\[(?:\+|=|-|!{1,2}|#|\?)] ?""")
 
-    // LF patterns (matched against verbatim upstream RRG/Iceman PrintAndLogEx output)
-    private val em410xRe = Regex("""EM\s*410x(?:\s+XL)?\s+ID\s*:?\s*([0-9A-Fa-f]{8,22})""", RegexOption.IGNORE_CASE)
-    private val hidBracketRe = Regex("""\[\s*([A-Za-z0-9_-]{2,16})\s*\]\s+([^\n]+)""")
-    private val hidFcRe = Regex("""\bFC\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
-    private val hidCnRe = Regex("""\bCN\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
-    private val hidRawRe = Regex("""(?:Raw|HID\s+Prox\s+ID)\s*[:=]\s*([0-9A-Fa-f]{8,24})""", RegexOption.IGNORE_CASE)
-    private val awidRe = Regex(
-        """AWID[^\n]*?FC\s*[:=]\s*(\d+)[^\n]*?(?:Card|CN)\s*[:=]\s*(\d+)""",
-        RegexOption.IGNORE_CASE
+    // the client's prompt, which a terminal capture has in front of the first line it printed
+    private val promptRe = Regex("""^\s*\[[^\]\n]*] pm3 --> """)
+
+    private fun logLines(text: String): List<String> =
+        text.lineSequence().map { logPrefixRe.replaceFirst(promptRe.replaceFirst(it, ""), "").trimEnd() }.toList()
+
+    private fun compactHex(raw: String): String = raw.filter { it.isLetterOrDigit() }.uppercase()
+    private fun spacedHex(raw: String): String = compactHex(raw).chunked(2).joinToString(" ")
+    private fun decimal(value: String): String = value.trimStart('0').ifEmpty { "0" }
+
+    // `hf 14a info` with several tags in the field prints one block per tag after this header (cmdhf14a.c)
+    private val tagHeaderRe = Regex("""\bTag\s+\d+\s*/\s*(\d+)\s+\|\s+UID\b[^\n]*""")
+
+    /** Several tags: describe one of them, never a mix of their lines. */
+    private fun firstTag(text: String): String =
+        text.split(tagHeaderRe).drop(1).firstOrNull { block ->
+            logLines(block).any { uidRe.containsMatchIn(it.trimStart()) }
+        } ?: text
+
+    /** How many tags `hf 14a info` found, 1 when it did not say. */
+    private fun tagCount(text: String): Int = tagHeaderRe.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+
+    fun parseTag(output: String): DetectedTag? {
+        if (output.isBlank()) return null
+        val cleanText = firstTag(output)
+        val lines = logLines(cleanText)
+        val chip = parseChipset(lines)
+        val tag = parseLf(lines)?.let { if (chip != null) it.copy(chipset = chip.first) else it }
+            ?: parseT55xx(cleanText, lines)
+            // before the HF formats: the UID line under "Chipset... Hitag" is not an ISO 14443 UID
+            ?: chip?.let { chipTag(it.first, it.second) }
+            ?: parseHf(lines)
+        val count = tagCount(output)
+        if (tag == null || count < 2) return tag
+        return tag.copy(
+            fields = tag.fields + ("Tags in field" to "$count. This is the first; test them one at a time."),
+            tagsInField = count
+        )
+    }
+
+    // ---------------------------------------------------------------- LF
+
+    private class LfContext(private val lines: List<String>, private val index: Int) {
+        /** First match of [re] in the lines printed right after the matched one. */
+        fun next(re: Regex, window: Int = 4): MatchResult? =
+            lines.asSequence().drop(index + 1).take(window).firstNotNullOfOrNull { re.find(it.trimStart()) }
+
+        /** Matches of [re] in the lines printed before the matched one, in printed order. */
+        fun before(re: Regex, window: Int = 24): List<MatchResult> =
+            lines.subList(maxOf(0, index - window), index).mapNotNull { re.find(it.trimStart()) }
+
+        fun any(text: String): Boolean = lines.any { it.contains(text) }
+    }
+
+    private class LfRule(val line: Regex, val read: (MatchResult, LfContext) -> DetectedTag?)
+
+    private fun lf(
+        family: TagFamily,
+        reader: String,
+        id: String,
+        badge: String,
+        fields: List<Pair<String, String>>,
+        clone: String? = null,
+        sim: String? = null,
+        raw: String? = null,
+        title: String = family.label,
+        frequency: TagFrequency = TagFrequency.LF_125,
+        cloneTarget: String = "T5577"
+    ) = DetectedTag(
+        family = family,
+        frequency = frequency,
+        title = title,
+        summaryBadge = badge,
+        uidOrId = id,
+        fields = fields,
+        cloneCommand = clone,
+        simCommand = sim,
+        rawHex = raw,
+        readCommand = reader,
+        infoCommand = reader,
+        cloneTarget = cloneTarget
     )
-    private val lineLenRe = Regex("""(?:len\s*[:=]\s*(\d+)|(\d+)-bit)""", RegexOption.IGNORE_CASE)
-    private val indalaRe = Regex("""Indala[^\n]*?Raw\s*[:=]\s*([0-9A-Fa-f]{8,56})""", RegexOption.IGNORE_CASE)
-    private val ioProxRawRe = Regex("""IO\s*Prox[^\n]*?Raw\s*[:=]\s*([0-9A-Fa-f]{8,24})""", RegexOption.IGNORE_CASE)
-    private val ioProxXsfRe = Regex("""IO\s*Prox[^\n]*?XSF\([^)]+\)\s*([0-9A-Fa-f]{6,24})""", RegexOption.IGNORE_CASE)
-    private val paradoxRe = Regex("""Paradox[^\n]*?FC\s*[:=]\s*(\d+)[^\n]*?Card\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
-    private val pyramidRe = Regex(
-        """Pyramid[^\n]*?FC\s*[:=]\s*(\d+)[^\n]*?Card\s*[:=]\s*(\d+)""",
-        RegexOption.IGNORE_CASE
+
+    private val hidNameRe = Regex("""^\[([A-Za-z0-9_-]{2,16}) *] """)
+
+    private val lfRules: List<LfRule> = listOf(
+        // cmdlfem410x.c printEM410x
+        LfRule(Regex("""^EM ?410x( XL)? ID:? ([0-9A-Fa-f]{10,22})(?: Electra (\d+))?""")) { m, _ ->
+            val id = m.groupValues[2].uppercase()
+            val electra = m.groupValues[3]
+            when {
+                m.groupValues[1].isNotEmpty() || id.length > 10 -> lf(
+                    TagFamily.EM410X, "lf em 410x reader", id, "XL ID $id",
+                    listOf("Protocol" to "EM410x XL", "Tag ID" to id, "Copy" to "The client cannot clone or simulate 88-bit XL IDs"),
+                    title = "EM410x XL (125 kHz)"
+                )
+                electra.isNotEmpty() -> electraTag(id, electra, null)
+                else -> lf(
+                    TagFamily.EM410X, "lf em 410x reader", id, "ID $id",
+                    listOf("Protocol" to "EM410x", "Tag ID" to id, "Frequency" to "125 kHz"),
+                    clone = "lf em 410x clone --id $id",
+                    sim = "lf em 410x sim --id $id",
+                    title = "EM410x (125 kHz)"
+                )
+            }
+        },
+        // cmdlfelectra.c
+        LfRule(Regex("""^Electra - EM ID: ([0-9A-Fa-f]{10}) Electra: (\d+).*?Raw: ([0-9A-Fa-f]{32})""")) { m, _ ->
+            electraTag(m.groupValues[1].uppercase(), m.groupValues[2], m.groupValues[3].uppercase())
+        },
+        // cmdlfhid.c demodHID prints the matching Wiegand formats, then "raw: " with 24 hex digits
+        LfRule(Regex("""^raw: ([0-9a-f]{24})$""")) { m, ctx -> hidTag(m.groupValues[1].uppercase(), ctx) },
+        LfRule(Regex("""^AWID - len: (\d+) FC: (\d+) Card: (\d+)(?:.*?Raw: ([0-9A-Fa-f]+))?""")) { m, _ ->
+            val (bits, fc, cn, raw) = m.destructured
+            lf(
+                TagFamily.AWID, "lf awid reader", "$bits:$fc:$cn", "FC $fc · CN $cn",
+                buildList {
+                    add("Format" to "$bits-bit"); add("Facility Code" to fc); add("Card Number" to cn)
+                    if (raw.isNotEmpty()) add("Raw Hex" to raw.uppercase())
+                },
+                clone = "lf awid clone --fmt $bits --fc $fc --cn $cn",
+                sim = "lf awid sim --fmt $bits --fc $fc --cn $cn",
+                raw = raw.uppercase().ifEmpty { null },
+                title = "AWID ($bits-bit)"
+            )
+        },
+        LfRule(Regex("""^AWID - len: (\d+) -unknown- \((\d+)\).*?Raw: ([0-9A-Fa-f]+)""")) { m, _ ->
+            val (bits, cn, raw) = m.destructured
+            lf(
+                TagFamily.AWID, "lf awid reader", raw.uppercase(), "$bits-bit · unknown format",
+                listOf("Format" to "$bits-bit (unknown)", "Card" to cn, "Raw Hex" to raw.uppercase()),
+                raw = raw.uppercase(), title = "AWID ($bits-bit)"
+            )
+        },
+        LfRule(Regex("""^Indala \(len (\d+)\)\s+Raw: ([0-9A-Fa-f]{8,56})""")) { m, ctx ->
+            val raw = m.groupValues[2].uppercase()
+            val fmt = ctx.next(Regex("""^Fmt (\d+) FC: (\d+) Card: (\d+)"""))
+            lf(
+                TagFamily.INDALA, "lf indala reader", raw,
+                fmt?.let { "FC ${it.groupValues[2]} · CN ${it.groupValues[3]}" } ?: "Raw $raw",
+                buildList {
+                    add("Protocol" to "Indala PSK (${m.groupValues[1]} bit)")
+                    fmt?.let { add("Facility Code" to it.groupValues[2]); add("Card Number" to it.groupValues[3]) }
+                    add("Raw Hex" to raw)
+                },
+                clone = "lf indala clone -r $raw",
+                sim = "lf indala sim -r $raw",
+                raw = raw,
+                title = "Indala (125 kHz)"
+            )
+        },
+        LfRule(Regex("""^Motorola - fmt: (\d+) FC: (\d+) Card: (\d+), Raw: ([0-9A-Fa-f]{16})""")) { m, _ ->
+            val (fmt, fc, cn, raw) = m.destructured
+            lf(
+                TagFamily.MOTOROLA, "lf motorola reader", raw.uppercase(), "FC $fc · CN $cn",
+                listOf("Format" to "$fmt-bit", "Facility Code" to fc, "Card Number" to cn, "Raw Hex" to raw.uppercase()),
+                clone = "lf motorola clone -r ${raw.uppercase()}",
+                raw = raw.uppercase()
+            )
+        },
+        LfRule(Regex("""^IO Prox - XSF\((\d+)\)([0-9A-Fa-f]{2}):(\d+)(?:, Raw: ([0-9A-Fa-f]{16}))?""")) { m, _ ->
+            val (version, facilityHex, card, rawText) = m.destructured
+            val raw = rawText.uppercase().ifEmpty { null }
+            val facility = facilityHex.toInt(16).toString()
+            val numbers = "--vn ${decimal(version)} --fc $facility --cn ${decimal(card)}"
+            lf(
+                TagFamily.IOPROX, "lf io reader", raw ?: "$version:$facility:$card",
+                "XSF($version)$facilityHex:$card",
+                buildList {
+                    add("Version" to decimal(version)); add("Facility Code" to facility); add("Card Number" to decimal(card))
+                    raw?.let { add("Raw Hex" to it) }
+                },
+                clone = if (raw != null) "lf io clone -r $raw" else "lf io clone $numbers",
+                sim = if (raw != null) "lf io sim -r $raw" else "lf io sim $numbers",
+                raw = raw,
+                title = "Kantech IOProx"
+            )
+        },
+        LfRule(Regex("""^Paradox - ID: ([0-9A-Fa-f]+) FC: (\d+) Card: (\d+)(?:.*?Raw: ([0-9A-Fa-f]{24}))?""")) { m, _ ->
+            val (id, fc, cn, rawText) = m.destructured
+            val raw = rawText.uppercase().ifEmpty { null }
+            // the raw frame carries the checksum, so the copy is exact
+            val args = if (raw != null) "-r $raw" else "--fc $fc --cn $cn"
+            lf(
+                TagFamily.PARADOX, "lf paradox reader", "$fc:$cn", "FC $fc · CN $cn",
+                buildList {
+                    add("Facility Code" to fc); add("Card Number" to cn); add("ID" to id)
+                    raw?.let { add("Raw Hex" to it) }
+                },
+                clone = "lf paradox clone $args",
+                sim = "lf paradox sim $args",
+                raw = raw,
+                title = "Paradox (125 kHz)"
+            )
+        },
+        LfRule(Regex("""^Pyramid - len: (\d+),? (?:Anytime Fitness, ID: ([0-9A-Fa-f]+)|FC: (\d+) Card: (\d+)|-unknown- Card: (\d+))(?:.*?Raw: ([0-9A-Fa-f]{32}))?""")) { m, _ ->
+            val bits = m.groupValues[1]
+            val anytime = m.groupValues[2]
+            val fc = m.groupValues[3]
+            val cn = m.groupValues[4].ifEmpty { m.groupValues[5] }
+            val raw = m.groupValues[6].uppercase().ifEmpty { null }
+            val args = when {
+                fc.isNotEmpty() && bits == "26" -> "--fc $fc --cn $cn"
+                fc.isNotEmpty() && bits == "35" -> "--fmt 35 --fc $fc --cn $cn"
+                raw != null -> "-r $raw"
+                else -> null
+            }
+            lf(
+                TagFamily.PYRAMID, "lf pyramid reader",
+                when {
+                    fc.isNotEmpty() -> "$bits:$fc:$cn"
+                    else -> raw ?: anytime.ifEmpty { cn }
+                },
+                if (fc.isNotEmpty()) "FC $fc · CN $cn" else "ID ${anytime.ifEmpty { cn }}",
+                buildList {
+                    add("Format" to "$bits-bit")
+                    if (fc.isNotEmpty()) { add("Facility Code" to fc); add("Card Number" to cn) }
+                    if (anytime.isNotEmpty()) add("Anytime Fitness ID" to anytime)
+                    raw?.let { add("Raw Hex" to it) }
+                },
+                clone = args?.let { "lf pyramid clone $it" },
+                sim = args?.let { "lf pyramid sim $it" },
+                raw = raw,
+                title = "Farpointe / Pyramid ($bits-bit)"
+            )
+        },
+        LfRule(Regex("""^Viking - Card ([0-9A-Fa-f]{8})\b""")) { m, _ ->
+            val id = m.groupValues[1].uppercase()
+            lf(
+                TagFamily.VIKING, "lf viking reader", id, "ID $id", listOf("Tag ID" to id),
+                clone = "lf viking clone --cn $id",
+                sim = "lf viking sim --cn $id",
+                title = "Viking (125 kHz)"
+            )
+        },
+        // cmdlffdxb.c prints the fields on their own lines below the header
+        LfRule(Regex("""^FDX-B / ISO 11784/5""")) { _, ctx -> fdxbTag(ctx) },
+        LfRule(Regex("""^FDX-A FECAVA Destron: ([0-9A-Fa-f]{10})""")) { m, _ ->
+            val id = m.groupValues[1].uppercase()
+            lf(
+                TagFamily.DESTRON, "lf destron reader", id, "ID $id", listOf("UID" to id),
+                clone = "lf destron clone -u $id",
+                sim = "lf destron sim -u $id",
+                title = "FDX-A Destron"
+            )
+        },
+        LfRule(Regex("""^AVID ID: (\d{3})\*(\d{3})\*(\d{3})""")) { m, _ ->
+            val (a, b, c) = m.destructured
+            val id = "$a$b$c"
+            lf(
+                TagFamily.AVID, "lf avid reader", id, "ID $a*$b*$c", listOf("AVID number" to "$a*$b*$c"),
+                clone = "lf avid clone --id $id",
+                sim = "lf avid sim --id $id"
+            )
+        },
+        LfRule(Regex("""^GALLAGHER - Region: (\d+) Facility: (\d+) Card No\.: (\d+) Issue Level: (\d+)""")) { m, ctx ->
+            val (region, facility, card, issue) = m.destructured
+            val raw = ctx.next(Regex("""^Raw: ([0-9A-Fa-f]{24})"""))?.groupValues?.get(1)?.uppercase()
+            val args = if (raw != null) "-r $raw" else "--rc $region --fc $facility --cn $card --il $issue"
+            lf(
+                TagFamily.GALLAGHER, "lf gallagher reader", raw ?: "$region:$facility:$card:$issue",
+                "FC $facility · CN $card",
+                buildList {
+                    add("Region" to region); add("Facility Code" to facility)
+                    add("Card Number" to card); add("Issue Level" to issue)
+                    raw?.let { add("Raw Hex" to it) }
+                },
+                clone = "lf gallagher clone $args",
+                sim = "lf gallagher sim $args",
+                raw = raw
+            )
+        },
+        LfRule(Regex("""^Noralsy - Card: (\d+), Year: (\d+)""")) { m, _ ->
+            val (card, year) = m.destructured
+            lf(
+                TagFamily.NORALSY, "lf noralsy reader", "$card:$year", "Card $card · $year",
+                listOf("Card Number" to card, "Year" to year),
+                clone = "lf noralsy clone --cn $card -y $year",
+                sim = "lf noralsy sim --cn $card -y $year"
+            )
+        },
+        LfRule(Regex("""^Presco Site code: (\d+) User code: (\d+) Full code: ([0-9A-Fa-f]{8})""")) { m, _ ->
+            val (site, user, full) = m.destructured
+            lf(
+                TagFamily.PRESCO, "lf presco reader", full.uppercase(), "Site $site · User $user",
+                listOf("Site Code" to site, "User Code" to user, "Full Code" to full.uppercase()),
+                clone = "lf presco clone -c ${full.uppercase()}",
+                sim = "lf presco sim -c ${full.uppercase()}"
+            )
+        },
+        LfRule(Regex("""^Securakey(?: Short - CN: (\d+)| - len: (\d+) FC: (0x[0-9A-Fa-f]+) Card: (\d+)), Raw: ([0-9A-Fa-f]+)""")) { m, _ ->
+            val short = m.groupValues[1]
+            val card = short.ifEmpty { m.groupValues[4] }
+            val raw = m.groupValues[5].uppercase()
+            lf(
+                TagFamily.SECURAKEY, "lf securakey reader", raw,
+                if (short.isNotEmpty()) "CN $card" else "FC ${m.groupValues[3]} · CN $card",
+                buildList {
+                    if (short.isEmpty()) { add("Format" to "${m.groupValues[2]}-bit"); add("Facility Code" to m.groupValues[3]) }
+                    add("Card Number" to card); add("Raw Hex" to raw)
+                },
+                clone = "lf securakey clone -r $raw",
+                sim = "lf securakey sim -r $raw",
+                raw = raw
+            )
+        },
+        LfRule(Regex("""^Visa2000 - Card (\d+)""")) { m, _ ->
+            val card = m.groupValues[1]
+            lf(
+                TagFamily.VISA2000, "lf visa2000 reader", card, "Card $card", listOf("Card Number" to card),
+                clone = "lf visa2000 clone --cn $card",
+                sim = "lf visa2000 sim --cn $card"
+            )
+        },
+        LfRule(Regex("""^Jablotron - Card: ([0-9A-Fa-f]+), Raw: ([0-9A-Fa-f]+)""")) { m, ctx ->
+            val card = m.groupValues[1].uppercase()
+            val printed = ctx.next(Regex("""^Printed: (\S+)"""))?.groupValues?.get(1)
+            lf(
+                TagFamily.JABLOTRON, "lf jablotron reader", card, printed ?: "Card $card",
+                buildList {
+                    add("Card ID" to card)
+                    printed?.let { add("Printed" to it) }
+                    add("Raw Hex" to m.groupValues[2].uppercase())
+                },
+                clone = "lf jablotron clone --cn $card",
+                sim = "lf jablotron sim --cn $card",
+                raw = m.groupValues[2].uppercase()
+            )
+        },
+        LfRule(Regex("""^G-Prox-II - (?:Len: (\d+) FC: (\d+) Card: (\d+)|Unknown len: (\d+)) xor: (\d+), Raw: ([0-9A-Fa-f]+)""")) { m, _ ->
+            val len = m.groupValues[1]
+            val fc = m.groupValues[2]
+            val cn = m.groupValues[3]
+            val xor = m.groupValues[5]
+            val raw = m.groupValues[6].uppercase()
+            val args = if (len.isNotEmpty()) "--xor $xor --fmt $len --fc $fc --cn $cn" else null
+            lf(
+                TagFamily.GPROXII, "lf gproxii reader", raw,
+                if (len.isNotEmpty()) "FC $fc · CN $cn" else "Unknown ${m.groupValues[4]}-bit",
+                buildList {
+                    add("Format" to "${len.ifEmpty { m.groupValues[4] }}-bit")
+                    if (len.isNotEmpty()) { add("Facility Code" to fc); add("Card Number" to cn) }
+                    add("XOR" to xor); add("Raw Hex" to raw)
+                },
+                clone = args?.let { "lf gproxii clone $it" },
+                sim = args?.let { "lf gproxii sim $it" },
+                raw = raw
+            )
+        },
+        LfRule(Regex("""^NEDAP \((64b|128b)\) - ID: (\d+) subtype: (\d+) customer code: (\d+) / 0x[0-9A-Fa-f]+(?: Raw: ([0-9A-Fa-f]+))?""")) { m, _ ->
+            val (size, id, subtype, customer, rawText) = m.destructured
+            val raw = rawText.uppercase().ifEmpty { null }
+            val args = "--st $subtype --cc $customer --id ${decimal(id)}" + if (size == "128b") " -l" else ""
+            lf(
+                TagFamily.NEDAP, "lf nedap reader", "$customer:$id", "ID $id · CC $customer",
+                buildList {
+                    add("Card ID" to id); add("Customer Code" to customer); add("Subtype" to subtype); add("Length" to size)
+                    raw?.let { add("Raw Hex" to it) }
+                },
+                clone = "lf nedap clone $args",
+                sim = "lf nedap sim $args",
+                raw = raw
+            )
+        },
+        LfRule(Regex("""^PAC/Stanley - Card: ([^,\s]+), Raw: ([0-9A-Fa-f]{32})""")) { m, _ ->
+            val card = m.groupValues[1]
+            val raw = m.groupValues[2].uppercase()
+            lf(
+                TagFamily.PAC, "lf pac reader", card, "Card $card", listOf("Card ID" to card, "Raw Hex" to raw),
+                clone = "lf pac clone -r $raw",
+                sim = "lf pac sim -r $raw",
+                raw = raw
+            )
+        },
+        LfRule(Regex("""^WatchNET - len: (\d+)(?: FC: (\d+) CN: (\d+))?.*?Raw: ([0-9A-Fa-f]{24})""")) { m, _ ->
+            val (bits, fc, cn, rawText) = m.destructured
+            val raw = rawText.uppercase()
+            lf(
+                TagFamily.WATCHNET, "lf watchnet reader", raw,
+                if (fc.isNotEmpty()) "FC $fc · CN $cn" else "Raw $raw",
+                buildList {
+                    add("Format" to "$bits-bit")
+                    if (fc.isNotEmpty()) { add("Facility Code" to fc); add("Card Number" to cn) }
+                    add("Raw Hex" to raw)
+                },
+                clone = "lf watchnet clone -r $raw",
+                sim = "lf watchnet sim -r $raw",
+                raw = raw
+            )
+        },
+        LfRule(Regex("""^ICT - Type: (.+?), (?:Decoded \((\d+) bits\): ([0-9A-Fa-f]+), )?Raw: ([0-9A-Fa-f]{56})""")) { m, _ ->
+            val type = m.groupValues[1]
+            val raw = m.groupValues[4].uppercase()
+            val decoded = m.groupValues[3].uppercase()
+            lf(
+                TagFamily.ICT, "lf ict reader", raw, "$type ${decoded.ifEmpty { "" }}".trim(),
+                buildList {
+                    add("Type" to type)
+                    if (decoded.isNotEmpty()) add("Decoded (${m.groupValues[2]} bit)" to decoded)
+                    add("Raw Hex" to raw)
+                },
+                clone = "lf ict clone -r $raw",
+                sim = "lf ict sim -r $raw",
+                raw = raw
+            )
+        },
+        LfRule(Regex("""^IDTECK Tag Found: Card ID (\d+) \( 0x([0-9A-Fa-f]+) \) Raw: ([0-9A-Fa-f]{16})""")) { m, _ ->
+            val card = m.groupValues[1]
+            val raw = m.groupValues[3].uppercase()
+            lf(
+                TagFamily.IDTECK, "lf idteck reader", raw, "Card $card",
+                listOf("Card ID" to card, "Raw Hex" to raw),
+                clone = "lf idteck clone -r $raw",
+                sim = "lf idteck sim -r $raw",
+                raw = raw
+            )
+        },
+        LfRule(Regex("""^KERI - Internal ID: (\d+), Raw: ([0-9A-Fa-f]{16})""")) { m, ctx ->
+            val id = m.groupValues[1]
+            val ms = ctx.next(Regex("""^Descrambled MS - FC: (\d+) Card: (\d+)"""))
+            keriTag(
+                m.groupValues[2].uppercase(), "Internal ID $id",
+                listOfNotNull(
+                    "Internal ID" to id,
+                    ms?.let { "MS facility code" to it.groupValues[1] },
+                    ms?.let { "MS card number" to it.groupValues[2] }
+                )
+            )
+        },
+        LfRule(Regex("""^Scrambled MS - FC: (\d+) Card: (\d+), Raw: ([0-9A-Fa-f]{16})""")) { m, _ ->
+            val (fc, cn, raw) = m.destructured
+            keriTag(raw.uppercase(), "FC $fc · CN $cn", listOf("Facility Code" to fc, "Card Number" to cn))
+        },
+        LfRule(Regex("""^KERI NXT - Raw: ([0-9A-Fa-f]{32})""")) { m, _ ->
+            keriTag(m.groupValues[1].uppercase(), "NXT", listOf("Type" to "NXT"))
+        },
+        LfRule(Regex("""^NexWatch raw id : 0x([0-9A-Fa-f]+)""")) { m, ctx -> nexWatchTag(m.groupValues[1], ctx) },
+        LfRule(Regex("""^Trovan animal ID ([0-9A-Fa-f]{2})-([0-9A-Fa-f]{4})-([0-9A-Fa-f]{4})""")) { m, _ ->
+            val (a, b, c) = m.destructured
+            val id = "$a$b$c".uppercase()
+            lf(
+                TagFamily.TROVAN, "lf trovan reader", id, "ID $a-$b-$c", listOf("Animal ID" to "$a-$b-$c"),
+                clone = "lf trovan clone --id $id"
+            )
+        },
+        LfRule(Regex("""^Paxton Net2\.+ (\d+)(?: \( (.+?) \))?""")) { m, _ ->
+            val card = m.groupValues[1]
+            lf(
+                TagFamily.PAXTON, "lf paxton reader", card, "Net2 $card",
+                listOfNotNull("Net2 card number" to card, m.groupValues[2].ifEmpty { null }?.let { "Form" to it }),
+                clone = "lf paxton clone --id ${decimal(card)}",
+                sim = "lf paxton sim --id ${decimal(card)}",
+                title = "Paxton Net2",
+                cloneTarget = "Hitag2"
+            )
+        },
+        LfRule(Regex("""^Paxton Switch2\. (\d+)(?: \( (.+?) \))?""")) { m, _ ->
+            val card = m.groupValues[1]
+            lf(
+                TagFamily.PAXTON, "lf paxton reader", card, "Switch2 $card",
+                listOfNotNull("Switch2 card number" to card, m.groupValues[2].ifEmpty { null }?.let { "Kind" to it }),
+                title = "Paxton Switch2"
+            )
+        },
+        LfRule(Regex("""^COTAG - Card number (\d+)\s+\( 0x([0-9A-Fa-f]+) \)""")) { m, _ ->
+            val card = m.groupValues[1]
+            lf(TagFamily.COTAG, "lf cotag reader", card, "Card $card", listOf("Card Number" to card))
+        },
+        // lf search only says "EM4x50 ID" and the serial number
+        LfRule(Regex("""^Serial: ((?:[0-9A-Fa-f]{2} ){3}[0-9A-Fa-f]{2})$""")) { m, ctx ->
+            if (!ctx.any("EM4x50")) return@LfRule null
+            val serial = compactHex(m.groupValues[1])
+            lf(TagFamily.EM4X50, "lf em 4x50 info", serial, "Serial $serial", listOf("Serial" to serial))
+        }
     )
-    private val vikingRe = Regex("""Viking(?:\s*-\s*Card|\s+ID\s*[:=]?)\s*([0-9A-Fa-f]{8})""", RegexOption.IGNORE_CASE)
-    // upstream lf fdxb prints dot leaders: `Animal code......... 999 000000112233`
-    private val fdxbAnimalIdRe = Regex("""Animal\s+(?:ID\s*[:=]|code\.{2,})\s*(\d+)(?:\s*-\s*|[ \t]+)(\d+)""", RegexOption.IGNORE_CASE)
-    private val fdxbCountryRe = Regex("""Country\s*Code\s*(?:[:=]|\.{2,})\s*(\d+)""", RegexOption.IGNORE_CASE)
-    private val fdxbNationalRe = Regex("""National\s*(?:ID\s+)?Code\s*(?:[:=]|\.{2,})\s*(\d+)""", RegexOption.IGNORE_CASE)
-    private val fdxbInlineRe = Regex("""FDX-B[^\n]*?(?:Country|CC)\s*[:=]\s*(\d+)[^\n]*?(?:ID|National)\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
+
+    private fun parseLf(lines: List<String>): DetectedTag? {
+        for (index in lines.indices) {
+            val line = lines[index].trimStart()
+            if (line.isEmpty()) continue
+            val context = LfContext(lines, index)
+            for (rule in lfRules) {
+                val match = rule.line.find(line) ?: continue
+                rule.read(match, context)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun electraTag(id: String, number: String, raw: String?): DetectedTag = lf(
+        TagFamily.ELECTRA, "lf electra reader", id, "ID $id · Electra $number",
+        buildList {
+            add("EM ID" to id)
+            add("Electra number" to number)
+            // lf electra clone always writes 1991, the number on original fobs
+            if (number != "1991") add("Copy" to "A clone carries Electra number 1991, not $number")
+            raw?.let { add("Raw Hex" to it) }
+        },
+        clone = "lf electra clone --id $id",
+        sim = "lf electra sim --id $id",
+        raw = raw
+    )
+
+    private fun hidTag(raw: String, ctx: LfContext): DetectedTag {
+        val formats = ctx.before(Regex("""^\[[A-Za-z0-9_-]{2,16} *] .*"""))
+            .map { it.value }
+            .filter { it.contains("CN: ") || it.contains("FC: ") || it.contains("parity") }
+        val best = formats.firstOrNull { it.contains("parity ( ok )") } ?: formats.firstOrNull()
+        val fmt = best?.let { hidNameRe.find(it)?.groupValues?.get(1) }
+        fun number(label: String) = best?.let { Regex("""\b$label: (\d+)""").find(it)?.groupValues?.get(1) }
+        val fc = number("FC")
+        val cn = number("CN")
+        val others = formats.mapNotNull { hidNameRe.find(it)?.groupValues?.get(1) }.filter { it != fmt }.distinct()
+        return lf(
+            TagFamily.HID_PROX, "lf hid reader", raw,
+            listOfNotNull(fmt, fc?.let { "FC $it" }, cn?.let { "CN $it" }, raw.takeIf { fmt == null }?.let { "Raw $it" })
+                .joinToString(" · "),
+            buildList {
+                fmt?.let { add("Format" to it) }
+                fc?.let { add("Facility Code" to it) }
+                cn?.let { add("Card Number" to it) }
+                number("Issue")?.let { add("Issue Level" to it) }
+                number("OEM")?.let { add("OEM" to it) }
+                add("Raw Hex" to raw)
+                if (others.isNotEmpty()) add("Also matches" to others.joinToString(", "))
+            },
+            clone = "lf hid clone -r $raw",
+            sim = "lf hid sim -r $raw",
+            raw = raw,
+            title = if (fmt != null) "HID Prox ($fmt)" else "HID Prox"
+        )
+    }
+
+    private fun fdxbTag(ctx: LfContext): DetectedTag? {
+        fun field(re: String): MatchResult? = ctx.next(Regex(re), window = 24)
+        val animal = field("""^Animal code\.+ (\d+) (\d+)""")
+        val country = animal?.groupValues?.get(1) ?: field("""^Country code\.+ (\d+)""")?.groupValues?.get(1)
+        val national = animal?.groupValues?.get(2)
+            ?: field("""^National ID code\.+ (\d+)""")?.groupValues?.get(1)
+        if (country == null || national == null) return null
+        val animalBit = field("""^Animal bit\.+ (True|False)""")?.groupValues?.get(1) == "True"
+        val dataBlock = field("""^Data block flag\.+ (True|False)""")?.groupValues?.get(1) == "True"
+        val trailer = field("""^Trailer\.+ 0x([0-9A-Fa-f]{6})""")?.groupValues?.get(1)?.uppercase()
+        val temperature = field("""^temperature\.+ (.+)""")?.groupValues?.get(1)
+
+        val args = buildString {
+            append("--country ${decimal(country)} --national ${decimal(national)}")
+            if (animalBit) append(" --animal")
+            if (trailer != null && (dataBlock || trailer != "000000")) {
+                append(" --extended $trailer")
+                if (!dataBlock) append(" --no-datablock")
+            }
+        }
+        return lf(
+            TagFamily.FDXB, "lf fdxb reader", "$country-$national", "Country $country · ID ${decimal(national)}",
+            buildList {
+                add("Country Code" to country)
+                add("National ID" to national)
+                add("Animal bit" to if (animalBit) "Yes" else "No")
+                temperature?.let { add("Temperature" to it) }
+            },
+            clone = "lf fdxb clone $args",
+            sim = "lf fdxb sim $args",
+            title = "FDX-B (134.2 kHz)",
+            frequency = TagFrequency.LF_134
+        )
+    }
+
+    private fun keriTag(raw: String, badge: String, fields: List<Pair<String, String>>): DetectedTag = lf(
+        TagFamily.KERI, "lf keri reader", raw, badge, fields + ("Raw Hex" to raw),
+        clone = "lf keri clone -r $raw",
+        sim = "lf keri sim -r $raw",
+        raw = raw
+    )
+
+    private fun nexWatchTag(rawId: String, ctx: LfContext): DetectedTag {
+        fun field(re: String) = ctx.next(Regex(re), window = 8)?.groupValues?.get(1)
+        val raw = field("""^Raw : ([0-9A-Fa-f]{24})""")?.uppercase()
+        val number = field("""^88bit id : (\d+)""")
+        val kind = field("""^fingerprint : (.+)""")
+        return lf(
+            TagFamily.NEXWATCH, "lf nexwatch reader", raw ?: rawId.uppercase(),
+            listOfNotNull(kind, number?.let { "ID $it" }).joinToString(" · ").ifEmpty { "Raw $rawId" },
+            listOfNotNull(
+                number?.let { "88-bit ID" to it },
+                kind?.let { "Fingerprint" to it },
+                field("""^mode : (\w+)""")?.let { "Mode" to it },
+                raw?.let { "Raw Hex" to it }
+            ),
+            clone = raw?.let { "lf nexwatch clone -r $it" },
+            sim = raw?.let { "lf nexwatch sim -r $it" },
+            raw = raw
+        )
+    }
+
+    // ---------------------------------------------------------------- T55xx and chip types
+
     private val t55xxChipRe = Regex("""Chip\s+type\s*[.:]+\s*(Q5/T5555|T55x7|T5555|Q5)""", RegexOption.IGNORE_CASE)
     private val t55xxModRe = Regex("""Modulation\s*[.:]+\s*([A-Za-z0-9/_ -]+)""", RegexOption.IGNORE_CASE)
     private val t55xxRateRe = Regex("""Bit\s+rate\s*[.:]+\s*([^\n]+)""", RegexOption.IGNORE_CASE)
+    private val t55xxBlock0Re = Regex("""Block0\s*[.:]+\s*([0-9A-Fa-f]{8})""", RegexOption.IGNORE_CASE)
     private val t55xxPwdRe = Regex("""Password\s+(?:set|mode)\s*[.:]+\s*(Yes|No)""", RegexOption.IGNORE_CASE)
-    // cmdlft55xx.c prints this with inconsistent spacing across commands/versions:
-    // "found valid password [ 51243648 ]" / "... password : [ ... ]" / "... password: [ ... ]"
-    private val t55xxFoundPwdRe = Regex("""found\s+valid\s+password\s*:?\s*\[\s*([0-9A-Fa-f]{8})\s*\]""", RegexOption.IGNORE_CASE)
-    // printed by `lf t55xx detect` when no downlink mode/modulation combination reads the tag,
-    // which is what a password-protected T5577 looks like before it is unlocked
-    private val t55xxUndetectedRe = Regex("""Could\s+not\s+detect\s+modulation\s+automatically""", RegexOption.IGNORE_CASE)
+    // cmdlft55xx.c spaces this differently from command to command: "found valid password [ 51243648 ]",
+    // "found valid password : [ ... ]" and "found valid password: [ ... ]"
+    private val t55xxFoundPwdRe =
+        Regex("""found\s+valid\s+password\s*:?\s*\[\s*([0-9A-Fa-f]{8})\s*]""", RegexOption.IGNORE_CASE)
+    // `lf t55xx detect` when no downlink mode and modulation combination reads the tag, which is what
+    // a password protected T5577 looks like until it is unlocked
+    private val t55xxUndetectedRe =
+        Regex("""Could\s+not\s+detect\s+modulation\s+automatically""", RegexOption.IGNORE_CASE)
 
-    // Hardware capability patterns (upstream cmdhw.c hw version / hw status)
+    /** The password `lf t55xx chk` or `bruteforce` printed, 8 hex digits. */
+    fun extractT55xxPassword(clean: String): String? =
+        t55xxFoundPwdRe.find(clean)?.groupValues?.get(1)?.uppercase()
+
+    // `lf t55xx detect` read nothing. A password protected T5577 looks like that, and so do an empty
+    // antenna and other tags: offer the password check and claim nothing about the tag.
+    private fun unreadT55xx(text: String): DetectedTag? {
+        if (!t55xxUndetectedRe.containsMatchIn(text)) return null
+        val password = extractT55xxPassword(text)
+        return DetectedTag(
+            family = TagFamily.T55XX,
+            frequency = TagFrequency.LF_125,
+            title = "T55xx Not Read",
+            summaryBadge = "No tag in place, or password locked",
+            uidOrId = T55XX_UNREAD,
+            fields = listOfNotNull(
+                "Status" to "No modulation found: password locked, out of place, or not a T55xx",
+                password?.let { "Found Password" to it }
+            ),
+            passwordLocked = true,
+            t55xxPassword = password,
+            readCommand = "lf t55xx detect",
+            infoCommand = "lf t55xx detect"
+        )
+    }
+
+    private fun parseT55xx(text: String, lines: List<String>): DetectedTag? {
+        val chip = t55xxChipRe.find(text)?.groupValues?.get(1) ?: return unreadT55xx(text)
+        val password = extractT55xxPassword(text)
+        val mod = t55xxModRe.find(text)?.groupValues?.get(1)?.trim() ?: "Unknown"
+        val rate = t55xxRateRe.find(text)?.groupValues?.get(1)?.trim() ?: "Unknown"
+        val block0 = t55xxBlock0Re.find(text)?.groupValues?.get(1)?.uppercase()
+        val locked = t55xxPwdRe.find(text)?.groupValues?.get(1).equals("Yes", ignoreCase = true)
+        return DetectedTag(
+            family = TagFamily.T55XX,
+            frequency = TagFrequency.LF_125,
+            title = "$chip Rewritable Blank",
+            summaryBadge = if (locked) "Password Locked · $mod" else "Writable · $mod",
+            uidOrId = chip,
+            fields = listOfNotNull(
+                "Chip" to chip,
+                "Modulation" to mod,
+                "Bit Rate" to rate,
+                block0?.let { "Block 0" to it },
+                "Password" to if (locked) "Enabled (locked)" else "None",
+                password?.let { "Found Password" to it }
+            ),
+            passwordLocked = locked,
+            t55xxPassword = password,
+            readCommand = "lf t55xx detect",
+            infoCommand = "lf t55xx info",
+            chipset = parseChipset(lines)?.first
+        )
+    }
+
+    /** `lf search` names the chip it can talk to: "Chipset... X", with a UID line for Hitag. */
+    private fun parseChipset(lines: List<String>): Pair<String, String?>? {
+        val index = lines.indexOfFirst { it.trimStart().startsWith("Chipset... ") }
+        if (index < 0) return null
+        val name = lines[index].trimStart().removePrefix("Chipset... ").trim()
+        val uid = lines.asSequence().drop(index + 1).take(4)
+            .firstNotNullOfOrNull { Regex("""^UID\.+ ([0-9A-Fa-f]{8})""").find(it.trimStart()) }
+            ?.groupValues?.get(1)?.uppercase()
+        return name to uid
+    }
+
+    private fun chipTag(name: String, uid: String?): DetectedTag? {
+        val (family, reader) = when {
+            name.startsWith("T55") -> TagFamily.T55XX to "lf t55xx detect"
+            name.startsWith("EM4x05") -> TagFamily.EM4X05 to "lf em 4x05 info"
+            name.startsWith("EM4x50") -> TagFamily.EM4X50 to "lf em 4x50 info"
+            name.startsWith("EM4x70") -> TagFamily.EM4X70 to "lf em 4x70 info"
+            name.startsWith("Hitag", ignoreCase = true) -> TagFamily.HITAG to "lf hitag info"
+            else -> return null
+        }
+        return DetectedTag(
+            family = family,
+            frequency = TagFrequency.LF_125,
+            title = "$name chip",
+            summaryBadge = uid?.let { "UID $it" } ?: "No ID read",
+            uidOrId = uid ?: name,
+            fields = listOfNotNull("Chip" to name, uid?.let { "UID" to it }),
+            readCommand = reader,
+            infoCommand = reader,
+            chipset = name
+        )
+    }
+
+    // ---------------------------------------------------------------- HF
+
+    private const val HEX_ID = """((?:[0-9A-Fa-f]{2}[ :]){2,9}[0-9A-Fa-f]{2}|[0-9A-Fa-f]{8,20})"""
+    private val uidRe = Regex("""^UID\s*(?::|\.{2,})\s*$HEX_ID""")
+    private val pupiRe = Regex("""^PUPI\s*(?::|\.{2,})\s*((?:[0-9A-Fa-f]{2} ?){4})""")
+    private val atqaRe = Regex("""^ATQA\s*:\s*([0-9A-Fa-f]{2} ?[0-9A-Fa-f]{2})""")
+    private val sakRe = Regex("""^SAK\s*:\s*([0-9A-Fa-f]{2})""")
+    private val csnRe = Regex("""^(?:iCLASS / Picopass )?CSN\s*(?::|\.{2,})\s*((?:[0-9A-Fa-f]{2} ?){8})(?![0-9A-Fa-f])""")
+    private val idmRe = Regex("""^IDm\s*(?::|\.{2,})\s*((?:[0-9A-Fa-f]{2} ?){8})(?![0-9A-Fa-f])""")
+    private val validRe = Regex("""^Valid .+ found""")
+
+    private class HfText(val lines: List<String>) {
+        private val body = lines.map { it.trimStart() }
+        val all: String = body.joinToString("\n")
+
+        fun find(re: Regex): MatchResult? = body.firstNotNullOfOrNull { re.find(it) }
+        fun has(pattern: String): Boolean = Regex(pattern).containsMatchIn(all)
+        fun lineMatches(pattern: String): Boolean = find(Regex(pattern)) != null
+        fun value(pattern: String): String? = find(Regex(pattern))?.groupValues?.get(1)?.trim()
+        fun uid(): String? = find(uidRe)?.groupValues?.get(1)
+
+        /** The lines `hf search` printed for the hit that matches [marker], or everything. */
+        fun section(marker: String): HfText {
+            val re = Regex(marker)
+            val end = body.indexOfFirst { validRe.containsMatchIn(it) && re.containsMatchIn(it) }
+            if (end < 0) return this
+            val start = (end - 1 downTo 0).firstOrNull { validRe.containsMatchIn(body[it]) }?.plus(1) ?: 0
+            return HfText(lines.subList(start, end + 1))
+        }
+    }
+
+    private fun hf(
+        family: TagFamily,
+        id: String,
+        badge: String,
+        fields: List<Pair<String, String>>,
+        reader: String,
+        info: String = reader,
+        title: String = family.label
+    ) = DetectedTag(
+        family = family,
+        frequency = TagFrequency.HF_13_56,
+        title = title,
+        summaryBadge = badge,
+        uidOrId = id,
+        fields = fields,
+        readCommand = reader,
+        infoCommand = info
+    )
+
+    private fun parseHf(lines: List<String>): DetectedTag? {
+        val text = HfText(lines)
+        return parseIclass(text)
+            ?: parseFelica(text)
+            ?: parseSpecialHf(text)
+            ?: parseByUid(text)
+    }
+
+    private fun parseIclass(text: HfText): DetectedTag? {
+        val csn = text.find(csnRe)?.groupValues?.get(1) ?: return null
+        val compact = compactHex(csn)
+        // only `hf iclass info` says which kind it is
+        val credential = Regex("""\biCLASS (legacy|SE)\b""", RegexOption.IGNORE_CASE).find(text.all)
+            ?.groupValues?.get(1)?.lowercase()
+        val (title, mode) = when (credential) {
+            "legacy" -> "HID iCLASS Legacy" to "Legacy"
+            "se" -> "HID iCLASS SE" to "SE"
+            else -> "HID iCLASS / PicoPass" to "Unknown until hf iclass info"
+        }
+        return hf(
+            TagFamily.ICLASS, compact, "CSN ${spacedHex(csn)}",
+            listOfNotNull(
+                "CSN" to spacedHex(csn),
+                "Mode" to mode,
+                text.value("""^Card type\.+ (.+)""")?.let { "Card type" to it }
+            ),
+            reader = "hf iclass reader", info = "hf iclass info", title = title
+        )
+    }
+
+    private fun parseFelica(text: HfText): DetectedTag? {
+        val idm = text.find(idmRe)?.groupValues?.get(1)
+        val seac = text.has("FeliCa SEAC")
+        if (idm == null && !seac) return null
+        val compact = idm?.let { compactHex(it) } ?: "SEAC"
+        val spaced = idm?.let { spacedHex(it) }
+        return hf(
+            TagFamily.FELICA, compact, spaced?.let { "IDm $it" } ?: "SEAC",
+            listOfNotNull(spaced?.let { "IDm" to it }, "SEAC".takeIf { seac }?.let { "Type" to "FeliCa SEAC" }),
+            reader = "hf felica reader", info = "hf felica info", title = "FeliCa (ISO 18092)"
+        )
+    }
+
+    // families with their own output, checked before ISO 14443
+    private fun parseSpecialHf(text: HfText): DetectedTag? {
+        if (text.has("""Topaz tag found|`hf topaz""") || text.lineMatches("""^ATQA: 0C 00""")) {
+            val section = text.section("Topaz")
+            val uid = section.uid() ?: return null
+            return hf(
+                TagFamily.TOPAZ, compactHex(uid), "UID ${spacedHex(uid)}", listOf("UID" to spacedHex(uid)),
+                reader = "hf topaz reader", info = "hf topaz info"
+            )
+        }
+        if (text.has("""LTO-CM|LTO Cartridge""")) {
+            val uid = text.section("LTO").uid() ?: return null
+            return hf(
+                TagFamily.LTO, compactHex(uid), "UID ${spacedHex(uid)}", listOf("UID" to spacedHex(uid)),
+                reader = "hf lto reader", info = "hf lto info"
+            )
+        }
+        if (text.has("""Thinfilm tag found|Decoded NFC URL""")) {
+            val section = text.section("Thinfilm")
+            val url = section.value("""^Decoded NFC URL : (.+)""")
+            val data = section.value("""^Raw data : ([0-9A-Fa-f ]+)""")?.let { compactHex(it) }
+            val maker = section.value("""^Manufacturer : (.+)""")
+            val id = data ?: url ?: maker ?: return null
+            return hf(
+                TagFamily.THINFILM, id, url ?: maker ?: id,
+                listOfNotNull(maker?.let { "Manufacturer" to it }, url?.let { "URL" to it }, data?.let { "Data" to it }),
+                reader = "hf thinfilm info"
+            )
+        }
+        if (text.has("LEGIC Prime") || (text.lineMatches("""^MCD: """) && text.lineMatches("""^MSN: """))) {
+            val section = text.section("LEGIC")
+            val mcd = section.value("""^MCD: ([0-9A-Fa-f]{2})""")
+            val msn = section.value("""^MSN: ((?:[0-9A-Fa-f]{2} ?){3})""")
+            val id = compactHex(mcd.orEmpty() + msn.orEmpty()).ifEmpty { return null }
+            return hf(
+                TagFamily.LEGIC, id, "UID ${spacedHex(id)}",
+                listOfNotNull(
+                    "MCD" to mcd.orEmpty(),
+                    "MSN" to msn.orEmpty(),
+                    section.value("""^TYPE: (.+)""")?.let { "Type" to it }
+                ),
+                reader = "hf legic reader", info = "hf legic info"
+            )
+        }
+        if (text.has("TEXKOM tag found") || text.lineMatches("""^TYPE\.+ (?:TK13|TK17|MMBIT)""")) {
+            val section = text.section("TEXKOM")
+            val uid = section.uid() ?: return null
+            return hf(
+                TagFamily.TEXKOM, compactHex(uid), "UID ${spacedHex(uid)}",
+                listOfNotNull("UID" to spacedHex(uid), section.value("""^TYPE\.+ (.+)""")?.let { "Type" to it }),
+                reader = "hf texkom reader"
+            )
+        }
+        if (text.has("Fuji/Xerox")) {
+            val uid = text.section("Xerox").uid() ?: return null
+            return hf(
+                TagFamily.XEROX, compactHex(uid), "UID ${spacedHex(uid)}", listOf("UID" to spacedHex(uid)),
+                reader = "hf xerox reader", info = "hf xerox info"
+            )
+        }
+        return null
+    }
+
+    private fun parseByUid(text: HfText): DetectedTag? {
+        val atqa = text.find(atqaRe)?.groupValues?.get(1)?.uppercase()
+        val sak = text.find(sakRe)?.groupValues?.get(1)?.uppercase()
+        val noAnticollision = atqa == null && sak == null
+
+        if (noAnticollision) {
+            text.find(pupiRe)?.groupValues?.get(1)?.let { pupi ->
+                return iso14b(text, compactHex(pupi), "PUPI")
+            }
+        }
+        val uid = text.uid() ?: return null
+        val compact = compactHex(uid)
+
+        if (noAnticollision) {
+            if (text.has("""ISO 14443-B""") || text.lineMatches("""^(?:ATQB|CHIPID)\s*[.:]""")) {
+                return iso14b(text, compact, "UID")
+            }
+            if (text.has("""ISO ?15693""") || text.lineMatches("""^TYPE MATCH """) ||
+                (compact.length == 16 && compact.startsWith("E0"))
+            ) {
+                return hf(
+                    TagFamily.ISO15693, compact, "UID ${spacedHex(uid)}",
+                    listOfNotNull("UID" to spacedHex(uid), text.value("""^TYPE MATCH (.+)""")?.let { "Type" to it }),
+                    reader = "hf 15 reader", info = "hf 15 info", title = "ISO 15693 (NFC-V)"
+                )
+            }
+            if (text.has("FeliCa")) {
+                return hf(
+                    TagFamily.FELICA, compact, "IDm ${spacedHex(uid)}", listOf("IDm" to spacedHex(uid)),
+                    reader = "hf felica reader", info = "hf felica info", title = "FeliCa (ISO 18092)"
+                )
+            }
+        }
+        return iso14a(text, uid, atqa, sak)
+    }
+
+    private fun iso14b(text: HfText, id: String, label: String): DetectedTag {
+        val shortRange = text.lineMatches("""^(?:Chip:|CHIPID)""") && id.length == 16
+        return hf(
+            TagFamily.ISO14443B, id, "$label ${spacedHex(id)}",
+            listOfNotNull(
+                label to spacedHex(id),
+                text.value("""^ATQB\s*[.:]+\s*(.+)""")?.let { "ATQB" to it },
+                text.value("""^Chip: (.+)""")?.let { "Chip" to it }
+            ),
+            reader = "hf 14b reader", info = "hf 14b info",
+            title = if (shortRange) "ISO 14443-B (ST25TB / SRx)" else "ISO 14443-B"
+        )
+    }
+
+    // `hf 14a info` lists what SAK and ATQA allow under this header
+    private fun possibleTypes(lines: List<String>): List<String> {
+        val header = lines.indexOfFirst { it.trim() == "Possible types:" }
+        if (header < 0) return emptyList()
+        return lines.drop(header + 1)
+            .takeWhile { it.startsWith("   ") && it.isNotBlank() }
+            .map { it.trim() }
+    }
+
+    private val applicationHints = listOf(
+        "emv" to "EMV",
+        "hf seos" to "SEOS",
+        "hf fido" to "FIDO",
+        "hf emrtd" to "eMRTD",
+        "hf calypso" to "Calypso",
+        "hf tesla" to "Tesla",
+        "hf cipurse" to "CIPURSE",
+        "hf aliro" to "Aliro",
+        "hf vas" to "Apple Wallet",
+        "hf gst" to "Google Wallet",
+        "nfc type4a" to "NDEF Type 4",
+        "hf gp" to "GlobalPlatform",
+        "hf ksx6924" to "KS X 6924"
+    )
+
+    private val classicSaks = setOf("08", "18", "09", "19", "88", "28", "38")
+
+    private fun iso14a(text: HfText, uid: String, atqa: String?, sak: String?): DetectedTag {
+        val spaced = spacedHex(uid)
+        val compact = compactHex(uid)
+        val types = possibleTypes(text.lines)
+        val mfuType = text.value("""^TYPE: (.+)""")
+        val hints = text.lines.filter { it.contains("Hint:") }
+            .flatMap { line -> Regex("""`([^`]+)`""").findAll(line).map { it.groupValues[1].trim() }.toList() }
+        // without a type list (phone scans, `hf mf info`) the whole text is the evidence
+        val evidence = (types + listOfNotNull(mfuType)).joinToString("\n").ifEmpty { text.all }
+        fun says(pattern: String) = Regex(pattern, RegexOption.IGNORE_CASE).containsMatchIn(evidence)
+        fun hinted(command: String) = hints.any { it == command || it.startsWith("$command ") }
+
+        val apps = applicationHints.filter { (command, _) -> hinted(command) }.map { it.second }.distinct()
+        val plus = says("MIFARE Plus")
+        val plusSl1 = plus && says("in SL1")
+        val classicType = says("MIFARE Classic|MIFARE Mini")
+
+        val family = when {
+            hinted("hf ictel") || text.has("NTT IC Telephone") -> TagFamily.ICTEL
+            says("NTAG ?424") || hinted("hf ntag424") -> TagFamily.NTAG424
+            hinted("emv") && !hinted("hf mfdes") && !classicType -> TagFamily.EMV
+            says("DESFire") || hinted("hf mfdes") -> TagFamily.DESFIRE
+            hinted("hf seos") -> TagFamily.SEOS
+            plus && !plusSl1 && !classicType && says("SL0|SL2|SL3") -> TagFamily.MIFARE_PLUS
+            hinted("hf st25ta") || says("ST25TA") -> TagFamily.ST25TA
+            classicType || plusSl1 || hinted("hf mf") -> TagFamily.MIFARE_CLASSIC
+            says("NTAG|Ultralight") || hinted("hf mfu") || sak == "00" -> TagFamily.NTAG_ULTRALIGHT
+            plus || hinted("hf mfp") -> TagFamily.MIFARE_PLUS
+            sak in classicSaks -> TagFamily.MIFARE_CLASSIC
+            else -> TagFamily.ISO14443A_OTHER
+        }
+
+        val magicLines = text.lines.mapNotNull {
+            Regex("""^Magic capabilities\.\.\.\s+(.+)""").find(it.trimStart())?.groupValues?.get(1)?.trim()
+        }
+        val magic = when {
+            magicLines.any { it.startsWith("Gen 1") } -> MagicCardType.GEN1A
+            magicLines.any { it.startsWith("Gen 4 GTU") } -> MagicCardType.GEN4
+            magicLines.any { it.startsWith("Gen 4 GDM") } -> MagicCardType.GDM
+            magicLines.any { it.startsWith("Gen 3") } -> MagicCardType.GEN3
+            magicLines.any { it.startsWith("Gen 2") } -> MagicCardType.GEN2_CUID
+            else -> null
+        }
+        val prng = when {
+            text.lineMatches("""^Static enc nonce\.+ yes""") || text.lineMatches("""^Card PRNG \.+ STATIC ENCRYPTED""") ->
+                "Static encrypted"
+            text.lineMatches("""^Static nonce\.+ yes""") || text.lineMatches("""^Card PRNG \.+ STATIC$""") -> "Static"
+            else -> text.value("""^(?:Card PRNG \.+|Prng\.+) (weak|hard)$""")?.replaceFirstChar { it.uppercase() }
+        }
+
+        val fields = buildList {
+            add("UID" to spaced)
+            atqa?.let { add("ATQA" to spacedHex(it)) }
+            sak?.let { add("SAK" to it) }
+            (types.ifEmpty { listOfNotNull(mfuType) }).takeIf { it.isNotEmpty() }
+                ?.let { add("Type" to it.joinToString(", ")) }
+            if (plusSl1) add("Security level" to "SL1 (MIFARE Classic compatible)")
+            prng?.let { add("PRNG" to it) }
+            if (magicLines.isNotEmpty()) add("Magic" to magicLines.joinToString(", "))
+            if (apps.isNotEmpty()) add("Applications" to apps.joinToString(", "))
+        }
+
+        val (sizeName, sizeFlag) = when {
+            sak == "18" || sak == "38" || says("""\b4K\b""") -> "4K" to "--4k"
+            sak == "19" || says("""\b2K\b""") -> "2K" to "--2k"
+            sak == "09" || says("""\bMini\b""") -> "Mini" to "--mini"
+            else -> "1K" to "--1k"
+        }
+
+        fun named(pattern: String) = Regex(pattern, RegexOption.IGNORE_CASE).find(evidence)?.value?.trim()
+        val title = when (family) {
+            TagFamily.MIFARE_CLASSIC ->
+                if (plusSl1) "MIFARE Plus SL1 (Classic $sizeName)" else "MIFARE Classic $sizeName"
+            TagFamily.NTAG_ULTRALIGHT ->
+                named("""NTAG ?\d+\w*|MIFARE Ultralight(?: (?:EV1|C|AES))?""") ?: "NTAG / Ultralight"
+            TagFamily.DESFIRE -> named("""MIFARE DESFire(?: (?:EV\d|Light))?""") ?: "MIFARE DESFire"
+            TagFamily.MIFARE_PLUS -> named("""MIFARE Plus[^\n]*""") ?: "MIFARE Plus"
+            TagFamily.ISO14443A_OTHER ->
+                apps.firstOrNull()?.let { "ISO 14443-A ($it)" } ?: "ISO 14443-A Tag"
+            else -> family.label
+        }
+
+        val (reader, info) = when (family) {
+            TagFamily.MIFARE_CLASSIC -> "hf mf info" to "hf mf info"
+            TagFamily.NTAG_ULTRALIGHT -> "hf mfu info" to "hf mfu info"
+            TagFamily.DESFIRE -> "hf 14a reader" to "hf mfdes info"
+            TagFamily.MIFARE_PLUS -> "hf 14a reader" to "hf mfp info"
+            TagFamily.EMV -> "hf 14a reader" to "emv reader"
+            TagFamily.SEOS -> "hf 14a reader" to "hf seos info"
+            TagFamily.NTAG424 -> "hf 14a reader" to "hf ntag424 info"
+            TagFamily.ST25TA -> "hf 14a reader" to "hf st25ta info"
+            TagFamily.ICTEL -> "hf 14a reader" to "hf ictel info"
+            else -> "hf 14a reader" to "hf 14a info"
+        }
+
+        val badge = listOfNotNull(
+            "UID $spaced",
+            prng?.let { "$it PRNG" }?.takeIf { family == TagFamily.MIFARE_CLASSIC },
+            magic?.label
+        ).joinToString(" · ")
+
+        return DetectedTag(
+            family = family,
+            frequency = TagFrequency.HF_13_56,
+            title = title,
+            summaryBadge = badge,
+            uidOrId = compact,
+            fields = fields,
+            mifareSizeFlag = sizeFlag.takeIf { family == TagFamily.MIFARE_CLASSIC },
+            prngStrength = prng,
+            magicType = magic,
+            readCommand = reader,
+            infoCommand = info,
+            applications = apps
+        )
+    }
+
+    // ---------------------------------------------------------------- writes, capabilities, files
+
+    private val writeCommands = listOf(
+        "hf mf cload", "hf mf restore", "hf mf csetuid", "hf mf csetblk", "hf mf wrbl", "hf mf wrsc",
+        "hf mf gload", "hf mf gsetblk", "hf mf gen3uid", "hf mf gen3blk", "hf mf gdmsetblk", "hf mf wipe",
+        "hf mf cwipe", "hf mfu restore", "hf mfu wrbl", "hf mfu setuid", "hf mfu wipe",
+        "hf 15 restore", "hf 15 wrbl", "hf 15 csetuid", "hf iclass restore", "hf iclass wrbl",
+        "lf t55xx wipe", "lf t55xx write", "lf t55xx restore", "lf em 4x05 write", "lf em 4x50 wrbl",
+        "lf hitag wrbl"
+    )
+
+    fun isWriteCommand(lowerCmd: String): Boolean =
+        writeCommands.any { lowerCmd == it || lowerCmd.startsWith("$it ") } ||
+            (lowerCmd.startsWith("lf ") && lowerCmd.split(' ').contains("clone"))
+
+    // the client's own failure words, e.g. "Can't set magic card block" and "Write ( fail )"
+    private val writeErrorRe = Regex(
+        """\b(?:fail|failed|failure|error|cannot|can't|couldn't|could not|unable|abort|aborted|""" +
+            """timeout|time out|timed out|no tag|not found|incomplete)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun hasWriteError(clean: String): Boolean =
+        clean.lineSequence().any { !it.contains("Hint:") && writeErrorRe.containsMatchIn(it) }
+
+    // `hw version` of RDV4 builds
     private val extFlashRe = Regex(
-        """(?:External\s+flash(?:\s+memory)?|Flash\s+Memory)(?:\s*[.:]+\s*|\s+)(present|detected|absent|not\s+present)""",
+        """External\s+flash(?:\s+memory)?\s*[.:]+\s*(present|detected|absent|not\s+present)""",
         RegexOption.IGNORE_CASE
     )
     private val smartcardRe = Regex(
-        """Smartcard(?:\s+reader|\s+module)?(?:\s*[.:]+\s*|\s+)(present|detected|absent|not\s+present)""",
+        """Smartcard(?:\s+reader|\s+module)?\s*[.:]+\s*(present|detected|absent|not\s+present)""",
         RegexOption.IGNORE_CASE
     )
 
-    // Saved artifacts (upstream fileutils.c:583 `Saved 1024 bytes to binary file \`hf-mf-UID-dump.bin\``)
-    private val savedFileRe = Regex("""(?:Saved|Wrote)[^\n`']*?(?:to\s+|file\s+)[`']?([^\s`'",)]+\.(?:bin|eml|json|mfd|trace))[`']?""", RegexOption.IGNORE_CASE)
-    private val keyFileRe = Regex("""([A-Za-z0-9_./-]+key[A-Za-z0-9_.-]*\.(?:bin|dic))""", RegexOption.IGNORE_CASE)
-    private val dumpFileRe = Regex("""([A-Za-z0-9_./-]+dump[A-Za-z0-9_.-]*\.(?:bin|eml|json|mfd))""", RegexOption.IGNORE_CASE)
-    private val writeErrorRe = Regex("""\b(?:fail|failed|error|cannot|could\s+not|abort|timeout|no\s+tag|not\s+found)\b""", RegexOption.IGNORE_CASE)
-
-    private fun formatSpacedHex(raw: String): Pair<String, String> {
-        val compact = raw.replace(" ", "").replace(":", "").uppercase()
-        val spaced = compact.chunked(2).joinToString(" ")
-        return spaced to compact
+    // `hw status` prints a section per part, from the firmware
+    private fun statusSection(lines: List<String>, header: String, result: Regex): String? {
+        val index = lines.indexOfFirst { it.trimStart().startsWith(header, ignoreCase = true) }
+        if (index < 0) return null
+        return lines.asSequence().drop(index + 1).take(4)
+            .firstNotNullOfOrNull { result.find(it) }?.groupValues?.get(1)
     }
-
-    fun isWriteCommand(lowerCmd: String): Boolean =
-        lowerCmd.startsWith("hf mf cload") ||
-            lowerCmd.startsWith("hf mf restore") ||
-            lowerCmd.startsWith("hf mf csetuid") ||
-            lowerCmd.startsWith("hf mfu restore") ||
-            (lowerCmd.startsWith("lf ") && (lowerCmd.contains(" clone") || lowerCmd.startsWith("lf t55xx wipe") || lowerCmd.startsWith("lf t55xx write")))
-
-    fun hasWriteError(clean: String): Boolean = writeErrorRe.containsMatchIn(clean)
 
     fun parseCapabilities(current: DeviceCapabilities, lowerCmd: String, clean: String): DeviceCapabilities? {
         if (!lowerCmd.startsWith("hw status") && !lowerCmd.startsWith("hw version") && !lowerCmd.startsWith("pm5 bwm")) {
             return null
         }
-        val flashMatch = extFlashRe.find(clean)
-        val smartMatch = smartcardRe.find(clean)
-        val flashState = flashMatch?.groupValues?.getOrNull(1)?.lowercase()
-        val smartState = smartMatch?.groupValues?.getOrNull(1)?.lowercase()
+        val lines = logLines(clean)
+        val flashState = extFlashRe.find(clean)?.groupValues?.get(1)?.lowercase()
+            ?: statusSection(lines, "Flash memory", Regex("""Init\.+\s*(ok|failed)""", RegexOption.IGNORE_CASE))?.lowercase()
+        // "v3.11 ( ok )", "v3.11 ( Outdated )", "v3.11" (PM5) or "( fail )" when there is no module
+        val smartState = smartcardRe.find(clean)?.groupValues?.get(1)?.lowercase()
+            ?: statusSection(lines, "Smart card module", Regex("""version\.+\s*(.+)"""))
+                ?.let { if ("fail" in it.lowercase()) "fail" else "ok" }
 
         val hasFlash = when (flashState) {
-            "present", "detected" -> true
-            "absent", "not present" -> false
+            "present", "detected", "ok" -> true
+            "absent", "not present", "failed" -> false
             else -> current.hasRdv4Flash
         }
         val hasSmart = when (smartState) {
-            "present", "detected" -> true
-            "absent", "not present" -> false
+            "present", "detected", "ok" -> true
+            "absent", "not present", "fail" -> false
             else -> current.hasRdv4Smartcard
         }
         val isPm5 = clean.contains("Proxmark5", ignoreCase = true) ||
@@ -112,10 +1130,10 @@ internal object TagParser {
             Regex("""Target\s*[.:]+\s*PM5\b""", RegexOption.IGNORE_CASE).containsMatchIn(clean) ||
             (lowerCmd.startsWith("pm5 bwm") && clean.contains("BWM", ignoreCase = true)) ||
             current.isPm5
-        val checkedAddons = flashMatch != null || smartMatch != null ||
+        val checkedAddons = flashState != null || smartState != null ||
             lowerCmd.startsWith("hw status") || current.checkedRdv4Addons
 
-        if (flashMatch == null && smartMatch == null && !isPm5 &&
+        if (flashState == null && smartState == null && !isPm5 &&
             !lowerCmd.startsWith("hw status") && !lowerCmd.startsWith("hw version")
         ) {
             return null
@@ -129,447 +1147,31 @@ internal object TagParser {
         )
     }
 
+    // fileutils.c: Saved 1024 bytes to binary file `hf-mf-UID-dump.bin`
+    private val savedFileRe = Regex(
+        """(?:Saved|Wrote)[^\n`']*?(?:to\s+|file\s+)[`']?([^\s`'",)]+\.(?:bin|eml|json|mfd|trace))[`']?""",
+        RegexOption.IGNORE_CASE
+    )
+    // key dumps are binary; dictionaries (.dic) are not key files
+    private val keyFileRe = Regex("""([A-Za-z0-9_./-]*key[A-Za-z0-9_.-]*\.bin)\b""", RegexOption.IGNORE_CASE)
+    private val dumpFileRe = Regex("""([A-Za-z0-9_./-]+dump[A-Za-z0-9_.-]*\.(?:bin|eml|json|mfd))""", RegexOption.IGNORE_CASE)
+
+    private fun baseName(path: String): String = path.substringAfterLast('/')
+
     /** Extracts `(dumpFile, keyFile)`, preferring `.bin` over `.json` when both are saved in one command. */
     fun extractSavedArtifacts(clean: String): Pair<String?, String?> {
+        val saved = savedFileRe.findAll(clean).map { it.groupValues[1] }.toList()
         val dumpCandidates = buildList {
             dumpFileRe.findAll(clean).forEach { add(it.groupValues[1]) }
-            savedFileRe.findAll(clean)
-                .map { it.groupValues[1] }
-                .filter { !it.endsWith(".trace", ignoreCase = true) && !it.contains("key", ignoreCase = true) }
+            saved.filter { !it.endsWith(".trace", ignoreCase = true) && !baseName(it).contains("key", ignoreCase = true) }
                 .forEach { add(it) }
         }
         val foundDump = dumpCandidates.lastOrNull { it.endsWith(".bin", ignoreCase = true) }
             ?: dumpCandidates.lastOrNull()
-        val foundKey = keyFileRe.findAll(clean)
-            .map { it.groupValues[1] }
-            .toList()
-            .let { list -> list.lastOrNull { it.endsWith(".bin", ignoreCase = true) } ?: list.lastOrNull() }
+        val foundKey = keyFileRe.findAll(clean).map { it.groupValues[1] }.lastOrNull()
+            ?: saved.lastOrNull {
+                baseName(it).contains("key", ignoreCase = true) && it.endsWith(".bin", ignoreCase = true)
+            }
         return foundDump to foundKey
-    }
-
-    /** `hf 14a info` tests several tags one after another: describe one of them, never a mix. */
-    private fun firstTag(text: String): String =
-        text.split(tagHeaderRe).drop(1).firstOrNull { uidRe.containsMatchIn(it) } ?: text
-
-    fun parseTag(output: String): DetectedTag? {
-        val cleanText = firstTag(output)
-        // 1. Check LF protocols first when explicitly present in output.
-        em410xRe.find(cleanText)?.let { m ->
-            val id = m.groupValues[1].uppercase()
-            return DetectedTag(
-                family = TagFamily.EM410X,
-                frequency = TagFrequency.LF_125,
-                title = "EM410x (125 kHz)",
-                summaryBadge = "ID $id",
-                uidOrId = id,
-                fields = listOf("Protocol" to "EM410x", "Tag ID" to id, "Frequency" to "125 kHz"),
-                cloneCommand = "lf em 410x clone --id $id",
-                simCommand = "lf em 410x sim --id $id"
-            )
-        }
-
-        if (!cleanText.contains("iCLASS", ignoreCase = true) && !cleanText.contains("CSN", ignoreCase = true)) {
-            val hidFmtMatch = hidBracketRe.findAll(cleanText).firstOrNull { m ->
-                val rest = m.groupValues[2]
-                hidCnRe.containsMatchIn(rest) ||
-                    rest.contains("HID", ignoreCase = true) ||
-                    rest.contains("parity", ignoreCase = true)
-            }
-            val raw = hidRawRe.find(cleanText)?.groupValues?.getOrNull(1)?.uppercase()
-            val isHidText = hidFmtMatch != null || cleanText.contains("HID Prox", ignoreCase = true)
-            if (isHidText) {
-                val fmt = hidFmtMatch?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
-                val rest = hidFmtMatch?.groupValues?.getOrNull(2).orEmpty()
-                val fc = hidFcRe.find(rest)?.groupValues?.getOrNull(1)
-                    ?: hidFcRe.find(cleanText)?.groupValues?.getOrNull(1)
-                val cn = hidCnRe.find(rest)?.groupValues?.getOrNull(1)
-                    ?: hidCnRe.find(cleanText)?.groupValues?.getOrNull(1)
-                if (raw != null || (fmt != null && cn != null)) {
-                    val cloneCmd = when {
-                        raw != null -> "lf hid clone -r $raw"
-                        fmt != null && fc != null && cn != null -> "lf hid clone -w $fmt --fc $fc --cn $cn"
-                        else -> null
-                    }
-                    val simCmd = when {
-                        raw != null -> "lf hid sim -r $raw"
-                        fmt != null && fc != null && cn != null -> "lf hid sim -w $fmt --fc $fc --cn $cn"
-                        else -> null
-                    }
-                    val badge = listOfNotNull(
-                        fmt,
-                        fc?.let { "FC $it" },
-                        cn?.let { "CN $it" },
-                        raw?.takeIf { fc == null }?.let { "Raw $it" }
-                    ).joinToString(" · ")
-                    val fields = buildList {
-                        fmt?.let { add("Format" to it) }
-                        fc?.let { add("Facility Code" to it) }
-                        cn?.let { add("Card Number" to it) }
-                        raw?.let { add("Raw Hex" to it) }
-                    }
-                    return DetectedTag(
-                        family = TagFamily.HID_PROX,
-                        frequency = TagFrequency.LF_125,
-                        title = if (fmt != null) "HID Prox ($fmt)" else "HID Prox",
-                        summaryBadge = badge.ifBlank { "HID Prox 125 kHz" },
-                        uidOrId = raw ?: "${fmt}_${fc}_${cn}",
-                        fields = fields,
-                        cloneCommand = cloneCmd,
-                        simCommand = simCmd,
-                        rawHex = raw
-                    )
-                }
-            }
-        }
-
-        awidRe.find(cleanText)?.let { m ->
-            val lenMatch = lineLenRe.find(m.value)
-            val bits = (lenMatch?.groupValues?.getOrNull(1)?.ifBlank { lenMatch.groupValues.getOrNull(2) })
-                ?.takeIf { it.isNotBlank() } ?: "26"
-            val fc = m.groupValues[1]
-            val cn = m.groupValues[2]
-            return DetectedTag(
-                family = TagFamily.AWID,
-                frequency = TagFrequency.LF_125,
-                title = "AWID ($bits-bit)",
-                summaryBadge = "FC $fc · CN $cn",
-                uidOrId = "$bits:$fc:$cn",
-                fields = listOf("Format" to "$bits-bit", "Facility Code" to fc, "Card Number" to cn),
-                cloneCommand = "lf awid clone --fmt $bits --fc $fc --cn $cn",
-                simCommand = "lf awid sim --fmt $bits --fc $fc --cn $cn"
-            )
-        }
-
-        indalaRe.find(cleanText)?.let { m ->
-            val raw = m.groupValues[1].uppercase()
-            return DetectedTag(
-                family = TagFamily.INDALA,
-                frequency = TagFrequency.LF_125,
-                title = "Indala (125 kHz)",
-                summaryBadge = "Raw $raw",
-                uidOrId = raw,
-                fields = listOf("Protocol" to "Indala PSK", "Raw Hex" to raw),
-                cloneCommand = "lf indala clone -r $raw",
-                simCommand = "lf indala sim -r $raw",
-                rawHex = raw
-            )
-        }
-
-        val ioRaw = ioProxRawRe.find(cleanText)?.groupValues?.getOrNull(1)
-            ?: ioProxXsfRe.find(cleanText)?.groupValues?.getOrNull(1)
-        if (ioRaw != null) {
-            val code = ioRaw.uppercase()
-            return DetectedTag(
-                family = TagFamily.IOPROX,
-                frequency = TagFrequency.LF_125,
-                title = "Kantech IOProx",
-                summaryBadge = "Raw $code",
-                uidOrId = code,
-                fields = listOf("Protocol" to "IOProx", "Raw Hex" to code),
-                cloneCommand = "lf io clone -r $code",
-                simCommand = "lf io sim -r $code",
-                rawHex = code
-            )
-        }
-
-        paradoxRe.find(cleanText)?.let { m ->
-            val fc = m.groupValues[1]
-            val cn = m.groupValues[2]
-            return DetectedTag(
-                family = TagFamily.PARADOX,
-                frequency = TagFrequency.LF_125,
-                title = "Paradox (125 kHz)",
-                summaryBadge = "FC $fc · CN $cn",
-                uidOrId = "$fc:$cn",
-                fields = listOf("Facility Code" to fc, "Card Number" to cn),
-                cloneCommand = "lf paradox clone --fc $fc --cn $cn",
-                simCommand = "lf paradox sim --fc $fc --cn $cn"
-            )
-        }
-
-        pyramidRe.find(cleanText)?.let { m ->
-            val lenMatch = lineLenRe.find(m.value)
-            val bits = (lenMatch?.groupValues?.getOrNull(1)?.ifBlank { lenMatch.groupValues.getOrNull(2) })
-                ?.takeIf { it.isNotBlank() }
-            val fc = m.groupValues[1]
-            val cn = m.groupValues[2]
-            val fmtArg = if (bits == "35") " --fmt 35" else ""
-            val fields = buildList {
-                bits?.let { add("Format" to "$it-bit") }
-                add("Facility Code" to fc)
-                add("Card Number" to cn)
-            }
-            return DetectedTag(
-                family = TagFamily.PYRAMID,
-                frequency = TagFrequency.LF_125,
-                title = if (bits != null) "Farpointe / Pyramid ($bits-bit)" else "Farpointe / Pyramid",
-                summaryBadge = "FC $fc · CN $cn",
-                uidOrId = "${bits ?: "26"}:$fc:$cn",
-                fields = fields,
-                cloneCommand = "lf pyramid clone$fmtArg --fc $fc --cn $cn",
-                simCommand = "lf pyramid sim$fmtArg --fc $fc --cn $cn"
-            )
-        }
-
-        vikingRe.find(cleanText)?.let { m ->
-            val id = m.groupValues[1].uppercase()
-            return DetectedTag(
-                family = TagFamily.VIKING,
-                frequency = TagFrequency.LF_125,
-                title = "Viking (125 kHz)",
-                summaryBadge = "ID $id",
-                uidOrId = id,
-                fields = listOf("Tag ID" to id),
-                cloneCommand = "lf viking clone --cn $id",
-                simCommand = "lf viking sim --cn $id"
-            )
-        }
-
-        if (cleanText.contains("FDX-B", ignoreCase = true) || cleanText.contains("ISO 11784", ignoreCase = true)) {
-            val fdxbPair: Pair<String, String>? = fdxbAnimalIdRe.find(cleanText)?.let {
-                it.groupValues[1] to it.groupValues[2]
-            } ?: run {
-                val cc = fdxbCountryRe.find(cleanText)?.groupValues?.getOrNull(1)
-                val nat = fdxbNationalRe.find(cleanText)?.groupValues?.getOrNull(1)
-                if (cc != null && nat != null) cc to nat else null
-            } ?: fdxbInlineRe.find(cleanText)?.let {
-                it.groupValues[1] to it.groupValues[2]
-            }
-            if (fdxbPair != null) {
-                val (cc, id) = fdxbPair
-                return DetectedTag(
-                    family = TagFamily.FDXB,
-                    frequency = TagFrequency.LF_134,
-                    title = "FDX-B (134.2 kHz)",
-                    summaryBadge = "Country $cc · ID $id",
-                    uidOrId = "$cc-$id",
-                    fields = listOf("Country Code" to cc, "National ID" to id),
-                    cloneCommand = "lf fdxb clone --country $cc --national $id",
-                    simCommand = "lf fdxb sim --country $cc --national $id"
-                )
-            }
-        }
-
-        t55xxChipRe.find(cleanText)?.let { m ->
-            val chip = m.groupValues[1]
-            val mod = t55xxModRe.find(cleanText)?.groupValues?.getOrNull(1)?.trim() ?: "Unknown"
-            val rate = t55xxRateRe.find(cleanText)?.groupValues?.getOrNull(1)?.trim() ?: "Unknown"
-            val locked = t55xxPwdRe.find(cleanText)?.groupValues?.getOrNull(1).equals("Yes", ignoreCase = true)
-            val foundPwd = t55xxFoundPwdRe.find(cleanText)?.groupValues?.getOrNull(1)?.uppercase()
-            return DetectedTag(
-                family = TagFamily.T55XX,
-                frequency = TagFrequency.LF_125,
-                title = "$chip Rewritable Blank",
-                summaryBadge = if (locked) "Password Locked · $mod" else "Writable · $mod",
-                uidOrId = chip,
-                fields = buildList {
-                    add("Chip" to chip)
-                    add("Modulation" to mod)
-                    add("Bit Rate" to rate)
-                    add("Password" to if (locked) "Enabled (locked)" else "None")
-                    foundPwd?.let { add("Found Password" to it) }
-                },
-                passwordLocked = locked,
-                t55xxPassword = foundPwd
-            )
-        }
-
-        // `lf t55xx detect` read nothing. A password protected T5577 looks like that until it is
-        // unlocked, and so do an empty antenna and other tags: offer the password check, claim nothing.
-        if (t55xxUndetectedRe.containsMatchIn(cleanText)) {
-            val foundPwd = t55xxFoundPwdRe.find(cleanText)?.groupValues?.getOrNull(1)?.uppercase()
-            return DetectedTag(
-                family = TagFamily.T55XX,
-                frequency = TagFrequency.LF_125,
-                title = "T55xx Not Read",
-                summaryBadge = "No tag in place, or password locked",
-                uidOrId = T55XX_UNREAD,
-                fields = buildList {
-                    add("Status" to "No modulation found: password locked, out of place, or not a T55xx")
-                    foundPwd?.let { add("Found Password" to it) }
-                },
-                passwordLocked = true,
-                t55xxPassword = foundPwd
-            )
-        }
-
-        // 2. Check HF protocols.
-        csnRe.find(cleanText)?.let { m ->
-            val (csnSpaced, csnCompact) = formatSpacedHex(m.groupValues[1])
-            val legacy = !cleanText.contains("SE ", ignoreCase = true) && !cleanText.contains("Seos", ignoreCase = true)
-            return DetectedTag(
-                family = TagFamily.ICLASS,
-                frequency = TagFrequency.HF_13_56,
-                title = if (legacy) "HID iCLASS Legacy" else "HID iCLASS SE / PicoPass",
-                summaryBadge = "CSN $csnSpaced",
-                uidOrId = csnCompact,
-                fields = listOf("CSN" to csnSpaced, "Mode" to if (legacy) "Legacy" else "SE / Elite")
-            )
-        }
-
-        idmRe.find(cleanText)?.let { m ->
-            val (idmSpaced, idmCompact) = formatSpacedHex(m.groupValues[1])
-            return DetectedTag(
-                family = TagFamily.FELICA,
-                frequency = TagFrequency.HF_13_56,
-                title = "FeliCa (ISO 18092)",
-                summaryBadge = "IDm $idmSpaced",
-                uidOrId = idmCompact,
-                fields = listOf("IDm" to idmSpaced)
-            )
-        }
-
-        pupiRe.find(cleanText)?.let { m ->
-            val (pupiSpaced, pupiCompact) = formatSpacedHex(m.groupValues[1])
-            return DetectedTag(
-                family = TagFamily.ISO14443B,
-                frequency = TagFrequency.HF_13_56,
-                title = "ISO 14443-B",
-                summaryBadge = "PUPI $pupiSpaced",
-                uidOrId = pupiCompact,
-                fields = listOf("PUPI" to pupiSpaced)
-            )
-        }
-
-        val uidMatch = uidRe.find(cleanText)
-        if (uidMatch != null) {
-            val (uidSpaced, uidCompact) = formatSpacedHex(uidMatch.groupValues[1])
-            val atqa = atqaRe.find(cleanText)?.groupValues?.getOrNull(1)?.trim()?.uppercase()
-            val sak = sakRe.find(cleanText)?.groupValues?.getOrNull(1)?.trim()?.uppercase()
-            val rawPrng = prngRe.find(cleanText)?.groupValues?.getOrNull(1)?.lowercase()
-            val prng = when (rawPrng) {
-                "weak" -> "Weak"
-                "static" -> "Static"
-                "hard", "hardened" -> "Hard"
-                else -> rawPrng?.replaceFirstChar { it.uppercase() }
-            }
-            val magic = when {
-                cleanText.contains("Gen 1a", ignoreCase = true) || cleanText.contains("Gen1a", ignoreCase = true) ||
-                    cleanText.contains("Chinese magic backdoor", ignoreCase = true) -> MagicCardType.GEN1A
-                cleanText.contains("Gen 4", ignoreCase = true) || cleanText.contains("Gen4", ignoreCase = true) -> MagicCardType.GEN4
-                cleanText.contains("Gen 2", ignoreCase = true) || cleanText.contains("CUID", ignoreCase = true) -> MagicCardType.GEN2_CUID
-                else -> null
-            }
-
-            val fields = buildList {
-                add("UID" to uidSpaced)
-                atqa?.let { add("ATQA" to it) }
-                sak?.let { add("SAK" to it) }
-                prng?.let { add("PRNG" to it) }
-                magic?.let { add("Magic" to it.label) }
-            }
-
-            val isIso15693 = cleanText.contains("ISO 15693", ignoreCase = true) ||
-                cleanText.contains("ISO15693", ignoreCase = true) ||
-                cleanText.contains("ICODE", ignoreCase = true) ||
-                (atqa == null && sak == null && uidCompact.length == 16 && uidCompact.startsWith("E0"))
-            if (isIso15693) {
-                return DetectedTag(
-                    family = TagFamily.ISO15693,
-                    frequency = TagFrequency.HF_13_56,
-                    title = "ISO 15693 (NFC-V)",
-                    summaryBadge = "UID $uidSpaced",
-                    uidOrId = uidCompact,
-                    fields = fields
-                )
-            }
-
-            if (cleanText.contains("ISO 14443-B", ignoreCase = true) || cleanText.contains("ISO14443-B", ignoreCase = true)) {
-                return DetectedTag(
-                    family = TagFamily.ISO14443B,
-                    frequency = TagFrequency.HF_13_56,
-                    title = "ISO 14443-B",
-                    summaryBadge = "UID $uidSpaced",
-                    uidOrId = uidCompact,
-                    fields = fields
-                )
-            }
-
-            if (cleanText.contains("FeliCa", ignoreCase = true)) {
-                return DetectedTag(
-                    family = TagFamily.FELICA,
-                    frequency = TagFrequency.HF_13_56,
-                    title = "FeliCa (ISO 18092)",
-                    summaryBadge = "IDm $uidSpaced",
-                    uidOrId = uidCompact,
-                    fields = listOf("IDm" to uidSpaced)
-                )
-            }
-
-            if (cleanText.contains("DESFire", ignoreCase = true)) {
-                return DetectedTag(
-                    family = TagFamily.DESFIRE,
-                    frequency = TagFrequency.HF_13_56,
-                    title = "MIFARE DESFire",
-                    summaryBadge = "UID $uidSpaced",
-                    uidOrId = uidCompact,
-                    fields = fields
-                )
-            }
-
-            if (cleanText.contains("MIFARE Plus", ignoreCase = true)) {
-                return DetectedTag(
-                    family = TagFamily.MIFARE_PLUS,
-                    frequency = TagFrequency.HF_13_56,
-                    title = "MIFARE Plus",
-                    summaryBadge = "UID $uidSpaced",
-                    uidOrId = uidCompact,
-                    fields = fields
-                )
-            }
-
-            if (cleanText.contains("NTAG", ignoreCase = true) || cleanText.contains("Ultralight", ignoreCase = true) || sak == "00") {
-                val sub = Regex("""(NTAG\s*\d+\w*|MIFARE\s+Ultralight(?:\s+(?:EV1|C|AES))?)""", RegexOption.IGNORE_CASE)
-                    .find(cleanText)?.groupValues?.getOrNull(1) ?: "NTAG / Ultralight"
-                return DetectedTag(
-                    family = TagFamily.NTAG_ULTRALIGHT,
-                    frequency = TagFrequency.HF_13_56,
-                    title = sub,
-                    summaryBadge = "UID $uidSpaced",
-                    uidOrId = uidCompact,
-                    fields = fields,
-                    magicType = magic
-                )
-            }
-
-            val isMifareClassic = cleanText.contains("MIFARE Classic", ignoreCase = true) ||
-                sak in setOf("08", "18", "09", "19", "88", "28")
-            if (isMifareClassic) {
-                val (sizeName, sizeFlag) = when {
-                    cleanText.contains("4K", ignoreCase = true) || sak == "18" -> "4K" to "--4k"
-                    cleanText.contains("2K", ignoreCase = true) -> "2K" to "--2k"
-                    cleanText.contains("Mini", ignoreCase = true) || sak == "09" -> "Mini" to "--mini"
-                    else -> "1K" to "--1k"
-                }
-                val badge = listOfNotNull(
-                    "UID $uidSpaced",
-                    prng?.let { "$it PRNG" },
-                    magic?.label
-                ).joinToString(" · ")
-                return DetectedTag(
-                    family = TagFamily.MIFARE_CLASSIC,
-                    frequency = TagFrequency.HF_13_56,
-                    title = "MIFARE Classic $sizeName",
-                    summaryBadge = badge,
-                    uidOrId = uidCompact,
-                    fields = fields,
-                    mifareSizeFlag = sizeFlag,
-                    prngStrength = prng,
-                    magicType = magic
-                )
-            }
-
-            return DetectedTag(
-                family = TagFamily.ISO14443A_OTHER,
-                frequency = TagFrequency.HF_13_56,
-                title = "ISO 14443-A Tag",
-                summaryBadge = "UID $uidSpaced",
-                uidOrId = uidCompact,
-                fields = fields,
-                magicType = magic
-            )
-        }
-
-        return null
     }
 }

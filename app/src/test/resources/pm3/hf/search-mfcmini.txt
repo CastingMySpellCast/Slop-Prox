@@ -1,0 +1,14 @@
+[-] Searching for ISO14443-A tag...
+[=] ---------- ISO14443-A Information ----------
+[+]  UID: 11 22 33 44   ( ONUID, re-used )
+[+] ATQA: 00 04
+[+]  SAK: 09 [2]
+[+] Possible types:
+[+]    MIFARE Mini 0.3K
+
+[=] Proprietary non iso14443-4 card found
+[=] RATS not supported
+
+[?] Hint: Try `hf mf info`
+
+[+] Valid ISO 14443-A tag found

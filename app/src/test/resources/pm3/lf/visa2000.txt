@@ -1,0 +1,7 @@
+[=] Note: False Positives ARE possible
+[=]
+[=] Checking for known tags...
+[=]
+[+] Visa2000 - Card 112233, Raw: 564953320001B66900000183
+
+[+] Valid Visa2000 ID found!

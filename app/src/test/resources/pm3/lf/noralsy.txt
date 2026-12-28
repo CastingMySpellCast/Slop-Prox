@@ -1,0 +1,7 @@
+[=] Note: False Positives ARE possible
+[=]
+[=] Checking for known tags...
+[=]
+[+] Noralsy - Card: 112233, Year: 2000, Raw: BB0214FF0110002233070000
+
+[+] Valid Noralsy ID found!

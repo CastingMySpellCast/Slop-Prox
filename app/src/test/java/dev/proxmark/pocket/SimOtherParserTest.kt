@@ -150,7 +150,8 @@ class SimOtherParserTest {
         val antenna = ReportParser.parseAntenna("sim", fixture("rdv4/hw_tune"), false)
         val expected = Report.antenna("sim", 34100, 28970, 24580, 34100, 95, emptyList(), false)
         assertEquals(expected.summary, antenna.summary)
-        assertEquals(expected.lines, antenna.lines)
+        // the client's own verdict on each antenna comes after the numbers
+        assertEquals(expected.lines + listOf("LF antenna" to "ok", "HF antenna" to "ok"), antenna.lines)
 
         val live = HardwareTelemetryParser.ingest(ProxmarkHardwareTelemetry(), fixture("rdv4/hw_tune"), "hw tune")
         assertEquals(34100, live.lf125Mv)

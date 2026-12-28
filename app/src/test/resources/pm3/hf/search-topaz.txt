@@ -1,0 +1,7 @@
+[-] Searching for Topaz tag...
+[+]  UID: 77 66 55 44 33 22 11
+[+] ATQA: 0C 00
+
+[+] Valid Topaz tag found
+
+[?] Hint: Try `hf topaz` commands

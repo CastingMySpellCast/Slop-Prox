@@ -147,25 +147,35 @@ class MobileUpgradesTest {
         assertNull(DumpInspector.inspectBytes(ByteArray(123)))
     }
 
-    @Test fun tuneStreamParserExtractsVerbatimUpstreamPrintProgressAndHwTuneReadings() {
+    @Test fun tuneStreamParserReadsProgressLinesAndIgnoresThePlaceholderAndHwTune() {
         val esc = 27.toChar()
-        val styleValue = "[=] 24580 mV / 24 V / 24 Vmax   \r"
-        val r1 = TuneStreamParser.extractReadings(styleValue)
-        assertEquals(1, r1.size)
-        assertEquals(24580, r1[0].mv)
-        assertEquals(24580, r1[0].maxMv)
+        // ui.c print_progress: value style, then mixed style
+        val styleValue = "[=] 0 mV / 0 V / 71 Vmax   \r[=] 24580 mV / 24 V / 24 Vmax   \r"
+        assertEquals(listOf(TuneReading(24580)), TuneStreamParser.extractReadings(styleValue))
 
         val styleMixed = "\b${esc}[2K\r[${esc}[33m=${esc}[0m] ${esc}[32m#####${esc}[0m [ 18420 mV / 18 V / 21 Vmax ]"
-        val r2 = TuneStreamParser.extractReadings(styleMixed)
-        assertEquals(1, r2.size)
-        assertEquals(18420, r2[0].mv)
-        assertEquals(21000, r2[0].maxMv)
+        assertEquals(listOf(TuneReading(18420)), TuneStreamParser.extractReadings(styleMixed))
+        assertEquals(emptyList<TuneReading>(), TuneStreamParser.extractReadings("[=] 0 mV / 0 V / 65 Vmax\r"))
 
-        val hwTune = "${esc}[32m[+]${esc}[0m 125.00 kHz ........... 24.10 V\n${esc}[32m[+]${esc}[0m 13.56 MHz............. 18.42 V\n"
-        val r3 = TuneStreamParser.extractReadings(hwTune)
-        assertEquals(2, r3.size)
-        assertEquals(24100, r3[0].mv)
-        assertEquals(18420, r3[1].mv)
+        // one measurement, not a live meter
+        val hwTune = "[+] 125.00 kHz ........... 24.10 V\n[+] 13.56 MHz............. 18.42 V\n"
+        assertEquals(emptyList<TuneReading>(), TuneStreamParser.extractReadings(hwTune))
+        assertFalse(TuneStreamParser.isLiveTune("hw tune"))
+    }
+
+    @Test fun tuneCommandsAskForNumbersAndCouplingNeedsARealDrop() {
+        assertEquals("lf tune --value", TuneStreamParser.withNumbers("lf tune"))
+        assertEquals("hf tune -n 5 --value", TuneStreamParser.withNumbers("hf tune -n 5"))
+        assertEquals("lf tune --mix", TuneStreamParser.withNumbers("lf tune --mix"))
+        assertEquals("lf tune --bar", TuneStreamParser.withNumbers("lf tune --bar"))
+        assertEquals("lf tune -h", TuneStreamParser.withNumbers("lf tune -h"))
+        assertEquals("hf search", TuneStreamParser.withNumbers("hf search"))
+        assertFalse(TuneStreamParser.isLiveTune("lf tune --bar"))
+
+        // unloaded LF antenna around 30 V: noise is not a tag, a few volts are
+        assertNull(TuneCoupling.of(latestMv = 29_800, peakMv = 30_100))
+        assertEquals(8_100, TuneCoupling.of(latestMv = 22_000, peakMv = 30_100)?.dropMv)
+        assertNull(TuneCoupling.of(latestMv = 0, peakMv = 30_000))
     }
 
     @Test fun fileProviderExportsRealBinaryDumpUriFromProxmarkWorkspace() {

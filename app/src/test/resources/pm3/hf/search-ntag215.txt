@@ -1,0 +1,15 @@
+[-] Searching for ISO14443-A tag...
+[=] ---------- ISO14443-A Information ----------
+[+]  UID: 04 5E 1F A2 C3 6A 80   ( double )
+[+] ATQA: 00 44
+[+]  SAK: 00 [2]
+[+]       NXP Semiconductors Germany
+[+] Possible types:
+[+]    NTAG 2xx
+
+[=] Proprietary non iso14443-4 card found
+[=] RATS not supported
+
+[?] Hint: Try `hf mfu info`
+
+[+] Valid ISO 14443-A tag found

@@ -1,0 +1,6 @@
+[|] Searching for LTO-CM tag...
+[=] UID......... 1234567890
+
+[+] Valid LTO-CM tag found
+
+[?] Hint: Try `hf lto` commands

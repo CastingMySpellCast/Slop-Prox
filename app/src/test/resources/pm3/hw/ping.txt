@@ -1,0 +1,2 @@
+[=] Ping sent with payload len... 32
+[+] Ping response received in 1.172 ms and content ( ok )

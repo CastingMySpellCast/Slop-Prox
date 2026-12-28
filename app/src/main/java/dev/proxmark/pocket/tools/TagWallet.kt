@@ -28,7 +28,10 @@ data class SavedTag(
     val dumpFile: String? = null,
     val keyFile: String? = null,
     val savedAt: Long = System.currentTimeMillis(),
-    val demo: Boolean = false
+    val demo: Boolean = false,
+    val readCommand: String? = null,
+    val infoCommand: String? = null,
+    val cloneTarget: String = "T5577"
 ) {
     fun toDetectedTag(): DetectedTag = DetectedTag(
         family = family,
@@ -41,7 +44,10 @@ data class SavedTag(
         prngStrength = prngStrength,
         cloneCommand = cloneCommand,
         simCommand = simCommand,
-        rawHex = rawHex
+        rawHex = rawHex,
+        readCommand = readCommand,
+        infoCommand = infoCommand,
+        cloneTarget = cloneTarget
     )
 
     fun toWorkflowContext(currentCapabilities: DeviceCapabilities): WorkflowContext {
@@ -80,7 +86,10 @@ data class SavedTag(
                 rawHex = tag.rawHex,
                 dumpFile = ctx.lastDumpFile,
                 keyFile = ctx.lastKeyFile,
-                demo = demo
+                demo = demo,
+                readCommand = tag.readCommand,
+                infoCommand = tag.infoCommand,
+                cloneTarget = tag.cloneTarget
             )
         }
     }
@@ -122,6 +131,9 @@ class TagWalletStore(private val prefs: SharedPreferences) {
                 tag.dumpFile?.let { put("dumpFile", it) }
                 tag.keyFile?.let { put("keyFile", it) }
                 put("savedAt", tag.savedAt)
+                tag.readCommand?.let { put("readCommand", it) }
+                tag.infoCommand?.let { put("infoCommand", it) }
+                put("cloneTarget", tag.cloneTarget)
             })
         }
         prefs.edit().putString(KEY_WALLET, arr.toString()).apply()
@@ -153,7 +165,10 @@ class TagWalletStore(private val prefs: SharedPreferences) {
             dumpFile = obj.optString("dumpFile").takeIf { it.isNotEmpty() },
             keyFile = obj.optString("keyFile").takeIf { it.isNotEmpty() },
             savedAt = obj.optLong("savedAt", System.currentTimeMillis()),
-            demo = false
+            demo = false,
+            readCommand = obj.optString("readCommand").takeIf { it.isNotEmpty() },
+            infoCommand = obj.optString("infoCommand").takeIf { it.isNotEmpty() },
+            cloneTarget = obj.optString("cloneTarget").ifEmpty { "T5577" }
         )
     }.getOrNull()
 

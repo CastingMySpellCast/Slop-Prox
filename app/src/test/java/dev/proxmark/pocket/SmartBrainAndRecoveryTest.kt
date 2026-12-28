@@ -59,29 +59,21 @@ class SmartBrainAndRecoveryTest {
             val res2 = SmartKeyring.buildSmartDictionary(tmpDir)
             assertEquals(res1.totalKeys, res2.totalKeys)
 
-            // 3. Auto-harvest keys from live Iceman output (bracket + table + labeled formats).
-            // The table row is `print_key_table`'s real layout (cmdhfmf.c): sector, block,
-            // keyA, resA, keyB, resB, with no leading `|` -- confirmed against the actual
-            // host client in app/src/test/resources/pm3sim/mifare/mfc1k/hf_mf_chk_*.txt.
-            val consoleOut = """
-                [+] found valid key [ 998877665544 ]
-                 000 | 003 |  AABB1122CCDD  |  1  |  1234567890AB  |  1
-                 001 | 007 |  ------------  |  0  |  FEDCBA098765  |  1
-                [+] Key A: 010203040506
-            """.trimIndent()
+            // 3. Auto-harvest keys from what `hf mf fchk` printed for a card with one unknown key
+            val consoleOut = fixture("hf/mf-fchk-1k")
             val extracted = SmartKeyring.extractKeysFromOutput(consoleOut)
-            assertTrue(extracted.containsAll(listOf("998877665544", "AABB1122CCDD", "1234567890AB", "FEDCBA098765", "010203040506")))
+            assertEquals(setOf("FFFFFFFFFFFF", "A0A1A2A3A4A5", "B0B1B2B3B4B5"), extracted.toSet())
 
             val added = SmartKeyring.autoHarvestKeys(tmpDir, null, null, consoleOut)
-            assertEquals(4, added) // AABB1122CCDD already existed in custom_keys.dic
+            assertEquals(3, added)
             val customKeysAfter = KeyDictionaryStore.read(customDic).keys
-            assertTrue(customKeysAfter.contains("998877665544"))
-            assertTrue(customKeysAfter.contains("FEDCBA098765"))
+            assertTrue(customKeysAfter.contains("A0A1A2A3A4A5"))
+            assertTrue(customKeysAfter.contains("B0B1B2B3B4B5"))
 
             // Smart dict rebuild automatically invalidates cache and picks up harvested keys
             val res3 = SmartKeyring.buildSmartDictionary(tmpDir)
-            assertTrue(res3.totalKeys > res1.totalKeys)
-            assertTrue(KeyDictionaryStore.read(res3.file).keys.contains("998877665544"))
+            assertTrue(res3.personalKeys > res1.personalKeys)
+            assertTrue(KeyDictionaryStore.read(res3.file).keys.take(res3.personalKeys).contains("B0B1B2B3B4B5"))
 
             // 4. Known-Vault UID detection finds both dump and keyfile
             val known = SmartKeyring.findExistingVaultCard(tmpDir, "04 A1 B2 C3")
@@ -93,6 +85,49 @@ class SmartBrainAndRecoveryTest {
             tmpDir.deleteRecursively()
         }
     }
+
+    @Test fun keysAreTakenFromEveryLineInWhichTheClientNamesOne() {
+        // `hf mf autopwn` against a simulated card: found lines, then a table with letter results
+        val autopwn = fixture("hf/mf-autopwn-partial")
+        assertEquals(
+            setOf("FFFFFFFFFFFF", "A0A1A2A3A4A5", "B0B1B2B3B4B5"),
+            SmartKeyring.extractKeysFromOutput(autopwn).toSet()
+        )
+        // the table alone is enough
+        val table = autopwn.lines().filterNot { "found valid key" in it }.joinToString("\n")
+        assertTrue(SmartKeyring.extractKeysFromOutput(table).contains("B0B1B2B3B4B5"))
+
+        // formats of cmdhfmfhard.c and cmdhfmf.c that the simulator cannot produce
+        val others = "[=]      13 |  123456 | Brute force completed. Key found:          8829DA9DAF76 " +
+            "|                         0 |            0s \n" +
+            "[+] Sector 0 key A... 112233445566\n" +
+            "[+] UID: 01020304 Sector 03 key B [ AABBCCDDEEFF ]\n" +
+            "[=] Reader is trying authenticate with: Key A, sector 00: [665544332211]\n" +
+            "[=] --[ 000000000001 ]-- has been inserted for unknown keys where res is 0\n" +
+            "[+]  002 | 011 | ------------ | 0 | ------------ | 0"
+        assertEquals(
+            setOf("8829DA9DAF76", "112233445566", "AABBCCDDEEFF", "665544332211"),
+            SmartKeyring.extractKeysFromOutput(others).toSet()
+        )
+    }
+
+    @Test fun numberedKeyFilesAreNotTakenForDumps() {
+        val tmp = java.nio.file.Files.createTempDirectory("vault").toFile()
+        try {
+            File(tmp, "hf-mf-04A1B2C3-key-001.bin").writeBytes(ByteArray(192))
+            assertNull(SmartKeyring.findExistingVaultCard(tmp, "04A1B2C3"))
+            File(tmp, "hf-mf-04A1B2C3-dump-001.bin").writeBytes(ByteArray(1024))
+            val known = SmartKeyring.findExistingVaultCard(tmp, "04A1B2C3")
+            assertEquals("hf-mf-04A1B2C3-dump-001.bin", known?.dumpFile?.name)
+            assertEquals("hf-mf-04A1B2C3-key-001.bin", known?.keyFile?.name)
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
+
+    private fun fixture(path: String): String =
+        requireNotNull(javaClass.classLoader?.getResourceAsStream("pm3/$path.txt")) { path }
+            .bufferedReader().readText()
 
     @Test fun dumpIntelligenceAnalyzesMifareClassicKeysValueBlocksLockedTrailersAndNtag() {
         // 1. MIFARE Classic 1K with MAD Sector 0, custom Sector 1, locked trailer Sector 2,

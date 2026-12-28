@@ -1,0 +1,15 @@
+[-] Searching for ISO14443-A tag...
+[=] ---------- ISO14443-A Information ----------
+[+]  UID: 04 11 22 33 44 55 66   ( double )
+[+] ATQA: 00 44
+[+]  SAK: 00 [2]
+[+]       NXP Semiconductors Germany
+[+] Possible types:
+[+]    MIFARE Ultralight EV1 48b
+
+[=] Proprietary non iso14443-4 card found
+[=] RATS not supported
+
+[?] Hint: Try `hf mfu info`
+
+[+] Valid ISO 14443-A tag found
