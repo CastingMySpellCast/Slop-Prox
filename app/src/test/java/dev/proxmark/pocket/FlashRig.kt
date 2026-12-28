@@ -23,7 +23,7 @@ private val repository get() = File(System.getProperty("pm3.repository") ?: ".."
 
 /** native/test/fake_bootloader.py, a reader with its bootloader, "plugged in" on a TCP port. */
 class FlashableReader(profile: String = "{}") : AutoCloseable {
-    private val port: Int = ServerSocket(0).use { it.localPort }
+    val port: Int = ServerSocket(0).use { it.localPort }
     val events = CopyOnWriteArrayList<JSONObject>()
     private val dumps = LinkedBlockingQueue<String>()
     /** Every write the app made to the reader, one array per USB transfer. */

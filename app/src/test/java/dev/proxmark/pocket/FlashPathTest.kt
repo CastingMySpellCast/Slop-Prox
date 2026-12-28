@@ -279,6 +279,29 @@ class FlashPathTest {
         assertOneCommandPerWrite()
     }
 
+    @Test
+    fun overWifi() {
+        val reader = reader("bwm_bootrom" to true)
+        val result = runBlocking {
+            manager.flashOverTcp("127.0.0.1", reader.port, request(fullimage)) { output.append(it) }
+        }
+
+        assertTrue(text(), result.ok)
+        assertFlashed(reader.flash(), fullimage)
+        assertFalse(manager.isFlashing)
+    }
+
+    @Test
+    fun aProxmark5CanLeaveItsFpgaAndWirelessModuleAlone() {
+        val reader = reader("chip" to "\"at32\"", "bwm" to true)
+        val image = File(firmware, "pm5-bwm/fullimage.elf")
+        val result = flash(request(image).copy(skipFpga = true, skipBwm = true))
+
+        assertTrue(text(), result.ok)
+        assertTrue(reader.named("write").isNotEmpty())
+        assertTrue(reader.named("fpga_start").isEmpty() && reader.named("ota_begin").isEmpty())
+    }
+
     /** The prompt may reach the app in pieces; Stop has to work all the same. */
     @Test
     fun aPromptSplitInTwoCanStillBeCancelled() {
