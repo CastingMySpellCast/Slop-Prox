@@ -271,6 +271,16 @@ class VaultActionsTest {
     }
 
     @Test
+    fun aKeyFileOfEveryCardLayoutOffersTheDump() {
+        val sizes = mapOf(60 to "--mini", 192 to "--1k", 204 to "--1k", 216 to "--1k", 384 to "--2k", 480 to "--4k")
+        for ((size, flag) in sizes) {
+            val keys = file("hf-mf-%08X-key.bin".format(size), ByteArray(size) { -1 })
+            val dump = command(keys, "dump")
+            assertTrue("$size bytes: $dump", dump.orEmpty().startsWith("hf mf dump $flag -k "))
+        }
+    }
+
+    @Test
     fun typedOrMadeUpValuesCannotAddACommand() {
         val dump = file("hf-mf-04112233-dump.bin", classic(1024))
         assertEquals(null, command(dump, "restore", mapOf("keys" to "x; hw reset")))

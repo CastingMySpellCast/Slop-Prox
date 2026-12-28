@@ -366,7 +366,8 @@ object VaultActions {
     private fun keyFile(file: File, path: String): List<VaultAction> {
         val flag = when (file.length().toInt()) {
             60 -> "--mini"
-            192, 216 -> "--1k"
+            // 17 and 18 sector keys too: the client reads the first 16 of each half
+            192, 204, 216 -> "--1k"
             384 -> "--2k"
             480 -> "--4k"
             else -> return emptyList()
