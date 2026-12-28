@@ -1106,26 +1106,33 @@ class SessionController(
     /**
      * Opens the reader for one flasher session: the device in use first, then, after
      * CMD_START_FLASH, the bootloader the reader comes back as. Android asks for
-     * permission again for a device it has not seen.
+     * permission again for a device it has not seen. [otherReaders] were plugged in next
+     * to it when the flash started.
      */
     internal fun openBootloaderUsbLink(
         initialDevice: UsbDevice,
         attempt: Int,
-        requestedDeviceIds: MutableSet<Int>
+        requestedDeviceIds: MutableSet<Int>,
+        otherReaders: Set<Int>
     ): HardwareLink? {
         if (attempt == 0 && UsbSerialFinder.hasPermission(appContext, initialDevice)) {
             return runCatching { UsbSerialFinder.open(appContext, initialDevice) }.getOrNull()
         }
         val start = System.currentTimeMillis()
+        var toldToUnplug = false
         while (System.currentTimeMillis() - start < BOOTLOADER_WAIT_MS && flashing) {
-            val devices = UsbSerialFinder.connectedDevices(appContext)
+            val devices = UsbSerialFinder.connectedDevices(appContext).associateBy { it.device.deviceId }
             // the old device can linger for a moment while the reader restarts
-            val candidates = devices.filter {
-                attempt != 1 || it.device.deviceId != initialDevice.deviceId ||
-                    System.currentTimeMillis() - start > REBOOT_SETTLE_MS
+            val lingering = initialDevice.deviceId.takeIf {
+                attempt == 1 && System.currentTimeMillis() - start <= REBOOT_SETTLE_MS
             }
-            val reader = candidates.firstOrNull { it.isKnownProxmark }
-                ?: candidates.singleOrNull()?.takeIf { devices.size == 1 }
+            val candidates = flashCandidates(devices.mapValues { it.value.isKnownProxmark }, otherReaders, lingering)
+            // two to choose from: wait until only the right one is left
+            if (candidates.size > 1 && !toldToUnplug) {
+                toldToUnplug = true
+                scope.launch { appendOutput("\u001B[33m[flash] $UNPLUG_OTHERS\u001B[0m\n") }
+            }
+            val reader = candidates.singleOrNull()?.let(devices::getValue)
             if (reader != null) {
                 if (UsbSerialFinder.hasPermission(appContext, reader.device)) {
                     runCatching { UsbSerialFinder.open(appContext, reader.device) }.getOrNull()?.let { return it }
@@ -1180,7 +1187,9 @@ class SessionController(
                 // a reader that failed to connect, or waits in the bootloader, can still be flashed
                 val usb = activeUsbDevice
                     ?: if (hardwareConnected || demo) null else {
-                        UsbSerialFinder.connectedDevices(appContext).firstOrNull { it.isKnownProxmark }?.device
+                        val plugged = UsbSerialFinder.connectedDevices(appContext).filter { it.isKnownProxmark }
+                        if (plugged.size > 1) throw IOException(UNPLUG_OTHERS)
+                        plugged.firstOrNull()?.device
                     }
                 val res = when {
                     demo -> session.flashOverTcp("demo", 18888, request, output)
@@ -1189,9 +1198,12 @@ class SessionController(
                             onRequestUsbPermission?.invoke(usb)
                             throw IOException("Allow USB access, then flash again.")
                         }
+                        // taken now, before anything restarts: the flasher never moves to one of these
+                        val others = UsbSerialFinder.connectedDevices(appContext).map { it.device.deviceId }.toSet() -
+                            usb.deviceId
                         session.closeAsync()
                         session.flashOverUsb(
-                            { attempt -> openBootloaderUsbLink(usb, attempt, requestedIds) },
+                            { attempt -> openBootloaderUsbLink(usb, attempt, requestedIds, others) },
                             request,
                             output
                         )
@@ -1286,6 +1298,7 @@ class SessionController(
         private const val WAVEFORM_MAX_SAMPLES = 65_536
         private const val BOOTLOADER_WAIT_MS = 25_000L
         private const val REBOOT_SETTLE_MS = 2_500L
+        private const val UNPLUG_OTHERS = "More than one Proxmark is plugged in. Unplug the others to flash."
         private const val LINK_LOST = "Communicating with Proxmark3 device failed"
 
         /**
@@ -1320,4 +1333,15 @@ class SessionController(
             return out
         }
     }
+}
+
+/**
+ * The ids of the plugged-in devices a flasher session could be for; it opens one only when there is
+ * exactly one. [present] says for each whether it is a known Proxmark. [others] were plugged in next
+ * to the reader when the flash started. [lingering] is the reader's old id while it may not have
+ * left yet. A device of unknown kind only counts when nothing else is plugged in.
+ */
+internal fun flashCandidates(present: Map<Int, Boolean>, others: Set<Int>, lingering: Int?): Set<Int> {
+    val free = present.filterKeys { it !in others && it != lingering }
+    return free.filterValues { it }.keys.ifEmpty { if (present.size == 1) free.keys else emptySet() }
 }
