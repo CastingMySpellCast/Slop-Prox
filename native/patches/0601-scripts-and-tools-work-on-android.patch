@@ -1,0 +1,1039 @@
+scripts and tools: fix syntax, theremin, optional modules, Python ports of the Perl tools
+
+diff --git a/client/pyscripts/mfulaes_mask_recovery.py b/client/pyscripts/mfulaes_mask_recovery.py
+index 0bb4811..81e219f 100755
+--- a/client/pyscripts/mfulaes_mask_recovery.py
++++ b/client/pyscripts/mfulaes_mask_recovery.py
+@@ -223,7 +223,7 @@ def main():
+                 print(f"Tears: "f"1*{tear1}ms + {ntear2}*{tear2}ms (last {nsame} tears just for confirmation)")
+                 print(f'Block {block:2} (0x{block:02x}) segment key mask probably found:'
+                       f' {keys[0]:08X} '
+-                      f'(mask block value: {int.from_bytes(keys[0].to_bytes(4, 'big')[::-1], 'big'):08X})'
++                      f'(mask block value: {int.from_bytes(keys[0].to_bytes(4, "big")[::-1], "big"):08X})'
+                       f' with HD={hamming_distance(keys[0], initkey):2d}')
+                 print(f"Total authentications: {total_auth}")
+                 current_time = time.time()
+diff --git a/client/pyscripts/theremin.py b/client/pyscripts/theremin.py
+index c131c56..f7dc6e0 100755
+--- a/client/pyscripts/theremin.py
++++ b/client/pyscripts/theremin.py
+@@ -93,6 +93,21 @@ def silent_pyaudio():
+ 
+ 
+ def run_pm3_cmd(callback):
++    """Feeds the lines of `hf tune --value` to callback, until <Enter> or the pm3 button."""
++    try:
++        import pm3
++        device = pm3.pm3()  # the client running this script
++    except ImportError:
++        run_pm3_process(callback)  # started on its own, outside the client
++        return
++    except OSError:
++        print("No Proxmark3 connected, use `hw connect` first")
++        return
++    print("Press <Enter> or the pm3 button to exit")
++    device.console_stream(pm3_tune_cmd, lambda text: callback(text.strip()))
++
++
++def run_pm3_process(callback):
+     # Start the process
+     process = subprocess.Popen(
+         [pm3_client, '-c', pm3_tune_cmd],
+@@ -149,15 +164,18 @@ class foo():
+         self.max_v = 0.0
+ 
+         # Setting the signal handler for SIGINT (Ctrl+C)
+-        signal.signal(signal.SIGINT, self.signal_handler)
++        self.previous_handler = signal.signal(signal.SIGINT, self.signal_handler)
+ 
+         # Start the stream
+         self.stream.start_stream()
+ 
+     def __exit__(self):
++        if self.stream is None:
++            return
+         self.stream.stop_stream()
+         self.stream.close()
+         self.p.terminate()
++        self.stream = None
+ 
+     def signal_handler(self, sig, frame):
+         print("\nYou pressed Ctrl+C! Press Enter")
+@@ -182,7 +200,12 @@ class foo():
+ 
+ def main():
+     f = foo()
+-    run_pm3_cmd(f.callback)
++    try:
++        run_pm3_cmd(f.callback)
++    finally:
++        # inside the client the interpreter lives on, so would the tone
++        f.__exit__()
++        signal.signal(signal.SIGINT, f.previous_handler or signal.SIG_DFL)
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/tools/external_sam_read.py b/tools/external_sam_read.py
+index 906f9a8..5a6ee9d 100644
+--- a/tools/external_sam_read.py
++++ b/tools/external_sam_read.py
+@@ -22,6 +22,7 @@ Examples:
+ from __future__ import annotations
+ 
+ import argparse
++import os
+ import struct
+ import time
+ from dataclasses import dataclass
+@@ -32,6 +33,9 @@ try:
+     from serial.tools import list_ports
+     from smartcard.System import readers
+ except ImportError as exc:
++    if "ANDROID_ROOT" in os.environ:
++        raise SystemExit("not available on Android: it needs a PC/SC smart card reader "
++                         "and direct serial access to the Proxmark3") from exc
+     raise SystemExit("pyserial and pyscard are required: "
+                      "python -m pip install -r pyserial pyscard") from exc
+ 
+diff --git a/tools/mfc/pm3_gen_dictionary.py b/tools/mfc/pm3_gen_dictionary.py
+index 0227564..ad0f620 100755
+--- a/tools/mfc/pm3_gen_dictionary.py
++++ b/tools/mfc/pm3_gen_dictionary.py
+@@ -8,6 +8,9 @@ import argparse
+ import os
+ import fnmatch
+ 
++# from the client's source directory as usual, else the client on PATH
++PM3 = './pm3' if os.path.exists('./pm3') else 'pm3'
++
+ '''
+ # pm3_gen_dictionary.py
+ # Christian Herrmann, Iceman,  <iceman@icesql.se> 2023
+@@ -82,7 +85,7 @@ def main():
+         return
+ 
+     # start pm3
+-    child = pexpect.spawnu('./pm3 -o')
++    child = pexpect.spawnu(PM3 + ' -o')
+     i = child.expect('pm3 --> ')
+     print("[+] Proxmark3 client open")
+ 
+diff --git a/tools/pm3_amii_bin2eml.py b/tools/pm3_amii_bin2eml.py
+new file mode 100755
+index 0000000..1a00b7d
+--- /dev/null
++++ b/tools/pm3_amii_bin2eml.py
+@@ -0,0 +1,657 @@
++#!/usr/bin/env python3
++"""Read Amiibo data, decrypt, and produce EML file.
++
++Converts a MIFARE Ultralight .bin Amiibo dump to the .eml format for proxmark3
++loading and simulation. The Python port of pm3_amii_bin2eml.pl by samy kamkar.
++
++    hf mfu eload -f FILENAME_MINUS_EML
++    hf 14a sim -t 7 -u UID
++"""
++
++import os
++import shutil
++import subprocess
++import sys
++
++UIDLOC = -540   # UID is 540 bytes from the end
++BLOCKSIZE = 4   # in bytes
++HERE = os.path.dirname(os.path.abspath(__file__))
++# only used on a file which looks both encrypted and decrypted
++AMIITOOL = shutil.which("amiitool") or os.path.join(HERE, "..", "client", "deps", "amiitool", "amiitool")
++KEYFILES = [os.path.join(HERE, "..", sub, "key_retail.bin") for sub in ("resources", "client/resources")]
++ADDHDR = True   # add 56 byte header?
++FIXPWD = True   # recalculate PWD if dump value is 0
++FIXACK = True   # set ACK if dump value is 0
++DECRYPT = False  # auto-decrypt
++
++HEADER = [
++    "00040402",
++    "01001103",
++    "010000",
++    "92580B4C",
++    "45A9C42F",
++    "A90145CE",
++    "5E5F9C43",
++    "09A43D47",
++    "D232A3D1",
++    "68CBADE6",
++    "7F8185C6",
++    "00000000",
++    "00000000",
++    "00000000",
++]
++
++GAMES = {
++    0x000: 'Mario',
++    0x001: 'Mario',
++    0x008: "Yoshi's Woolly World",
++    0x010: 'The Legend of Zelda',
++    0x014: 'Breath of the Wild',
++    0x018: 'Animal Crossing',
++    0x019: 'Animal Crossing',
++    0x01a: 'Animal Crossing',
++    0x01b: 'Animal Crossing',
++    0x01c: 'Animal Crossing',
++    0x01d: 'Animal Crossing',
++    0x01e: 'Animal Crossing',
++    0x01f: 'Animal Crossing',
++    0x020: 'Animal Crossing',
++    0x021: 'Animal Crossing',
++    0x022: 'Animal Crossing',
++    0x023: 'Animal Crossing',
++    0x024: 'Animal Crossing',
++    0x025: 'Animal Crossing',
++    0x026: 'Animal Crossing',
++    0x027: 'Animal Crossing',
++    0x028: 'Animal Crossing',
++    0x029: 'Animal Crossing',
++    0x02a: 'Animal Crossing',
++    0x02b: 'Animal Crossing',
++    0x02c: 'Animal Crossing',
++    0x02d: 'Animal Crossing',
++    0x02e: 'Animal Crossing',
++    0x02f: 'Animal Crossing',
++    0x030: 'Animal Crossing',
++    0x031: 'Animal Crossing',
++    0x032: 'Animal Crossing',
++    0x033: 'Animal Crossing',
++    0x034: 'Animal Crossing',
++    0x035: 'Animal Crossing',
++    0x036: 'Animal Crossing',
++    0x037: 'Animal Crossing',
++    0x038: 'Animal Crossing',
++    0x039: 'Animal Crossing',
++    0x03a: 'Animal Crossing',
++    0x03b: 'Animal Crossing',
++    0x03c: 'Animal Crossing',
++    0x03d: 'Animal Crossing',
++    0x03e: 'Animal Crossing',
++    0x03f: 'Animal Crossing',
++    0x040: 'Animal Crossing',
++    0x041: 'Animal Crossing',
++    0x042: 'Animal Crossing',
++    0x043: 'Animal Crossing',
++    0x044: 'Animal Crossing',
++    0x045: 'Animal Crossing',
++    0x046: 'Animal Crossing',
++    0x047: 'Animal Crossing',
++    0x048: 'Animal Crossing',
++    0x049: 'Animal Crossing',
++    0x04a: 'Animal Crossing',
++    0x04b: 'Animal Crossing',
++    0x04c: 'Animal Crossing',
++    0x04d: 'Animal Crossing',
++    0x04e: 'Animal Crossing',
++    0x04f: 'Animal Crossing',
++    0x050: 'Animal Crossing',
++    0x051: 'Animal Crossing',
++    0x058: 'Star Fox',
++    0x05c: 'Metroid',
++    0x060: 'F-Zero',
++    0x064: 'Pikmin',
++    0x06c: 'Punch Out',
++    0x070: 'Wii Fit',
++    0x074: 'Kid Icarus',
++    0x078: 'Classic Nintendo',
++    0x07c: 'Mii',
++    0x080: 'Splatoon',
++    0x09c: 'Mario Sports Superstars',
++    0x09d: 'Mario Sports Superstars',
++    0x190: 'Pokemon',
++    0x191: 'Pokemon',
++    0x192: 'Pokemon',
++    0x193: 'Pokemon',
++    0x194: 'Pokemon',
++    0x195: 'Pokemon',
++    0x196: 'Pokemon',
++    0x197: 'Pokemon',
++    0x198: 'Pokemon',
++    0x199: 'Pokemon',
++    0x19a: 'Pokemon',
++    0x19b: 'Pokemon',
++    0x19c: 'Pokemon',
++    0x19d: 'Pokemon',
++    0x19e: 'Pokemon',
++    0x19f: 'Pokemon',
++    0x1a0: 'Pokemon',
++    0x1a1: 'Pokemon',
++    0x1a2: 'Pokemon',
++    0x1a3: 'Pokemon',
++    0x1a4: 'Pokemon',
++    0x1a5: 'Pokemon',
++    0x1a6: 'Pokemon',
++    0x1a7: 'Pokemon',
++    0x1a8: 'Pokemon',
++    0x1a9: 'Pokemon',
++    0x1aa: 'Pokemon',
++    0x1ab: 'Pokemon',
++    0x1ac: 'Pokemon',
++    0x1ad: 'Pokemon',
++    0x1ae: 'Pokemon',
++    0x1af: 'Pokemon',
++    0x1b0: 'Pokemon',
++    0x1b1: 'Pokemon',
++    0x1b2: 'Pokemon',
++    0x1b3: 'Pokemon',
++    0x1b4: 'Pokemon',
++    0x1b5: 'Pokemon',
++    0x1b6: 'Pokemon',
++    0x1b7: 'Pokemon',
++    0x1b8: 'Pokemon',
++    0x1b9: 'Pokemon',
++    0x1ba: 'Pokemon',
++    0x1bb: 'Pokemon',
++    0x1bc: 'Pokemon',
++    0x1bd: 'Pokemon',
++    0x1d0: 'Pokken',
++    0x1f0: 'Kirby',
++    0x1f4: 'BoxBoy!',
++    0x210: 'Fire Emblem',
++    0x224: 'Xenoblade',
++    0x228: 'Earthbound',
++    0x22c: 'Chibi Robo',
++    0x320: 'Sonic',
++    0x334: 'Pac-man',
++    0x348: 'Megaman',
++    0x34c: 'Street fighter',
++    0x350: 'Monster Hunter',
++    0x35c: 'Shovel Knight',
++}
++
++TYPES = {
++    0x00: 'Figure',
++    0x01: 'Card',
++    0x02: 'Yarn',
++}
++
++AMIIBO = {
++    0x0000: 'Super Smash Bros.',
++    0x0001: 'Super Smash Bros.',
++    0x0002: 'Super Smash Bros.',
++    0x0003: 'Super Smash Bros.',
++    0x0004: 'Super Smash Bros.',
++    0x0005: 'Super Smash Bros.',
++    0x0006: 'Super Smash Bros.',
++    0x0007: 'Super Smash Bros.',
++    0x0008: 'Super Smash Bros.',
++    0x0009: 'Super Smash Bros.',
++    0x000a: 'Super Smash Bros.',
++    0x000b: 'Super Smash Bros.',
++    0x000c: 'Super Smash Bros.',
++    0x000d: 'Super Smash Bros.',
++    0x000e: 'Super Smash Bros.',
++    0x000f: 'Super Smash Bros.',
++    0x0010: 'Super Smash Bros.',
++    0x0011: 'Super Smash Bros.',
++    0x0012: 'Super Smash Bros.',
++    0x0013: 'Super Smash Bros.',
++    0x0014: 'Super Smash Bros.',
++    0x0015: 'Super Smash Bros.',
++    0x0016: 'Super Smash Bros.',
++    0x0017: 'Super Smash Bros.',
++    0x0018: 'Super Smash Bros.',
++    0x0019: 'Super Smash Bros.',
++    0x001a: 'Super Smash Bros.',
++    0x001b: 'Super Smash Bros.',
++    0x001c: 'Super Smash Bros.',
++    0x001d: 'Super Smash Bros.',
++    0x001e: 'Super Smash Bros.',
++    0x001f: 'Super Smash Bros.',
++    0x0020: 'Super Smash Bros.',
++    0x0021: 'Super Smash Bros.',
++    0x0022: 'Super Smash Bros.',
++    0x0023: 'Super Smash Bros.',
++    0x0024: 'Super Smash Bros.',
++    0x0025: 'Super Smash Bros.',
++    0x0026: 'Super Smash Bros.',
++    0x0027: 'Super Smash Bros.',
++    0x0028: 'Super Smash Bros.',
++    0x0029: 'Super Smash Bros.',
++    0x002a: 'Super Smash Bros.',
++    0x002b: 'Super Smash Bros.',
++    0x002c: 'Super Smash Bros.',
++    0x002d: 'Super Smash Bros.',
++    0x002e: 'Super Smash Bros.',
++    0x002f: 'Super Smash Bros.',
++    0x0030: 'Super Smash Bros.',
++    0x0031: 'Super Smash Bros.',
++    0x0032: 'Super Smash Bros.',
++    0x0033: 'Super Smash Bros.',
++    0x023d: 'Super Smash Bros.',
++    0x0251: 'Super Smash Bros.',
++    0x0252: 'Super Smash Bros.',
++    0x0253: 'Super Smash Bros.',
++    0x0258: 'Super Smash Bros.',
++    0x0034: 'Super Mario',
++    0x0035: 'Super Mario',
++    0x0036: 'Super Mario',
++    0x0037: 'Super Mario',
++    0x0038: 'Super Mario',
++    0x0039: 'Super Mario',
++    0x0262: 'Super Mario',
++    0x0263: 'Super Mario',
++    0x0028: 'Super Mario',
++    0x003c: 'Super Mario',
++    0x003d: 'Super Mario',
++    0x003a: 'Chibi Robo',
++    0x003e: 'Splatoon',
++    0x003f: 'Splatoon',
++    0x0040: 'Splatoon',
++    0x025d: 'Splatoon',
++    0x025e: 'Splatoon',
++    0x025f: 'Splatoon',
++    0x0260: 'Splatoon',
++    0x0261: 'Splatoon',
++    0x0044: 'Animal Crossing Cards',
++    0x0045: 'Animal Crossing Cards',
++    0x0046: 'Animal Crossing Cards',
++    0x0047: 'Animal Crossing Cards',
++    0x0048: 'Animal Crossing Cards',
++    0x0049: 'Animal Crossing Cards',
++    0x004a: 'Animal Crossing Cards',
++    0x004b: 'Animal Crossing Cards',
++    0x004c: 'Animal Crossing Cards',
++    0x004d: 'Animal Crossing Cards',
++    0x004e: 'Animal Crossing Cards',
++    0x004f: 'Animal Crossing Cards',
++    0x0050: 'Animal Crossing Cards',
++    0x0051: 'Animal Crossing Cards',
++    0x0052: 'Animal Crossing Cards',
++    0x0053: 'Animal Crossing Cards',
++    0x0054: 'Animal Crossing Cards',
++    0x0055: 'Animal Crossing Cards',
++    0x0056: 'Animal Crossing Cards',
++    0x0057: 'Animal Crossing Cards',
++    0x0058: 'Animal Crossing Cards',
++    0x0059: 'Animal Crossing Cards',
++    0x005a: 'Animal Crossing Cards',
++    0x005b: 'Animal Crossing Cards',
++    0x005c: 'Animal Crossing Cards',
++    0x005d: 'Animal Crossing Cards',
++    0x005e: 'Animal Crossing Cards',
++    0x005f: 'Animal Crossing Cards',
++    0x0060: 'Animal Crossing Cards',
++    0x0061: 'Animal Crossing Cards',
++    0x0062: 'Animal Crossing Cards',
++    0x0063: 'Animal Crossing Cards',
++    0x0064: 'Animal Crossing Cards',
++    0x0065: 'Animal Crossing Cards',
++    0x0066: 'Animal Crossing Cards',
++    0x0067: 'Animal Crossing Cards',
++    0x0068: 'Animal Crossing Cards',
++    0x0069: 'Animal Crossing Cards',
++    0x006a: 'Animal Crossing Cards',
++    0x006b: 'Animal Crossing Cards',
++    0x006c: 'Animal Crossing Cards',
++    0x006d: 'Animal Crossing Cards',
++    0x006e: 'Animal Crossing Cards',
++    0x006f: 'Animal Crossing Cards',
++    0x0070: 'Animal Crossing Cards',
++    0x0071: 'Animal Crossing Cards',
++    0x0072: 'Animal Crossing Cards',
++    0x0073: 'Animal Crossing Cards',
++    0x0074: 'Animal Crossing Cards',
++    0x0075: 'Animal Crossing Cards',
++    0x0076: 'Animal Crossing Cards',
++    0x0077: 'Animal Crossing Cards',
++    0x0078: 'Animal Crossing Cards',
++    0x0079: 'Animal Crossing Cards',
++    0x007a: 'Animal Crossing Cards',
++    0x007b: 'Animal Crossing Cards',
++    0x007c: 'Animal Crossing Cards',
++    0x007d: 'Animal Crossing Cards',
++    0x007e: 'Animal Crossing Cards',
++    0x007f: 'Animal Crossing Cards',
++    0x0080: 'Animal Crossing Cards',
++    0x0081: 'Animal Crossing Cards',
++    0x0082: 'Animal Crossing Cards',
++    0x0083: 'Animal Crossing Cards',
++    0x0084: 'Animal Crossing Cards',
++    0x0085: 'Animal Crossing Cards',
++    0x0086: 'Animal Crossing Cards',
++    0x0087: 'Animal Crossing Cards',
++    0x0088: 'Animal Crossing Cards',
++    0x0089: 'Animal Crossing Cards',
++    0x008a: 'Animal Crossing Cards',
++    0x008b: 'Animal Crossing Cards',
++    0x008c: 'Animal Crossing Cards',
++    0x008d: 'Animal Crossing Cards',
++    0x008e: 'Animal Crossing Cards',
++    0x008f: 'Animal Crossing Cards',
++    0x0090: 'Animal Crossing Cards',
++    0x0091: 'Animal Crossing Cards',
++    0x0092: 'Animal Crossing Cards',
++    0x0093: 'Animal Crossing Cards',
++    0x0094: 'Animal Crossing Cards',
++    0x0095: 'Animal Crossing Cards',
++    0x0096: 'Animal Crossing Cards',
++    0x0097: 'Animal Crossing Cards',
++    0x0098: 'Animal Crossing Cards',
++    0x0099: 'Animal Crossing Cards',
++    0x009a: 'Animal Crossing Cards',
++    0x009b: 'Animal Crossing Cards',
++    0x009c: 'Animal Crossing Cards',
++    0x009d: 'Animal Crossing Cards',
++    0x009e: 'Animal Crossing Cards',
++    0x009f: 'Animal Crossing Cards',
++    0x00a0: 'Animal Crossing Cards',
++    0x00a1: 'Animal Crossing Cards',
++    0x00a2: 'Animal Crossing Cards',
++    0x00a3: 'Animal Crossing Cards',
++    0x00a4: 'Animal Crossing Cards',
++    0x00a5: 'Animal Crossing Cards',
++    0x00a6: 'Animal Crossing Cards',
++    0x00a7: 'Animal Crossing Cards',
++    0x00a8: 'Animal Crossing Cards',
++    0x00a9: 'Animal Crossing Cards',
++    0x00aa: 'Animal Crossing Cards',
++    0x00ab: 'Animal Crossing Cards',
++    0x00ac: 'Animal Crossing Cards',
++    0x00ad: 'Animal Crossing Cards',
++    0x00ae: 'Animal Crossing Cards',
++    0x00af: 'Animal Crossing Cards',
++    0x00b0: 'Animal Crossing Cards',
++    0x00b1: 'Animal Crossing Cards',
++    0x00b2: 'Animal Crossing Cards',
++    0x00b3: 'Animal Crossing Cards',
++    0x00b4: 'Animal Crossing Cards',
++    0x00b5: 'Animal Crossing Cards',
++    0x00b6: 'Animal Crossing Cards',
++    0x00b7: 'Animal Crossing Cards',
++    0x00b8: 'Animal Crossing Cards',
++    0x00b9: 'Animal Crossing Cards',
++    0x00ba: 'Animal Crossing Cards',
++    0x00bb: 'Animal Crossing Cards',
++    0x00bc: 'Animal Crossing Cards',
++    0x00bd: 'Animal Crossing Cards',
++    0x00be: 'Animal Crossing Cards',
++    0x00bf: 'Animal Crossing Cards',
++    0x00c0: 'Animal Crossing Cards',
++    0x00c1: 'Animal Crossing Cards',
++    0x00c2: 'Animal Crossing Cards',
++    0x00c3: 'Animal Crossing Cards',
++    0x00c4: 'Animal Crossing Cards',
++    0x00c5: 'Animal Crossing Cards',
++    0x00c6: 'Animal Crossing Cards',
++    0x00c7: 'Animal Crossing Cards',
++    0x00c8: 'Animal Crossing Cards',
++    0x00c9: 'Animal Crossing Cards',
++    0x00ca: 'Animal Crossing Cards',
++    0x00cb: 'Animal Crossing Cards',
++    0x00cc: 'Animal Crossing Cards',
++    0x00cd: 'Animal Crossing Cards',
++    0x00ce: 'Animal Crossing Cards',
++    0x00cf: 'Animal Crossing Cards',
++    0x00d0: 'Animal Crossing Cards',
++    0x00d1: 'Animal Crossing Cards',
++    0x00d2: 'Animal Crossing Cards',
++    0x00d3: 'Animal Crossing Cards',
++    0x00d4: 'Animal Crossing Cards',
++    0x00d5: 'Animal Crossing Cards',
++    0x00d6: 'Animal Crossing Cards',
++    0x00d7: 'Animal Crossing Cards',
++    0x00d8: 'Animal Crossing Cards',
++    0x00d9: 'Animal Crossing Cards',
++    0x00da: 'Animal Crossing Cards',
++    0x00db: 'Animal Crossing Cards',
++    0x00dc: 'Animal Crossing Cards',
++    0x00dd: 'Animal Crossing Cards',
++    0x00de: 'Animal Crossing Cards',
++    0x00df: 'Animal Crossing Cards',
++    0x00e0: 'Animal Crossing Cards',
++    0x00e1: 'Animal Crossing Cards',
++    0x00e2: 'Animal Crossing Cards',
++    0x00e3: 'Animal Crossing Cards',
++    0x00e4: 'Animal Crossing Cards',
++    0x00e5: 'Animal Crossing Cards',
++    0x00e6: 'Animal Crossing Cards',
++    0x00e7: 'Animal Crossing Cards',
++    0x00e8: 'Animal Crossing Cards',
++    0x00e9: 'Animal Crossing Cards',
++    0x00ea: 'Animal Crossing Cards',
++    0x00eb: 'Animal Crossing Cards',
++    0x00ec: 'Animal Crossing Cards',
++    0x00ed: 'Animal Crossing Cards',
++    0x00ee: 'Animal Crossing Cards',
++    0x00ef: 'Animal Crossing Cards',
++    0x00f0: 'Animal Crossing Cards',
++    0x00f1: 'Animal Crossing Cards',
++    0x00f2: 'Animal Crossing Cards',
++    0x00f3: 'Animal Crossing Cards',
++    0x00f4: 'Animal Crossing Cards',
++    0x00f5: 'Animal Crossing Cards',
++    0x00f6: 'Animal Crossing Cards',
++    0x00f7: 'Animal Crossing Cards',
++    0x00f8: 'Animal Crossing Cards',
++    0x00f9: 'Animal Crossing Cards',
++    0x00fa: 'Animal Crossing Cards',
++    0x00fb: 'Animal Crossing Cards',
++    0x00fc: 'Animal Crossing Cards',
++    0x00fd: 'Animal Crossing Cards',
++    0x00fe: 'Animal Crossing Cards',
++    0x00ff: 'Animal Crossing Cards',
++    0x0100: 'Animal Crossing Cards',
++    0x0101: 'Animal Crossing Cards',
++    0x0102: 'Animal Crossing Cards',
++    0x0103: 'Animal Crossing Cards',
++    0x0104: 'Animal Crossing Cards',
++    0x0105: 'Animal Crossing Cards',
++    0x0106: 'Animal Crossing Cards',
++    0x0107: 'Animal Crossing Cards',
++    0x0108: 'Animal Crossing Cards',
++    0x0109: 'Animal Crossing Cards',
++    0x010a: 'Animal Crossing Cards',
++    0x010b: 'Animal Crossing Cards',
++    0x01d4: 'Animal Crossing Cards',
++    0x01d5: 'Animal Crossing Cards',
++    0x01d6: 'Animal Crossing Cards',
++    0x01d7: 'Animal Crossing Cards',
++    0x01d8: 'Animal Crossing Cards',
++    0x0041: "Yoshi's Woolly World",
++    0x0042: "Yoshi's Woolly World",
++    0x0043: "Yoshi's Woolly World",
++    0x023e: "Yoshi's Woolly World",
++    0x035d: "Yoshi's Woolly World",
++    0x0238: '8 - Bit Mario',
++    0x0239: '8 - Bit Mario',
++    0x023a: 'Skylanders',
++    0x023b: 'Skylanders',
++    0x023f: 'Animal Crossing Figures',
++    0x0240: 'Animal Crossing Figures',
++    0x0241: 'Animal Crossing Figures',
++    0x0242: 'Animal Crossing Figures',
++    0x0243: 'Animal Crossing Figures',
++    0x0244: 'Animal Crossing Figures',
++    0x0245: 'Animal Crossing Figures',
++    0x0246: 'Animal Crossing Figures',
++    0x0247: 'Animal Crossing Figures',
++    0x0248: 'Animal Crossing Figures',
++    0x0249: 'Animal Crossing Figures',
++    0x024a: 'Animal Crossing Figures',
++    0x024f: 'The Legend of Zelda',
++    0x034b: 'The Legend of Zelda',
++    0x034c: 'The Legend of Zelda',
++    0x034d: 'The Legend of Zelda',
++    0x034e: 'The Legend of Zelda',
++    0x034f: 'The Legend of Zelda',
++    0x0350: 'The Legend of Zelda',
++    0x0351: 'The Legend of Zelda',
++    0x0352: 'The Legend of Zelda',
++    0x0353: 'The Legend of Zelda',
++    0x0354: 'The Legend of Zelda',
++    0x0355: 'The Legend of Zelda',
++    0x0356: 'The Legend of Zelda',
++    0x0357: 'The Legend of Zelda',
++    0x0358: 'The Legend of Zelda',
++    0x0359: 'The Legend of Zelda',
++    0x035a: 'The Legend of Zelda',
++    0x035b: 'The Legend of Zelda',
++    0x035c: 'The Legend of Zelda',
++    0x0250: 'Shovel Knight',
++    0x0254: 'Kirby',
++    0x0255: 'Kirby',
++    0x0256: 'Kirby',
++    0x0257: 'Kirby',
++    0x025c: 'Pokken',
++    0x02e1: 'Monster Hunter Stories',
++    0x02e2: 'Monster Hunter Stories',
++    0x02e3: 'Monster Hunter Stories',
++    0x0319: 'Animal Crossing Sanrio',
++    0x031a: 'Animal Crossing Sanrio',
++    0x031b: 'Animal Crossing Sanrio',
++    0x031c: 'Animal Crossing Sanrio',
++    0x031d: 'Animal Crossing Sanrio',
++    0x031e: 'Animal Crossing Sanrio',
++    0x035e: 'BoxBoy!',
++    0x0360: 'Fire Emblem',
++    0x0361: 'Fire Emblem',
++}
++
++SERIES = {
++    0x00: 'Super Smash Bros.',
++    0x01: 'Super Mario',
++    0x02: 'Chibi-Robo',
++    0x03: "Yoshi's Woolly World",
++    0x04: 'Splatoon',
++    0x05: 'Animal Crossing',
++    0x06: '8 - Bit Mario',
++    0x07: 'Skylanders',
++    0x08: '???',
++    0x09: 'The Legend Of Zelda',
++    0x0A: 'Shovel Knight',
++    0x0B: '??? (Pikmin?)',
++    0x0C: 'Kirby',
++    0x0D: 'Pokken',
++    0x0E: 'Mario Sports Superstars',
++    0x0F: 'Monster Hunter',
++    0x10: 'BoxBoy!',
++    0x11: '???',
++    0x12: 'Fire Emblem',
++}
++
++
++def amiitool(path):
++    keys = next((k for k in KEYFILES if os.path.isfile(k)), KEYFILES[0])
++    try:
++        return subprocess.run([AMIITOOL, "-d", "-k", keys, "-i", path], stdout=subprocess.PIPE).stdout
++    except OSError as error:
++        print(f"cannot run amiitool: {error}", file=sys.stderr)
++        return b""
++
++
++def main():
++    if len(sys.argv) != 2:
++        sys.exit(f"usage: {sys.argv[0]} <input .bin>")
++    path = sys.argv[1]
++    with open(path, "rb") as f:
++        data = f.read()
++
++    def field(offset, length=1):
++        start = len(data) + UIDLOC + offset
++        return data[start:start + length] if start >= 0 else b""
++
++    decrypted = field(3) == b"\xe0"
++    encrypted = field(3 + 8) == b"\xe0"
++
++    game = field(84, 2).hex()[:3]
++    character = field(85).hex()[1:]
++    variation = field(86).hex()
++    kind = field(87).hex()
++    amiibo = field(88, 2).hex()
++    series = field(90).hex()
++    last = field(91).hex()
++
++    def name(table, key):
++        return table.get(int(key or "0", 16), "")
++
++    notes = ["Character / info: " + " ".join(f"{b:02x}" for b in field(84, 8)),
++             f"Game     :  {game} {name(GAMES, game)}",
++             f"Character:    {character} --",
++             f"Variation:   {variation} --",
++             f"Type     :   {kind} {name(TYPES, kind)}",
++             f"Amiibo   : {amiibo} {name(AMIIBO, amiibo)}",
++             f"Series   :   {series} {name(SERIES, series)}",
++             f"Last     :   {last} (should be 02)",
++             ""]
++
++    if encrypted and not decrypted:
++        if DECRYPT:
++            notes.append("Looks like encrypted file, decrypting")
++            data = amiitool(path)
++        else:
++            notes.append("Looks like encrypted file but setting preventing us from decrypting")
++    elif encrypted and decrypted:
++        notes.append("Looks like encrypted AND decrypted file, will try decrypting first")
++        plain = amiitool(path)
++        if plain:
++            notes.append("Decryption succeeded, loading decrypted contents")
++            data = plain
++        else:
++            notes.append("Decryption failed, assuming file is already decrypted")
++    elif decrypted:
++        notes.append("Looks like decrypted file, great!")
++    else:
++        sys.exit("Does not look like proper file format! Exiting.")
++
++    if len(data) < -UIDLOC:
++        sys.exit("File is too short! Exiting.")
++
++    uid = (field(0, 3) + field(4, 4)).hex()
++    pwd = data[-8:-4].hex()
++    ack = data[-4:].hex()
++
++    fixed_pwd = FIXPWD and int(pwd, 16) == 0
++    if fixed_pwd:
++        # the amiibo password of this UID
++        notes.append("PWD is blank, recalculating")
++        pwd = f"{int(uid[2:10], 16) ^ int(uid[6:14], 16) ^ 0xaa55aa55:08x}"
++    fixed_ack = FIXACK and int(ack, 16) == 0
++    if fixed_ack:
++        # sent back to the Switch when it sends the correct PWD
++        notes.append("ACK is blank, fixing")
++        ack = "80808080"
++
++    blocks = []
++    add_header = ADDHDR and len(data) == -UIDLOC
++    if add_header:
++        notes.append("Does not contain header, adding")
++        blocks += HEADER
++    pages = [data[i:i + BLOCKSIZE].hex() for i in range(0, len(data), BLOCKSIZE)]
++    blocks += pages
++    if fixed_pwd:
++        blocks[-2] = pwd
++    if fixed_ack:
++        blocks[-1] = ack
++    if add_header:
++        blocks[2] += f"{len(pages) - 1:02X}"
++
++    print("\n".join(blocks))
++
++    stem = path[:-4] if len(path) > 4 and path[-4] == "." else path
++    print("\n" + "\n".join(notes), file=sys.stderr)
++    print(f"UID: {uid}\nPWD: {pwd}\nACK: {ack}\n", file=sys.stderr)
++    print(f"hf mfu eload -f {stem}\nhf 14a sim -t 7 -u {uid.upper()}", file=sys.stderr)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/pm3_cs8.py b/tools/pm3_cs8.py
+new file mode 100755
+index 0000000..24f880a
+--- /dev/null
++++ b/tools/pm3_cs8.py
+@@ -0,0 +1,60 @@
++#!/usr/bin/env python3
++"""Converts Proxmark3 trace or wav files to formats Inspectrum reads.
++
++A trace (one sample per line, as `data save` writes) becomes cs8, complex 8 bit
++signed samples like HackRF IQ; a .wav becomes cs16, the raw 16 bit samples.
++The Python port of pm3_cs8.pl by samy kamkar, without sox: the 100 times
++upsampling is linear interpolation.
++"""
++
++import array
++import sys
++import wave
++
++
++def convert_wav(path):
++    with wave.open(path, "rb") as f:
++        width = f.getsampwidth()
++        data = f.readframes(f.getnframes())
++    if width == 1:  # unsigned
++        samples = [(b - 128) << 8 for b in data]
++    else:  # little endian, keep the upper two bytes
++        samples = [int.from_bytes(data[i + width - 2:i + width], "little", signed=True)
++                   for i in range(0, len(data), width)]
++    out = array.array("h", samples)
++    if sys.byteorder == "big":
++        out.byteswap()
++    with open(path + ".cs16", "wb") as f:
++        f.write(out.tobytes())
++    print(f"Wrote {path}.cs16\n")
++
++
++def convert_trace(path):
++    with open(path) as f:
++        # like Perl's pack "c": only the low byte of each value counts
++        samples = [((int(line or 0) + 128) & 0xFF) - 128 for line in (l.strip() for l in f)]
++    out = bytearray()
++    for i, value in enumerate(samples):
++        following = samples[i + 1] if i + 1 < len(samples) else value
++        for step in range(100):
++            # half volume on I, silence on Q
++            out.append(round((value + (following - value) * step / 100) / 2) & 0xFF)
++            out.append(0)
++    with open(path + ".cs8", "wb") as f:
++        f.write(out)
++        f.write(bytes(1024 * 1024))  # inspectrum doesn't handle small files well
++    print(f"Wrote {path}.cs8\n")
++
++
++def main():
++    if len(sys.argv) < 2:
++        sys.exit(f"usage: {sys.argv[0]} <pm3.trace or file.wav> [...more traces]")
++    for path in sys.argv[1:]:
++        if path.lower().endswith("wav"):
++            convert_wav(path)
++        else:
++            convert_trace(path)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/pm3_edit_trace.py b/tools/pm3_edit_trace.py
+index 299aede..122332f 100755
+--- a/tools/pm3_edit_trace.py
++++ b/tools/pm3_edit_trace.py
+@@ -32,7 +32,10 @@ import os
+ import struct
+ import argparse
+ import shlex
+-import readline  # noqa: F401 — enables history/editing in input()
++try:
++    import readline  # noqa: F401 — enables history/editing in input()
++except ImportError:
++    pass  # Python built without readline, input() still works
+ 
+ 
+ HDR_SIZE = 8  # 4 + 2 + 2
+diff --git a/tools/pm3_online_check.py b/tools/pm3_online_check.py
+index cdc0a53..de2b4db 100755
+--- a/tools/pm3_online_check.py
++++ b/tools/pm3_online_check.py
+@@ -33,6 +33,10 @@ import string
+ import re
+ import time
+ import argparse
++import os
++
++# from the client's source directory as usual, else the client on PATH
++PM3 = './pm3' if os.path.exists('./pm3') else 'pm3'
+ 
+ def pm3_flashbootrom():
+     flbootrom = pexpect.spawnu('./pm3-flash-bootrom')
+@@ -182,7 +186,7 @@ def main():
+         print("\n")
+ 
+     # start pm3
+-    child = pexpect.spawnu('./pm3')
++    child = pexpect.spawnu(PM3)
+     i = child.expect('pm3 --> ')
+     print("[+] Proxmark3 client open")
+ 
+diff --git a/tools/pm3_pm32wav.py b/tools/pm3_pm32wav.py
+index 75c94dc..7f0fc9e 100755
+--- a/tools/pm3_pm32wav.py
++++ b/tools/pm3_pm32wav.py
+@@ -5,12 +5,11 @@ sampleRate = 16000.0 # hertz, so we're scaling the 125kHz to 16kHz
+ default_repeat = 10
+ 
+ import sys
+-import numpy as np
+ import wave
+ import struct
+ 
+ with open(sys.argv[1]) as pm3:
+-  data = np.fromfile(pm3, dtype=int, sep="\n")
++  data = [int(value) for value in pm3.read().split()]
+ 
+ if len(sys.argv) > 2:
+   repeat = int(sys.argv[2], 10)
+diff --git a/tools/pm3_reblay-emulating.py b/tools/pm3_reblay-emulating.py
+index e59dd3b..cbb281e 100755
+--- a/tools/pm3_reblay-emulating.py
++++ b/tools/pm3_reblay-emulating.py
+@@ -12,10 +12,18 @@
+ //-----------------------------------------------------------------------------
+ """
+ 
+-import serial
+-from smartcard.util import toHexString, toBytes
+-from smartcard.CardType import AnyCardType
+-from smartcard.CardRequest import CardRequest
++import os
++
++try:
++    import serial
++    from smartcard.util import toHexString, toBytes
++    from smartcard.CardType import AnyCardType
++    from smartcard.CardRequest import CardRequest
++except ImportError:
++    if "ANDROID_ROOT" in os.environ:
++        raise SystemExit("not available on Android: it needs a PC/SC smart card reader "
++                         "and the Proxmark3 on /dev/rfcomm0")
++    raise
+ 
+ ser = serial.Serial('/dev/rfcomm0')  # open Proxmark3 Bluetooth port
+ 
+diff --git a/tools/pm3_reblay-reading.py b/tools/pm3_reblay-reading.py
+index c1220d0..6501009 100755
+--- a/tools/pm3_reblay-reading.py
++++ b/tools/pm3_reblay-reading.py
+@@ -12,8 +12,16 @@
+ //-----------------------------------------------------------------------------
+ """
+ 
+-import serial
+-from smartcard.util import toHexString
++import os
++
++try:
++    import serial
++    from smartcard.util import toHexString
++except ImportError:
++    if "ANDROID_ROOT" in os.environ:
++        raise SystemExit("not available on Android: it needs a PC/SC smart card reader "
++                         "and the Proxmark3 on /dev/rfcomm0")
++    raise
+ 
+ ser = serial.Serial('/dev/rfcomm0')  # open Proxmark3 Bluetooth port
+ 
+diff --git a/tools/rfidtest.py b/tools/rfidtest.py
+new file mode 100755
+index 0000000..a49e056
+--- /dev/null
++++ b/tools/rfidtest.py
+@@ -0,0 +1,76 @@
++#!/usr/bin/env python3
++"""Searches the data in a file for a bit pattern, with and without parity bits,
++flipped and manchester demodulated. The Python port of rfidtest.pl by samy kamkar.
++"""
++
++import re
++import sys
++
++
++def to_bits(data):
++    return "".join(f"{b:08b}" for b in data)
++
++
++def hex_bits(text):
++    if len(text) % 2:
++        text += "0"
++    return to_bits(bytes.fromhex(text))
++
++
++def test_all(data, search, flip=False):
++    if flip:
++        data = data.translate(str.maketrans("01", "10"))
++    if search in data:
++        print(f"Found {search} in our stream ({data})")
++    # try removing a parity bit every 4 and 8 bits, at every bit position
++    for parity in (4, 8):
++        rest = data
++        for attempt in range(1, parity + 1):
++            test = re.sub(r"(.{%d})." % parity, r"\1", rest)
++            if search in test:
++                print(f"Found {search} with parity every {parity + 1}th bit, "
++                      f"round {attempt} out of {parity} ({test})")
++            rest = rest[1:]
++
++
++def main():
++    if len(sys.argv) != 3:
++        sys.exit(f"usage: {sys.argv[0]} <file with data> <binary to search for>")
++    path, search = sys.argv[1], "".join(sys.argv[2].split())
++
++    # binary, decimal, hex or ASCII
++    if not re.fullmatch(r"[01]+", search):
++        if re.fullmatch(r"\d+", search):
++            search = to_bits((int(search) & 0xFFFFFFFF).to_bytes(4, "big")).lstrip("0")
++        elif re.fullmatch(r"[\da-fA-F]+", search):
++            search = hex_bits(search).lstrip("0")
++        else:
++            search = to_bits(search.encode()).lstrip("0")
++
++    with open(path, "rb") as f:
++        data = "".join(f.read().decode("latin-1").split())
++    if not re.fullmatch(r"[01]+", data):
++        if not re.fullmatch(r"[\da-fA-F]+", data):
++            sys.exit("Seriously. What sort of data is this file? Binary or hex only please.")
++        data = hex_bits(data)
++        search = search.lstrip("0")
++
++    print("Testing normally...")
++    test_all(data, search)
++    print("Testing with flipped bits...")
++    test_all(data, search, True)
++
++    bits, last = [], 0
++    for previous in data[:-1]:
++        if previous == "1":
++            last ^= 1
++        bits.append(str(last))
++    manchester = "".join(bits)
++    print("Testing with manchester demodulation...")
++    test_all(manchester, search)
++    print("Testing with flipped manchester demodulation...")
++    test_all(manchester, search, True)
++
++
++if __name__ == "__main__":
++    main()

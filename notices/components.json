@@ -1185,6 +1185,69 @@
    }
   },
   {
+   "id": "bitstring",
+   "name": "bitstring",
+   "version": "4.1.2",
+   "license": "MIT",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/3705eed5a923f35d.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/59/bc/bbc41ad3546f23855a2c21dc6afcd8b148ccec2e51a5af145199abfa4b9e/bitstring-4.1.2-py3-none-any.whl",
+   "pins": {
+    "bitstring": {
+     "file": "bitstring-4.1.2-py3-none-any.whl",
+     "sha256": "bc0dbdb282099d5c6fbf995cd7261449ddeb7bbf042996e503471a35eb2efaa3",
+     "url": "https://files.pythonhosted.org/packages/59/bc/bbc41ad3546f23855a2c21dc6afcd8b148ccec2e51a5af145199abfa4b9e/bitstring-4.1.2-py3-none-any.whl"
+    }
+   }
+  },
+  {
+   "id": "pexpect",
+   "name": "pexpect",
+   "version": "4.8.0",
+   "license": "ISC",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/6ae094fcf3841f7d.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/39/7b/88dbb785881c28a102619d46423cb853b46dbccc70d3ac362d99773a78ce/pexpect-4.8.0-py2.py3-none-any.whl",
+   "pins": {
+    "pexpect": {
+     "file": "pexpect-4.8.0-py2.py3-none-any.whl",
+     "sha256": "0b48a55dcb3c05f3329815901ea4fc1537514d6ba867a152b581d69ae3710937",
+     "url": "https://files.pythonhosted.org/packages/39/7b/88dbb785881c28a102619d46423cb853b46dbccc70d3ac362d99773a78ce/pexpect-4.8.0-py2.py3-none-any.whl"
+    }
+   }
+  },
+  {
+   "id": "ptyprocess",
+   "name": "ptyprocess",
+   "version": "0.7.0",
+   "license": "ISC",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/e40665c32826eeff.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/22/a6/858897256d0deac81a172289110f31629fc4cee19b6f01283303e18c8db3/ptyprocess-0.7.0-py2.py3-none-any.whl",
+   "pins": {
+    "ptyprocess": {
+     "file": "ptyprocess-0.7.0-py2.py3-none-any.whl",
+     "sha256": "4b41f3967fce3af57cc7e94b888626c18bf37a083e3651ca8feeb66d492fef35",
+     "url": "https://files.pythonhosted.org/packages/22/a6/858897256d0deac81a172289110f31629fc4cee19b6f01283303e18c8db3/ptyprocess-0.7.0-py2.py3-none-any.whl"
+    }
+   }
+  },
+  {
    "id": "ansicolors",
    "name": "ansicolors",
    "version": "1.1.8",
@@ -1207,6 +1270,78 @@
      "file": "ansicolors-1.1.8-py2.py3-none-any.whl",
      "sha256": "00d2dde5a675579325902536738dd27e4fac1fd68f773fe36c21044eb559e187",
      "url": "https://files.pythonhosted.org/packages/53/18/a56e2fe47b259bb52201093a3a9d4a32014f9d85071ad07e9d60600890ca/ansicolors-1.1.8-py2.py3-none-any.whl"
+    }
+   }
+  },
+  {
+   "id": "base58",
+   "name": "base58",
+   "version": "1.0.3",
+   "license": "MIT",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "METADATA",
+     "file": "texts/ec40a6bc6a63c093.txt"
+    },
+    {
+     "title": "base58.py",
+     "file": "texts/e1ea21dfebd90e46.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/09/b2/21ac9591f055acc145afead895edeb73bbd69d95cf366fc5c2233f2434cb/base58-1.0.3-py3-none-any.whl",
+   "note": "The wheel has no license file; these are its metadata and source.",
+   "pins": {
+    "base58": {
+     "file": "base58-1.0.3-py3-none-any.whl",
+     "sha256": "6aa0553e477478993588303c54659d15e3c17ae062508c854a8b752d07c716bd",
+     "url": "https://files.pythonhosted.org/packages/09/b2/21ac9591f055acc145afead895edeb73bbd69d95cf366fc5c2233f2434cb/base58-1.0.3-py3-none-any.whl"
+    }
+   }
+  },
+  {
+   "id": "sslcrypto",
+   "name": "sslcrypto",
+   "version": "5.3",
+   "license": "MIT AND BSD-2-Clause",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/96aade7afdb35a25.txt"
+    },
+    {
+     "title": "sslcrypto/_ripemd.py",
+     "file": "texts/c2f8bf754e6b9735.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/1a/16/eceaf52870133a95e20948bf37fada551d7b1f555b96362d63bb826796bc/sslcrypto-5.3-py3-none-any.whl",
+   "pins": {
+    "sslcrypto": {
+     "file": "sslcrypto-5.3-py3-none-any.whl",
+     "sha256": "c26787052d361d89fb5f6362624e068f86692c41218624d601939b8a42a19f05",
+     "url": "https://files.pythonhosted.org/packages/1a/16/eceaf52870133a95e20948bf37fada551d7b1f555b96362d63bb826796bc/sslcrypto-5.3-py3-none-any.whl"
+    }
+   }
+  },
+  {
+   "id": "pyaes",
+   "name": "pyaes",
+   "version": "1.6.1",
+   "license": "MIT",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE.txt",
+     "file": "texts/7e1891b544f054e2.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/44/66/2c17bae31c906613795711fc78045c285048168919ace2220daa372c7d72/pyaes-1.6.1.tar.gz",
+   "pins": {
+    "pyaes": {
+     "file": "pyaes-1.6.1.tar.gz",
+     "sha256": "02c1b1405c38d3c370b085fb952dd8bea3fadcee6411ad99f312cc129c536d8f",
+     "url": "https://files.pythonhosted.org/packages/44/66/2c17bae31c906613795711fc78045c285048168919ace2220daa372c7d72/pyaes-1.6.1.tar.gz"
     }
    }
   },

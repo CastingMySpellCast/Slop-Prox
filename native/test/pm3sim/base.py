@@ -34,7 +34,7 @@ def caps(dev, pkt):
 
 @on("CMD_VERSION")
 def version(dev, pkt):
-    text = (b" [ ARM ]\n  Bootrom: Iceman/fake\n       OS: Iceman/fake v4.0\n\n"
+    text = (b" [ ARM ]\n  Bootrom.... Iceman/fake\n  OS......... Iceman/fake v4.0\n\n"
             b" [ FPGA ]\n  fpga_pm3_hf.ncd image 2s30vq100\n\0")
     # chip id of an AT91SAM7S512 rev B, size of the code section
     dev.reply(pkt.cmd, struct.pack("<III", 0x270B0A40, 327680, len(text)) + text)

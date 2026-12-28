@@ -119,3 +119,16 @@ index 596f860..57badeb 100644
  void app_marker(const char *fmt, ...) __attribute__((format(PM3_PRINTF_FORMAT, 1, 2)));
  void PrintAndLogInfoHeaderWithWidth(const char *title, size_t width);
  void PrintAndLogInfoHeader(const char *title);
+diff --git a/client/src/cmdhw.c b/client/src/cmdhw.c
+index 31d3aec..e3ae075 100644
+--- a/client/src/cmdhw.c
++++ b/client/src/cmdhw.c
+@@ -1758,7 +1758,7 @@ static int CmdConnect(const char *Cmd) {
+     }
+     // the app connects with this command instead of a port on the command line:
+     // show what starting the client with a port shows
+-    if (g_session.pm3_present && getenv("PM3_APP_MARKERS") != NULL) {
++    if (g_session.pm3_present && app_markers()) {
+         pm3_version_short();
+     }
+     return PM3_SUCCESS;
