@@ -369,7 +369,7 @@ TOOLS = [
     "pm3_pm32wav.py {t}/lf_EM4102-1.pm3 out.wav", "analyzesize.py", "check_json_uniq.py", "pm3_mf7b_wipe.py -h",
     "external_sam_read.py -h", "pm3_reblay-reading.py -h", "pm3_online_check.py -h",
 ]
-SHELL_TOOLS = ["pm3_eml2lower.sh", "pm3_eml2upper.sh", "pm3_gen_mfsim.sh", "pm3-clone.sh -h"]
+SHELL_TOOLS = ["pm3_eml2lower.sh", "pm3_eml2upper.sh", "pm3_gen_mfsim.sh"]  # pm3-clone.sh waits for a card
 
 
 def script_cases(share):
