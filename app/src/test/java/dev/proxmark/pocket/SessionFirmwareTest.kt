@@ -23,8 +23,13 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -113,6 +118,59 @@ class SessionFirmwareTest {
     }
 
     @Test
+    fun aLinkDroppedUnderTheFlasherIsNotReportedAsLost() {
+        client.asksFirst = true
+        controller.activeDeviceLabel = "PM3"
+        controller.flashFirmware(FlashJob(FlashSource.Files(listOf(image)), target = network))
+        await("the question") { controller.firmware.waitingForEnter }
+        controller.lostConnection()
+        assertNull(controller.error)
+        assertTrue(controller.output, "Wait for it to finish" !in controller.output)
+        controller.cancel()
+        finished()
+    }
+
+    @Test
+    fun aStopBeforeTheClientRunsStillStopsAReboot() {
+        val gate = CountDownLatch(1)
+        client.closeGate = gate
+        // leaves a disconnect for the run to wait out
+        controller.disconnect()
+        controller.runOneShot(Pm3OneShot.RebootToBootloader, network, "", 0)
+        controller.cancel()
+        gate.countDown()
+        val outcome = finished()
+        assertEquals("Stopped before it finished.", outcome.message)
+        assertTrue(client.ports.isEmpty())
+    }
+
+    @Test
+    fun leavingTheDemoBeforeItOpensDoesNotLeaveItRunning() {
+        val gate = CountDownLatch(1)
+        val session = Pm3SessionManager(
+            context,
+            nativeEngine = ScriptedClient(),
+            resourceExtractor = {
+                gate.await(20, TimeUnit.SECONDS)
+                Pm3Resources.homeDir(it).apply { mkdirs() }
+            }
+        )
+        val starting = SessionController(context, session)
+        starting.startDemo()
+        starting.disconnect()
+        gate.countDown()
+        await("start up") { starting.resourcesReady }
+        // anything still queued has had its turn once this returns
+        val settled = java.util.concurrent.atomic.AtomicBoolean()
+        CoroutineScope(Dispatchers.Main).launch {
+            starting.awaitPendingDisconnect()
+            settled.set(true)
+        }
+        await("the disconnect") { settled.get() }
+        assertFalse(session.isDemoActive)
+    }
+
+    @Test
     fun aBackupIsReportedWithItsFile() {
         val saved = File(Pm3Resources.pm3Dir(context), "firmware-backups/b.bin")
         client.output = "[+] Saved 4096 bytes to binary file `${saved.path}`\n[+] All done\n"
@@ -159,6 +217,7 @@ class SessionFirmwareTest {
         /** Waits at the outdated bootloader's question until cancelled. */
         @Volatile var asksFirst = false
         @Volatile var connectError: String? = null
+        @Volatile var closeGate: CountDownLatch? = null
         val flashes = CopyOnWriteArrayList<Pm3FlashRequest>()
         val ports = CopyOnWriteArrayList<String>()
         private val stopped = CountDownLatch(1)
@@ -167,7 +226,9 @@ class SessionFirmwareTest {
         override fun ensureInitialized(homeDir: File) {}
         override fun open(port: String?, onChunk: (String) -> Unit) =
             connectError?.takeIf { port != null }?.let { Pm3Result(-1, "", it) } ?: Pm3Result(0, "")
-        override fun close() {}
+        override fun close() {
+            closeGate?.await(20, TimeUnit.SECONDS)
+        }
         override fun isConnected() = false
         override fun isPm5() = false
         override fun clientVersion() = "Iceman/pocket/test"

@@ -122,7 +122,8 @@ object UsbSerialFinder {
         if (!manager.hasPermission(device)) {
             throw IOException("USB permission not granted for ${device.productName ?: "reader"}.")
         }
-        val conn = manager.openDevice(device)
+        // throws, rather than returning null, when the reader has just been unplugged
+        val conn = runCatching { manager.openDevice(device) }.getOrNull()
             ?: throw IOException("Could not open USB device. Unplug and reconnect the cable.")
 
         var controlIface: UsbInterface? = null

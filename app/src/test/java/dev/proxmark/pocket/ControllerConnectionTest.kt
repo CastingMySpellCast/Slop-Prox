@@ -93,6 +93,17 @@ class ControllerConnectionTest {
     }
 
     @Test
+    fun aConnectInTheMiddleOfAChainIsStillNoticed() {
+        FakeLink("tcp").use { first ->
+            FakeLink("tcp").use { second ->
+                connectTo(first)
+                controller.executeCommand("hw connect -p tcp:127.0.0.1:${second.port}; hw version")
+                awaitOnMain("the move") { controller.networkEndpoint?.port == second.port && !controller.busy }
+            }
+        }
+    }
+
+    @Test
     fun aLostNetworkIsNoticedEvenWhenTheReaderJustStopsAnswering() {
         FakeLink("tcp").use { link ->
             connectTo(link)
