@@ -259,6 +259,16 @@ class PhoneNfcAndTelemetryTest {
     }
 
     @Test
+    fun helpTextDoesNotChangeWhichBoardIsShown() {
+        val rdv4 = ProxmarkHardwareTelemetry(boardLabel = "Proxmark3 RDV4")
+        // a line of the client's own command list, on every build
+        val listed = HardwareTelemetryParser.ingest(rdv4, "pm5              { Proxmark5 hardware commands... }", "help")
+        assertEquals("Proxmark3 RDV4", listed.boardLabel)
+        assertFalse(listed.isPm5)
+        assertEquals("Proxmark5", HardwareTelemetryParser.ingest(rdv4, "[+]   Firmware.................. PM5", "hw version").boardLabel)
+    }
+
+    @Test
     fun sessionCommandChainingSocketNamesDictionaryCacheAndCatalogIndexWork() {
         // Semicolon chaining preserves quoted arguments and ignores empty segments.
         assertEquals(

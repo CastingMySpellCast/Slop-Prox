@@ -93,11 +93,14 @@ object HardwareTelemetryParser {
 
         var next = current
 
-        // Board detection (precise patterns so random hex/help text never mislabels board)
-        when {
-            pm5Re.containsMatchIn(text) -> next = next.copy(boardLabel = "Proxmark5", isPm5 = true)
-            rdv4Re.containsMatchIn(text) -> next = next.copy(boardLabel = "Proxmark3 RDV4")
-            genericRe.containsMatchIn(text) -> next = next.copy(boardLabel = "Proxmark3 Easy / Generic")
+        // Board detection: only what describes the device, help and card data name other boards
+        val source = lowerCommand(command)
+        if (source.isEmpty() || source == "connect" || source.startsWith("hw ")) {
+            when {
+                pm5Re.containsMatchIn(text) -> next = next.copy(boardLabel = "Proxmark5", isPm5 = true)
+                rdv4Re.containsMatchIn(text) -> next = next.copy(boardLabel = "Proxmark3 RDV4")
+                genericRe.containsMatchIn(text) -> next = next.copy(boardLabel = "Proxmark3 Easy / Generic")
+            }
         }
 
         extFlashStateRe.find(text)?.groupValues?.getOrNull(1)?.lowercase()?.let { state ->
