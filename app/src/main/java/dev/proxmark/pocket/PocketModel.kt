@@ -31,10 +31,14 @@ import dev.proxmark.pocket.tools.CardVault
 import dev.proxmark.pocket.tools.TagWalletStore
 import dev.proxmark.pocket.tools.TagWorkflowEngine
 import dev.proxmark.pocket.tools.ToolCatalog
+import dev.proxmark.pocket.settings.ClientStartOptions
+import dev.proxmark.pocket.settings.PreferenceChange
 import dev.proxmark.pocket.tools.ToolCategory
 import dev.proxmark.pocket.tools.WorkflowContext
 import dev.proxmark.pocket.transport.BleDeviceInfo
 import dev.proxmark.pocket.transport.BleScanner
+import dev.proxmark.pocket.transport.NetworkEndpoint
+import dev.proxmark.pocket.transport.NetworkProtocol
 import dev.proxmark.pocket.transport.TransportKind
 import dev.proxmark.pocket.transport.UsbReaderDevice
 import dev.proxmark.pocket.transport.UsbSerialFinder
@@ -140,6 +144,27 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         private set
     var tcpHost by mutableStateOf(prefs.getString("tcp_host", "192.168.4.1") ?: "192.168.4.1")
     var tcpPort by mutableStateOf(prefs.getString("tcp_port", "18888") ?: "18888")
+    var networkProtocol by mutableStateOf(
+        NetworkProtocol.entries.firstOrNull { it.name == prefs.getString("net_protocol", null) } ?: NetworkProtocol.TCP
+    )
+        private set
+    var networkPath by mutableStateOf(prefs.getString("net_path", "") ?: "")
+    var networkBind by mutableStateOf(prefs.getString("net_bind", "") ?: "")
+    /** Where [listenForReader] waits for the reader. */
+    var listenPort by mutableStateOf(prefs.getString("listen_port", "18888") ?: "18888")
+    // kept here so a rotation while Android asks for permission does not forget the reader
+    internal var pendingUsbReader: UsbReaderDevice? = null
+
+    /**
+     * Connects the reader whose permission was granted while no activity was there
+     * to hear of it, as happens when the screen rotates under Android's dialog.
+     */
+    fun resumePendingUsb(hasPermission: (UsbDevice) -> Boolean) {
+        val pending = pendingUsbReader ?: return
+        if (!hasPermission(pending.device)) return
+        pendingUsbReader = null
+        if (!connected && !busy && !flashing) connectUsb(pending)
+    }
     var lastConnection by mutableStateOf(loadLastConnection())
         private set
 
@@ -158,6 +183,34 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     val activeUsbDevice get() = controller.activeUsbDevice
     val activeDeviceLabel get() = controller.activeDeviceLabel
     val transport get() = controller.transport
+    val linkLabel get() = controller.linkLabel
+    val clientPreferences get() = controller.clientPreferences
+    val preferencesError get() = controller.preferencesError
+    val preferencesNotice get() = controller.preferencesNotice
+    val preferencesBusy get() = controller.preferencesBusy
+    fun loadClientPreferences() { controller.loadClientPreferences() }
+    fun applyPreference(change: PreferenceChange) { controller.applyPreference(change) }
+    val startOptions get() = controller.startOptions
+    val firmwareWarning get() = controller.firmwareWarning
+    val listening get() = controller.listening
+    fun dismissFirmwareWarning() { controller.dismissFirmwareWarning() }
+
+    /** Restarts the client with [options] and reconnects the reader that was in use. */
+    fun applyStartOptions(options: ClientStartOptions) {
+        if (options == startOptions) return
+        val reconnect = hardwareConnected
+        val endpoint = controller.networkEndpoint
+        val refused = controller.applyStartOptions(options)
+        if (refused != null) {
+            error = refused
+            return
+        }
+        commandHistory = if (options.incognito) emptyList() else loadCommandHistory()
+        historyCursor = -1
+        if (reconnect) {
+            if (endpoint != null) controller.connectNetwork(endpoint, ::log) else reconnectLast()
+        }
+    }
     val isPm5 get() = controller.isPm5
     val clientVersion get() = controller.clientVersion
     val resourcesReady get() = controller.resourcesReady
@@ -214,7 +267,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var terminalMacros by mutableStateOf(macroStore.load())
         private set
     var terminalInput by mutableStateOf("")
-    var commandHistory by mutableStateOf(loadCommandHistory())
+    // an incognito client neither reads nor keeps history
+    var commandHistory by mutableStateOf(if (controller.startOptions.incognito) emptyList() else loadCommandHistory())
         private set
 
     // Tools, Wallet, Scripts & Workspace Vault state
@@ -914,7 +968,12 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 }
                 connectBle(BleDeviceInfo(last.label, last.address, 0))
             }
-            TransportKind.WIFI_TCP -> connectTcp(last.address, last.port.toString())
+            TransportKind.WIFI_TCP -> if (last.address.startsWith(SessionController.LISTEN_PREFIX)) {
+                listenForReader(last.port.toString())
+            } else {
+                NetworkEndpoint.fromSaved(last.address, last.port)?.let { openEndpoint(it) }
+                    ?: showDevices(PickerTab.TCP)
+            }
             else -> showDevices(last.toPickerTab())
         }
     }
@@ -937,18 +996,73 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         controller.connectBle(device, ::log)
     }
 
-    fun connectTcp(host: String = tcpHost, portText: String = tcpPort) {
+    fun connectTcp(host: String = tcpHost, portText: String = tcpPort) =
+        connectNetwork(NetworkProtocol.TCP, host, portText)
+
+    fun connectNetwork(
+        protocol: NetworkProtocol = networkProtocol,
+        host: String = tcpHost,
+        portText: String = tcpPort,
+        path: String = networkPath,
+        bind: String = networkBind
+    ) {
         if (busy || connected) return
-        val portNum = portText.trim().toIntOrNull()
-        if (host.trim().isEmpty() || portNum == null || portNum !in 1..65535) {
-            error = "Enter a valid IP/hostname and TCP port (1–65535)."
+        val endpoint = try {
+            NetworkEndpoint.parse(protocol, host, portText, path, bind)
+        } catch (e: IllegalArgumentException) {
+            error = e.message
             return
         }
-        tcpHost = host.trim()
-        tcpPort = portNum.toString()
-        prefs.edit().putString("tcp_host", tcpHost).putString("tcp_port", tcpPort).apply()
+        openEndpoint(endpoint)
+    }
+
+    /** Listens for a reader on [portText], which is remembered. */
+    fun listenForReader(portText: String = listenPort) {
+        if (busy || connected) return
+        val port = portText.trim().toIntOrNull()
+        if (port == null || port !in 1..65535) {
+            error = "The port must be a number from 1 to 65535."
+            return
+        }
+        listenPort = port.toString()
+        prefs.edit().putString("listen_port", listenPort).apply()
         dismissPicker()
-        controller.connectTcp(tcpHost, portNum, ::log)
+        controller.listenForReader(port, ::log)
+    }
+
+    fun cancelListen() { controller.cancelListen() }
+
+    fun refreshListenAddresses() { controller.refreshListenAddresses() }
+
+    private fun openEndpoint(endpoint: NetworkEndpoint) {
+        if (busy || connected) return
+        selectProtocol(endpoint.protocol)
+        tcpHost = endpoint.host
+        tcpPort = endpoint.port.toString()
+        networkPath = endpoint.path
+        networkBind = endpoint.bind
+        prefs.edit()
+            .putString("tcp_host", tcpHost)
+            .putString("tcp_port", tcpPort)
+            .putString("net_protocol", endpoint.protocol.name)
+            .putString("net_path", networkPath)
+            .putString("net_bind", networkBind)
+            .apply()
+        dismissPicker()
+        controller.connectNetwork(endpoint, ::log)
+    }
+
+    /** Switches the protocol, moving a default port along with it. */
+    fun selectProtocol(protocol: NetworkProtocol) {
+        if (tcpPort.isBlank() || tcpPort == networkProtocol.defaultPort.toString()) {
+            tcpPort = protocol.defaultPort.toString()
+        }
+        networkProtocol = protocol
+    }
+
+    fun onAppForegrounded() {
+        Pm3ForegroundService.onAppForegrounded()
+        controller.syncForegroundService()
     }
 
     fun startDemo() {
@@ -1157,7 +1271,13 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             .take(8)
     }
 
-    fun flashFirmware(imagePaths: List<String>, unlockBootloader: Boolean, force: Boolean) {
+    /** [overWarnedLink] flashes the reader [firmwareWarning] is about. */
+    fun flashFirmware(
+        imagePaths: List<String>,
+        unlockBootloader: Boolean,
+        force: Boolean,
+        overWarnedLink: Boolean = false
+    ) {
         if (busy || imagePaths.isEmpty()) return
         show(Page.COMMANDS)
         controller.flashFirmware(
@@ -1165,7 +1285,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             unlockBootloader = unlockBootloader,
             force = force,
             tcpHost = tcpHost,
-            tcpPort = tcpPort.toIntOrNull() ?: 18888
+            tcpPort = tcpPort.toIntOrNull() ?: 18888,
+            over = firmwareWarning?.takeIf { overWarnedLink }
         )
     }
 
@@ -1258,7 +1379,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     private fun recordCommandHistory(cmd: String) {
         val next = (listOf(cmd) + commandHistory.filterNot { it == cmd }).take(100)
         commandHistory = next
-        prefs.edit().putString("cmd_history", JSONArray(next).toString()).apply()
+        if (!controller.startOptions.incognito) prefs.edit().putString("cmd_history", JSONArray(next).toString()).apply()
     }
 
     override fun onCleared() {

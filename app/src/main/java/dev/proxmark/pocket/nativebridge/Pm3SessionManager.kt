@@ -3,6 +3,8 @@ package dev.proxmark.pocket.nativebridge
 import android.content.Context
 import dev.proxmark.pocket.transport.AbstractSocketBridge
 import dev.proxmark.pocket.transport.HardwareLink
+import dev.proxmark.pocket.transport.NetworkEndpoint
+import dev.proxmark.pocket.transport.NetworkProtocol
 import dev.proxmark.pocket.transport.ReconnectableSocketBridge
 import dev.proxmark.pocket.transport.TransportKind
 import java.io.Closeable
@@ -13,6 +15,9 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+/** A reader that did not connect; [output] is what the client printed while trying. */
+class Pm3ConnectException(message: String, val output: String) : IOException(message)
 
 /**
  * Coordinates the Iceman client (or the demo engine), its files and any active
@@ -124,7 +129,7 @@ class Pm3SessionManager(
                     checkStillWanted(asked)
                     if (!result.ok) {
                         closeLocked()
-                        throw IOException(result.error ?: "Proxmark did not respond on ${link.label}.")
+                        throw Pm3ConnectException(result.error ?: "Proxmark did not respond on ${link.label}.", result.output)
                     }
                     activeTransport = link.kind
                     result
@@ -136,23 +141,30 @@ class Pm3SessionManager(
         }
     }
 
-    suspend fun openTcp(
-        host: String,
-        port: Int,
-        onChunk: (String) -> Unit
-    ): Pm3Result {
+    suspend fun openTcp(host: String, port: Int, onChunk: (String) -> Unit): Pm3Result =
+        openNetwork(NetworkEndpoint(NetworkProtocol.TCP, host.trim(), port), onChunk)
+
+    /** A reader the client connects to by itself, over TCP, UDP or WebSocket. */
+    suspend fun openNetwork(endpoint: NetworkEndpoint, onChunk: (String) -> Unit): Pm3Result {
         val asked = aborts.get()
         return withContext(Dispatchers.IO) {
             ensureReady()
             checkNotFlashing()
-            val spec = tcpSpec(host, port)
+            // re-validates host/port/path/bind the same way NetworkEndpoint.parse() does for a typed
+            // one: an endpoint built directly (as openTcp does) skips that constructor-time check, and
+            // the host becomes part of a command line, so a stray ';', quote or control character here
+            // must not reach the client unchallenged.
+            runCatching {
+                NetworkEndpoint.parse(endpoint.protocol, endpoint.host, endpoint.port.toString(), endpoint.path, endpoint.bind)
+            }.onFailure { throw IOException(it.message ?: "Enter a valid host and port (1–65535).") }
             linkLock.withLock {
                 closeLocked()
-                val result = engine.open(spec, onChunk)
+                val result = engine.open(endpoint.portSpec, onChunk)
                 checkStillWanted(asked)
                 if (!result.ok) {
                     closeLocked()
-                    throw IOException(result.error ?: "Could not reach Proxmark at ${host.trim()}:$port.")
+                    val reason = result.error ?: "Proxmark3 did not answer."
+                    throw Pm3ConnectException("Could not connect to ${endpoint.label}.\n$reason", result.output)
                 }
                 activeTransport = TransportKind.WIFI_TCP
                 result
@@ -160,14 +172,26 @@ class Pm3SessionManager(
         }
     }
 
-    // the host becomes part of a command line
-    private fun tcpSpec(host: String, port: Int): String {
-        val cleanHost = host.trim()
-        val unsafe = cleanHost.any { it.isWhitespace() || it.isISOControl() || it in ";\"'" }
-        if (cleanHost.isEmpty() || unsafe || port !in 1..65535) {
-            throw IOException("Enter a valid host and TCP port (1–65535).")
+    /** Waits for a reader to connect to this phone over TCP. [killClient] ends the wait. */
+    suspend fun listen(port: Int, onChunk: (String) -> Unit): Pm3Result {
+        val asked = aborts.get()
+        return withContext(Dispatchers.IO) {
+            ensureReady()
+            checkNotFlashing()
+            if (port !in 1..65535) throw IOException("The port must be a number from 1 to 65535.")
+            linkLock.withLock {
+                closeLocked()
+                // every IPv4 address of the phone, whichever network the reader is on
+                val result = engine.listen("tcp:0.0.0.0:$port", onChunk)
+                checkStillWanted(asked)
+                if (!result.ok) {
+                    closeLocked()
+                    throw Pm3ConnectException(result.error ?: "No reader connected.", result.output)
+                }
+                activeTransport = TransportKind.WIFI_TCP
+                result
+            }
         }
-        return "tcp:$cleanHost:$port"
     }
 
     private fun checkStillWanted(asked: Long) {
@@ -226,6 +250,11 @@ class Pm3SessionManager(
         if (isFlashing) return
         cancels.incrementAndGet()
         engine.kill()
+    }
+
+    /** Stops the Iceman client even while the demo is shown. */
+    fun restartNativeClient() {
+        if (!isFlashing) nativeEngine.kill()
     }
 
     fun sendInput(text: String): Boolean = engine.sendInput(text)
@@ -317,18 +346,23 @@ class Pm3SessionManager(
         port: Int,
         request: Pm3FlashRequest,
         onChunk: (String) -> Unit
+    ): Pm3Result = flashOverNetwork(NetworkEndpoint(NetworkProtocol.TCP, host.trim(), port).portSpec, request, onChunk)
+
+    suspend fun flashOverNetwork(
+        portSpec: String,
+        request: Pm3FlashRequest,
+        onChunk: (String) -> Unit
     ): Pm3Result = withContext(Dispatchers.IO) {
         ensureReady()
         if (usingDemo) {
             return@withContext demoEngine.flash(request, onChunk)
         }
         checkNotFlashing()
-        val spec = tcpSpec(host, port)
         linkLock.withLock {
             closeLocked()
             isFlashing = true
             try {
-                nativeEngine.flash(request.copy(port = spec), onChunk)
+                nativeEngine.flash(request.copy(port = portSpec), onChunk)
             } finally {
                 isFlashing = false
             }

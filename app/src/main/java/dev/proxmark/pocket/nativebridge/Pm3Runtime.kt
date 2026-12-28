@@ -2,6 +2,8 @@ package dev.proxmark.pocket.nativebridge
 
 import android.content.Context
 import android.os.Build
+import dev.proxmark.pocket.settings.ClientStartOptions
+import dev.proxmark.pocket.settings.ClientStartOptionsStore
 import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
@@ -73,7 +75,8 @@ class Pm3Runtime(
     private val context: Context,
     // null on a test runtime without an installed package
     private val nativeDir: File = context.applicationInfo.nativeLibraryDir?.let(::File)
-        ?: File(context.filesDir, "no-native-libraries")
+        ?: File(context.filesDir, "no-native-libraries"),
+    private val startOptions: () -> ClientStartOptions = { ClientStartOptionsStore(context).load() }
 ) : Pm3Launcher {
     override val homeDir: File = Pm3Resources.homeDir(context)
     private val base = File(context.filesDir, "pm3")
@@ -199,7 +202,11 @@ class Pm3Runtime(
         "TERM" to "xterm-256color"
     )
 
-    override fun start(columns: Int, extra: Map<String, String>): Process = launch(client, listOf(), columns, extra)
+    override fun start(columns: Int, extra: Map<String, String>): Process {
+        val options = startOptions()
+        // extra last: a per-launch value (the marker secret) must win over a saved start option.
+        return launch(client, options.arguments(), columns, options.environment() + extra)
+    }
 
     override fun startTool(name: String, args: List<String>, columns: Int, extra: Map<String, String>): Process {
         val program = when (name) {
@@ -211,7 +218,9 @@ class Pm3Runtime(
                 File(nativeDir, "lib$name.so")
             }
         }
-        return launch(program, args, columns, extra)
+        // the flasher keeps no log or preferences file either
+        val own = if (name.startsWith("proxmark3") && startOptions().incognito) listOf("--incognito") else emptyList()
+        return launch(program, args + own, columns, extra)
     }
 
     private fun launch(program: File, args: List<String>, columns: Int, extra: Map<String, String>): Process {

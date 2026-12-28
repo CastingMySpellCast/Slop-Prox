@@ -19,6 +19,9 @@
 
     <!-- Local Wi-Fi / TCP endpoint support (Proxmark5 BWM / TCP-UART bridge) -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Notice a lost network; also qualifies network readers for a connectedDevice service -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
 
     <!-- Keep active USB/BT/BLE sessions and long RF/flash jobs alive in background -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>

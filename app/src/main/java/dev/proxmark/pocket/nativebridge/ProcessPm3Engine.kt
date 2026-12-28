@@ -87,9 +87,38 @@ class ProcessPm3Engine(
                     Pm3Result(
                         if (run.status != 0) run.status else -1,
                         output,
-                        lastProblem(output) ?: "Proxmark3 did not answer."
+                        connectProblem(output) ?: "Proxmark3 did not answer."
                     )
                 }
+            }
+        } catch (e: IOException) {
+            Pm3Result(-1, collector.finish(), e.message ?: "The client could not start.")
+        }
+    }
+
+    override fun listen(port: String, onChunk: (String) -> Unit): Pm3Result {
+        unavailable()?.let { return it }
+        val collector = StreamingUtf8Collector(onChunk)
+        val sink: (ByteArray) -> Unit = { collector.onOutputBytes(it, it.size) }
+        return try {
+            client.ensureStarted(sink)
+            if (client.isBusy) stopRunningCommand()
+            // no time limit, the reader connects when it connects
+            val run = client.execute("hw connect --wait -p $port", sink)
+            val output = collector.finish()
+            when {
+                client.connected -> Pm3Result(0, output)
+                "invalid option \"--wait\"" in ANSI.replace(output, "") -> Pm3Result(
+                    -1,
+                    output,
+                    "This version of the client cannot wait for a reader. Connect to the reader's address instead."
+                )
+                else -> Pm3Result(
+                    if (run.status != 0) run.status else -1,
+                    output,
+                    connectProblem(output.substringAfter("hw connect --wait -p ", output))
+                        ?: "No reader connected."
+                )
             }
         } catch (e: IOException) {
             Pm3Result(-1, collector.finish(), e.message ?: "The client could not start.")
@@ -331,6 +360,19 @@ class ProcessPm3Engine(
         ?.trim()
         ?.takeIf { it.isNotEmpty() }
 
+    // a failed `hw connect` ends by saying only that it failed; the reasons come before that
+    private fun connectProblem(output: String): String? {
+        val problems = output.substringAfter("hw connect -p ", output).lineSequence()
+            .map { ANSI.replace(it, "").trim() }
+            .filter { it.startsWith("[!!]") || it.startsWith("[!]") || it.startsWith("[-]") }
+            .map { it.substringAfter(']').trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .toList()
+        val reasons = problems.filterNot { problem -> GENERIC_CONNECT_PROBLEMS.any { it in problem } }
+        return reasons.ifEmpty { problems }.joinToString("\n").ifEmpty { null }
+    }
+
     private companion object {
         const val CONNECT_TIMEOUT_MS = 60_000L
         const val DISCONNECT_TIMEOUT_MS = 15_000L
@@ -339,5 +381,6 @@ class ProcessPm3Engine(
         const val ICOPYX_PLATFORM = "icopyx"
         val QUESTION = Regex("CTRL-C to cancel[.\\s]*$")
         val ANSI = Regex("\u001B\\[[0-9;]*[A-Za-z]|\r")
+        val GENERIC_CONNECT_PROBLEMS = listOf("cannot communicate with the Proxmark3", "invalid serial port")
     }
 }

@@ -161,7 +161,7 @@ private open class StubEngine : Pm3Engine {
     ) = Pm3Result(0, "")
 }
 
-private class FakeLink : HardwareLink {
+private class FakeHardwareLink : HardwareLink {
     @Volatile var closed = false
     override val label = "fake"
     override val kind = TransportKind.USB_OTG
@@ -294,7 +294,10 @@ class EngineReviewTest {
         }
         assertTrue(engine.ports.toString(), engine.ports.isEmpty())
         session.openTcp(" fe80::1%wlan0 ", 18888) {}
-        assertEquals("tcp:fe80::1%wlan0:18888", engine.ports.single())
+        // uart_parse_address_port (uart_common.c) only looks for a port after a ']': an IPv6 host with
+        // no brackets around it has its port silently ignored (it falls back to the default of 18888,
+        // which happens to be what this test asks for, masking the bug were it not for the brackets).
+        assertEquals("tcp:[fe80::1%wlan0]:18888", engine.ports.single())
     }
 
     @Test
@@ -641,7 +644,7 @@ class EngineReviewTest {
         val controller = SessionController(RuntimeEnvironment.getApplication(), manager(StubEngine()))
         try {
             eventually("startup") { controller.resourcesReady }
-            val link = FakeLink()
+            val link = FakeHardwareLink()
             val opening = CountDownLatch(1)
             val open = CountDownLatch(1)
             val connect = controller.scope.launch {
@@ -666,11 +669,11 @@ class EngineReviewTest {
         val broken = object : StubEngine() {
             override fun ensureInitialized(homeDir: File) = throw IOException("no space left")
         }
-        val unready = FakeLink()
+        val unready = FakeHardwareLink()
         assertTrue(runCatching { manager(broken).openHardwareLink(unready, {}, {}) }.isFailure)
         assertTrue("left open after the engine failed to start", unready.closed)
 
-        val given = FakeLink()
+        val given = FakeHardwareLink()
         val session = manager(StubEngine())
         launch(start = CoroutineStart.UNDISPATCHED) {
             cancel()

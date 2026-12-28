@@ -1,6 +1,7 @@
 package dev.proxmark.pocket
 
 import dev.proxmark.pocket.nativebridge.Pm3Launcher
+import dev.proxmark.pocket.settings.ClientStartOptions
 import java.io.File
 import java.io.IOException
 import java.net.ServerSocket
@@ -30,6 +31,7 @@ class HostPm3Launcher(root: File) : Pm3Launcher {
     override val guiDir = File(root, "gui")
     override val shareDir = File(host, "share")
     override val commandsFile = File(host, "commands.json")
+    var startOptions = ClientStartOptions()
 
     override fun prepare(onProgress: ((Int) -> Unit)?) {
         unavailableReason?.let { throw IOException(it) }
@@ -38,7 +40,7 @@ class HostPm3Launcher(root: File) : Pm3Launcher {
     }
 
     override fun start(columns: Int, extra: Map<String, String>): Process =
-        launch(selected(), emptyList(), columns, extra)
+        launch(selected(), startOptions.arguments(), columns, startOptions.environment() + extra)
 
     override fun startTool(name: String, args: List<String>, columns: Int, extra: Map<String, String>): Process {
         val program = when (name) {
