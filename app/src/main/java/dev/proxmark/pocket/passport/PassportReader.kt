@@ -159,11 +159,14 @@ internal object PassportErrors {
         Rule("PACE.*(only|required|not supported)", PACE_ONLY, true)
     )
     // EF_COM is only read once the chip let us in; the BAC line comes before its last check
-    private val SUCCESS = Regex("Authentication with PACE successful|Read EF_COM, len", RegexOption.IGNORE_CASE)
+    private val OPENED = Regex("Read EF_COM, len", RegexOption.IGNORE_CASE)
+    private val SUCCESS = Regex("Authentication with PACE successful|${OPENED.pattern}", RegexOption.IGNORE_CASE)
     private val REJECTED = Regex("PACE: wrong password|step 4 \\(mutual authentication\\) failed \\(6300\\)", RegexOption.IGNORE_CASE)
 
     fun classify(lines: List<String>, usedCan: Boolean = false): ReadError? {
-        fun said(regex: Regex) = lines.any { regex.containsMatchIn(it) }
+        // once the files are open, what a given up way in ran into before is no failure of the read
+        val counted = lines.dropWhile { !OPENED.containsMatchIn(it) }.ifEmpty { lines }
+        fun said(regex: Regex) = counted.any { regex.containsMatchIn(it) }
         // the client tries PACE and falls back to BAC, a later success supersedes an attempt
         val authenticated = said(SUCCESS)
         // what the chip said about the password outranks whatever the fallback then ran into

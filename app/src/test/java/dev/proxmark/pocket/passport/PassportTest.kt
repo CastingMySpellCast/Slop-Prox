@@ -147,6 +147,16 @@ class PassportTest {
             title("[!!] PACE: the document rejected the algorithm we selected (6A80)", fallBack, noMrz, can = true)
         )
         assertEquals("Incomplete key", title(noMrz))
+
+        // nor is what a way in ran into, when it was given up and another one got to the files
+        val pace = "[=] Authentication with PACE successful ( AES-CBC-CMAC-256, NIST P-256 )"
+        val givenUp = "[!!] Couldn't select the MRTD application over PACE."
+        assertNull(title(pace, "[!!] Secure select got no response", givenUp, "[=] Retrying with AES-CBC-CMAC-192", pace, read))
+        assertNull(title(pace, givenUp, fallBack, bac, read))
+        assertNull(title("[!!] APDU: no APDU response", fallBack, bac, read))
+        // what goes wrong after that still shows
+        assertEquals("Lost the chip mid-read", title(read, "[!!] Secure select got no response"))
+        assertEquals("The chip stopped answering", title(pace, givenUp, fallBack, bac, read, "[!!] APDU: no APDU response"))
     }
 
     @Test fun debugOutputNeverReachesTheLog() {
