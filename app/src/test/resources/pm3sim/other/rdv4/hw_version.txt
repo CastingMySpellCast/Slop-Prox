@@ -1,0 +1,36 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> 
+ [ [36mProxmark3[0m ]
+
+ [ [33mClient[0m ]
+  Iceman/pocket/4f1fe428 2026-12-28 01:18:50 88f268b1d
+  Compiler.................. GCC 13.3.0
+  Platform.................. Linux / x86_64
+  Readline/Linenoise support.[33mabsent[0m
+  QT GUI support............ [33mabsent[0m
+  Native BT support......... [33mabsent[0m
+  Python script support..... [33mabsent[0m
+  Python SWIG support....... [33mabsent[0m
+  Lua script support........ [32mpresent[0m ( [33m5.4.7[0m )
+  Lua SWIG support.......... [32mpresent[0m
+
+ [ [33mModel[0m ]
+  External flash............ [32mpresent[0m
+  Smartcard reader.......... [32mpresent[0m
+  FPC USART for BT add-on... [33mabsent[0m
+
+ [ ARM ]
+  Bootrom: Iceman/fake
+       OS: Iceman/fake v4.0
+
+ [ FPGA ]
+  fpga_pm3_hf.ncd image 2s30vq100
+
+
+ [ [33mHardware[0m ]
+  --= uC: [33mAT91SAM7S512 Rev A[0m
+  --= Embedded Processor: ARM7TDMI
+  --= Internal SRAM size: 64K bytes
+  --= Architecture identifier: AT91SAM7Sxx Series
+  --= Embedded flash memory [33m512K[0m bytes ( [33m62%[0m used )
+  --= Processor Unique ID: [33m0x1122334455667788[0m
+

@@ -1,0 +1,6 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[34m#[0m] Memory
+[[34m#[0m]   BigBuf_size............. 40000
+[[34m#[0m] Flash memory
+[[34m#[0m]   Baudrate................ 24 MHz
+[[34m#[0m] Smart card module (ISO 7816)
+[[34m#[0m]   version................. v3.11

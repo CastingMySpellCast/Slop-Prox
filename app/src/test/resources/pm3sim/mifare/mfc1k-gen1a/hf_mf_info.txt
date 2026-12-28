@@ -1,0 +1,24 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> 
+[[33m=[0m] --- [36mISO14443-a Information[0m -----------------------------
+[[32m+[0m]  UID: [32mDE AD BE EF [0m
+[[32m+[0m] ATQA: [32m00 04[0m
+[[32m+[0m]  SAK: [32m08 [1][0m
+
+[[33m=[0m] --- [36mKeys Information[0m
+[[32m+[0m] Sector 0 key A... [32mFFFFFFFFFFFF[0m
+[[32m+[0m] Sector 0 key B... [32mFFFFFFFFFFFF[0m
+[[32m+[0m] Sector 1 key A... [32mFFFFFFFFFFFF[0m
+[[32m+[0m] Sector 1 key B... [32mFFFFFFFFFFFF[0m
+[[32m+[0m] Backdoor key..... [32msame as key A/B[0m
+[[32m+[0m] Block 0.......... 00000000000000000000000000000000 | ........
+
+[[33m=[0m] --- [36mFingerprint[0m
+[[33m=[0m] n/a
+
+[[33m=[0m] --- [36mMagic Tag Information[0m
+
+[[32m+[0m] Magic capabilities... [32mGen 1a[0m
+
+[[33m=[0m] --- [36mPRNG Information[0m
+[[32m+[0m] Prng............... [32mweak[0m
+

@@ -1,0 +1,3 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[33m=[0m] downloading [33m32[0m bytes from flash memory
+[[33m=[0m] ---- [36mdata[0m ---------------
+[[33m=[0m] 00 | 50 4D 33 20 52 44 56 34 20 66 6C 61 73 68 00 00 FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF | PM3 RDV4 flash..................

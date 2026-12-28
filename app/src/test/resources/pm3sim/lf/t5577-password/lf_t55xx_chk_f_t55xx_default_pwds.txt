@@ -1,0 +1,20 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[33m=[0m] Press [32m<Enter>[0m to exit
+
+[[32m+[0m] Loaded [32m126[0m keys from dictionary file `[33m/home/user/slop-prox/app/build/pm3-host/share/dictionaries/t55xx_default_pwds.dic[0m`
+[[33m=[0m] testing 00000000
+[[33m=[0m] testing 51243648
+[[33m=[0m]  Chip type......... [32mT55x7[0m
+[[33m=[0m]  Modulation........ [32mASK[0m
+[[33m=[0m]  Bit rate.......... 5 - [32mRF/64[0m
+[[33m=[0m]  Inverted.......... No
+[[33m=[0m]  Offset............ 43
+[[33m=[0m]  Seq. terminator... No
+[[33m=[0m]  Block0............ 00148050 [33m(auto detect)[0m
+[[33m=[0m]  Downlink mode..... default/fixed bit length
+[[33m=[0m]  Password set...... [31mYes[0m
+[[33m=[0m]  Password.......... 51243648
+
+[[32m+[0m] found valid password: [ [32m51243648[0m ]
+
+[[32m+[0m] time in check pwd [33m0.2s[0m
+

@@ -1,0 +1,4 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[32m+[0m] Dumping magic Gen1a MIFARE Classic [32m1K[0m card memory
+[[33m=[0m] .................................................................
+[[32m+[0m] Saved [33m1024[0m bytes to binary file `[33m/tmp/pm3sim-5wozmu2n/hf-mf-DEADBEEF-dump.bin[0m`
+[[32m+[0m] Saved to json file [33m/tmp/pm3sim-5wozmu2n/hf-mf-DEADBEEF-dump.json[0m
