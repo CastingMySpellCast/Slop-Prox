@@ -366,11 +366,35 @@ class SessionController(
         lineBuffer.append(chunk)
         terminalLines = lineBuffer.snapshot()
         val combined = output + chunk
+        outputTotalChars += chunk.length
         output = if (combined.length > TERMINAL_MAX_CHARS) {
+            outputDroppedChars += combined.length - TERMINAL_MAX_CHARS
             combined.takeLast(TERMINAL_MAX_CHARS)
         } else {
             combined
         }
+    }
+
+    /**
+     * Total characters ever appended to [output], only ever increasing — unlike [output] itself,
+     * whose front [TERMINAL_MAX_CHARS] can truncate away. A caller that wants everything appended
+     * since some earlier moment (e.g. a host tool run's own output) should snapshot this when
+     * that moment starts, then pass it to [outputSliceFrom] rather than slicing [output] by a
+     * plain string index, which would silently go stale once truncation shifts what index 0 means.
+     */
+    var outputTotalChars: Long by mutableStateOf(0L)
+        private set
+
+    /** How many leading characters [output] has lost to [TERMINAL_MAX_CHARS] truncation so far. */
+    private var outputDroppedChars: Long = 0L
+
+    /** Slices [output] to show everything appended since [totalCharsAtStart] (an earlier
+     *  [outputTotalChars] snapshot), correct even if truncation has since dropped some or all
+     *  of it from the front — in that case this simply returns the whole current [output], which
+     *  at that point *is* exactly "everything still kept since then". */
+    fun outputSliceFrom(totalCharsAtStart: Long): String {
+        val start = (totalCharsAtStart - outputDroppedChars).coerceIn(0L, output.length.toLong()).toInt()
+        return output.substring(start)
     }
 
     fun setGuidedOutput(text: String) {

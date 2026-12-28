@@ -126,15 +126,46 @@ object ScriptLibrary {
         return inside && target.isFile && target.delete()
     }
 
-    /** Reads a script's own source, safe to show without ever running it. */
+    /**
+     * Builds a safe `script run` command line for [entry] with optional [args]. Always resolves
+     * to the script's absolute path rather than its bare relative name: fileutils.c's
+     * `searchFinalFile` tries the client's current directory (the workspace root) before
+     * `luascripts`/`pyscripts`/`cmdscripts`, so a same-named file dropped in the workspace root
+     * would otherwise run instead of the one the user picked. Drops any character from [args]
+     * that could end the line early or smuggle a second command onto it: the client splits
+     * whatever it reads on `;` even inside quotes, and a newline ends the line there.
+     */
+    fun buildRunCommand(entry: ScriptEntry, args: String): String {
+        val safeArgs = args.filterNot { it == ';' || it == '\n' || it == '\r' }.trim()
+        val path = entry.file.absolutePath
+        // The name token itself stops at the first whitespace (CmdScriptRun reads it with
+        // "%999s%n"); this app's own paths never contain one in practice (imported names are
+        // sanitized, bundled share-dir names have none either), but fall back to the plain run
+        // name rather than emit a command that can't possibly resolve if that ever changes.
+        val name = if (path.any { it.isWhitespace() }) entry.runName else path
+        return if (safeArgs.isEmpty()) "script run $name" else "script run $name $safeArgs"
+    }
+
+    /**
+     * Reads a script's own source, safe to show without ever running it. Reads at most
+     * `maxBytes + 1` bytes from disk regardless of the file's real size, so an oversized file
+     * (not actually a script, or a user mistake) cannot be read fully into memory just to render
+     * a truncated preview. Call off the main thread: this still does blocking file I/O.
+     */
     fun readSource(entry: ScriptEntry, maxBytes: Int = 200_000): String {
         if (!entry.file.isFile) return ""
         val length = entry.file.length()
-        val text = entry.file.readText(Charsets.UTF_8)
-        return if (length > maxBytes) {
-            text.take(maxBytes) + "\n\n… truncated (${length} bytes total)"
-        } else {
-            text
+        val capped = minOf(length, maxBytes.toLong() + 1).toInt()
+        val buffer = ByteArray(capped)
+        var read = 0
+        entry.file.inputStream().use { input ->
+            while (read < capped) {
+                val n = input.read(buffer, read, capped - read)
+                if (n <= 0) break
+                read += n
+            }
         }
+        val text = String(buffer, 0, read, Charsets.UTF_8)
+        return if (length > maxBytes) text.take(maxBytes) + "\n\n… truncated (${length} bytes total)" else text
     }
 }

@@ -96,14 +96,13 @@ internal fun HostToolRunSheet(model: PocketModel, tool: HostTool, onDismiss: () 
     var values by remember(tool.binary) {
         mutableStateOf(tool.params.associate { it.id to "" } + ("args" to ""))
     }
-    var runStartLen by remember(tool.binary) { mutableStateOf<Int?>(null) }
-    val running = runStartLen != null && model.activeCommandLabel == tool.binary
-    val liveOutput = if (runStartLen != null) {
-        val start = runStartLen!!
-        AnsiParser.stripAnsi(if (model.output.length >= start) model.output.substring(start) else "")
-    } else {
-        ""
-    }
+    // A total-chars snapshot, not a plain string-length index: the terminal buffer truncates from
+    // the front once it grows past TERMINAL_MAX_CHARS, which would silently invalidate a plain
+    // index (model.output.substring(oldLength) can end up slicing the wrong run's output, or
+    // none at all, once that happens). outputSliceFrom accounts for truncation correctly.
+    var runStartTotal by remember(tool.binary) { mutableStateOf<Long?>(null) }
+    val running = runStartTotal != null && model.activeCommandLabel == tool.binary
+    val liveOutput = runStartTotal?.let { AnsiParser.stripAnsi(model.outputSliceFrom(it)) } ?: ""
     val missing = tool.missingRequired(values)
 
     ModalBottomSheet(
@@ -144,7 +143,7 @@ internal fun HostToolRunSheet(model: PocketModel, tool: HostTool, onDismiss: () 
             }
             Spacer(Modifier.height(12.dp))
 
-            if (runStartLen == null) {
+            if (runStartTotal == null) {
                 if (tool.freeform) {
                     OutlinedTextField(
                         value = values["args"].orEmpty(),
@@ -182,7 +181,7 @@ internal fun HostToolRunSheet(model: PocketModel, tool: HostTool, onDismiss: () 
                 Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = {
-                        runStartLen = model.output.length
+                        runStartTotal = model.outputTotalChars
                         model.runHostTool(tool.binary, tool.buildArgs(values))
                     },
                     enabled = !missing && !model.busy,
@@ -213,7 +212,7 @@ internal fun HostToolRunSheet(model: PocketModel, tool: HostTool, onDismiss: () 
                             Text("Stop")
                         }
                     } else {
-                        OutlinedButton(onClick = { runStartLen = null }, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(onClick = { runStartTotal = null }, modifier = Modifier.weight(1f)) {
                             Text("Run Again")
                         }
                     }

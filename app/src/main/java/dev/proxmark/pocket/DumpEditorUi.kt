@@ -142,9 +142,12 @@ internal fun WorkspaceInspectorSheet(
             val safePath = entry.file.absolutePath.let {
                 if (it.any { ch -> ch.isWhitespace() } && !it.startsWith("\"")) "\"$it\"" else it
             }
-            val safeName = entry.name.let {
-                if (it.any { ch -> ch.isWhitespace() } && !it.startsWith("\"")) "\"$it\"" else it
-            }
+            // script run's name token is read with sscanf's "%s" (cmdscript.c), which has no
+            // quoting convention and stops at the first space, so it cannot use safePath's
+            // quote-the-whole-thing trick; absolutePath also avoids running the wrong file when
+            // this one shares a name with something in the workspace root (searchFinalFile tries
+            // the current directory before luascripts/cmdscripts).
+            val scriptRunPath = entry.file.absolutePath
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -189,7 +192,7 @@ internal fun WorkspaceInspectorSheet(
                 }
                 if (ext == "lua" || ext == "cmd") {
                     AssistChip(
-                        onClick = { onRunCommand("script run $safeName") },
+                        onClick = { onRunCommand("script run $scriptRunPath") },
                         label = { Text("script run") }
                     )
                 }

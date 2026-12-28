@@ -536,8 +536,7 @@ fun ColumnScope.ToolsScreen(
             onDismiss = { activeScript = null },
             onRun = { args ->
                 activeScript = null
-                val cmd = if (args.isBlank()) "script run $scriptName" else "script run $scriptName $args"
-                model.runTerminalCommand(cmd, switchToTerminal = true)
+                model.runTerminalCommand(model.buildScriptRunCommand(scriptName, args), switchToTerminal = true)
             }
         )
     }

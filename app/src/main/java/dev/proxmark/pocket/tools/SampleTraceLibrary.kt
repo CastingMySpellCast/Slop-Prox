@@ -39,9 +39,15 @@ object SampleTraceLibrary {
     }
 
     /** `trace load` for a protocol capture, `data load` for a raw analog signal file — the two
-     *  loaders upstream's own traces/README.md documents for `.trace` and `.pm3` respectively. */
-    fun loadCommand(trace: SampleTrace): String = when (trace.kind) {
-        SampleTraceKind.PROTOCOL -> "trace load -f ${trace.file.absolutePath}"
-        SampleTraceKind.ANALOG -> "data load -f ${trace.file.absolutePath}"
+     *  loaders upstream's own traces/README.md documents for `.trace` and `.pm3` respectively.
+     *  Quotes the path when it has whitespace: cliparser's `-f` honors a quoted argument (unlike
+     *  `script run`'s name token), though no bundled sample trace name actually needs it. */
+    fun loadCommand(trace: SampleTrace): String {
+        val path = trace.file.absolutePath
+        val arg = if (path.any { it.isWhitespace() }) "\"$path\"" else path
+        return when (trace.kind) {
+            SampleTraceKind.PROTOCOL -> "trace load -f $arg"
+            SampleTraceKind.ANALOG -> "data load -f $arg"
+        }
     }
 }

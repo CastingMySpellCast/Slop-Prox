@@ -79,6 +79,18 @@ internal fun ProducedFileViewerSheet(
 ) {
     val context = LocalContext.current
     val kind = remember(file) { FileViewerKind.detect(file) }
+    // Off the main thread: formatPreview reads the file (and, for a tool-produced dictionary or
+    // report, can be large) and prettyJson re-parses it, same as listProducedFiles's own IO below.
+    val textContent by produceState<String?>(initialValue = null, file, kind) {
+        value = if (kind == ViewerKind.HTML || kind == ViewerKind.SVG || kind == ViewerKind.IMAGE) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                val raw = Pm3Resources.formatPreview(file, 65536)
+                if (kind == ViewerKind.JSON) FileViewerKind.prettyJson(raw) else raw
+            }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -95,8 +107,8 @@ internal fun ProducedFileViewerSheet(
             when (kind) {
                 ViewerKind.HTML, ViewerKind.SVG -> HtmlFileView(file)
                 ViewerKind.IMAGE -> ImageFileView(file)
-                ViewerKind.JSON -> MonospaceTextView(FileViewerKind.prettyJson(Pm3Resources.formatPreview(file, 65536)))
-                ViewerKind.CSV, ViewerKind.TEXT, ViewerKind.BINARY -> MonospaceTextView(Pm3Resources.formatPreview(file, 65536))
+                ViewerKind.JSON, ViewerKind.CSV, ViewerKind.TEXT, ViewerKind.BINARY ->
+                    MonospaceTextView(textContent ?: "Loading…")
             }
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -148,7 +160,10 @@ private fun HtmlFileView(file: File) {
 
 @Composable
 private fun ImageFileView(file: File) {
-    val bitmap = remember(file) { runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull() }
+    val bitmapState by produceState<android.graphics.Bitmap?>(initialValue = null, file) {
+        value = withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull() }
+    }
+    val bitmap = bitmapState
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = colorScheme.surfaceContainerLowest,

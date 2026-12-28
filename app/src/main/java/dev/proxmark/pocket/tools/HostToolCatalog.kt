@@ -14,7 +14,9 @@ data class HostToolParam(
     val placeholder: String = "",
     val required: Boolean = true,
     /** Splits the field's text on whitespace into several argv tokens, for a trailing `[x...]` in the real usage line. */
-    val multiToken: Boolean = false
+    val multiToken: Boolean = false,
+    /** A literal argv token (e.g. "-u") emitted right before the field's value, for a getopt-style tool. */
+    val flag: String? = null
 )
 
 /**
@@ -53,6 +55,7 @@ data class HostTool(
             if (raw.isEmpty()) {
                 if (param.required) break else continue
             }
+            param.flag?.let { tokens += it }
             if (param.multiToken) tokens += raw.split(Regex("\\s+")).filter { it.isNotEmpty() } else tokens += raw
         }
         return tokens
@@ -130,14 +133,15 @@ object HostToolCatalog {
             binary = "mf_trace_brute",
             family = HostToolFamily.MIFARE_CLASSIC,
             title = "mf_trace_brute",
-            summary = "Recovers the rest of a key from a partially known key plus one sniffed authentication from a trace.",
-            usage = "mf_trace_brute <uid> <partial key> <{nt}> <{nr}> [<{next_cmd + 18 bytes}>]",
+            summary = "Recovers the rest of a key from its last 4 known bytes plus one sniffed authentication and the encrypted command right after it.",
+            usage = "mf_trace_brute <uid> <partial key> <{nt}> <{nr}> <{next_cmd + 18 bytes}>",
             params = listOf(
                 hex("uid"),
-                HostToolParam("partial_key", "Partial key", "hex, unknown nibbles as _ or ."),
+                HostToolParam("partial_key", "Partial key (last 4 bytes)", "8 hex chars"),
                 hex("nt"), hex("nr"),
-                HostToolParam("next_cmd", "Next command + 18 bytes (optional)", "hex", required = false)
-            )
+                HostToolParam("next_cmd", "Next command + 18 bytes", "hex")
+            ),
+            notes = "All five arguments are required: the tool reads the fifth one unconditionally and crashes without it."
         ),
         HostTool(
             binary = "nonce2key",
@@ -197,22 +201,196 @@ object HostToolCatalog {
                 HostToolParam("dict2", ".dic file", "keys_xxxxxxxx_00_xxxxxxxx.dic")
             )
         ),
-        generic("mfd_aes_brute", HostToolFamily.MIFARE_OTHER, "AES key brute-force helper for MIFARE Ultralight/NTAG-AES tags."),
-        generic("mfd_multi_brute", HostToolFamily.MIFARE_OTHER, "Runs the mfd_aes_brute family's AES brute-force against multiple keys or targets at once."),
-        generic("brute_key", HostToolFamily.MIFARE_OTHER, "Generic AES/DES key brute-force helper bundled alongside mfd_aes_brute."),
-        generic("mfulc_des_brute", HostToolFamily.MIFARE_OTHER, "Brute-forces a MIFARE Ultralight C 3DES key."),
-        generic("cm", HostToolFamily.CRYPTORF, "CryptoRF key-recovery helper (cm method)."),
-        generic("sm", HostToolFamily.CRYPTORF, "CryptoRF key-recovery helper (sm method)."),
-        generic("sma", HostToolFamily.CRYPTORF, "CryptoRF key-recovery helper (sma method)."),
-        generic("sma_multi", HostToolFamily.CRYPTORF, "CryptoRF key-recovery helper (sma method) against multiple targets at once."),
-        generic("ht2crack2buildtable", HostToolFamily.HITAG2, "Hitag2 key recovery (crack2 method): builds a precomputed table from sniffed nonces."),
-        generic("ht2crack2search", HostToolFamily.HITAG2, "Hitag2 key recovery (crack2 method): searches a table built by ht2crack2buildtable."),
-        generic("ht2crack2gentest", HostToolFamily.HITAG2, "Hitag2 key recovery (crack2 method): generates test data for the crack2 table/search pair."),
-        generic("ht2crack2search_multi", HostToolFamily.HITAG2, "Hitag2 key recovery (crack2 method): searches a crack2 table against multiple captures at once."),
-        generic("ht2crack3", HostToolFamily.HITAG2, "Hitag2 key recovery (crack3 method)."),
-        generic("ht2crack3test", HostToolFamily.HITAG2, "Hitag2 key recovery (crack3 method): self-test / test-vector generator."),
-        generic("ht2crack4", HostToolFamily.HITAG2, "Hitag2 key recovery (crack4 method)."),
-        generic("ht2crack5", HostToolFamily.HITAG2, "Hitag2 key recovery (crack5 method).")
+        HostTool(
+            binary = "mfd_aes_brute",
+            family = HostToolFamily.MIFARE_OTHER,
+            title = "mfd_aes_brute",
+            summary = "Recovers a MIFARE DESFire AES key generated from a Unix timestamp seed (Telenot-style access systems), by searching forward in time from a starting timestamp.",
+            usage = "mfd_aes_brute <unix timestamp> <16 byte tag challenge> <32 byte reader response+challenge>",
+            params = listOf(
+                HostToolParam("timestamp", "Earliest Unix timestamp to try", "decimal"),
+                HostToolParam("tag_challenge", "Tag challenge", "16 bytes, 32 hex chars"),
+                HostToolParam("reader_challenge", "Reader response + challenge", "32 bytes, 64 hex chars")
+            ),
+            notes = "Multi-threaded; searches forward from the given timestamp for the moment the key was generated."
+        ),
+        HostTool(
+            binary = "brute_key",
+            family = HostToolFamily.MIFARE_OTHER,
+            title = "brute_key",
+            summary = "Single-threaded variant of mfd_aes_brute for the same Unix-timestamp-seeded DESFire AES key recovery.",
+            usage = "brute_key <unix timestamp> <16 byte tag challenge> <32 byte lock challenge>",
+            params = listOf(
+                HostToolParam("timestamp", "Earliest Unix timestamp to try", "decimal"),
+                HostToolParam("tag_challenge", "Tag challenge", "16 bytes, 32 hex chars"),
+                HostToolParam("lock_challenge", "Lock response + challenge", "32 bytes, 64 hex chars")
+            )
+        ),
+        HostTool(
+            binary = "mfd_multi_brute",
+            family = HostToolFamily.MIFARE_OTHER,
+            title = "mfd_multi_brute",
+            summary = "Multi-crypto, multi-generator variant of mfd_aes_brute: brute-forces a DES/2TDEA/3TDEA/AES key seeded from a Unix timestamp through one of several LCG random generators.",
+            usage = "mfd_multi_brute <crypto algo> <generator> <unix timestamp> <tag challenge> <reader response+challenge>",
+            params = listOf(
+                HostToolParam("algo", "Crypto algo", "DES, 2TDEA, 3TDEA or AES"),
+                HostToolParam("generator", "LCG generator", "0-5"),
+                HostToolParam("timestamp", "Earliest Unix timestamp to try", "decimal"),
+                HostToolParam("tag_challenge", "Tag challenge", "hex; 16 bytes for DES/2TDEA, 32 for 3TDEA/AES"),
+                HostToolParam("reader_challenge", "Reader response + challenge", "hex; 32 bytes for DES/2TDEA, 64 for 3TDEA/AES")
+            ),
+            notes = "The algo must be DES, 2TDEA, 3TDEA or AES (the tool's own banner says 2KDES/3KDES, but only 2TDEA/3TDEA are accepted)."
+        ),
+        HostTool(
+            binary = "mfulc_des_brute",
+            family = HostToolFamily.MIFARE_OTHER,
+            title = "mfulc_des_brute",
+            summary = "Recovers a MIFARE Ultralight-C 3DES key from a counterfeit-card capture or a sniffed reader authentication, by brute-forcing the key's lower bytes against a known base key.",
+            usage = "mfulc_des_brute -c|-r <ciphertext 1> <ciphertext 2> <3DES base key> <key segment> <threads>",
+            params = listOf(
+                HostToolParam("mode", "Mode", "-c (counterfeit key) or -r (reader nonce)"),
+                HostToolParam("ct1", "Ciphertext 1 (hex)", "8 hex chars \u2014 -c: null-key ERndB  \u00b7  -r: ERndB"),
+                HostToolParam("ct2", "Ciphertext 2 (hex)", "-c: target-key ERndB  \u00b7  -r: ERndA\u2016ERndB'"),
+                HostToolParam("basekey", "3DES base key", "32 hex chars"),
+                HostToolParam("segment", "Key segment", "1-4"),
+                HostToolParam("threads", "Thread count", "e.g. 4")
+            ),
+            notes = "-c compares two ERndB values (null key vs. the card's real key); -r uses one sniffed reader authentication instead."
+        ),
+        HostTool(
+            binary = "cm",
+            family = HostToolFamily.CRYPTORF,
+            title = "cm",
+            summary = "CryptoMemory authentication simulator: from a known secret seed, computes the main and session challenge/response values (a protocol reference tool, not a key-recovery attack).",
+            usage = "cm <Gc> <Ci> <Q> <Q(s)>",
+            params = listOf(
+                HostToolParam("gc", "Gc (secret seed)", "16 hex chars"),
+                HostToolParam("ci", "Ci (card random)", "16 hex chars"),
+                HostToolParam("q", "Q (reader random)", "16 hex chars"),
+                HostToolParam("qs", "Q(s) (session reader random)", "16 hex chars")
+            )
+        ),
+        HostTool(
+            binary = "sm",
+            family = HostToolFamily.CRYPTORF,
+            title = "sm",
+            summary = "SecureMemory authentication simulator: from a known secret seed, computes the challenge/response and keystream for one authentication (a protocol reference tool, not a key-recovery attack).",
+            usage = "sm <Gc> <Ci> <Q>",
+            params = listOf(
+                HostToolParam("gc", "Gc (secret seed)", "16 hex chars"),
+                HostToolParam("ci", "Ci (card random)", "16 hex chars"),
+                HostToolParam("q", "Q (reader random)", "16 hex chars")
+            )
+        ),
+        HostTool(
+            binary = "sma",
+            family = HostToolFamily.CRYPTORF,
+            title = "sma",
+            summary = "SecureMemory key recovery: finds the secret seed Gc from one real Ci/Q/Ch/Ci+1 authentication.",
+            usage = "sma simulate\nsma <Ci> <Q> <Ch> <Ci+1>",
+            notes = "Freeform because the argument count is either 1 (the word \"simulate\", which self-tests with random values) or 4 real hex values; type one of those shapes below."
+        ),
+        HostTool(
+            binary = "sma_multi",
+            family = HostToolFamily.CRYPTORF,
+            title = "sma_multi",
+            summary = "Multi-threaded variant of sma.",
+            usage = "sma_multi simulate\nsma_multi <Ci> <Q> <Ch> <Ci+1>",
+            notes = "Freeform because the argument count is either 1 (the word \"simulate\", which self-tests with random values) or 4 real hex values; type one of those shapes below."
+        ),
+        HostTool(
+            binary = "ht2crack2buildtable",
+            family = HostToolFamily.HITAG2,
+            title = "ht2crack2buildtable",
+            summary = "Hitag2 key recovery (crack2 method): builds the precomputed rainbow-style table under table/ and sorted/ in the working directory.",
+            usage = "ht2crack2buildtable",
+            notes = "Needs roughly 1.5 TB of free storage and about a day to finish \u2014 not practical on a phone. Build it on a desktop and copy only the finished sorted/ folder into the workspace to use with ht2crack2search."
+        ),
+        HostTool(
+            binary = "ht2crack2search",
+            family = HostToolFamily.HITAG2,
+            title = "ht2crack2search",
+            summary = "Hitag2 key recovery (crack2 method): looks up one captured keystream file in the precomputed table from ht2crack2buildtable.",
+            usage = "ht2crack2search <rngdatafile> <UID> <nR>",
+            params = listOf(
+                HostToolParam("rngdatafile", "Keystream data file", "path"),
+                HostToolParam("uid", "UID", "hex, optionally 0x-prefixed"),
+                HostToolParam("nr", "nR", "hex, optionally 0x-prefixed")
+            ),
+            notes = "Needs the sorted/ table from ht2crack2buildtable in the working directory."
+        ),
+        HostTool(
+            binary = "ht2crack2gentest",
+            family = HostToolFamily.HITAG2,
+            title = "ht2crack2gentest",
+            summary = "Hitag2 key recovery (crack2 method): writes synthetic keystream test files for ht2crack2search, for trying the method without a real capture.",
+            usage = "ht2crack2gentest <number>",
+            params = listOf(HostToolParam("number", "Number of test files", "decimal"))
+        ),
+        HostTool(
+            binary = "ht2crack2search_multi",
+            family = HostToolFamily.HITAG2,
+            title = "ht2crack2search_multi",
+            summary = "Multi-threaded variant of ht2crack2search.",
+            usage = "ht2crack2search_multi <rngdatafile> <UID> <nR>",
+            params = listOf(
+                HostToolParam("rngdatafile", "Keystream data file", "path"),
+                HostToolParam("uid", "UID", "hex, optionally 0x-prefixed"),
+                HostToolParam("nr", "nR", "hex, optionally 0x-prefixed")
+            ),
+            notes = "Needs the sorted/ table from ht2crack2buildtable in the working directory."
+        ),
+        HostTool(
+            binary = "ht2crack3",
+            family = HostToolFamily.HITAG2,
+            title = "ht2crack3",
+            summary = "Hitag2 key recovery (crack3 method): recovers a key from a file of captured nR/aR pairs.",
+            usage = "ht2crack3 <uid> <nRaRfile>",
+            params = listOf(
+                HostToolParam("uid", "UID", "hex, optionally 0x-prefixed"),
+                HostToolParam("nrarfile", "nR/aR pairs file", "path, one \"nR aR\" pair per line")
+            ),
+            notes = "A few dozen pairs is enough; more pairs finish faster."
+        ),
+        HostTool(
+            binary = "ht2crack3test",
+            family = HostToolFamily.HITAG2,
+            title = "ht2crack3test",
+            summary = "Hitag2 key recovery (crack3 method): checks a file of nR/aR pairs against an already-known key and UID, for validating a capture or test file before running ht2crack3.",
+            usage = "ht2crack3test <nRaRfile> <KEY> <UID>",
+            params = listOf(
+                HostToolParam("nrarfile", "nR/aR pairs file", "path, one \"nR aR\" pair per line"),
+                HostToolParam("key", "Known key", "12 hex chars"),
+                HostToolParam("uid", "UID", "hex, optionally 0x-prefixed")
+            )
+        ),
+        HostTool(
+            binary = "ht2crack4",
+            family = HostToolFamily.HITAG2,
+            title = "ht2crack4",
+            summary = "Hitag2 key recovery (crack4 method): a fast correlation attack using 4-16 captured nR/aR pairs.",
+            usage = "ht2crack4 -u <UID> -n <nRaR pairs file> [-N count] [-t tablesize] [-T test key]",
+            params = listOf(
+                HostToolParam("uid", "UID", "hex, optionally 0x-prefixed", flag = "-u"),
+                HostToolParam("noncefile", "nR/aR pairs file", "path, one \"nR aR\" pair per line", flag = "-n"),
+                HostToolParam("count", "Pairs to use", "optional, default 32", required = false, flag = "-N"),
+                HostToolParam("tablesize", "Table size", "optional, default 800000", required = false, flag = "-t"),
+                HostToolParam("testkey", "Known test key", "optional, hex, for debugging", required = false, flag = "-T")
+            ),
+            notes = "Success is probabilistic \u2014 if it fails, capture a fresh set of pairs and try again."
+        ),
+        HostTool(
+            binary = "ht2crack5",
+            family = HostToolFamily.HITAG2,
+            title = "ht2crack5",
+            summary = "Hitag2 key recovery (crack5 method): a bitsliced brute force using two captured nR/aR pairs.",
+            usage = "ht2crack5 <UID> <nR1> <aR1> <nR2> <aR2>",
+            params = listOf(
+                HostToolParam("uid", "UID", "hex, optionally 0x-prefixed"),
+                HostToolParam("nr1", "nR1", "hex"), HostToolParam("ar1", "aR1", "hex"),
+                HostToolParam("nr2", "nR2", "hex"), HostToolParam("ar2", "aR2", "hex")
+            )
+        )
     )
 
     /** A tool this app could not safely pin exact arguments for: freeform entry, run with no

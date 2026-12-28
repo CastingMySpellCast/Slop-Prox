@@ -24,6 +24,7 @@ import dev.proxmark.pocket.tools.KeyDictionarySummary
 import dev.proxmark.pocket.tools.MifareDumpSummary
 import dev.proxmark.pocket.tools.ParamFileKind
 import dev.proxmark.pocket.tools.SavedTag
+import dev.proxmark.pocket.tools.ScriptLibrary
 import dev.proxmark.pocket.tools.StructuredDump
 import dev.proxmark.pocket.tools.TagWalletStore
 import dev.proxmark.pocket.tools.TagWorkflowEngine
@@ -176,6 +177,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     val promptTag get() = controller.promptTag
 
     val output get() = controller.output
+    val outputTotalChars get() = controller.outputTotalChars
+    fun outputSliceFrom(totalCharsAtStart: Long): String = controller.outputSliceFrom(totalCharsAtStart)
     val terminalLines: List<TerminalLine> get() = controller.terminalLines
     val vocabulary get() = controller.vocabulary
     val activeCommandLabel get() = controller.activeCommandLabel
@@ -1172,6 +1175,22 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun runHostTool(binary: String, args: List<String>) {
         if (busy) return
         controller.runHostTool(binary, args, ::log)
+    }
+
+    /**
+     * Builds the `script run` command for the script action sheet's Run button: resolves
+     * [scriptName] the same way `script run` itself would, then defers to
+     * [ScriptLibrary.buildRunCommand] for the absolute-path and `;`/newline safety it provides.
+     * Falls back to a plain, still-sanitized `script run <name> <args>` when the script can no
+     * longer be resolved (e.g. it was deleted between opening the sheet and tapping Run), so the
+     * terminal reports a normal "not found" instead of the tap silently doing nothing.
+     */
+    fun buildScriptRunCommand(scriptName: String, args: String): String {
+        val context = getApplication<Application>()
+        val entry = ScriptLibrary.kindForFileName(scriptName)?.let { ScriptLibrary.resolve(context, it, scriptName) }
+        if (entry != null) return ScriptLibrary.buildRunCommand(entry, args)
+        val safeArgs = args.filterNot { it == ';' || it == '\n' || it == '\r' }.trim()
+        return if (safeArgs.isEmpty()) "script run $scriptName" else "script run $scriptName $safeArgs"
     }
 
     fun runCheck() {

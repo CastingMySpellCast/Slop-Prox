@@ -20,6 +20,14 @@ import androidx.compose.ui.unit.sp
 import dev.proxmark.pocket.tools.ScriptEntry
 import dev.proxmark.pocket.tools.ScriptKind
 import dev.proxmark.pocket.tools.ScriptLibrary
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Scripts are source code; nothing bundled or hand-written comes close to this. Caps the import
+ *  read so a mis-tapped multi-gigabyte file can't be pulled fully into memory. */
+private const val MAX_SCRIPT_IMPORT_BYTES = 2L * 1024L * 1024L // 2 MiB
 
 /**
  * Replaces the old `ScriptRunSheet` (see ToolsDialogs.kt) for the one call site in ToolsScreen.kt.
@@ -154,6 +162,7 @@ internal fun ScriptActionSheet(
 @Composable
 internal fun ImportScriptButton(model: PocketModel, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var importError by remember { mutableStateOf<String?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -162,16 +171,16 @@ internal fun ImportScriptButton(model: PocketModel, modifier: Modifier = Modifie
             importError = "Pick a .lua, .py or .cmd file."
             return@rememberLauncherForActivityResult
         }
-        val bytes = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-        }.getOrNull()
-        if (bytes == null) {
-            importError = "Couldn't read that file."
-            return@rememberLauncherForActivityResult
+        scope.launch {
+            val bytes = withContext(Dispatchers.IO) { readBoundedBytes(context, uri, MAX_SCRIPT_IMPORT_BYTES) }
+            if (bytes == null) {
+                importError = "Couldn't read $name (scripts must be under ${MAX_SCRIPT_IMPORT_BYTES / (1024 * 1024)} MB)."
+                return@launch
+            }
+            val imported = ScriptLibrary.importIntoUserDir(context, name, bytes)
+            importError = if (imported == null) "Couldn't import $name." else null
+            model.refreshResourcesState(force = true)
         }
-        val imported = ScriptLibrary.importIntoUserDir(context, name, bytes)
-        importError = if (imported == null) "Couldn't import $name." else null
-        model.refreshResourcesState(force = true)
     }
     TextButton(
         onClick = { launcher.launch(arrayOf("*/*")) },
@@ -186,6 +195,24 @@ internal fun ImportScriptButton(model: PocketModel, modifier: Modifier = Modifie
         )
     }
 }
+
+/** Reads at most [maxBytes] from [uri], returning null (rather than a silently truncated script)
+ *  if the file is bigger than that. Blocking I/O: always call this off the main thread. */
+private fun readBoundedBytes(context: android.content.Context, uri: android.net.Uri, maxBytes: Long): ByteArray? = runCatching {
+    context.contentResolver.openInputStream(uri)?.use { input ->
+        val out = ByteArrayOutputStream()
+        val chunk = ByteArray(16 * 1024)
+        var total = 0L
+        while (true) {
+            val n = input.read(chunk)
+            if (n <= 0) break
+            total += n
+            if (total > maxBytes) return@runCatching null
+            out.write(chunk, 0, n)
+        }
+        out.toByteArray()
+    }
+}.getOrNull()
 
 private fun queryDisplayName(context: android.content.Context, uri: android.net.Uri): String? =
     runCatching {
