@@ -241,12 +241,18 @@ internal class PassportStore(val userDir: File, private val remove: (File) -> Bo
 /** Pictures of the data groups and the printed report of `hf emrtd info --dir`. */
 internal class ClientReport(val text: String, val images: Map<Int, File>)
 
-/** The report without the client's start up lines and its probes for files that carry another suffix. */
+/**
+ * The report without the client's start up lines, its probes for files that carry another
+ * suffix, and where it saved scans, which is a temporary folder.
+ */
 private fun reportLines(text: String): String {
     val lines = text.lines()
     val start = lines.indexOfFirst { " --> hf emrtd info" in it }
-    return lines.drop(start + 1).filterNot { "Error - can't find" in it }.joinToString("\n").trim()
+    return lines.drop(start + 1)
+        .filterNot { "Error - can't find" in it || "bytes to binary file" in it }.joinToString("\n").trim()
 }
+
+private val SCANS = listOf("FrontOfDocument", "BackOfDocument", "ProofOfCitizenship")
 
 /**
  * `hf emrtd info --dir` in a client of its own, offline and incognito: nothing
@@ -266,11 +272,17 @@ internal fun clientReport(launcher: Pm3Launcher, dir: File, scratch: File, timeo
             { data, start, length -> text.write(data, start, length) },
             { if (it is Pm3Event.Picture && it.action == "add") pictures.add(it) }
         )
-        // files the client saves on the way, such as DG12's scans, go to the working folder
-        val before = launcher.userDir.listFiles().orEmpty().map { it.name }.toSet()
+        // the client splits a line at every ';' and ends a quoted word at either quote:
+        // a folder it would misread is read from a copy
+        var source = dir
+        if (dir.absolutePath.any { it == ';' || it == '"' || it == '\'' || it.isISOControl() }) {
+            source = File(scratch, "dump")
+            recordFiles(dir).forEach { it.copyTo(File(source, it.name)) }
+        }
+        // files the client saves on the way, such as DG12's scans, go to the scratch folder
         val process = launcher.startTool(
-            "proxmark3", listOf("--incognito", "-c", "hf emrtd info --dir ${dir.absolutePath}"), 100,
-            mapOf("PM3_GUI_DIR" to scratch.absolutePath, "PM3_USER_DIR" to dir.absolutePath, PM3_APP_SECRET to secret)
+            "proxmark3", listOf("--incognito", "-c", "hf emrtd info --dir \"${source.absolutePath}\""), 100,
+            mapOf("PM3_GUI_DIR" to scratch.absolutePath, "PM3_USER_DIR" to scratch.absolutePath, PM3_APP_SECRET to secret)
         )
         val watchdog = thread(isDaemon = true) {
             try {
@@ -296,22 +308,18 @@ internal fun clientReport(launcher: Pm3Launcher, dir: File, scratch: File, timeo
             watchdog.interrupt()
             process.destroy()
         }
-        for (file in launcher.userDir.listFiles().orEmpty()) {
-            if (file.isFile && file.name !in before &&
-                (file.name.startsWith("FrontOfDocument") || file.name.startsWith("BackOfDocument") || file.name.startsWith("ProofOfCitizenship"))
-            ) {
-                file.copyTo(File(dir, file.name), overwrite = true)
-                file.delete()
-            }
+        // the scans are kept beside the record they came from, once
+        for (file in scratch.listFiles().orEmpty()) {
+            if (file.isFile && SCANS.any(file.name::startsWith) && !File(dir, file.name).exists()) file.copyTo(File(dir, file.name))
         }
         val images = HashMap<Int, File>()
         for (picture in pictures) {
             // titles are "DG2 - Encoded Face" and the like
             val number = picture.title.removePrefix("DG").takeWhile { it.isDigit() }.toIntOrNull() ?: continue
-            val source = File(scratch, picture.file)
-            if (source.parentFile != scratch || !source.isFile) continue
-            val kept = File(dir, "EF_DG$number-picture.${source.extension}")
-            source.copyTo(kept, overwrite = true)
+            val drawn = File(scratch, picture.file)
+            if (drawn.parentFile != scratch || !drawn.isFile) continue
+            val kept = File(dir, "EF_DG$number-picture.${drawn.extension}")
+            drawn.copyTo(kept, overwrite = true)
             images[number] = kept
         }
         return ClientReport(reportLines(plainLines(text.toString("UTF-8"))), images)

@@ -224,6 +224,38 @@ class PassportTest {
         assertEquals(emptyList<File>(), filesHolding("ERIKSSON", dir))
     }
 
+    @Test fun aFolderTheClientWouldMisreadStillGetsItsReport() {
+        client()
+        for (name in listOf("my passport", "o'neill; old")) {
+            val dir = SyntheticPassport.write(File(launcher.userDir, name))
+            val (record, report) = openDump(launcher, dir, File(root, "scratch"))
+            assertTrue("$name: ${record.warnings} $report", "UTOPIA PASSPORT AGENCY" in report)
+            assertEquals("EF_DG2-picture.bmp", record.images[2]?.name)
+        }
+    }
+
+    @Test fun scansInDg12AreKeptOnceBesideTheirRecord() {
+        client()
+        val scan = ByteArray(600) { 0x20 }.also { it[0] = 0xFF.toByte(); it[1] = 0xD8.toByte() }
+        val files = SyntheticPassport.files().toMutableMap()
+        files["EF_DG12"] = SyntheticPassport.tlv(
+            0x6C, SyntheticPassport.tlv(0x5C, byteArrayOf(0x5F, 0x1D)), SyntheticPassport.tlv(0x5F1D, scan)
+        )
+        fun scans(folder: File) = folder.walkTopDown().filter { it.name.startsWith("FrontOfDocument") }.map { it.relativeTo(folder).path }.toList()
+        // a dump of a terminal session lies in the workspace itself
+        val workspace = SyntheticPassport.write(launcher.userDir, files)
+        val (_, report) = openDump(launcher, workspace, File(root, "scratch"))
+        openDump(launcher, workspace, File(root, "scratch"))
+        assertEquals(listOf("FrontOfDocument.jpg"), scans(launcher.userDir))
+        assertArrayEquals(scan, File(launcher.userDir, "FrontOfDocument.jpg").readBytes())
+        assertFalse(report, "binary file" in report)
+        // another record gets its own and nothing is added to the workspace
+        val own = SyntheticPassport.write(File(launcher.userDir, "passports/test"), files)
+        openDump(launcher, own, File(root, "scratch"))
+        openDump(launcher, own, File(root, "scratch"))
+        assertEquals(listOf("FrontOfDocument.jpg", "passports/test/FrontOfDocument.jpg"), scans(launcher.userDir).sorted())
+    }
+
     @Test fun privateCommandsLeaveNoTrace() {
         client()
         val dir = SyntheticPassport.write(File(launcher.userDir, "passports/test"))

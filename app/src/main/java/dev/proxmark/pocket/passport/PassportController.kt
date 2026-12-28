@@ -101,7 +101,7 @@ internal class PassportController(
                     store.newDump()
                 }
                 val received = StringBuilder()
-                val result = reader.execute("@private hf emrtd dump ${typed.arguments()} --dir ${dir.absolutePath}") { chunk ->
+                val result = reader.execute("@private hf emrtd dump ${typed.arguments()} --dir \"${dir.absolutePath}\"") { chunk ->
                     synchronized(received) { received.append(chunk) }
                 }
                 val printed = plainLines(synchronized(received) { received.toString() }.ifEmpty { result.output })

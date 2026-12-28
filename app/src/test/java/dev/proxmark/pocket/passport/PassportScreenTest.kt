@@ -69,7 +69,7 @@ class PassportScreenTest {
             launcher, File(root, "scratch"), object : PassportReaderLink {
                 override fun unavailable() = unavailable
                 override suspend fun execute(command: String, onChunk: (String) -> Unit): Pm3Result {
-                    SyntheticPassport.write(File(command.substringAfter("--dir ")))
+                    SyntheticPassport.write(File(command.substringAfter("--dir ").trim('"')))
                     return Pm3Result(0, "[=] External authentication with BAC successful\n[=] Read EF_COM, len 24\n")
                 }
                 override fun cancel() {}
