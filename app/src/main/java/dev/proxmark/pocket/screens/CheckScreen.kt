@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import dev.proxmark.pocket.AppScope
+import dev.proxmark.pocket.R
 import dev.proxmark.pocket.Report
 import dev.proxmark.pocket.TestKind
 import dev.proxmark.pocket.ui.*
@@ -50,6 +51,9 @@ private fun Reading(report: Report) {
     Text(report.summary, style = typography.headlineMedium)
     Note(report.device + " · " + report.date(), Modifier.padding(top = 4.dp))
     Chart(report)
+    if (report.lowVoltage) Banner(
+        "Voltage is low. Remove cards and metal, check that the antenna is firmly seated, then test again.",
+        Modifier.padding(top = 16.dp), icon = R.drawable.ic_warning)
     Spacer(Modifier.height(24.dp))
     SelectionContainer {
         Column {

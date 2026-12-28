@@ -88,13 +88,19 @@ public final class Diagnostics {
             lf134Mv = fields.getInt(0);
             lf125Mv = fields.getInt(4);
             hfMv = fields.getInt(12);
-            peakMv = fields.getInt(16);
-            peakDivider = fields.getInt(20);
+            int highest = 0;
+            for (int i = 0; i < curve.length; i++) {
+                curve[i] = data[28 + i] & 0xff;
+                highest = Math.max(highest, curve[i]);
+            }
+            // Older firmware leaves both peak fields uninitialized when the sweep reads
+            // zero, as with a missing LF antenna.
+            peakMv = highest == 0 ? 0 : fields.getInt(16);
+            peakDivider = highest == 0 ? 0 : fields.getInt(20);
             if (lf134Mv < 0 || lf125Mv < 0 || hfMv < 0 || peakMv < 0 ||
                     (peakDivider != 0 && (peakDivider < 19 || peakDivider > 255))) {
                 throw new IOException("Invalid antenna measurements");
             }
-            for (int i = 0; i < curve.length; i++) curve[i] = data[28 + i] & 0xff;
         }
     }
 
