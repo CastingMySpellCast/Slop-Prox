@@ -20,6 +20,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.proxmark.pocket.plot.PlotWindows
 import dev.proxmark.pocket.transport.TransportKind
 import dev.proxmark.pocket.transport.UsbReaderDevice
 
@@ -238,6 +239,7 @@ fun PocketApp(
         }
     }
     if (settings) Appearance(model) { settings = false }
+    PlotWindows(model)
     model.activePhoneNfcTask?.let { task ->
         dev.proxmark.pocket.nfc.PhoneNfcTaskSheet(
             task = task,

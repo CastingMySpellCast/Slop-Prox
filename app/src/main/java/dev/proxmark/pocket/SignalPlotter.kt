@@ -24,6 +24,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.proxmark.pocket.nativebridge.Pm3Graph
+import dev.proxmark.pocket.plot.PlotMath
 import dev.proxmark.pocket.terminal.AnsiParser
 import java.util.Locale
 import kotlin.math.abs
@@ -248,7 +250,9 @@ fun WaveformPlotCard(
     onRefresh: () -> Unit,
     onSaveWave: (() -> Unit)? = null,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    plot: Pm3Graph? = null,
+    onOpenPlot: (() -> Unit)? = null
 ) {
     val total = samples.size
     var zoom by remember(total) { mutableFloatStateOf(1f) }
@@ -296,6 +300,13 @@ fun WaveformPlotCard(
                         colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF69DB7C)),
                         contentPadding = PaddingValues(horizontal = 6.dp)
                     ) { Text("Save .pm3", fontSize = 11.sp) }
+                }
+                if (onOpenPlot != null && total > 0) {
+                    TextButton(
+                        onClick = onOpenPlot,
+                        colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF69DB7C)),
+                        contentPadding = PaddingValues(horizontal = 6.dp)
+                    ) { Text("Full plot", fontSize = 11.sp) }
                 }
                 TextButton(
                     onClick = onRefresh,
@@ -448,33 +459,30 @@ fun WaveformPlotCard(
                         fontSize = 10.sp,
                         color = Color(0xFF66D9E8)
                     )
-                    Spacer(Modifier.height(3.dp))
-                    Canvas(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(32.dp)
-                    ) {
-                        val w = size.width
-                        val h = size.height
-                        val hiY = 5f
-                        val loY = h - 5f
-                        // Map visible analog window proportionally onto demod bit indices
-                        val bStart = ((startIdx.toFloat() / total.coerceAtLeast(1)) * demodBits.size)
-                            .toInt().coerceIn(0, (demodBits.size - 1).coerceAtLeast(0))
-                        val bEnd = ((endIdx.toFloat() / total.coerceAtLeast(1)) * demodBits.size)
-                            .toInt().coerceIn(bStart + 1, demodBits.size)
-                        val bCount = (bEnd - bStart).coerceAtLeast(1)
-                        val step = w / bCount.toFloat()
-                        val path = Path()
-                        for (i in 0 until bCount) {
-                            val bit = demodBits[bStart + i].toInt() != 0
-                            val y = if (bit) hiY else loY
-                            val x0 = i * step
-                            val x1 = (i + 1) * step
-                            if (i == 0) path.moveTo(x0, y) else path.lineTo(x0, y)
-                            path.lineTo(x1, y)
+                    val spacing = plot?.gridX ?: 0.0
+                    if (spacing >= 1) {
+                        val demodStart = plot?.demodStart ?: 0
+                        Spacer(Modifier.height(3.dp))
+                        Canvas(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(32.dp)
+                        ) {
+                            val w = size.width
+                            val hiY = 5f
+                            val loY = size.height - 5f
+                            // bit i sits under samples demodStart + i * gridX, as on the desktop
+                            val count = (endIdx - startIdx).coerceAtLeast(2)
+                            fun x(sample: Int) = (sample - startIdx).toFloat() / count * w
+                            val path = Path()
+                            PlotMath.demodSegments(demodBits.size, demodStart, spacing, startIdx, endIdx)
+                                .forEachIndexed { index, segment ->
+                                    val y = if (demodBits[segment.bit].toInt() != 0) hiY else loY
+                                    if (index == 0) path.moveTo(x(segment.from), y) else path.lineTo(x(segment.from), y)
+                                    path.lineTo(x(segment.to), y)
+                                }
+                            drawPath(path, Color(0xFF66D9E8), style = Stroke(width = 2.0f))
                         }
-                        drawPath(path, Color(0xFF66D9E8), style = Stroke(width = 2.0f))
                     }
                 }
 

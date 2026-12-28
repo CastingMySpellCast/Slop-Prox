@@ -11,6 +11,8 @@ import dev.proxmark.pocket.nativebridge.Pm3Graph
 import dev.proxmark.pocket.nativebridge.Pm3Observer
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
+import dev.proxmark.pocket.plot.PlotSession
+import dev.proxmark.pocket.plot.SessionPlotClient
 import dev.proxmark.pocket.terminal.TerminalLine
 import dev.proxmark.pocket.terminal.TerminalLineBuffer
 import dev.proxmark.pocket.tools.DeviceCapabilities
@@ -40,7 +42,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 /** A picture the client opened, such as an e-passport face or an NDEF image. */
-data class Pm3Picture(val file: String, val title: String)
+data class Pm3Picture(val file: String, val title: String, val revision: Int = 0)
 
 /**
  * Process-scoped session & command execution controller owned by [PocketApplication].
@@ -142,6 +144,11 @@ class SessionController(
     var plotGraph by mutableStateOf<Pm3Graph?>(null)
     var pictures by mutableStateOf<List<Pm3Picture>>(emptyList())
     var showPictures by mutableStateOf(false)
+    var selectedPicture by mutableStateOf(0)
+    // the client reuses file names, so each picture it shows gets a number
+    private var pictureRevision = 0
+    /** The full plot window. */
+    internal val plot = PlotSession(scope, SessionPlotClient(this))
     var flashPercent by mutableStateOf<Int?>(null)
 
     // how to open the current Bluetooth or BLE link again, for flashing over it
@@ -165,7 +172,10 @@ class SessionController(
         }
 
         override fun onClientExit(code: Int) {
-            scope.launch { handleClientExit() }
+            scope.launch {
+                plot.onClientExit()
+                handleClientExit()
+            }
         }
     }
 
@@ -285,14 +295,20 @@ class SessionController(
             is Pm3Event.Plot -> when (event.action) {
                 "show" -> {
                     showWaveformPlot = true
+                    plot.onClientShow()
                     refreshPlot()
                 }
-                "hide" -> showWaveformPlot = false
+                "hide" -> {
+                    showWaveformPlot = false
+                    plot.onClientHide()
+                }
                 else -> refreshPlot()
             }
             is Pm3Event.Picture -> when (event.action) {
                 "add" -> {
-                    pictures = pictures.filterNot { it.file == event.file } + Pm3Picture(event.file, event.title)
+                    pictures = pictures.filterNot { it.file == event.file } +
+                        Pm3Picture(event.file, event.title, ++pictureRevision)
+                    selectedPicture = pictures.lastIndex
                     showPictures = true
                 }
                 "clear" -> pictures = emptyList()
@@ -319,6 +335,7 @@ class SessionController(
 
     private fun showGraph(graph: Pm3Graph) {
         plotGraph = graph
+        plot.onGraph(graph)
         val samples = graph.samples
         waveformSamples = if (samples.size <= WAVEFORM_MAX_SAMPLES) samples else samples.copyOf(WAVEFORM_MAX_SAMPLES)
         waveformDemodBits = graph.demod
@@ -715,6 +732,7 @@ class SessionController(
         probeJob?.cancel()
         clearOutput()
         demo = true
+        plot.reset()
         transport = TransportKind.DEMO
         latency = 32
         workflow = WorkflowContext(
@@ -782,6 +800,8 @@ class SessionController(
             waveformSamples = IntArray(0)
             waveformDemodBits = ByteArray(0)
             showWaveformPlot = false
+            plotGraph = null
+            plot.reset()
             traceFrames = emptyList()
             showTraceTimeline = false
             onDemoExited?.invoke()

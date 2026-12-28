@@ -88,6 +88,12 @@ fun ColumnScope.Commands(
                 contentPadding = PaddingValues(horizontal = 6.dp)
             ) { Text("Plot", fontSize = 12.sp) }
         }
+        if (model.controller.pictures.isNotEmpty() && !model.controller.showPictures) {
+            TextButton(
+                onClick = { model.controller.showPictures = true },
+                contentPadding = PaddingValues(horizontal = 6.dp)
+            ) { Text("Pictures", fontSize = 12.sp) }
+        }
         if (model.traceFrames.isNotEmpty() && !model.showTraceTimeline) {
             TextButton(
                 onClick = { model.showTraceTimeline = true },
@@ -134,7 +140,9 @@ fun ColumnScope.Commands(
             onRefresh = { model.refreshWaveform(autoShow = true) },
             onSaveWave = { model.saveWaveformToVault() },
             onDismiss = { model.showWaveformPlot = false },
-            modifier = Modifier.padding(bottom = 8.dp)
+            modifier = Modifier.padding(bottom = 8.dp),
+            plot = model.controller.plotGraph,
+            onOpenPlot = { model.controller.plot.open() }
         )
     }
 

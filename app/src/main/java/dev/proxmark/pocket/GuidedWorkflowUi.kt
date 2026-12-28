@@ -183,7 +183,9 @@ internal fun GuidedWorkflowSection(
             demodBits = model.waveformDemodBits,
             onRefresh = { model.refreshWaveform(autoShow = true) },
             onSaveWave = { model.saveWaveformToVault() },
-            onDismiss = { model.showWaveformPlot = false }
+            onDismiss = { model.showWaveformPlot = false },
+            plot = model.controller.plotGraph,
+            onOpenPlot = { model.controller.plot.open() }
         )
     }
     if (model.showTraceTimeline && model.traceFrames.isNotEmpty()) {
