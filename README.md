@@ -16,7 +16,7 @@ The app is organised by task. Each result decides what is offered next, so the c
 | --- | --- |
 | **Home** | The connection (with reconnect and USB, BLE and Wi-Fi shortcuts) and the guided scan card with its recommended next steps |
 | **Cards** | The saved tag wallet, **Dumps and keys** (vault, editor, compare, dictionaries, import and export) and diagnostic **History** |
-| **Tools** | **Search commands** and the HF, LF, scripts and hardware catalog, diagnostics, **Reader bench**, **Firmware** and **Phone NFC** |
+| **Tools** | **Search commands** and the HF, LF, scripts and hardware catalog, diagnostics, **Reader bench**, **Firmware**, **Passport** and **Phone NFC** |
 | **Terminal** | The interactive `pm3>` console |
 | **Guide** | Pairing steps and help. It can be taken out of the bar in Settings |
 
@@ -26,7 +26,7 @@ The app is organised by task. Each result decides what is offered next, so the c
 
 Proxmark Pocket statically compiles and embeds the real upstream [`RfidResearchGroup/proxmark3`](https://github.com/RfidResearchGroup/proxmark3) client (`client/experimental_lib`) via JNI (`libpm3_jni.so`), along with its bundled key dictionaries, Lua libraries (`pm3_cmd.lua`, `mfc_default_keys.lua`), Lua scripts, command scripts, Wiegand tables, and ATR/AID/hardnested resources.
 
-- **Interactive `pm3>` Terminal**: Run any RRG/Iceman command (`hw`, `lf`, `hf`, `mem`, `smart`, `nfc`, `trace`, `data`, `wiegand`, `analyse`, `script`, `prefs`, `reveng`, etc.) with live streaming ANSI color output, upstream command & flag autocomplete (`pm3line_vocabulary`), find-in-scrollback, font-size zoom (`10–18 sp`), word-wrap toggle, custom persistent macro chips, save-log-to-Vault, persistent command history (`↑` / `↓`), interactive `Send Enter`, and soft `Stop (^C)` interrupt via upstream `kbd_set_hook`.
+- **Interactive `pm3>` Terminal**: Run any RRG/Iceman command (`hw`, `lf`, `hf`, `mem`, `smart`, `nfc`, `trace`, `data`, `wiegand`, `analyse`, `script`, `prefs`, `reveng`, etc.) with live streaming ANSI color output, completion of commands, options, choices and file names, earlier commands offered as you type, a running script’s question shown with its answers as buttons, arrow and Esc keys for `hf iclass tagsim`, find-in-scrollback, font-size zoom (`10–18 sp`), word-wrap toggle, custom persistent macro chips, save-log-to-Vault, persistent command history (`↑` / `↓`), interactive `Send Enter`, and soft `Stop (^C)` interrupt via upstream `kbd_set_hook`.
 - **Guided Flow and Visual Tool Suite**:
   - **Guided Workflow ("If This → Then That")**: On **Home** — tap **Scan Tag (Auto)** (or **Phone NFC** using Android’s built-in NFC reader even with no Proxmark connected) to identify HF/LF cards and surface pre-filled next steps (MIFARE Classic `autopwn` → Gen1A `cload` / Gen2 `restore` / `sim` with swap-card placement prompts; EM410x/HID → 1-tap T5577 clone; sniff → `trace list` & `loclass`), persistent **Tag Wallet**, 1-tap **Sync keys → `custom_keys.dic`**, and an inline live ANSI console.
   - **Live RF Oscilloscope & Trace Timeline**: Real-time `hw tune` voltage sparkline + peak meter, pinch-zoomable `g_GraphBuffer` LF oscilloscope with A/B measurement cursors (Δ samples, μs, estimated bitrate) and `g_DemodBuffer` decoded bit strip, plus a visual **Trace Timeline** dissecting Rdr→Tag / Tag→Rdr frames with CRC badges and tap-to-inspect detail.
@@ -47,6 +47,7 @@ All Android hardware streams are bridged into the embedded RRG/Iceman client via
 
 - **Bluetooth Classic SPP**: Proxmark3 RDV4 + Blue Shark add-on (pair `PM3_RDV4.0` in Android Settings first).
 - **USB OTG Serial (CDC-ACM)**: Wired Proxmark3 RDV4, PM3 Easy, Generic Proxmark3, and Proxmark5 over USB-C / OTG cable with auto-attach detection and bootloader permission handoff (no root required).
+- **USB serial adapters**: A CP210x, FTDI, CH34x or PL2303 adapter wired to the reader’s UART, at a baud rate you choose. Firmware can’t be flashed this way; use the reader’s own USB port.
 - **Bluetooth Low Energy (BLE)**: Proxmark5 BWM and BLE UART/SPP modules with GATT 133 retry & MTU negotiation (scans with `neverForLocation` on Android 12+).
 - **Wi-Fi / TCP**: Direct `tcp:<host>:<port>` connection to Proxmark5 BWM Wi-Fi or a TCP-UART bridge.
 
