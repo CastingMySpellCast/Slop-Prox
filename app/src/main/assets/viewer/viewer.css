@@ -15,7 +15,7 @@ button{appearance:none;font-family:inherit;font-size:0.875rem;font-weight:550;cu
 button:active{transform:scale(.96)}
 button:focus-visible,canvas:focus-visible{outline:3px solid var(--brand);outline-offset:-3px}
 #spin[aria-pressed=true]:focus-visible,#modes button[aria-pressed=true]:focus-visible,#retry:focus-visible{outline-color:var(--onBrand);outline-offset:-5px}
-button:disabled{opacity:.42;cursor:default}
+button:disabled,button[aria-disabled=true]{opacity:.42;cursor:default}
 button,canvas{-webkit-user-select:none;user-select:none}
 #stage{height:clamp(282px,42vh,452px);height:clamp(282px,42dvh,452px);border-radius:28px;overflow:hidden;position:relative;
   background:radial-gradient(ellipse at 50% 42%,#ffffff38,transparent 78%),var(--wash);isolation:isolate}

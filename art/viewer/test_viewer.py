@@ -11,6 +11,33 @@ MIME = {"index.html": "text/html", "reader.glb": "model/gltf-binary",
         "viewer.css": "text/css", "viewer.js": "text/javascript"}
 
 
+def keyboard_labels_and_zoom(page):
+    """The visible wording starts each name, and the keyboard never loses its place."""
+    unnamed = page.evaluate("""() => [...document.querySelectorAll('button[aria-label]')]
+        .map(el => [el.innerText.trim().split('\\n')[0], el.getAttribute('aria-label')])
+        .filter(([seen, name]) => !name.startsWith(seen))""")
+    assert not unnamed, unnamed
+    for button in ["bigger", "smaller"]:
+        page.locator("#" + button).focus()
+        for _ in range(12):
+            page.keyboard.press("Enter")
+        assert page.evaluate("document.activeElement.id") == button, button + " lost focus at its limit"
+        assert page.locator("#" + button).get_attribute("aria-disabled") == "true", button
+    page.locator("#resetView").click()
+    assert page.locator("#bigger").get_attribute("aria-disabled") == "false"
+    page.locator("#model").focus()
+    page.wait_for_timeout(200)
+    before = page.url
+    for modifier in ["ctrlKey", "altKey", "metaKey"]:
+        for key in ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "+", "=", "-", "Home"]:
+            left_to_browser = page.evaluate("""([key, modifier]) => document.activeElement.dispatchEvent(
+                new KeyboardEvent('keydown', {key, [modifier]: true, bubbles: true, cancelable: true}))""",
+                                            [key, modifier])
+            assert left_to_browser, (modifier, key)
+    page.wait_for_timeout(200)
+    assert page.url == before
+
+
 def keyboard_stays_visible(page):
     """Tab through everything on short screens: the focused control must be on screen."""
     for width, height, font in [(640, 240, 16), (700, 230, 32), (640, 240, 32), (800, 390, 16)]:
@@ -160,7 +187,7 @@ def verify(browser, standalone=None, failure=None):
             choice.click()
             assert choice.get_attribute("aria-pressed") == "true"
             assert node("[data-mode=closed]").is_disabled() == (i > 2)
-            assert node("#antenna-name").inner_text() == choice.get_attribute("aria-label")
+            assert node("#antenna-name").inner_text() in choice.get_attribute("aria-label")
         print("Parts, cover and antennas passed", flush=True)
 
     click("#choices button:nth-child(4)")
@@ -232,6 +259,8 @@ def verify(browser, standalone=None, failure=None):
         }""")
         print("Keyboard focus, large text, narrow layouts and WebGL recovery passed", flush=True)
     click("#defaults")
+    keyboard_labels_and_zoom(page)
+    print("Labels, zoom limits and browser shortcuts passed", flush=True)
     keyboard_stays_visible(page)
     print("Focused controls stay on short screens", flush=True)
     click("#defaults")
