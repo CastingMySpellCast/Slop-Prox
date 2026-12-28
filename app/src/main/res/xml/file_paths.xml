@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <files-path name="pm3_workspace" path="pm3-home/.proxmark3/" />
-    <cache-path name="pm3_cache" path="." />
+    <!-- the file the camera app writes when scanning a passport's MRZ, and copies of pictures being shared -->
+    <cache-path name="passport_camera" path="passport/camera/" />
+    <cache-path name="shared_pictures" path="shared-pictures/" />
 </paths>

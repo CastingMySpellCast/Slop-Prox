@@ -18,12 +18,17 @@ async function loadReader(embedded) {
 
 function studio(renderer) {
   const scene = new T.Scene();
-  const pmrem = new T.PMREMGenerator(renderer);
-  const room = new RoomEnvironment();
-  scene.environment = pmrem.fromScene(room, .04).texture;
+  // The environment is rendered on the GPU. Restoring WebGL alone leaves it blank.
+  function lightRoom() {
+    const pmrem = new T.PMREMGenerator(renderer);
+    const room = new RoomEnvironment();
+    scene.environment = pmrem.fromScene(room, .04).texture;
+    room.dispose();
+    pmrem.dispose();
+  }
+  lightRoom();
+  renderer.domElement.addEventListener('webglcontextrestored', lightRoom);
   scene.environmentIntensity = .5;
-  room.dispose();
-  pmrem.dispose();
   function light(x, y, z, color, power) {
     const lamp = new T.DirectionalLight(color, power);
     lamp.position.set(x, y, z);
@@ -124,7 +129,8 @@ export async function makeScene(canvas, embedded) {
       center.lerp(focus, Math.min(1, zoom - 1));
     }
     const wide = boards[board].wide;
-    const padding = Math.min(98, height * .30);
+    // Preserve room for both rows of controls at the default zoom on short screens.
+    const padding = Math.min(124, height * .5);
     const scale = zoom * Math.min(
       (width * .90) / Math.max(wide ? 166 : 112, bounds.max.x - bounds.min.x),
       (height - padding) / Math.max(wide ? 125 : 68, bounds.max.y - bounds.min.y)

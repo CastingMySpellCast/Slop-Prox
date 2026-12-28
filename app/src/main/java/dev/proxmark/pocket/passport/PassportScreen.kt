@@ -45,6 +45,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.proxmark.pocket.PocketModel
 import dev.proxmark.pocket.R
 import dev.proxmark.pocket.Symbol
+import dev.proxmark.pocket.startChooser
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3Runtime
 import java.io.File
@@ -77,7 +78,7 @@ private val ON_SHARE = { context: Context, file: File ->
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val send = Intent(Intent.ACTION_SEND).setType("application/octet-stream").putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        context.startActivity(Intent.createChooser(send, "Share ${file.name}"))
+        context.startChooser(send, "Share ${file.name}")
     }
 }
 
@@ -157,7 +158,7 @@ private fun Entry(controller: PassportController, delete: (File) -> Unit) {
     val context = LocalContext.current
     val key = controller.key
     val idle = controller.working == null
-    val photo = remember { File(context.cacheDir, "passport/photo.jpg") }
+    val photo = remember { File(context.cacheDir, "passport/camera/photo.jpg") }
     val scratch = remember { File(context.cacheDir, "passport") }
     fun recognise(file: File) = controller.scan { launcher -> recognisePhoto(file, scratch) { tesseract(launcher, it) } }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
