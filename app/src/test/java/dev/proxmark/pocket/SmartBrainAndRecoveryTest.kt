@@ -3,6 +3,7 @@ package dev.proxmark.pocket
 import dev.proxmark.pocket.nfc.PartialMfcDumpState
 import dev.proxmark.pocket.nfc.PhoneNfcProtocol
 import dev.proxmark.pocket.tools.AutopwnHudParser
+import dev.proxmark.pocket.tools.AutopwnStageState
 import dev.proxmark.pocket.tools.DumpIntelligence
 import dev.proxmark.pocket.tools.IntelSeverity
 import dev.proxmark.pocket.tools.KeyDictionaryStore
@@ -239,6 +240,58 @@ class SmartBrainAndRecoveryTest {
 
         state = AutopwnHudParser.ingest(state, "[=] Dumping card content to emulator memory (Cmd Error: 04 can occur)")
         assertTrue(state.stageLabel.contains("Dumping Memory"))
+    }
+
+    // the lines of cmdhfmf.c and mifarehost.c that autopwn prints without -v
+    private fun found(sector: Int) =
+        "[+] Target sector   $sector key type A -- found valid key [ FFFFFFFFFFFF ]\n"
+
+    private fun AutopwnStageState.after(vararg lines: String) =
+        lines.fold(this) { state, line -> AutopwnHudParser.ingest(state, line) }
+
+    @Test fun autopwnHudParserFollowsTheAttacksWithoutVerboseBanners() {
+        val start = AutopwnHudParser.initial("hf mf autopwn --1k", nowMs = 1000L)
+        val darkside = start.after(
+            "[=] Running strategy 1\n",
+            "[=] Running darkside ..........\n",
+            "[+] found 1 candidate key\n",
+            "[+] Found valid key [ FFFFFFFFFFFF ]\n",
+            found(0)
+        )
+        assertTrue(darkside.stageLabel, darkside.stageLabel.contains("Darkside"))
+        assertEquals(1, darkside.keysRecovered)
+
+        val nested = darkside.after(
+            "[+] Found 3 key candidates\n",
+            "[+] Target block    4 key type A -- found valid key [ FFFFFFFFFFFF ]\n",
+            found(1)
+        )
+        assertTrue(nested.stageLabel, nested.stageLabel.contains("Nested Attack"))
+        assertEquals(2, nested.keysRecovered)
+
+        val hard = nested.after(
+            "[-] Tag isn't vulnerable to Nested Attack (PRNG is probably not predictable).\n" +
+                "[-] Nested attack failed --> try hardnested\n"
+        )
+        assertTrue(hard.stageLabel, hard.stageLabel.contains("Hardnested"))
+
+        val static = darkside.after(
+            "[+] Found 2 key candidates\n",
+            "[+] target block    4 key type A -- found valid key [ FFFFFFFFFFFF ]\n",
+            found(1),
+            "[+] Found 2 key candidates\n"
+        )
+        assertTrue(static.stageLabel, static.stageLabel.contains("StaticNested"))
+        assertEquals(2, static.keysRecovered)
+    }
+
+    @Test fun aKeyCheckOfOneBlockIsNotTakenForANestedAttack() {
+        val state = AutopwnHudParser.initial("hf mf fchk --blk 4 -a", nowMs = 1000L).after(
+            "[=] Running strategy 1\n",
+            "[+] Target block    4 key type A -- found valid key [ FFFFFFFFFFFF ]\n"
+        )
+        assertTrue(state.stageLabel, state.stageLabel.contains("Fast Key Check"))
+        assertEquals(1, state.keysRecovered)
     }
 
     @Test fun autopwnHudParserTracksLoclassFromItsOwnStartBanner() {

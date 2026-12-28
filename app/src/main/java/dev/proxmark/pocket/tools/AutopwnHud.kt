@@ -26,6 +26,13 @@ object AutopwnHudParser {
     // anywhere in the client -- the per-key lines below are its only other count-bearing output.
     private val keepingKeysRe = Regex("""keeping\s+the\s+(\d+)\s+keys?\s+recovered""", RegexOption.IGNORE_CASE)
     private val foundSingleKeyRe = Regex("""found\s+(?:valid\s+)?key\s*\[""", RegexOption.IGNORE_CASE)
+    // autopwn names every key once here; the attack that found it may have printed it already
+    private val autopwnKeyRe =
+        Regex("""target sector\s+\d+\s+key type\s+[ab]\s+--\s+found valid key\s*\[""", RegexOption.IGNORE_CASE)
+    // the keys `mf_nested` and `mf_static_nested` have left to try (mifarehost.c)
+    private val candidatesRe = Regex("""found\s+\d+\s+key candidate""")
+    // the commands that move from one attack to another, or are one of those that print no banner
+    private val attackTitles = setOf("Smart Autopwn", "Darkside Attack", "Nested Attack", "StaticNested Attack")
     // the real per-block read progress while dumping a card, e.g. "Sector...  3 block... 12 ( ok )"
     // (cmdhfmf.c); loose enough to survive the column padding the client varies by sector number.
     private val sectorProgressRe = Regex("""sector\.\.\.\s*(\d+)""", RegexOption.IGNORE_CASE)
@@ -77,8 +84,27 @@ object AutopwnHudParser {
     }
 
     fun ingest(current: AutopwnStageState, rawChunk: String): AutopwnStageState {
-        val clean = AnsiParser.stripAnsi(rawChunk)
-        if (clean.isBlank()) return current
+        // line by line: one read can hold the end of one stage and the start of the next
+        return AnsiParser.stripAnsi(rawChunk).lineSequence().filter { it.isNotBlank() }.fold(current, ::ingestLine)
+    }
+
+    // Without -v the client prints no banner for an attack, only what the attack itself reports.
+    private fun attackOf(state: AutopwnStageState, line: String, lower: String): String? {
+        if (state.commandTitle !in attackTitles) return null
+        return when {
+            "running darkside" in lower -> "darkside"
+            "nested attack failed" in lower && "hardnested" in lower -> "hardnested"
+            // the static attack writes "target block" with a small t
+            "target block" in lower && "found valid key" in lower ->
+                if ("target block" in line) "static nested" else "nested"
+            candidatesRe.containsMatchIn(lower) ->
+                if (state.commandTitle == "StaticNested Attack" || "StaticNested" in state.stageLabel) "static nested"
+                else "nested"
+            else -> null
+        }
+    }
+
+    private fun ingestLine(current: AutopwnStageState, clean: String): AutopwnStageState {
         // the run is dumping the card or already done: a legend, a final summary line or a
         // retry notice printed from here on must never move the stage back.
         if (current.rank >= RANK_DUMPING) return ingestKeyCounts(current, clean)
@@ -100,7 +126,7 @@ object AutopwnHudParser {
 
         val lower = clean.lowercase()
 
-        enterModeRe.find(lower)?.groupValues?.get(1)?.trim()?.let { mode ->
+        (enterModeRe.find(lower)?.groupValues?.get(1)?.trim() ?: attackOf(next, clean, lower))?.let { mode ->
             // checked in this order since "static nested" and "hardnested" also contain "nested"
             val (rank, label, detail) = when {
                 "dictionary" in mode -> Triple(
@@ -167,7 +193,8 @@ object AutopwnHudParser {
     private fun ingestKeyCounts(current: AutopwnStageState, clean: String): AutopwnStageState {
         var next = current
         // each key as the client reports it, live
-        val hits = foundSingleKeyRe.findAll(clean).count()
+        val keyRe = if (current.commandTitle == "Smart Autopwn") autopwnKeyRe else foundSingleKeyRe
+        val hits = keyRe.findAll(clean).count()
         if (hits > 0) {
             next = next.copy(keysRecovered = next.keysRecovered + hits)
         }
