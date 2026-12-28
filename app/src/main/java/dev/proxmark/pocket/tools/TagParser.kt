@@ -39,6 +39,7 @@ internal object TagParser {
         val lines = logLines(cleanText)
         val chip = parseChipset(lines)
         val tag = parseLf(lines)?.let { if (chip != null) it.copy(chipset = chip.first) else it }
+            ?: parseEm4x05(cleanText)
             ?: parseT55xx(cleanText, lines)
             // before the HF formats: the UID line under "Chipset... Hitag" is not an ISO 14443 UID
             ?: chip?.let { chipTag(it.first, it.second) }
@@ -167,7 +168,9 @@ internal object TagParser {
             lf(
                 TagFamily.MOTOROLA, "lf motorola reader", raw.uppercase(), "FC $fc · CN $cn",
                 listOf("Format" to "$fmt-bit", "Facility Code" to fc, "Card Number" to cn, "Raw Hex" to raw.uppercase()),
-                clone = "lf motorola clone -r ${raw.uppercase()}",
+                clone = "lf motorola clone --raw ${raw.uppercase()}",
+                // `lf motorola sim` just re-broadcasts the last clone's encoding; it takes no flags at all.
+                sim = "lf motorola sim",
                 raw = raw.uppercase()
             )
         },
@@ -252,16 +255,16 @@ internal object TagParser {
             val id = m.groupValues[1].uppercase()
             lf(
                 TagFamily.DESTRON, "lf destron reader", id, "ID $id", listOf("UID" to id),
-                clone = "lf destron clone -u $id",
-                sim = "lf destron sim -u $id",
+                clone = "lf destron clone --uid $id",
+                sim = "lf destron sim --uid $id",
                 title = "FDX-A Destron"
             )
         },
         LfRule(Regex("""^AVID ID: (\d{3})\*(\d{3})\*(\d{3})""")) { m, _ ->
             val (a, b, c) = m.destructured
-            val id = "$a$b$c"
+            val id = "$a*$b*$c"
             lf(
-                TagFamily.AVID, "lf avid reader", id, "ID $a*$b*$c", listOf("AVID number" to "$a*$b*$c"),
+                TagFamily.AVID, "lf avid reader", id, "ID $id", listOf("AVID number" to id),
                 clone = "lf avid clone --id $id",
                 sim = "lf avid sim --id $id"
             )
@@ -288,8 +291,8 @@ internal object TagParser {
             lf(
                 TagFamily.NORALSY, "lf noralsy reader", "$card:$year", "Card $card · $year",
                 listOf("Card Number" to card, "Year" to year),
-                clone = "lf noralsy clone --cn $card -y $year",
-                sim = "lf noralsy sim --cn $card -y $year"
+                clone = "lf noralsy clone --cn $card --year $year",
+                sim = "lf noralsy sim --cn $card --year $year"
             )
         },
         LfRule(Regex("""^Presco Site code: (\d+) User code: (\d+) Full code: ([0-9A-Fa-f]{8})""")) { m, _ ->
@@ -312,8 +315,8 @@ internal object TagParser {
                     if (short.isEmpty()) { add("Format" to "${m.groupValues[2]}-bit"); add("Facility Code" to m.groupValues[3]) }
                     add("Card Number" to card); add("Raw Hex" to raw)
                 },
-                clone = "lf securakey clone -r $raw",
-                sim = "lf securakey sim -r $raw",
+                clone = "lf securakey clone --raw $raw",
+                sim = "lf securakey sim --raw $raw",
                 raw = raw
             )
         },
@@ -326,7 +329,9 @@ internal object TagParser {
             )
         },
         LfRule(Regex("""^Jablotron - Card: ([0-9A-Fa-f]+), Raw: ([0-9A-Fa-f]+)""")) { m, ctx ->
-            val card = m.groupValues[1].uppercase()
+            // printed with "%PRIx64" (no zero-padding); the client's own `clone --cn` usage example
+            // pads to whole bytes ("01b669"), and an odd hex-digit count is otherwise ambiguous.
+            val card = m.groupValues[1].uppercase().let { if (it.length % 2 == 1) "0$it" else it }
             val printed = ctx.next(Regex("""^Printed: (\S+)"""))?.groupValues?.get(1)
             lf(
                 TagFamily.JABLOTRON, "lf jablotron reader", card, printed ?: "Card $card",
@@ -341,29 +346,27 @@ internal object TagParser {
             )
         },
         LfRule(Regex("""^G-Prox-II - (?:Len: (\d+) FC: (\d+) Card: (\d+)|Unknown len: (\d+)) xor: (\d+), Raw: ([0-9A-Fa-f]+)""")) { m, _ ->
+            // the undecoded ("Unknown len") variant has no FC/Card, and `lf gproxii clone/sim` take no
+            // raw-bytes option at all (only --xor --fmt --fc --cn) -- nothing useful to offer, so don't
+            // report a tag for it and let a later, more specific line in the same output win instead.
+            if (m.groupValues[1].isEmpty()) return@LfRule null
             val len = m.groupValues[1]
             val fc = m.groupValues[2]
             val cn = m.groupValues[3]
             val xor = m.groupValues[5]
             val raw = m.groupValues[6].uppercase()
-            val args = if (len.isNotEmpty()) "--xor $xor --fmt $len --fc $fc --cn $cn" else null
             lf(
-                TagFamily.GPROXII, "lf gproxii reader", raw,
-                if (len.isNotEmpty()) "FC $fc · CN $cn" else "Unknown ${m.groupValues[4]}-bit",
-                buildList {
-                    add("Format" to "${len.ifEmpty { m.groupValues[4] }}-bit")
-                    if (len.isNotEmpty()) { add("Facility Code" to fc); add("Card Number" to cn) }
-                    add("XOR" to xor); add("Raw Hex" to raw)
-                },
-                clone = args?.let { "lf gproxii clone $it" },
-                sim = args?.let { "lf gproxii sim $it" },
+                TagFamily.GPROXII, "lf gproxii reader", raw, "FC $fc · CN $cn",
+                listOf("Format" to "$len-bit", "Facility Code" to fc, "Card Number" to cn, "XOR" to xor, "Raw Hex" to raw),
+                clone = "lf gproxii clone --xor $xor --fmt $len --fc $fc --cn $cn",
+                sim = "lf gproxii sim --xor $xor --fmt $len --fc $fc --cn $cn",
                 raw = raw
             )
         },
         LfRule(Regex("""^NEDAP \((64b|128b)\) - ID: (\d+) subtype: (\d+) customer code: (\d+) / 0x[0-9A-Fa-f]+(?: Raw: ([0-9A-Fa-f]+))?""")) { m, _ ->
             val (size, id, subtype, customer, rawText) = m.destructured
             val raw = rawText.uppercase().ifEmpty { null }
-            val args = "--st $subtype --cc $customer --id ${decimal(id)}" + if (size == "128b") " -l" else ""
+            val args = "--st $subtype --cc $customer --id ${decimal(id)}" + if (size == "128b") " --long" else ""
             lf(
                 TagFamily.NEDAP, "lf nedap reader", "$customer:$id", "ID $id · CC $customer",
                 buildList {
@@ -379,15 +382,22 @@ internal object TagParser {
             val card = m.groupValues[1]
             val raw = m.groupValues[2].uppercase()
             lf(
-                TagFamily.PAC, "lf pac reader", card, "Card $card", listOf("Card ID" to card, "Raw Hex" to raw),
-                clone = "lf pac clone -r $raw",
-                sim = "lf pac sim -r $raw",
+                // `cardid` (pac_buf_to_cardid) is a decoded ASCII string, not a plain decimal --
+                // it cannot feed `--cn <dec>`, so the raw bits are this tag's real identifier.
+                TagFamily.PAC, "lf pac reader", raw, "Card $card", listOf("Card ID" to card, "Raw Hex" to raw),
+                clone = "lf pac clone --raw $raw",
+                sim = "lf pac sim --raw $raw",
                 raw = raw
             )
         },
-        LfRule(Regex("""^WatchNET - len: (\d+)(?: FC: (\d+) CN: (\d+))?.*?Raw: ([0-9A-Fa-f]{24})""")) { m, _ ->
+        // known (55-bit) format adds " - Wiegand: <hex> parity ( ok|fail )" before the raw bytes;
+        // any other length is "(unsupported format)" -- watchnet_print_result in cmdlfwatchnet.c.
+        LfRule(
+            Regex("""^WatchNET - len: (\d+)(?: FC: (\d+) CN: (\d+) - Wiegand: [0-9A-Fa-f]+ parity \( \w+ \))?(?: \(unsupported format\))?, Raw: ([0-9A-Fa-f]{24})""")
+        ) { m, _ ->
             val (bits, fc, cn, rawText) = m.destructured
             val raw = rawText.uppercase()
+            val args = if (fc.isNotEmpty()) "--fc $fc --cn $cn" else "--raw $raw"
             lf(
                 TagFamily.WATCHNET, "lf watchnet reader", raw,
                 if (fc.isNotEmpty()) "FC $fc · CN $cn" else "Raw $raw",
@@ -396,8 +406,8 @@ internal object TagParser {
                     if (fc.isNotEmpty()) { add("Facility Code" to fc); add("Card Number" to cn) }
                     add("Raw Hex" to raw)
                 },
-                clone = "lf watchnet clone -r $raw",
-                sim = "lf watchnet sim -r $raw",
+                clone = "lf watchnet clone $args",
+                sim = "lf watchnet sim $args",
                 raw = raw
             )
         },
@@ -412,8 +422,8 @@ internal object TagParser {
                     if (decoded.isNotEmpty()) add("Decoded (${m.groupValues[2]} bit)" to decoded)
                     add("Raw Hex" to raw)
                 },
-                clone = "lf ict clone -r $raw",
-                sim = "lf ict sim -r $raw",
+                clone = "lf ict clone --raw $raw",
+                sim = "lf ict sim --raw $raw",
                 raw = raw
             )
         },
@@ -421,10 +431,11 @@ internal object TagParser {
             val card = m.groupValues[1]
             val raw = m.groupValues[3].uppercase()
             lf(
-                TagFamily.IDTECK, "lf idteck reader", raw, "Card $card",
+                // the decimal Card ID, not the raw bytes, is this tag's stable identifier
+                TagFamily.IDTECK, "lf idteck reader", card, "Card $card",
                 listOf("Card ID" to card, "Raw Hex" to raw),
-                clone = "lf idteck clone -r $raw",
-                sim = "lf idteck sim -r $raw",
+                clone = "lf idteck clone --raw $raw",
+                sim = "lf idteck sim --raw $raw",
                 raw = raw
             )
         },
@@ -437,15 +448,17 @@ internal object TagParser {
                     "Internal ID" to id,
                     ms?.let { "MS facility code" to it.groupValues[1] },
                     ms?.let { "MS card number" to it.groupValues[2] }
-                )
+                ),
+                args = "-t i --cn $id"
             )
         },
         LfRule(Regex("""^Scrambled MS - FC: (\d+) Card: (\d+), Raw: ([0-9A-Fa-f]{16})""")) { m, _ ->
             val (fc, cn, raw) = m.destructured
-            keriTag(raw.uppercase(), "FC $fc · CN $cn", listOf("Facility Code" to fc, "Card Number" to cn))
+            keriTag(raw.uppercase(), "FC $fc · CN $cn", listOf("Facility Code" to fc, "Card Number" to cn), args = "-t m --fc $fc --cn $cn")
         },
         LfRule(Regex("""^KERI NXT - Raw: ([0-9A-Fa-f]{32})""")) { m, _ ->
-            keriTag(m.groupValues[1].uppercase(), "NXT", listOf("Type" to "NXT"))
+            val raw = m.groupValues[1].uppercase()
+            keriTag(raw, "NXT", listOf("Type" to "NXT"), args = "-t n --raw $raw")
         },
         LfRule(Regex("""^NexWatch raw id : 0x([0-9A-Fa-f]+)""")) { m, ctx -> nexWatchTag(m.groupValues[1], ctx) },
         LfRule(Regex("""^Trovan animal ID ([0-9A-Fa-f]{2})-([0-9A-Fa-f]{4})-([0-9A-Fa-f]{4})""")) { m, _ ->
@@ -579,10 +592,12 @@ internal object TagParser {
         )
     }
 
-    private fun keriTag(raw: String, badge: String, fields: List<Pair<String, String>>): DetectedTag = lf(
+    // `lf keri clone/sim` need `-t <m|i|n>` plus that type's own flags -- a bare `--raw` fits none
+    // of the three usage examples, so each call site below passes its own type-specific args.
+    private fun keriTag(raw: String, badge: String, fields: List<Pair<String, String>>, args: String): DetectedTag = lf(
         TagFamily.KERI, "lf keri reader", raw, badge, fields + ("Raw Hex" to raw),
-        clone = "lf keri clone -r $raw",
-        sim = "lf keri sim -r $raw",
+        clone = "lf keri clone $args",
+        sim = "lf keri sim $args",
         raw = raw
     )
 
@@ -609,6 +624,9 @@ internal object TagParser {
     // ---------------------------------------------------------------- T55xx and chip types
 
     private val t55xxChipRe = Regex("""Chip\s+type\s*[.:]+\s*(Q5/T5555|T55x7|T5555|Q5)""", RegexOption.IGNORE_CASE)
+    // cmdlfem4x05.c CmdEM4x05Info: PrintAndLogEx(SUCCESS, "Chip type..... %s", em_get_card_str(...)).
+    private val em4x05ChipRe = Regex("""Chip\s+type\s*[.:]+\s*(EM4305|EM4469|EM4205|EM4369)""", RegexOption.IGNORE_CASE)
+    private val em4x05SerialRe = Regex("""Serialno\s*[.:]+\s*([0-9A-Fa-f]{8})""", RegexOption.IGNORE_CASE)
     private val t55xxModRe = Regex("""Modulation\s*[.:]+\s*([A-Za-z0-9/_ -]+)""", RegexOption.IGNORE_CASE)
     private val t55xxRateRe = Regex("""Bit\s+rate\s*[.:]+\s*([^\n]+)""", RegexOption.IGNORE_CASE)
     private val t55xxBlock0Re = Regex("""Block0\s*[.:]+\s*([0-9A-Fa-f]{8})""", RegexOption.IGNORE_CASE)
@@ -621,6 +639,10 @@ internal object TagParser {
     // a password protected T5577 looks like until it is unlocked
     private val t55xxUndetectedRe =
         Regex("""Could\s+not\s+detect\s+modulation\s+automatically""", RegexOption.IGNORE_CASE)
+    // every simple LF credential family (AVID, DESTRON, ELECTRA, GALLAGHER, GPROXII, ICT, IDTECK,
+    // JABLOTRON, KERI, MOTOROLA, NEDAP, NEXWATCH, NORALSY, PAC, PAXTON, PRESCO, SECURAKEY, VISA2000,
+    // WATCHNET, TROVAN) already has a regex and a reader command above, built through the `lf(...)`
+    // helper — no separate table needed here.
 
     /** The password `lf t55xx chk` or `bruteforce` printed, 8 hex digits. */
     fun extractT55xxPassword(clean: String): String? =
@@ -645,6 +667,19 @@ internal object TagParser {
             t55xxPassword = password,
             readCommand = "lf t55xx detect",
             infoCommand = "lf t55xx detect"
+        )
+    }
+
+    // The bare EM4305/4469/4205/4369 chip, from `lf em 4x05 info` -- distinct from a T55xx chip
+    // (the two regexes' value sets are disjoint, so there is no ambiguity between them).
+    private fun parseEm4x05(text: String): DetectedTag? {
+        val chip = em4x05ChipRe.find(text)?.groupValues?.get(1)?.uppercase() ?: return null
+        val serial = em4x05SerialRe.find(text)?.groupValues?.getOrNull(1)?.uppercase()
+        return lf(
+            TagFamily.EM4X05, "lf em 4x05 info", serial ?: chip,
+            serial?.let { "Serial $it" } ?: "Blank / no serial reported",
+            listOfNotNull("Chip" to chip, serial?.let { "Serial" to it }),
+            title = "$chip Chip"
         )
     }
 
@@ -1067,7 +1102,8 @@ internal object TagParser {
         "hf mf gload", "hf mf gsetblk", "hf mf gen3uid", "hf mf gen3blk", "hf mf gdmsetblk", "hf mf wipe",
         "hf mf cwipe", "hf mfu restore", "hf mfu wrbl", "hf mfu setuid", "hf mfu wipe",
         "hf 15 restore", "hf 15 wrbl", "hf 15 csetuid", "hf iclass restore", "hf iclass wrbl",
-        "lf t55xx wipe", "lf t55xx write", "lf t55xx restore", "lf em 4x05 write", "lf em 4x50 wrbl",
+        "lf t55xx wipe", "lf t55xx write", "lf t55xx restore",
+        "lf em 4x05 write", "lf em 4x05 restore", "lf em 4x05 wipe", "lf em 4x50 wrbl",
         "lf hitag wrbl"
     )
 
@@ -1102,6 +1138,7 @@ internal object TagParser {
         return lines.asSequence().drop(index + 1).take(4)
             .firstNotNullOfOrNull { result.find(it) }?.groupValues?.get(1)
     }
+
 
     fun parseCapabilities(current: DeviceCapabilities, lowerCmd: String, clean: String): DeviceCapabilities? {
         if (!lowerCmd.startsWith("hw status") && !lowerCmd.startsWith("hw version") && !lowerCmd.startsWith("pm5 bwm")) {

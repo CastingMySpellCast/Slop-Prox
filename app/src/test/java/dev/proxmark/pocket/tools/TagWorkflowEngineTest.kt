@@ -85,9 +85,10 @@ class TagWorkflowEngineTest {
             step2[1].command
         )
         assertTrue(step2[1].isDestructive)
+        // eload needs the same size flag as the dump, or it silently truncates to the --1k default.
         assertTrue(
             step2.any {
-                it.command == "hf mf eload -f /data/user/0/dev.proxmark.pocket/files/.proxmark3/hf-mf-DEADBEEF-dump.bin; hf mf sim --1k -u DEADBEEF"
+                it.command == "hf mf eload --1k -f /data/user/0/dev.proxmark.pocket/files/.proxmark3/hf-mf-DEADBEEF-dump.bin; hf mf sim --1k -u DEADBEEF"
             }
         )
         assertTrue(step2.any { it.command.startsWith("hf mf view -f ") })
@@ -153,12 +154,33 @@ class TagWorkflowEngineTest {
         val sniffSteps = afterSniff.nextSteps()
         assertEquals("trace list -t iclass", sniffSteps[0].command)
         assertTrue(sniffSteps.any { it.command == "trace save -f capture_iclass.trace" })
-        assertTrue(sniffSteps.any { it.command == "hf iclass loclass" })
+        // A plain sniff's trace isn't loclass's input format (that comes from `hf iclass sim -t 2` only).
+        assertTrue(sniffSteps.none { it.command.startsWith("hf iclass loclass") })
 
         val afterLfRead = TagWorkflowEngine.ingest(WorkflowContext(), "lf read", "[+] Captured 40000 samples")
         val lfSteps = afterLfRead.nextSteps()
         assertEquals("data rawdemod --ab", lfSteps[0].command)
+        // -1 reads back the graph buffer already captured; -u re-triggers a live antenna read.
         assertTrue(lfSteps.any { it.command == "lf search -1" })
+
+        // `lf sniff` records raw samples into the same graph buffer as `lf read` (no "raw" trace protocol exists).
+        val afterLfSniff = TagWorkflowEngine.ingest(WorkflowContext(), "lf sniff", "[+] Captured 40000 samples")
+        assertTrue(afterLfSniff.hasRawLfSamples)
+        assertNull(afterLfSniff.lastTraceProtocol)
+        val lfSniffSteps = afterLfSniff.nextSteps()
+        assertTrue(lfSniffSteps.any { it.command == "data rawdemod --ab" })
+        assertTrue(lfSniffSteps.any { it.command == "lf search -1" })
+    }
+
+    @Test fun iclassLoclassFollowsSimTypeTwoNotPlainSniff() {
+        val simOutput = """
+            [+] 9 out of 9 MAC obtained [OK]
+            [+] saved 216 bytes to binary file `iclass_mac_attack.bin`
+        """.trimIndent()
+        val afterSim = TagWorkflowEngine.ingest(WorkflowContext(), "hf iclass sim -t 2", simOutput)
+        assertEquals("iclass_mac_attack.bin", afterSim.lastDumpFile)
+        val steps = afterSim.nextSteps()
+        assertTrue(steps.any { it.command == "hf iclass loclass -f iclass_mac_attack.bin" && it.isPrimary })
     }
 
     @Test fun scanningDifferentCardClearsOldDumpFiles() {

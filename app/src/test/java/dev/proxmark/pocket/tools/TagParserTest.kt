@@ -29,10 +29,10 @@ class TagParserTest {
         val expected = listOf(
             Lf("em410x", TagFamily.EM410X, "0F0368568B", "lf em 410x clone --id 0F0368568B"),
             Lf("electra", TagFamily.ELECTRA, "0F0368568B", "lf electra clone --id 0F0368568B"),
-            Lf("avid", TagFamily.AVID, "046794110", "lf avid clone --id 046794110"),
+            Lf("avid", TagFamily.AVID, "046*794*110", "lf avid clone --id 046*794*110"),
             Lf("awid26", TagFamily.AWID, "26:224:1337", "lf awid clone --fmt 26 --fc 224 --cn 1337"),
             Lf("awid50", TagFamily.AWID, "50:2001:13371337", "lf awid clone --fmt 50 --fc 2001 --cn 13371337"),
-            Lf("destron", TagFamily.DESTRON, "0000013531", "lf destron clone -u 0000013531"),
+            Lf("destron", TagFamily.DESTRON, "0000013531", "lf destron clone --uid 0000013531"),
             Lf("fdxb-animal", TagFamily.FDXB, "999-000000112233", "lf fdxb clone --country 999 --national 112233 --animal"),
             Lf("fdxb-biothermo", TagFamily.FDXB, "999-000000112233",
                 "lf fdxb clone --country 999 --national 112233 --extended 00016A"),
@@ -41,22 +41,29 @@ class TagParserTest {
             Lf("hid-26", TagFamily.HID_PROX, "000000000000002006020013", "lf hid clone -r 000000000000002006020013"),
             Lf("hid-48", TagFamily.HID_PROX, "09E000000001400076000C86", "lf hid clone -r 09E000000001400076000C86"),
             Lf("io", TagFamily.IOPROX, "007840603059CF3F", "lf io clone -r 007840603059CF3F"),
-            Lf("idteck", TagFamily.IDTECK, "4944544B351FBE4B", "lf idteck clone -r 4944544B351FBE4B"),
+            // the decimal Card ID (4963871, from "Card ID 4963871 ( 0x4BBE1F )"), not the raw bytes, is the id
+            Lf("idteck", TagFamily.IDTECK, "4963871", "lf idteck clone --raw 4944544B351FBE4B"),
             Lf("indala", TagFamily.INDALA, "A0000000AF49D2A2", "lf indala clone -r A0000000AF49D2A2"),
             Lf("indala224", TagFamily.INDALA, "80000001B23523A6C2E31EBA3CBEE4AFB3C6AD1FCF649393928C14E5",
                 "lf indala clone -r 80000001B23523A6C2E31EBA3CBEE4AFB3C6AD1FCF649393928C14E5"),
-            Lf("jablotron", TagFamily.JABLOTRON, "1B669", "lf jablotron clone --cn 1B669"),
-            Lf("keri", TagFamily.KERI, "E000000080003039", "lf keri clone -r E000000080003039"),
-            Lf("keri-ms", TagFamily.KERI, "E0000000D01440B9", "lf keri clone -r E0000000D01440B9"),
-            Lf("motorola", TagFamily.MOTOROLA, "A0000000E308C0C1", "lf motorola clone -r A0000000E308C0C1"),
+            // "Card:" is printed with %PRIx64 (no zero-padding); clone/sim need whole bytes, as the
+            // client's own usage example shows ("lf jablotron clone --cn 01b669").
+            Lf("jablotron", TagFamily.JABLOTRON, "01B669", "lf jablotron clone --cn 01B669"),
+            // both fixtures are "KERI - Internal ID:" format; `-t i` is required (MS and Internal are
+            // both 8 raw bytes, so a bare `--raw` would be ambiguous between them).
+            Lf("keri", TagFamily.KERI, "E000000080003039", "lf keri clone -t i --cn 12345"),
+            Lf("keri-ms", TagFamily.KERI, "E0000000D01440B9", "lf keri clone -t i --cn 1343504569"),
+            Lf("motorola", TagFamily.MOTOROLA, "A0000000E308C0C1", "lf motorola clone --raw A0000000E308C0C1"),
             Lf("nedap", TagFamily.NEDAP, "291:12345", "lf nedap clone --st 1 --cc 291 --id 12345"),
             Lf("nexwatch", TagFamily.NEXWATCH, "5600000000213C9F8F150C00", "lf nexwatch clone -r 5600000000213C9F8F150C00"),
-            Lf("noralsy", TagFamily.NORALSY, "112233:2000", "lf noralsy clone --cn 112233 -y 2000"),
-            Lf("pac", TagFamily.PAC, "CD4F5552", "lf pac clone -r FF2049906D8511C593155B56D5B2649F"),
+            Lf("noralsy", TagFamily.NORALSY, "112233:2000", "lf noralsy clone --cn 112233 --year 2000"),
+            // "Card: CD4F5552" is a decoded ASCII string (pac_buf_to_cardid), not a `--cn <dec>` value,
+            // so the raw bits are this tag's real identifier.
+            Lf("pac", TagFamily.PAC, "FF2049906D8511C593155B56D5B2649F", "lf pac clone --raw FF2049906D8511C593155B56D5B2649F"),
             Lf("paradox", TagFamily.PARADOX, "96:40426", "lf paradox clone -r 0F55555695596A6A9999A59A"),
             Lf("presco", TagFamily.PRESCO, "1E8021D9", "lf presco clone -c 1E8021D9"),
             Lf("pyramid", TagFamily.PYRAMID, "26:123:11223", "lf pyramid clone --fc 123 --cn 11223"),
-            Lf("securakey", TagFamily.SECURAKEY, "7FCB400001ADEA5344300000", "lf securakey clone -r 7FCB400001ADEA5344300000"),
+            Lf("securakey", TagFamily.SECURAKEY, "7FCB400001ADEA5344300000", "lf securakey clone --raw 7FCB400001ADEA5344300000"),
             Lf("viking", TagFamily.VIKING, "0001A337", "lf viking clone --cn 0001A337"),
             Lf("visa2000", TagFamily.VISA2000, "112233", "lf visa2000 clone --cn 112233"),
             Lf("cotag", TagFamily.COTAG, "2402442", null)
@@ -109,13 +116,14 @@ class TagParserTest {
         val watchnet = TagParser.parseTag(
             "[+] WatchNET - len: 55 FC: 12 CN: 345 - Wiegand: 1800000159 parity ( ok ), Raw: 0123456789ABCDEF01234567"
         )!!
-        assertEquals("lf watchnet clone -r 0123456789ABCDEF01234567", watchnet.cloneCommand)
+        // FC/CN decoded successfully, so clone uses them directly rather than the raw bytes.
+        assertEquals("lf watchnet clone --fc 12 --cn 345", watchnet.cloneCommand)
 
         val ict = TagParser.parseTag(
             "[+] ICT - Type: ICT 24X, Decoded (26 bits): 2004CA2, Raw: " + "0123abcd".repeat(7)
         )!!
         assertEquals(TagFamily.ICT, ict.family)
-        assertEquals("lf ict clone -r " + "0123ABCD".repeat(7), ict.cloneCommand)
+        assertEquals("lf ict clone --raw " + "0123ABCD".repeat(7), ict.cloneCommand)
 
         val em4x50 = TagParser.parseTag("[=]  Serial: 1A 2B 3C 4D\n\n[+] Valid EM4x50 ID found!")!!
         assertEquals(TagFamily.EM4X50, em4x50.family)

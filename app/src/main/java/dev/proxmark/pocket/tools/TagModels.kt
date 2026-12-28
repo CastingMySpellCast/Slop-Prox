@@ -159,6 +159,8 @@ data class WorkflowContext(
     val lastWriteSucceeded: Boolean = false,
     val lastCommand: String? = null,
     val capabilities: DeviceCapabilities = DeviceCapabilities()
+    // A found T55xx password lives on DetectedTag.t55xxPassword instead of here: it is set fresh
+    // on every parse, so it can never go stale the way a separate field tracked across turns would.
 ) {
     fun nextSteps(connected: Boolean = true): List<NextStepAction> =
         TagWorkflowEngine.suggestNextSteps(this, connected)

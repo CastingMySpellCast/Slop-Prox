@@ -268,7 +268,9 @@ object ToolCatalog {
             ToolCategory.HF, "DESFire & MIFARE Plus"
         ),
         ProxTool(
-            "hf_14a_sniff", "ISO 14443-A Sniff", "hf 14a sniff",
+            // -i keeps the console attached to the sniff so Stop (which sends Enter/cancel) can abort it;
+            // without -i the capture runs in the background and Stop has nothing in the foreground to interrupt.
+            "hf_14a_sniff", "ISO 14443-A Sniff", "hf 14a sniff -i",
             "Capture live reader ↔ tag traffic into trace buffer (tap Stop to end)",
             ToolCategory.HF, "ISO / iCLASS / Smart"
         ),
