@@ -187,6 +187,26 @@ class Connect(unittest.TestCase):
         terminal.send("rem done")
         terminal.wait_for("remark: done")
 
+    def test_a_shell_pm3_gets_the_reader_and_gives_it_back(self):
+        # the fake serves one client at a time, as the app's bridge does the reader
+        name = f"pm3-test-{os.getpid()}-{self.port}"
+        device = self.start([sys.executable, "-I", str(FAKE), "--socket", name],
+                            stderr=subprocess.PIPE, text=True)
+        self.assertIn("listening", device.stderr.readline())
+        threading.Thread(target=device.stderr.read, daemon=True).start()
+        tools = Path(self.home.name, "bin")
+        tools.mkdir()
+        (tools / "pm3").symlink_to(BUILD / "pm3pty")  # as the app links it
+        env = self.environment()
+        env.update(PATH=f"{tools}{os.pathsep}{env['PATH']}", PM3_CLIENT=str(BUILD / "proxmark3"))
+        terminal = Terminal(self.start([str(BUILD / "pm3pty"), "-n", "--", str(BUILD / "proxmark3")],
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, cwd=self.home.name))
+        terminal.send(f"hw connect -p socket:{name}")
+        terminal.wait_for("OS........ Iceman/fake")
+        terminal.send('!pm3 -c "hw ping"')
+        terminal.wait_for("Ping response received", timeout=20)
+        terminal.send("hw ping")
+        terminal.wait_for("Ping response received", count=2)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

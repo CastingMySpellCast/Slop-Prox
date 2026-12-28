@@ -130,6 +130,7 @@ jobs:
           python3 native/test/test_flash.py
           python3 native/test/test_client.py
           python3 native/test/test_card_data.py
+          python3 native/test/test_clone.py
       - uses: gradle/actions/setup-gradle@v4
       # the unit tests' Android jars: Robolectric otherwise downloads them from Maven Central in
       # every run, and Central rate-limits the runners' shared addresses

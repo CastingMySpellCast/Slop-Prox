@@ -17,6 +17,8 @@ python3 native/build.py --abis "" --firmware default   # firmware images
 python3 native/host.py                                 # desktop client used by tests
 python3 native/test/test_flash.py
 python3 native/test/test_client.py
+python3 native/test/test_card_data.py                  # Pillow needed for its real-image cases
+python3 native/test/test_clone.py                      # the bundled pm3-clone.sh
 ./gradlew testDebugUnitTest -Ppm3.skipNative
 ./gradlew assembleDebug                                # full app, needs the Android NDK
 ```
@@ -58,8 +60,8 @@ High
 - [x] `passport/PassportController.kt:104` Cancel does not stop a passport read.
 - [ ] Hardening: missing length checks in upstream card parsing (`mifare/desfirecore.c`, `nfc/ndef.c`).
       Fix as patches numbered 0951-0969. Passport parsing, hex output and pictures are done (0951).
-- [ ] `pm3` and `pm3-clone` run from inside the app cannot reach the reader (`PM3_PORT` is never set).
-- [ ] `pm3-clone` can report success when a Classic clone does not match (Android's `cmp` has no `-n`).
+- [x] `pm3` and `pm3-clone` run from inside the app cannot reach the reader (`PM3_PORT` is never set).
+- [x] `pm3-clone` can report success when a Classic clone does not match (Android's `cmp` has no `-n`).
 
 Medium
 - [x] `SessionController.kt:187` startup can drop a connection made during unpacking; the screen still says connected.
