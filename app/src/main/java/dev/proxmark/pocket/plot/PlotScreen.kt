@@ -130,8 +130,8 @@ fun PlotWindows(model: PocketModel) {
     if (controller.plot.isOpen) {
         FullScreenWindow(onDismiss = { controller.plot.close() }) { PlotScreen(controller.plot) }
     }
-    if (controller.showPictures && controller.pictures.isNotEmpty()) {
-        FullScreenWindow(onDismiss = { controller.showPictures = false }) { PictureScreen(controller) }
+    if (controller.gallery.shown && controller.gallery.pictures.isNotEmpty()) {
+        FullScreenWindow(onDismiss = { controller.gallery.close() }) { PictureScreen(controller) }
     }
 }
 

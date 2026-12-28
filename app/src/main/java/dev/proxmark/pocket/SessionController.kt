@@ -6,11 +6,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.proxmark.pocket.nativebridge.Pm3Event
+import dev.proxmark.pocket.nativebridge.Pm3Runtime
 import dev.proxmark.pocket.nativebridge.Pm3FlashRequest
 import dev.proxmark.pocket.nativebridge.Pm3Graph
 import dev.proxmark.pocket.nativebridge.Pm3Observer
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
+import dev.proxmark.pocket.plot.PictureGallery
 import dev.proxmark.pocket.plot.PlotSession
 import dev.proxmark.pocket.plot.SessionPlotClient
 import dev.proxmark.pocket.terminal.TerminalLine
@@ -142,11 +144,8 @@ class SessionController(
     var telemetry by mutableStateOf(ProxmarkHardwareTelemetry())
     /** The client's plot window, as far as it has been exported. */
     var plotGraph by mutableStateOf<Pm3Graph?>(null)
-    var pictures by mutableStateOf<List<Pm3Picture>>(emptyList())
-    var showPictures by mutableStateOf(false)
-    var selectedPicture by mutableStateOf(0)
-    // the client reuses file names, so each picture it shows gets a number
-    private var pictureRevision = 0
+    /** The picture window. */
+    internal val gallery = PictureGallery(Pm3Runtime(appContext).guiDir)
     /** The full plot window. */
     internal val plot = PlotSession(scope, SessionPlotClient(this))
     var flashPercent by mutableStateOf<Int?>(null)
@@ -173,8 +172,12 @@ class SessionController(
 
         override fun onClientExit(code: Int) {
             scope.launch {
-                if (!demo && plot.onClientExit()) {
-                    appendOutput("\u001B[33m[!] The client stopped, so pending plot changes were dropped.\u001B[0m\n")
+                // the client's windows went with it
+                if (!demo) {
+                    gallery.reset()
+                    if (plot.onClientExit()) {
+                        appendOutput("\u001B[33m[!] The client stopped, so pending plot changes were dropped.\u001B[0m\n")
+                    }
                 }
                 handleClientExit()
             }
@@ -306,16 +309,7 @@ class SessionController(
                 }
                 else -> refreshPlot()
             }
-            is Pm3Event.Picture -> when (event.action) {
-                "add" -> {
-                    pictures = pictures.filterNot { it.file == event.file } +
-                        Pm3Picture(event.file, event.title, ++pictureRevision)
-                    selectedPicture = pictures.lastIndex
-                    showPictures = true
-                }
-                "clear" -> pictures = emptyList()
-                "hide" -> showPictures = false
-            }
+            is Pm3Event.Picture -> gallery.onEvent(event)
             is Pm3Event.Flash -> {
                 flashPercent = event.percent
                 if (flashing) progress = "Flashing firmware… ${event.percent}%"
@@ -734,6 +728,8 @@ class SessionController(
         probeJob?.cancel()
         clearOutput()
         demo = true
+        // the real reader's pictures do not belong in the demo
+        gallery.reset()
         plot.reset()
         transport = TransportKind.DEMO
         latency = 32
@@ -762,8 +758,6 @@ class SessionController(
             return
         }
         reopenLink = null
-        pictures = emptyList()
-        showPictures = false
         flashPercent = null
         probeJob?.cancel()
         probeJob = null
@@ -804,6 +798,7 @@ class SessionController(
             showWaveformPlot = false
             plotGraph = null
             plot.reset()
+            gallery.reset()
             traceFrames = emptyList()
             showTraceTimeline = false
             onDemoExited?.invoke()

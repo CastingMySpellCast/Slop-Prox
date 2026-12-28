@@ -1,10 +1,6 @@
 package dev.proxmark.pocket.plot
 
-import android.content.ClipData
-import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -49,99 +45,33 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import dev.proxmark.pocket.Pm3Picture
 import dev.proxmark.pocket.R
 import dev.proxmark.pocket.SessionController
 import dev.proxmark.pocket.Symbol
-import dev.proxmark.pocket.nativebridge.Pm3Resources
-import dev.proxmark.pocket.nativebridge.Pm3Runtime
-import java.io.File
 import java.io.IOException
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** A decoded picture and the size of the image in its file. */
-internal class LoadedPicture(val bitmap: Bitmap, val width: Int, val height: Int)
-
-internal fun pictureTitle(title: String, index: Int): String = title.trim().ifEmpty { "Image ${index + 1}" }
-
-internal fun pictureMimeType(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
-    "jpg", "jpeg" -> "image/jpeg"
-    "png" -> "image/png"
-    "gif" -> "image/gif"
-    "bmp" -> "image/bmp"
-    "webp" -> "image/webp"
-    else -> "application/octet-stream"
-}
-
-/** The name of a saved or shared copy: the title and time, with the picture's extension. */
-internal fun pictureCopyName(title: String, source: String, time: Date = Date()): String {
-    val safe = title.replace(Regex("[^A-Za-z0-9-]+"), "_").trim('_').take(40).ifEmpty { "picture" }
-    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(time)
-    return "${safe}_$stamp.${source.substringAfterLast('.', "bin")}"
-}
-
-/** Null when Android cannot read the file, such as an image type it does not know. */
-internal fun decodePicture(file: File, maxSide: Int = 4096): LoadedPicture? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(file.path, bounds)
-    val width = bounds.outWidth
-    val height = bounds.outHeight
-    if (width <= 0 || height <= 0) return null
-    var sample = 1
-    while (max(width, height) / sample > maxSide) sample *= 2
-    val bitmap = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
-    return bitmap?.let { LoadedPicture(it, width, height) }
-}
-
-/** Copies [source] into [directory] under a name that is not taken. */
-internal fun copyPicture(source: File, directory: File, name: String): File {
-    directory.mkdirs()
-    var target = File(directory, name)
-    var n = 2
-    while (target.exists()) {
-        target = File(directory, name.substringBeforeLast('.') + "_$n." + name.substringAfterLast('.'))
-        n++
-    }
-    return source.copyTo(target)
-}
-
-/** A send intent for a copy of the picture: the client reuses its file names. */
-internal fun sharePictureIntent(context: Context, source: File, title: String): Intent {
-    val directory = File(context.cacheDir, "shared-pictures")
-    val copy = copyPicture(source, directory, pictureCopyName(title, source.name))
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", copy)
-    return Intent(Intent.ACTION_SEND).apply {
-        type = pictureMimeType(copy.name)
-        putExtra(Intent.EXTRA_STREAM, uri)
-        clipData = ClipData.newRawUri(copy.name, uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-}
-
 /** The desktop picture window: one tab per picture the client showed. */
 @Composable
 internal fun PictureScreen(controller: SessionController) {
-    val pictures = controller.pictures
+    val gallery = controller.gallery
+    val pictures = gallery.pictures
     if (pictures.isEmpty()) return
-    val selected = controller.selectedPicture.coerceIn(0, pictures.lastIndex)
+    val selected = gallery.selected.coerceIn(0, pictures.lastIndex)
     Surface(Modifier.fillMaxSize().testTag("picture-window"), color = colorScheme.surface) {
         Column(Modifier.safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { controller.showPictures = false }) { Symbol(R.drawable.ic_close, "Close pictures") }
+                IconButton(onClick = { gallery.close() }) { Symbol(R.drawable.ic_close, "Close pictures") }
                 Text("Picture Viewer (${pictures.size})", style = typography.titleMedium)
             }
             ScrollableTabRow(selectedTabIndex = selected, edgePadding = 8.dp) {
                 pictures.forEachIndexed { index, picture ->
                     Tab(
                         selected = index == selected,
-                        onClick = { controller.selectedPicture = index },
+                        onClick = { gallery.select(index) },
                         text = { Text(pictureTitle(picture.title, index), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     )
                 }
@@ -157,7 +87,7 @@ internal fun PictureScreen(controller: SessionController) {
 private fun PicturePage(controller: SessionController, picture: Pm3Picture, title: String, modifier: Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val file = remember(picture) { File(Pm3Runtime(context.applicationContext).guiDir, picture.file) }
+    val file = remember(picture) { controller.gallery.file(picture) }
     var loaded by remember(picture) { mutableStateOf<LoadedPicture?>(null) }
     var failed by remember(picture) { mutableStateOf(false) }
     var zoom by remember(picture) { mutableFloatStateOf(1f) }
@@ -250,9 +180,7 @@ private fun PicturePage(controller: SessionController, picture: Pm3Picture, titl
             OutlinedButton(
                 onClick = {
                     run {
-                        val saved = withContext(Dispatchers.IO) {
-                            copyPicture(file, Pm3Resources.pm3Dir(context), pictureCopyName(title, file.name))
-                        }
+                        val saved = withContext(Dispatchers.IO) { savePicture(context, file, title) }
                         controller.onResourcesChanged?.invoke()
                         "Saved ${saved.name} to the workspace."
                     }

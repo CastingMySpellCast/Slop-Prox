@@ -88,9 +88,9 @@ fun ColumnScope.Commands(
                 contentPadding = PaddingValues(horizontal = 6.dp)
             ) { Text("Plot", fontSize = 12.sp) }
         }
-        if (model.controller.pictures.isNotEmpty() && !model.controller.showPictures) {
+        if (model.controller.gallery.pictures.isNotEmpty() && !model.controller.gallery.shown) {
             TextButton(
-                onClick = { model.controller.showPictures = true },
+                onClick = { model.controller.gallery.open() },
                 contentPadding = PaddingValues(horizontal = 6.dp)
             ) { Text("Pictures", fontSize = 12.sp) }
         }
