@@ -20,6 +20,7 @@ class ProcessPm3Engine(
     @Volatile private var flashing = false
     // the flasher asks before it writes anything with an outdated bootloader
     @Volatile private var awaitingConfirmation = false
+    @Volatile private var flashTail = ""
     @Volatile private var observer: Pm3Observer? = null
 
     override val isNativeAvailable: Boolean get() = launcher.unavailableReason == null
@@ -142,6 +143,7 @@ class ProcessPm3Engine(
             running.outputStream.write((Pm3Client.sanitize(text.trimEnd('\r', '\n')) + "\n").toByteArray())
             running.outputStream.flush()
             awaitingConfirmation = false
+            flashTail = ""
             true
         } catch (_: IOException) {
             false
@@ -246,7 +248,11 @@ class ProcessPm3Engine(
         onChunk: (String) -> Unit
     ): Pm3Result {
         val collector = StreamingUtf8Collector { text ->
-            if (flashing) awaitingConfirmation = "CTRL-C to cancel" in text
+            if (flashing) {
+                // the line can arrive in pieces, its end of line on its own
+                flashTail = (flashTail + text).takeLast(FLASH_TAIL)
+                awaitingConfirmation = "CTRL-C to cancel" in ANSI.replace(flashTail, "").trimEnd().substringAfterLast('\n')
+            }
             onChunk(text)
         }
         val parser = Pm3OutputParser(
@@ -276,6 +282,7 @@ class ProcessPm3Engine(
         } finally {
             tool = null
             awaitingConfirmation = false
+            flashTail = ""
         }
     }
 
@@ -291,6 +298,7 @@ class ProcessPm3Engine(
         const val CONNECT_TIMEOUT_MS = 60_000L
         const val DISCONNECT_TIMEOUT_MS = 15_000L
         const val INTERRUPT_TIMEOUT_MS = 3_000L
+        const val FLASH_TAIL = 400
         val ANSI = Regex("\u001B\\[[0-9;]*[A-Za-z]|\r")
     }
 }

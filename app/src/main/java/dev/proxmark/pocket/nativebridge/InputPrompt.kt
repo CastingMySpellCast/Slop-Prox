@@ -81,7 +81,8 @@ object InputPrompts {
                 *listOfNotNull("Continue" to "", ("Retry" to "r").takeIf { "type 'r'" in asked }, "Quit" to "q")
                     .toTypedArray()
             )
-            pressEnter.containsMatchIn(asked) -> prompt("Continue" to "")
+            enterTo.containsMatchIn(asked) ||
+                enterLast.containsMatchIn(asked) && !stops.containsMatchIn(asked) -> prompt("Continue" to "")
             before.takeLast(4).any { "enter this line as given" in it.lowercase() } -> prompt()
             waiting && "(h/d)" in asked -> prompt("Hex" to "h", "Decimal" to "d")
             waiting && focus == ">" && default.containsMatchIn(question) -> {
@@ -102,6 +103,9 @@ object InputPrompts {
     private val pythonRead = Regex("""(?<![\w.])input\s*\(""")
     private val escapes = Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]|\u001B\\][^\u0007\u001B]*(?:\u0007|\u001B\\\\)")
     private val yesNo = Regex("""\[y/n]|\(y/n\)|\(y or n\)|y\(es\)/n\(o\)""")
-    private val pressEnter = Regex("""\benter>?\s+to\s+(continue|program|write|create|retry)\b|\bpress\s+<?enter>?\s*(\.{2,}|$)""")
+    private val enterTo = Regex("""\benter>?\s+to\s+(continue|program|write|create|retry)\b""")
+    // a line may end by asking for Enter, but "Abort...... press Enter" says how to stop
+    private val enterLast = Regex("""\bpress\s+<?enter>?\s*(\.*$|\.{2,})""")
+    private val stops = Regex("""\b(abort|stop|exit|quit|interrupt|cancel)\b""")
     private val default = Regex("""\(default:\s*(.*?)\s*\)$""")
 }

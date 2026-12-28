@@ -129,6 +129,15 @@ class ConsoleInputTest {
         assertEquals(listOf("Continue" to ""), answers("Press enter to program card 7:12 (hex: 2006e20018)\r\n"))
         assertEquals(listOf("Continue" to ""), answers("Place the T5577 tag on the coil and press ENTER to continue.."))
         assertEquals(listOf("Continue" to ""), answers("[!] Please power the token and press <ENTER>\r\n"))
+        // the client's own waits
+        assertEquals(
+            listOf("Continue" to ""),
+            answers("[!] Add-on uart settings changed, please turn BT add-on OFF and ON again, then press Enter.\r\n", "usart btfactory")
+        )
+        assertEquals(
+            listOf("Continue" to ""),
+            answers("[=] Place the FM11RF08S card back on the antenna and press Enter to continue\r\n", "hf mf sen")
+        )
         assertEquals(
             listOf("Continue" to "", "Retry" to "r", "Quit" to "q"),
             answers("Press Enter to write the next card, type 'r' and press Enter to retry, or type 'q' and press Enter to quit.\r\n")
@@ -145,6 +154,8 @@ class ConsoleInputTest {
         assertNull(answers("[=] Press <Enter> to exit\r\n", "hf 14a reader"))
         assertNull(answers("[=] Press pm3 button or <Enter> to abort simulation\r\n", "hf 14a sim -t 1"))
         assertNull(answers("Press <Enter> or the pm3 button to stop\r\n", "script run hf_14a_simapdu"))
+        // Enter here would end the search, so it is not offered as an answer
+        assertNull(answers("[=] Abort...... press Enter\r\n", "hf mfu ulcg"))
         // progress redrawn with CR
         assertNull(answers("[?] Reading:\r[=] 23800 mV / 23 V   \r", "script run x"))
         assertNull(answers("[=] Testing known keys:", "hf mf chk"))
