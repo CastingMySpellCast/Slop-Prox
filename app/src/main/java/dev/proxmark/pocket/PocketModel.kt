@@ -139,6 +139,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var lastConnection by mutableStateOf(loadLastConnection())
         private set
 
+    // the "All commands" browser
+    val commandBrowser = dev.proxmark.pocket.commands.CommandBrowserState()
+    var showCommandBrowser by mutableStateOf(false)
+
     // Diagnostics & Tag Wallet state
     var reports by mutableStateOf(history.load())
         private set

@@ -146,6 +146,8 @@ class ProcessPm3Engine(
         }
     }
 
+    override val commandsFile: File? get() = if (isNativeAvailable) launcher.commandsFile else null
+
     private val catalog: List<Pair<String, Boolean>> by lazy {
         val file = launcher.commandsFile
         runCatching {

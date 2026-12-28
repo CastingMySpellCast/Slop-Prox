@@ -1,0 +1,121 @@
+package dev.proxmark.pocket.commands
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import dev.proxmark.pocket.nativebridge.Pm3SessionManager
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONException
+
+enum class Availability { AVAILABLE, NEEDS_READER, UNSUPPORTED }
+
+/** What the command browser shows; it outlives the dialog, so reopening it keeps the form. */
+class CommandBrowserState {
+    var catalog by mutableStateOf<CommandCatalog?>(null)
+        private set
+    var loadError by mutableStateOf<String?>(null)
+        private set
+    var dump by mutableStateOf<CommandDump?>(null)
+        private set
+    private var dumpKey: Any? = null
+
+    var query by mutableStateOf("")
+    /** The category being listed, such as "hf mf"; empty at the top. */
+    var path by mutableStateOf("")
+    var selected by mutableStateOf<String?>(null)
+
+    // commands as the running client describes them, which wins over commands.json
+    private val help = mutableStateMapOf<String, CommandDoc>()
+    private val entered = mutableStateMapOf<String, Map<String, List<String>>>()
+
+    val canGoBack: Boolean get() = selected != null || query.isNotEmpty() || path.isNotEmpty()
+
+    fun back() {
+        when {
+            selected != null -> selected = null
+            query.isNotEmpty() -> query = ""
+            else -> path = path.substringBeforeLast(' ', "")
+        }
+    }
+
+    fun doc(name: String): CommandDoc? = help[name] ?: catalog?.commands?.get(name)
+
+    fun values(form: CommandForm): Map<String, List<String>> = entered[form.command] ?: form.initialValues
+
+    fun setValue(form: CommandForm, key: String, value: List<String>) {
+        entered[form.command] = values(form) + (key to value)
+    }
+
+    /** Sets one option of a group and clears the others; null clears them all. */
+    fun choose(form: CommandForm, group: OptionGroup, key: String?) {
+        entered[form.command] = values(form) - group.keys.toSet() +
+            (if (key == null) emptyMap() else mapOf(key to listOf("on")))
+    }
+
+    fun reset(form: CommandForm) {
+        entered.remove(form.command)
+    }
+
+    fun availability(name: String, connected: Boolean): Availability {
+        val listed = dump?.available?.get(name)
+        return when {
+            listed == true || (listed == null && catalog?.commands?.get(name)?.offline == true) -> Availability.AVAILABLE
+            !connected -> Availability.NEEDS_READER
+            listed == false -> Availability.UNSUPPORTED
+            else -> Availability.AVAILABLE
+        }
+    }
+
+    suspend fun load(session: Pm3SessionManager) {
+        if (catalog != null) return
+        loadError = null
+        try {
+            val file = session.commandsFile()
+            if (file == null || !file.isFile) {
+                loadError = "The command list is part of the Iceman client, which this build does not include."
+                return
+            }
+            val parsed = withContext(Dispatchers.IO) { CommandCatalog.parse(file.readText()) }
+            catalog = dump?.let { parsed.plus(it.missingFrom(parsed)) } ?: parsed
+        } catch (e: IOException) {
+            loadError = "The command list could not be read: ${e.message}"
+        } catch (e: JSONException) {
+            loadError = "The command list is damaged: ${e.message}"
+        }
+    }
+
+    /** Asks the client which commands the connected reader has. */
+    suspend fun refreshDevice(session: Pm3SessionManager, connected: Boolean, pm5: Boolean, demo: Boolean) {
+        val key = listOf(connected, pm5, demo)
+        if (key == dumpKey) return
+        if (demo || !session.hasNativeEngine) {
+            dump = null
+            dumpKey = key
+            return
+        }
+        val output = run(session, CommandDump.COMMAND) ?: return
+        val parsed = CommandDump.parse(output)
+        if (parsed.available.isEmpty()) return
+        dump = parsed
+        dumpKey = key
+        catalog = catalog?.let { it.plus(parsed.missingFrom(it)) }
+    }
+
+    /** Reads `<command> -h`, which the client answers without running anything. */
+    suspend fun loadHelp(session: Pm3SessionManager, name: String, demo: Boolean) {
+        if (demo || name in help || !session.hasNativeEngine) return
+        val output = run(session, "$name -h") ?: return
+        val read = CommandFormParser.parseHelp(name, output) ?: return
+        help[name] = CommandFormParser.merge(catalog?.commands?.get(name), read)
+    }
+
+    // silent: nothing of this shows in the terminal
+    private suspend fun run(session: Pm3SessionManager, command: String): String? = try {
+        session.execute(command) {}.output
+    } catch (_: IOException) {
+        null
+    }
+}

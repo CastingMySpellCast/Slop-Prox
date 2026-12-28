@@ -106,6 +106,7 @@ fun ColumnScope.ToolsScreen(
             .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
+        AssistChip(onClick = { model.showCommandBrowser = true }, label = { Text("All commands") })
         ToolCategory.entries.forEach { cat ->
             FilterChip(
                 selected = model.toolCategory == cat,
@@ -192,6 +193,13 @@ fun ColumnScope.ToolsScreen(
     ) {
         when {
             query.isNotEmpty() -> {
+                item(key = "search_all_commands", contentType = "browse") {
+                    TextButton(onClick = {
+                        model.commandBrowser.selected = null
+                        model.commandBrowser.query = query
+                        model.showCommandBrowser = true
+                    }) { Text("Search all client commands for \"$query\"") }
+                }
                 if (matchingTools.isEmpty() && matchingScripts.isEmpty()) {
                     item(key = "empty_search", contentType = "empty") {
                         EmptyToolsCard(

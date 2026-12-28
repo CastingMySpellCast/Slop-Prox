@@ -170,6 +170,11 @@ class Pm3SessionManager(
         }
     }
 
+    suspend fun commandsFile(): File? = withContext(Dispatchers.IO) {
+        ensureReady()
+        nativeEngine.commandsFile
+    }
+
     suspend fun graph(): Pm3Graph? = withContext(Dispatchers.IO) {
         ensureReady()
         engine.graph()

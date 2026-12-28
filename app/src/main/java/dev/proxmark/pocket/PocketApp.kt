@@ -238,6 +238,9 @@ fun PocketApp(
         }
     }
     if (settings) Appearance(model) { settings = false }
+    if (model.showCommandBrowser) {
+        dev.proxmark.pocket.commands.CommandBrowserDialog(model) { model.showCommandBrowser = false }
+    }
     model.activePhoneNfcTask?.let { task ->
         dev.proxmark.pocket.nfc.PhoneNfcTaskSheet(
             task = task,
