@@ -1,0 +1,788 @@
+package dev.proxmark.pocket.tools
+
+import dev.proxmark.pocket.terminal.AnsiParser
+
+/**
+ * Coordinates structured [WorkflowContext] state transitions and contextual
+ * "If This → Then That" next steps for both connected Proxmark and standalone Phone NFC flows.
+ */
+object TagWorkflowEngine {
+    private fun quoteArg(arg: String): String =
+        if (arg.any { it.isWhitespace() } && !arg.startsWith("\"")) "\"$arg\"" else arg
+
+    fun parseTag(cleanText: String): DetectedTag? = TagParser.parseTag(cleanText)
+
+    fun ingest(current: WorkflowContext, command: String, rawOutput: String): WorkflowContext {
+        val clean = AnsiParser.stripAnsi(rawOutput)
+        val cmd = command.trim().lowercase()
+
+        var next = current.copy(lastCommand = command.trim(), lastWriteSucceeded = false)
+
+        TagParser.parseCapabilities(current.capabilities, cmd, clean)?.let { caps ->
+            next = next.copy(capabilities = caps)
+        }
+
+        when {
+            cmd.startsWith("hf 14a sniff") -> next = next.copy(lastTraceProtocol = "14a")
+            cmd.startsWith("hf 14b sniff") -> next = next.copy(lastTraceProtocol = "14b")
+            cmd.startsWith("hf 15 sniff") -> next = next.copy(lastTraceProtocol = "15")
+            cmd.startsWith("hf iclass sniff") -> next = next.copy(lastTraceProtocol = "iclass")
+            cmd.startsWith("hf felica sniff") -> next = next.copy(lastTraceProtocol = "felica")
+            cmd.startsWith("lf sniff") -> next = next.copy(lastTraceProtocol = "raw")
+            cmd.startsWith("lf read") -> next = next.copy(hasRawLfSamples = true)
+        }
+
+        val (foundDump, foundKey) = TagParser.extractSavedArtifacts(clean)
+        if (foundDump != null) next = next.copy(lastDumpFile = foundDump)
+        if (foundKey != null) next = next.copy(lastKeyFile = foundKey)
+
+        if (TagParser.isWriteCommand(cmd) && clean.isNotBlank() && !TagParser.hasWriteError(clean)) {
+            next = next.copy(lastWriteSucceeded = true)
+        }
+
+        val detected = TagParser.parseTag(clean)
+        if (detected != null) {
+            val lfCloneable = if (detected.cloneCommand != null && detected.frequency != TagFrequency.HF_13_56) {
+                detected
+            } else {
+                next.lastCloneableLfTag
+            }
+            val sameCard = current.detectedTag?.uidOrId.equals(detected.uidOrId, ignoreCase = true) &&
+                current.detectedTag?.family == detected.family
+            val updatedDump = if (sameCard || foundDump != null) next.lastDumpFile else null
+            val updatedKey = if (sameCard || foundKey != null) next.lastKeyFile else null
+            val hfDumpArtifact = if (foundDump != null &&
+                (detected.family == TagFamily.MIFARE_CLASSIC || detected.family == TagFamily.NTAG_ULTRALIGHT)
+            ) {
+                HfDumpArtifact(
+                    family = detected.family,
+                    title = detected.title,
+                    uidOrId = detected.uidOrId,
+                    dumpFile = foundDump,
+                    keyFile = updatedKey,
+                    mifareSizeFlag = detected.mifareSizeFlag
+                )
+            } else {
+                next.lastHfDump
+            }
+            next = next.copy(
+                detectedTag = detected,
+                lastCloneableLfTag = lfCloneable,
+                lastHfDump = hfDumpArtifact,
+                lastDumpFile = updatedDump,
+                lastKeyFile = updatedKey
+            )
+        } else if (foundDump != null) {
+            val active = next.detectedTag
+            if (active != null && (active.family == TagFamily.MIFARE_CLASSIC || active.family == TagFamily.NTAG_ULTRALIGHT)) {
+                next = next.copy(
+                    lastHfDump = HfDumpArtifact(
+                        family = active.family,
+                        title = active.title,
+                        uidOrId = active.uidOrId,
+                        dumpFile = foundDump,
+                        keyFile = next.lastKeyFile,
+                        mifareSizeFlag = active.mifareSizeFlag
+                    )
+                )
+            }
+        }
+
+        return next
+    }
+
+    private fun mfuSimType(title: String): Int = when {
+        title.contains("AES", ignoreCase = true) -> 14
+        title.contains("Ultralight C", ignoreCase = true) -> 13
+        title.contains("NTAG", ignoreCase = true) || title.contains("EV1", ignoreCase = true) -> 7
+        else -> 2
+    }
+
+    private fun verifyCommandFor(tag: DetectedTag): String = when (tag.family) {
+        TagFamily.MIFARE_CLASSIC -> "hf mf info"
+        TagFamily.NTAG_ULTRALIGHT -> "hf mfu info"
+        TagFamily.EM410X -> "lf em 410x reader"
+        TagFamily.HID_PROX -> "lf hid reader"
+        TagFamily.AWID -> "lf awid reader"
+        TagFamily.INDALA -> "lf indala reader"
+        TagFamily.IOPROX -> "lf io reader"
+        TagFamily.PARADOX -> "lf paradox reader"
+        TagFamily.PYRAMID -> "lf pyramid reader"
+        TagFamily.VIKING -> "lf viking reader"
+        TagFamily.FDXB -> "lf fdxb reader"
+        TagFamily.T55XX -> "lf t55xx detect"
+        else -> if (tag.frequency == TagFrequency.HF_13_56) "hf search" else "lf search"
+    }
+
+    fun suggestNextSteps(ctx: WorkflowContext, connected: Boolean = true): List<NextStepAction> {
+        val steps = mutableListOf<NextStepAction>()
+        val tag = ctx.detectedTag
+
+        // Standalone Phone NFC next steps when no Proxmark is connected
+        if (!connected && tag != null && tag.frequency == TagFrequency.HF_13_56) {
+            return suggestPhoneNfcNextSteps(ctx, tag)
+        }
+
+        // Sniff follow-ups
+        ctx.lastTraceProtocol?.let { proto ->
+            if (ctx.lastCommand?.contains("sniff", ignoreCase = true) == true) {
+                steps += NextStepAction(
+                    id = "trace_list_$proto",
+                    stepBadge = "Follow-up · Dissect",
+                    title = "Decode Captured Trace ($proto)",
+                    subtitle = "Inspect every frame captured during the sniff session.",
+                    command = "trace list -t $proto",
+                    isPrimary = true
+                )
+                steps += NextStepAction(
+                    id = "trace_save_$proto",
+                    stepBadge = "Save",
+                    title = "Save Trace to Vault",
+                    subtitle = "Store the capture in ~/.proxmark3/ for offline inspection.",
+                    command = "trace save -f capture_${proto}.trace"
+                )
+                if (proto == "iclass") {
+                    steps += NextStepAction(
+                        id = "iclass_loclass_followup",
+                        stepBadge = "Attack",
+                        title = "Run iCLASS Loclass",
+                        subtitle = "Recover iCLASS Elite/Legacy key from the captured MAC trace.",
+                        command = "hf iclass loclass"
+                    )
+                }
+            }
+        }
+
+        if (ctx.hasRawLfSamples && ctx.lastCommand?.lowercase()?.startsWith("lf read") == true) {
+            steps += NextStepAction(
+                id = "lf_raw_demod",
+                stepBadge = "Follow-up · Demod",
+                title = "Auto-Demodulate LF Buffer (ASK)",
+                subtitle = "Attempt ASK/Biphase/Manchester demodulation on your captured waveform.",
+                command = "data rawdemod --ab",
+                isPrimary = true
+            )
+            steps += NextStepAction(
+                id = "lf_raw_plot",
+                stepBadge = "Visualize",
+                title = "Plot Captured LF Waveform",
+                subtitle = "Inspect raw samples with pinch-zoom and bit-clock grid lines.",
+                command = "data plot"
+            )
+            steps += NextStepAction(
+                id = "lf_search_offline",
+                stepBadge = "Identify",
+                title = "Search Captured Buffer",
+                subtitle = "Run LF protocol detectors across the captured samples.",
+                command = "lf search -u"
+            )
+        }
+
+        if (tag == null) return steps
+
+        // Step 3 · Verify Clone (Proxmark read-back + dual-radio Phone NFC verify for HF tags)
+        if (ctx.lastWriteSucceeded) {
+            val verifyCmd = verifyCommandFor(tag)
+            steps += NextStepAction(
+                id = "verify_write_${tag.family.name}",
+                stepBadge = "Step 3 · Verify Clone",
+                title = "Verify Written Tag",
+                subtitle = "Read back the card on the ${tag.frequency.antennaHint} to confirm the clone succeeded.",
+                command = verifyCmd,
+                placementPrompt = "Leave the newly written card on the ${tag.frequency.antennaHint}.",
+                isPrimary = true
+            )
+            if (tag.frequency == TagFrequency.HF_13_56) {
+                steps += NextStepAction(
+                    id = "verify_phone_nfc_${tag.family.name}",
+                    stepBadge = "Dual-Radio · Phone NFC",
+                    title = "Verify Clone on Phone NFC",
+                    subtitle = "Tap the newly cloned HF card on your phone to confirm real-world UID, SAK, and NDEF response.",
+                    command = "Phone NFC → Identify & Verify",
+                    placementPrompt = "Hold the newly cloned HF card against the back of your phone.",
+                    phoneNfcKind = PhoneNfcStepKind.IDENTIFY_VERIFY
+                )
+            }
+        }
+
+        when (tag.family) {
+            TagFamily.MIFARE_CLASSIC -> {
+                val sizeFlag = tag.mifareSizeFlag ?: "--1k"
+                val hasDump = !ctx.lastDumpFile.isNullOrBlank()
+                val pendingHf = ctx.lastHfDump?.takeIf {
+                    it.family == TagFamily.MIFARE_CLASSIC &&
+                        !it.uidOrId.equals(tag.uidOrId, ignoreCase = true)
+                }
+
+                if (!hasDump && pendingHf != null) {
+                    val safeDump = quoteArg(pendingHf.dumpFile)
+                    val keyArg = pendingHf.keyFile?.let { " -k ${quoteArg(it)}" } ?: ""
+                    val srcSize = pendingHf.mifareSizeFlag ?: sizeFlag
+                    if (tag.magicType == MagicCardType.GEN1A) {
+                        steps += NextStepAction(
+                            id = "mf_write_pending_gen1a",
+                            stepBadge = "Ready · 1-Tap Clone",
+                            title = "Write ${pendingHf.title} to This Gen1A Blank",
+                            subtitle = "Clones saved dump `${pendingHf.dumpFile}` (UID ${pendingHf.uidOrId}) onto this Gen1A card.",
+                            command = "hf mf cload -f $safeDump",
+                            placementPrompt = "Keep this Gen1A magic blank steady on the HF (flat) antenna.",
+                            isPrimary = !ctx.lastWriteSucceeded,
+                            isDestructive = true
+                        )
+                    } else {
+                        steps += NextStepAction(
+                            id = "mf_write_pending_gen2",
+                            stepBadge = "Ready · 1-Tap Clone",
+                            title = "Write ${pendingHf.title} to This Blank",
+                            subtitle = "Restores saved dump `${pendingHf.dumpFile}` (UID ${pendingHf.uidOrId}) onto this Gen2/CUID card.",
+                            command = "hf mf restore $srcSize -f $safeDump$keyArg",
+                            placementPrompt = "Keep this Gen2 / CUID blank steady on the HF (flat) antenna.",
+                            isPrimary = !ctx.lastWriteSucceeded,
+                            isDestructive = true
+                        )
+                    }
+                }
+
+                if (!hasDump) {
+                    val primaryAvailable = !ctx.lastWriteSucceeded && pendingHf == null
+                    if (tag.magicType == MagicCardType.GEN1A) {
+                        steps += NextStepAction(
+                            id = "mf_step1_csave",
+                            stepBadge = "Step 1 · Instant Dump",
+                            title = "Dump Gen1A Card via Backdoor",
+                            subtitle = "Gen1A magic backdoor detected — dumps all sectors in ~1 second without cracking.",
+                            command = "hf mf csave $sizeFlag",
+                            placementPrompt = "Keep the Gen1A card steady on the HF (flat) antenna.",
+                            isPrimary = primaryAvailable
+                        )
+                    }
+                    val prngNote = when (tag.prngStrength?.lowercase()) {
+                        "weak" -> "Weak PRNG detected — Smart Keyring + nested will recover keys very quickly."
+                        "static" -> "Static nonce detected — Smart Keyring + staticnested will recover keys quickly."
+                        "hard", "hardened" -> "Hardened PRNG — tests your personal/Vault keyring first, then multi-core ARM NEON hardnested."
+                        else -> "Tests your personal + Vault Smart Keyring first, then runs darkside/nested/hardnested on all phone cores."
+                    }
+                    steps += NextStepAction(
+                        id = "mf_step1_autopwn",
+                        stepBadge = "Step 1 · Smart Autopwn",
+                        title = "Crack Keys & Dump Card",
+                        subtitle = prngNote,
+                        command = "hf mf autopwn $sizeFlag -f ${SmartKeyring.SMART_DICT_NAME}",
+                        placementPrompt = "Keep the MIFARE Classic card steady on the HF (flat) antenna.",
+                        isPrimary = primaryAvailable && tag.magicType != MagicCardType.GEN1A
+                    )
+                    steps += NextStepAction(
+                        id = "mf_step1_info",
+                        stepBadge = "Inspect",
+                        title = "Check PRNG & Magic Backdoor",
+                        subtitle = "Check if this card is already a Gen1A/Gen2/Gen4 magic blank.",
+                        command = "hf mf info"
+                    )
+                    steps += NextStepAction(
+                        id = "mf_step1_ndef",
+                        stepBadge = "Read",
+                        title = "Read NDEF / MAD Records",
+                        subtitle = "Decode URLs, contacts, or MAD directories if present.",
+                        command = "hf mf ndefread"
+                    )
+                } else {
+                    val dump = ctx.lastDumpFile!!
+                    val safeDump = quoteArg(dump)
+                    val keyArg = ctx.lastKeyFile?.let { " -k ${quoteArg(it)}" } ?: ""
+                    steps += NextStepAction(
+                        id = "mf_step2_cload",
+                        stepBadge = "Step 2 · Clone (Gen1A)",
+                        title = "Clone to Gen1A Magic Card",
+                        subtitle = "Uses saved dump `$dump`. Best for Chinese Gen1A magic blanks.",
+                        command = "hf mf cload -f $safeDump",
+                        placementPrompt = "Remove the original card and place a Gen1A magic blank on the HF (flat) antenna.",
+                        isPrimary = !ctx.lastWriteSucceeded,
+                        isDestructive = true
+                    )
+                    steps += NextStepAction(
+                        id = "mf_step2_restore",
+                        stepBadge = "Step 2 · Clone (Gen2 / CUID)",
+                        title = "Restore to Gen2 / CUID Blank",
+                        subtitle = "Writes dump `$dump` onto a Gen2 / CUID or standard card.",
+                        command = "hf mf restore $sizeFlag -f $safeDump$keyArg",
+                        placementPrompt = "Remove the original card and place a Gen2 / CUID magic blank on the HF (flat) antenna.",
+                        isDestructive = true
+                    )
+                    steps += NextStepAction(
+                        id = "mf_step2_sim",
+                        stepBadge = "Emulate",
+                        title = "Load & Simulate Dump on Proxmark",
+                        subtitle = "Uploads `$dump` into emulator memory and emulates UID ${tag.uidOrId}.",
+                        command = "hf mf eload -f $safeDump; hf mf sim $sizeFlag -u ${tag.uidOrId}"
+                    )
+                    steps += NextStepAction(
+                        id = "mf_step2_view",
+                        stepBadge = "Inspect",
+                        title = "View Saved Dump",
+                        subtitle = "Decode sectors, keys, and access bits from `$dump` offline.",
+                        command = "hf mf view -f $safeDump"
+                    )
+                }
+            }
+
+            TagFamily.NTAG_ULTRALIGHT -> {
+                val dump = ctx.lastDumpFile
+                val simType = mfuSimType(tag.title)
+                val pendingNtag = ctx.lastHfDump?.takeIf {
+                    it.family == TagFamily.NTAG_ULTRALIGHT &&
+                        !it.uidOrId.equals(tag.uidOrId, ignoreCase = true)
+                }
+                if (dump == null && pendingNtag != null) {
+                    val safePending = quoteArg(pendingNtag.dumpFile)
+                    steps += NextStepAction(
+                        id = "mfu_write_pending",
+                        stepBadge = "Ready · 1-Tap Clone",
+                        title = "Write ${pendingNtag.title} to This Blank",
+                        subtitle = "Restores saved dump `${pendingNtag.dumpFile}` onto this blank tag.",
+                        command = "hf mfu restore -f $safePending",
+                        placementPrompt = "Keep this blank NTAG/Ultralight steady on the HF (flat) antenna.",
+                        isPrimary = !ctx.lastWriteSucceeded,
+                        isDestructive = true
+                    )
+                }
+                if (dump == null) {
+                    steps += NextStepAction(
+                        id = "mfu_dump",
+                        stepBadge = "Step 1 · Dump",
+                        title = "Dump All Tag Pages",
+                        subtitle = "Read every memory page and save a copy to your Vault.",
+                        command = "hf mfu dump",
+                        placementPrompt = "Keep the ${tag.title} tag on the HF (flat) antenna.",
+                        isPrimary = !ctx.lastWriteSucceeded && pendingNtag == null
+                    )
+                    steps += NextStepAction(
+                        id = "mfu_ndef",
+                        stepBadge = "Read",
+                        title = "Read NDEF Payload",
+                        subtitle = "Decode URLs, text, Wi-Fi or contact records on the tag.",
+                        command = "hf mfu ndefread"
+                    )
+                    steps += NextStepAction(
+                        id = "mfu_info",
+                        stepBadge = "Inspect",
+                        title = "Detailed Chip & Password Info",
+                        subtitle = "Check version bytes, signature, lock bits, and counter.",
+                        command = "hf mfu info"
+                    )
+                } else {
+                    val safeDump = quoteArg(dump)
+                    steps += NextStepAction(
+                        id = "mfu_restore",
+                        stepBadge = "Step 2 · Clone",
+                        title = "Write Dump to Blank Tag",
+                        subtitle = "Restore `$dump` onto a compatible NTAG/Ultralight blank.",
+                        command = "hf mfu restore -f $safeDump",
+                        placementPrompt = "Remove the original tag and place a blank NTAG/Ultralight on the HF antenna.",
+                        isPrimary = !ctx.lastWriteSucceeded,
+                        isDestructive = true
+                    )
+                    steps += NextStepAction(
+                        id = "mfu_sim",
+                        stepBadge = "Emulate",
+                        title = "Load & Simulate Tag on Proxmark",
+                        subtitle = "Uploads `$dump` to emulator memory and simulates type $simType.",
+                        command = "hf mfu eload -f $safeDump; hf mfu sim -t $simType"
+                    )
+                    steps += NextStepAction(
+                        id = "mfu_nfc_decode",
+                        stepBadge = "Inspect",
+                        title = "Decode NDEF from Dump",
+                        subtitle = "Parse NDEF records offline from `$dump`.",
+                        command = "nfc decode -f $safeDump"
+                    )
+                }
+            }
+
+            TagFamily.DESFIRE -> {
+                steps += NextStepAction(
+                    id = "desfire_lsapp",
+                    stepBadge = "Step 1 · Enumerate",
+                    title = "List DESFire Applications (AIDs)",
+                    subtitle = "Discover installed applications and free memory.",
+                    command = "hf mfdes lsapp",
+                    isPrimary = true
+                )
+                steps += NextStepAction(
+                    id = "desfire_info",
+                    stepBadge = "Inspect",
+                    title = "Detailed DESFire Hardware Info",
+                    subtitle = "Check EV1/EV2/EV3 version, key settings, and ATS.",
+                    command = "hf mfdes info"
+                )
+            }
+
+            TagFamily.MIFARE_PLUS -> {
+                steps += NextStepAction(
+                    id = "mfp_info",
+                    stepBadge = "Step 1 · Inspect",
+                    title = "Inspect MIFARE Plus Security Level",
+                    subtitle = "Determine SL1/SL2/SL3 mode and compatibility.",
+                    command = "hf mfp info",
+                    isPrimary = true
+                )
+                steps += NextStepAction(
+                    id = "mfp_chk",
+                    stepBadge = "Audit",
+                    title = "Check Default Keys",
+                    subtitle = "Test known MIFARE Plus keys against sectors.",
+                    command = "hf mfp chk"
+                )
+            }
+
+            TagFamily.ICLASS -> {
+                steps += NextStepAction(
+                    id = "iclass_dump",
+                    stepBadge = "Step 1 · Dump",
+                    title = "Dump iCLASS Legacy Memory",
+                    subtitle = "Authenticate with standard key index 0 and dump blocks.",
+                    command = "hf iclass dump --ki 0",
+                    isPrimary = true
+                )
+                steps += NextStepAction(
+                    id = "iclass_sniff",
+                    stepBadge = "Capture",
+                    title = "Sniff Reader for Loclass",
+                    subtitle = "Capture authentication nonces between a reader and card (tap Stop when done).",
+                    command = "hf iclass sniff"
+                )
+            }
+
+            TagFamily.ISO15693 -> {
+                steps += NextStepAction(
+                    id = "hf15_dump",
+                    stepBadge = "Step 1 · Dump",
+                    title = "Dump ISO 15693 Blocks",
+                    subtitle = "Read all data blocks from this NFC-V tag.",
+                    command = "hf 15 dump",
+                    isPrimary = true
+                )
+            }
+
+            TagFamily.FELICA -> {
+                steps += NextStepAction(
+                    id = "felica_info",
+                    stepBadge = "Step 1 · Inspect",
+                    title = "Inspect FeliCa System Codes",
+                    subtitle = "Query system codes and services.",
+                    command = "hf felica rqsyscode",
+                    isPrimary = true
+                )
+            }
+
+            TagFamily.ISO14443A_OTHER -> {
+                steps += NextStepAction(
+                    id = "hf14a_info_more",
+                    stepBadge = "Step 1 · Inspect",
+                    title = "Deep ISO 14443-A Fingerprint",
+                    subtitle = "Read full ATS, magic tests, and card type hints.",
+                    command = "hf 14a info",
+                    isPrimary = true
+                )
+                steps += NextStepAction(
+                    id = "hf14a_emv",
+                    stepBadge = "Check",
+                    title = "Scan EMV / Payment Apps",
+                    subtitle = "Check if this ISO 14443-4 card exposes EMV contactless apps.",
+                    command = "emv scan"
+                )
+                steps += NextStepAction(
+                    id = "hf14a_sim_uid",
+                    stepBadge = "Emulate",
+                    title = "Simulate UID ${tag.uidOrId}",
+                    subtitle = "Emulate this UID on the HF antenna.",
+                    command = "hf 14a sim -t 1 --uid ${tag.uidOrId}"
+                )
+            }
+
+            TagFamily.ISO14443B -> {
+                steps += NextStepAction(
+                    id = "hf14b_info",
+                    stepBadge = "Inspect",
+                    title = "Read ISO 14443-B Details",
+                    subtitle = "Inspect PUPI, App Data, and Calypso info.",
+                    command = "hf 14b info",
+                    isPrimary = true
+                )
+            }
+
+            TagFamily.T55XX -> {
+                if (tag.passwordLocked) {
+                    steps += NextStepAction(
+                        id = "t55_chk_pwd",
+                        stepBadge = "Step 1 · Unlock",
+                        title = "Crack Default T55xx Passwords",
+                        subtitle = "This T5577 chip has password mode enabled. Try default passwords first.",
+                        command = "lf t55xx chk -f t55xx_default_pwds",
+                        placementPrompt = "Keep the locked T5577 tag on the LF (coil) antenna.",
+                        isPrimary = !ctx.lastWriteSucceeded
+                    )
+                    steps += NextStepAction(
+                        id = "t55_wipe_locked",
+                        stepBadge = "Reset",
+                        title = "Wipe / Reset T5577",
+                        subtitle = "Attempt factory reset of block 0 and memory blocks.",
+                        command = "lf t55xx wipe",
+                        placementPrompt = "Keep the T5577 tag on the LF (coil) antenna.",
+                        isDestructive = true
+                    )
+                } else {
+                    val pendingLf = ctx.lastCloneableLfTag
+                    if (pendingLf?.cloneCommand != null) {
+                        steps += NextStepAction(
+                            id = "t55_write_last_lf",
+                            stepBadge = "Ready · 1-Tap Clone",
+                            title = "Write ${pendingLf.title} to This Blank",
+                            subtitle = "Clones your previously scanned ${pendingLf.summaryBadge} onto this T5577.",
+                            command = pendingLf.cloneCommand,
+                            placementPrompt = "Keep this blank T5577 steady on the LF (coil) antenna.",
+                            isPrimary = !ctx.lastWriteSucceeded,
+                            isDestructive = true
+                        )
+                    }
+                    steps += NextStepAction(
+                        id = "t55_dump",
+                        stepBadge = "Inspect",
+                        title = "Dump T5577 Blocks",
+                        subtitle = "Read pages 0 and 1 (all 32-bit blocks) before writing.",
+                        command = "lf t55xx dump",
+                        isPrimary = !ctx.lastWriteSucceeded && pendingLf == null
+                    )
+                    steps += NextStepAction(
+                        id = "t55_wipe",
+                        stepBadge = "Clean",
+                        title = "Wipe T5577 to Blank",
+                        subtitle = "Reset configuration and zero blocks cleanly.",
+                        command = "lf t55xx wipe",
+                        placementPrompt = "Keep the T5577 tag on the LF (coil) antenna.",
+                        isDestructive = true
+                    )
+                }
+            }
+
+            TagFamily.EM410X,
+            TagFamily.HID_PROX,
+            TagFamily.AWID,
+            TagFamily.INDALA,
+            TagFamily.IOPROX,
+            TagFamily.PARADOX,
+            TagFamily.PYRAMID,
+            TagFamily.VIKING,
+            TagFamily.FDXB -> {
+                tag.cloneCommand?.let { cloneCmd ->
+                    steps += NextStepAction(
+                        id = "lf_clone_${tag.family.name}",
+                        stepBadge = "Step 1 · Clone to Blank",
+                        title = "Clone ${tag.title} to T5577",
+                        subtitle = "Writes ${tag.summaryBadge} directly onto a rewritable T5577 blank.",
+                        command = cloneCmd,
+                        placementPrompt = "1. Remove the original ${tag.title} card.\n2. Place a blank T5577 fob/card on the ${tag.frequency.antennaHint}.",
+                        isPrimary = !ctx.lastWriteSucceeded,
+                        isDestructive = true
+                    )
+                }
+                tag.simCommand?.let { simCmd ->
+                    steps += NextStepAction(
+                        id = "lf_sim_${tag.family.name}",
+                        stepBadge = "Emulate",
+                        title = "Simulate ${tag.title}",
+                        subtitle = "Broadcast ${tag.summaryBadge} from the Proxmark LF coil (tap Stop to end).",
+                        command = simCmd
+                    )
+                }
+                if (tag.family == TagFamily.HID_PROX && tag.rawHex != null) {
+                    steps += NextStepAction(
+                        id = "lf_hid_wiegand",
+                        stepBadge = "Decode",
+                        title = "Decode All Wiegand Formats",
+                        subtitle = "Inspect all matching Wiegand bit layouts for raw hex ${tag.rawHex}.",
+                        command = "wiegand decode --raw ${tag.rawHex}"
+                    )
+                }
+                steps += NextStepAction(
+                    id = "lf_check_blank",
+                    stepBadge = "Prepare Blank",
+                    title = "Check Blank T5577 First",
+                    subtitle = "Swap to your blank fob and verify it isn't password-locked before cloning.",
+                    command = "lf t55xx detect"
+                )
+            }
+        }
+
+        return steps
+    }
+
+    private fun suggestPhoneNfcNextSteps(ctx: WorkflowContext, tag: DetectedTag): List<NextStepAction> {
+        val steps = mutableListOf<NextStepAction>()
+        val dump = ctx.lastDumpFile
+        when (tag.family) {
+            TagFamily.MIFARE_CLASSIC -> {
+                val pendingHf = ctx.lastHfDump?.takeIf {
+                    it.family == TagFamily.MIFARE_CLASSIC &&
+                        !it.uidOrId.equals(tag.uidOrId, ignoreCase = true)
+                }
+                if (dump == null && pendingHf != null) {
+                    steps += NextStepAction(
+                        id = "phone_mfc_write_pending",
+                        stepBadge = "Phone NFC · 1-Tap Clone",
+                        title = "Write ${pendingHf.title} to This Blank",
+                        subtitle = "Clones saved dump `${pendingHf.dumpFile}` (UID ${pendingHf.uidOrId}) onto this Gen2/CUID blank.",
+                        command = "Phone NFC → Write Gen2/CUID (${pendingHf.dumpFile})",
+                        placementPrompt = "Hold this blank Gen2 / CUID card against the back of your phone.",
+                        isPrimary = true,
+                        isDestructive = true,
+                        phoneNfcKind = PhoneNfcStepKind.WRITE_MIFARE_CLASSIC,
+                        fileArg = pendingHf.dumpFile
+                    )
+                }
+                if (dump == null) {
+                    steps += NextStepAction(
+                        id = "phone_mfc_dump",
+                        stepBadge = "Phone NFC · Dump",
+                        title = "Dictionary Dump via Phone NFC",
+                        subtitle = "Tests custom_keys.dic & bundled .dic keys natively on your phone (fast resumable mode).",
+                        command = "Phone NFC → MIFARE Classic Dump",
+                        placementPrompt = "Hold the MIFARE Classic card against the back of your phone.",
+                        isPrimary = pendingHf == null,
+                        phoneNfcKind = PhoneNfcStepKind.DUMP_MIFARE_CLASSIC
+                    )
+                } else {
+                    steps += NextStepAction(
+                        id = "phone_mfc_clone",
+                        stepBadge = "Phone NFC · Clone",
+                        title = "Clone Dump → Gen2 / CUID Blank",
+                        subtitle = "Writes saved dump `$dump` (with Block 0 & Trailer toggles) via your phone's NFC radio.",
+                        command = "Phone NFC → Write Gen2/CUID ($dump)",
+                        placementPrompt = "Hold a blank Gen2 / CUID card against the back of your phone.",
+                        isPrimary = true,
+                        isDestructive = true,
+                        phoneNfcKind = PhoneNfcStepKind.WRITE_MIFARE_CLASSIC,
+                        fileArg = dump
+                    )
+                    steps += NextStepAction(
+                        id = "phone_mfc_inspect",
+                        stepBadge = "Vault · Offline",
+                        title = "Open Dump in Hex / Sector Editor",
+                        subtitle = "Inspect, edit UID/keys, diff, or convert `$dump` offline.",
+                        command = "hf mf view -f ${quoteArg(dump)}",
+                        phoneNfcKind = PhoneNfcStepKind.OPEN_VAULT_DUMP,
+                        fileArg = dump
+                    )
+                }
+            }
+            TagFamily.NTAG_ULTRALIGHT -> {
+                val pendingNtag = ctx.lastHfDump?.takeIf {
+                    it.family == TagFamily.NTAG_ULTRALIGHT &&
+                        !it.uidOrId.equals(tag.uidOrId, ignoreCase = true)
+                }
+                if (dump == null && pendingNtag != null) {
+                    steps += NextStepAction(
+                        id = "phone_ntag_write_pending",
+                        stepBadge = "Phone NFC · 1-Tap Clone",
+                        title = "Write ${pendingNtag.title} to This Blank",
+                        subtitle = "Writes user pages from `${pendingNtag.dumpFile}` onto this blank tag via Phone NFC.",
+                        command = "Phone NFC → Write NTAG (${pendingNtag.dumpFile})",
+                        placementPrompt = "Hold this blank NTAG / Ultralight tag against the back of your phone.",
+                        isPrimary = true,
+                        isDestructive = true,
+                        phoneNfcKind = PhoneNfcStepKind.WRITE_NTAG,
+                        fileArg = pendingNtag.dumpFile
+                    )
+                }
+                if (dump == null) {
+                    steps += NextStepAction(
+                        id = "phone_ntag_dump",
+                        stepBadge = "Phone NFC · Dump",
+                        title = "Dump NTAG / Ultralight Pages",
+                        subtitle = "Reads full page map via GET_VERSION + READ and saves to Vault.",
+                        command = "Phone NFC → NTAG Full Dump",
+                        placementPrompt = "Hold the ${tag.title} tag against the back of your phone.",
+                        isPrimary = pendingNtag == null,
+                        phoneNfcKind = PhoneNfcStepKind.DUMP_NTAG
+                    )
+                } else {
+                    steps += NextStepAction(
+                        id = "phone_ntag_write",
+                        stepBadge = "Phone NFC · Write",
+                        title = "Write Dump to Blank NTAG",
+                        subtitle = "Writes user pages from `$dump` directly using Phone NFC.",
+                        command = "Phone NFC → Write NTAG ($dump)",
+                        placementPrompt = "Hold a blank NTAG / Ultralight tag against the back of your phone.",
+                        isPrimary = true,
+                        isDestructive = true,
+                        phoneNfcKind = PhoneNfcStepKind.WRITE_NTAG,
+                        fileArg = dump
+                    )
+                    steps += NextStepAction(
+                        id = "phone_ntag_inspect",
+                        stepBadge = "Vault · Offline",
+                        title = "Open Dump in Page Editor",
+                        subtitle = "Edit pages, decode NDEF, or export Flipper `.nfc` from `$dump`.",
+                        command = "nfc decode -f ${quoteArg(dump)}",
+                        phoneNfcKind = PhoneNfcStepKind.OPEN_VAULT_DUMP,
+                        fileArg = dump
+                    )
+                }
+            }
+            TagFamily.DESFIRE, TagFamily.ISO14443A_OTHER, TagFamily.ISO14443B -> {
+                steps += NextStepAction(
+                    id = "phone_desfire_emv",
+                    stepBadge = "Phone NFC · Probe",
+                    title = "DESFire & EMV Deep Probe",
+                    subtitle = "Reads DESFire HW/SW/AIDs and EMV contactless PPSE/AID/masked PAN via ISO-DEP.",
+                    command = "Phone NFC → DESFire & EMV Probe",
+                    placementPrompt = "Hold the ISO-DEP / DESFire / payment card against the back of your phone.",
+                    isPrimary = true,
+                    phoneNfcKind = PhoneNfcStepKind.PROBE_DESFIRE_EMV
+                )
+            }
+            TagFamily.ISO15693 -> {
+                steps += NextStepAction(
+                    id = "phone_15693_dump",
+                    stepBadge = "Phone NFC · Dump",
+                    title = "Dump ISO 15693 (NfcV) Blocks",
+                    subtitle = "Reads ICODE / ST25TV / Tag-it system info and memory blocks into Vault.",
+                    command = "Phone NFC → ISO 15693 Dump",
+                    placementPrompt = "Hold the ISO 15693 tag against the back of your phone.",
+                    isPrimary = true,
+                    phoneNfcKind = PhoneNfcStepKind.DUMP_ISO15693
+                )
+            }
+            else -> {
+                if (dump != null) {
+                    steps += NextStepAction(
+                        id = "phone_generic_inspect",
+                        stepBadge = "Vault · Offline",
+                        title = "Inspect Saved Dump",
+                        subtitle = "Open `$dump` in the offline Dump Editor.",
+                        command = "Vault → $dump",
+                        isPrimary = true,
+                        phoneNfcKind = PhoneNfcStepKind.OPEN_VAULT_DUMP,
+                        fileArg = dump
+                    )
+                }
+            }
+        }
+        return steps
+    }
+
+    fun filterHardwareTools(
+        tools: List<ProxTool>,
+        capabilities: DeviceCapabilities,
+        showAll: Boolean
+    ): List<ProxTool> {
+        if (showAll || !capabilities.detected) return tools
+        return tools.filter { tool ->
+            when (tool.hardwareScope) {
+                HardwareScope.ANY -> true
+                HardwareScope.PM5 -> capabilities.isPm5
+                HardwareScope.RDV4 -> !capabilities.isPm5 &&
+                    (!capabilities.checkedRdv4Addons || capabilities.hasRdv4Flash || capabilities.hasRdv4Smartcard)
+            }
+        }
+    }
+}

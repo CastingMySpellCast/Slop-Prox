@@ -2,31 +2,190 @@ package dev.proxmark.pocket
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.PendingIntent
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
+import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import dev.proxmark.pocket.transport.UsbReaderDevice
+import dev.proxmark.pocket.transport.UsbSerialFinder
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Safe file staging utilities guarding untrusted Android DocumentProvider DISPLAY_NAME
+ * values against path traversal, null InputStreams, and unbounded memory reads.
+ */
+internal object FileStaging {
+    const val MAX_IMPORT_BYTES = 16L * 1024L * 1024L   // 16 MiB
+    const val MAX_FIRMWARE_BYTES = 8L * 1024L * 1024L  // 8 MiB per .elf image
+
+    fun sanitizeFileName(raw: String?, fallback: String): String {
+        val base = raw
+            ?.substringAfterLast('/')
+            ?.substringAfterLast('\\')
+            ?.trim()
+            .orEmpty()
+        val cleaned = base
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .trimStart('.')
+            .take(128)
+        return if (cleaned.isBlank() || cleaned == "." || cleaned == "..") fallback else cleaned
+    }
+
+    fun stageStream(
+        stream: InputStream?,
+        targetDir: File,
+        rawName: String?,
+        fallbackName: String,
+        maxBytes: Long
+    ): File? {
+        if (stream == null) return null
+        targetDir.mkdirs()
+        val safeName = sanitizeFileName(rawName, fallbackName)
+        val canonicalDir = targetDir.canonicalFile
+        val out = File(canonicalDir, safeName).canonicalFile
+        if (!out.path.startsWith(canonicalDir.path + File.separator)) {
+            return null
+        }
+        return try {
+            var total = 0L
+            val buf = ByteArray(16 * 1024)
+            stream.use { input ->
+                out.outputStream().use { output ->
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > maxBytes) {
+                            throw IllegalStateException("File exceeds maximum allowed size ($maxBytes bytes)")
+                        }
+                        output.write(buf, 0, n)
+                    }
+                }
+            }
+            out
+        } catch (_: Throwable) {
+            runCatching { out.delete() }
+            null
+        }
+    }
+
+    fun readBoundedBytes(stream: InputStream?, maxBytes: Long): ByteArray? {
+        if (stream == null) return null
+        return try {
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0L
+            stream.use { input ->
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > maxBytes) {
+                        return null
+                    }
+                    out.write(buf, 0, n)
+                }
+            }
+            out.toByteArray()
+        } catch (_: Throwable) {
+            null
+        }
+    }
+}
 
 class MainActivity : ComponentActivity() {
     private val model: PocketModel by viewModels()
-    private val nearby = registerForActivityResult(RequestPermission()) { model.showDevices() }
+    private var pendingUsbReader: UsbReaderDevice? = null
+    private var pendingFlashUnlock = false
+    private var pendingFlashForce = false
 
-    private val disconnects = object : BroadcastReceiver() {
+    private var requestedNotifications = false
+
+    private val nearby = registerForActivityResult(RequestPermission()) { model.showDevices(PickerTab.CLASSIC) }
+
+    private val notificationsPermission = registerForActivityResult(RequestPermission()) { /* non-blocking */ }
+
+    private val blePermissions = registerForActivityResult(RequestMultiplePermissions()) {
+        if (model.bleScanPermitted()) {
+            model.startBleScanning()
+        }
+    }
+
+    private val importDocument = registerForActivityResult(OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val imported = withContext(Dispatchers.IO) {
+                val name = FileStaging.sanitizeFileName(resolveFileName(uri), "imported.bin")
+                val bytes = runCatching {
+                    FileStaging.readBoundedBytes(contentResolver.openInputStream(uri), FileStaging.MAX_IMPORT_BYTES)
+                }.getOrNull()
+                if (bytes != null) name to bytes else null
+            }
+            if (imported != null) {
+                model.importWorkspaceFile(imported.first, imported.second)
+            } else {
+                model.error = "Could not import file (unreadable or larger than 16 MiB)."
+            }
+        }
+    }
+
+    private val pickFirmwareDocuments = registerForActivityResult(OpenMultipleDocuments()) { uris ->
+        if (uris.isNullOrEmpty()) return@registerForActivityResult
+        val unlock = pendingFlashUnlock
+        val force = pendingFlashForce
+        lifecycleScope.launch {
+            val paths = withContext(Dispatchers.IO) {
+                val stagedDir = File(cacheDir, "pm3-flash").apply { mkdirs() }
+                uris.mapIndexedNotNull { idx, uri ->
+                    val rawName = resolveFileName(uri)
+                    val stream = runCatching { contentResolver.openInputStream(uri) }.getOrNull()
+                    FileStaging.stageStream(
+                        stream = stream,
+                        targetDir = stagedDir,
+                        rawName = rawName,
+                        fallbackName = "firmware_$idx.elf",
+                        maxBytes = FileStaging.MAX_FIRMWARE_BYTES
+                    )?.absolutePath
+                }
+            }
+            if (paths.isNotEmpty()) {
+                model.flashFirmware(paths, unlock, force)
+            } else {
+                model.error = "Could not read selected firmware file(s)."
+            }
+        }
+    }
+
+    /** System Bluetooth & USB attach/detach broadcasts (require RECEIVER_EXPORTED on Android 13+). */
+    private val hardwareReceiver = object : BroadcastReceiver() {
         @SuppressLint("MissingPermission")
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
@@ -37,46 +196,224 @@ class MainActivity : ComponentActivity() {
                     val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
                     if (device?.address == peer.address) model.lostConnection()
                 }
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
+                    model.refreshUsbDevices()
+                }
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                    @Suppress("DEPRECATION")
+                    val detached = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)
+                    model.refreshUsbDevices()
+                    // Do not kill an active USB firmware flash: CMD_START_FLASH intentionally resets USB into bootloader.
+                    if (!model.flashing && detached != null && model.activeUsbDevice?.deviceId == detached.deviceId) {
+                        model.lostConnection()
+                    }
+                }
+            }
+        }
+    }
+
+    /** App-internal USB permission callback registered RECEIVER_NOT_EXPORTED to block broadcast spoofing. */
+    private val usbPermissionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != UsbSerialFinder.ACTION_USB_PERMISSION) return
+            val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+            if (model.flashing) {
+                if (!granted) {
+                    model.error = "Bootloader USB permission was denied — firmware flash cannot continue."
+                }
+                // SessionController.openBootloaderUsbLink polls UsbSerialFinder.hasPermission() and resumes.
+                return
+            }
+            val target = pendingUsbReader
+            pendingUsbReader = null
+            if (target == null) return
+            if (granted && UsbSerialFinder.hasPermission(context, target.device)) {
+                model.connectUsb(target)
+            } else {
+                model.error = "USB permission was denied for ${target.name}."
             }
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // These protected broadcasts originate in the platform Bluetooth process.
-        ContextCompat.registerReceiver(this, disconnects, IntentFilter().apply {
+        ContextCompat.registerReceiver(this, hardwareReceiver, IntentFilter().apply {
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
         }, ContextCompat.RECEIVER_EXPORTED)
+
+        ContextCompat.registerReceiver(
+            this,
+            usbPermissionReceiver,
+            IntentFilter(UsbSerialFinder.ACTION_USB_PERMISSION),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+
+        model.setUsbBootloaderPermissionHandler { dev -> requestBootloaderUsbPermission(dev) }
+        handleUsbAttachIntent(intent)
+
         setContent {
-            val dark = when (model.theme) {
-                Theme.System -> isSystemInDarkTheme()
-                Theme.Light -> false
-                Theme.Dark -> true
-            }
+            val dark = resolveEffectiveDark(model.theme, model.themeStyle, isSystemInDarkTheme())
             LaunchedEffect(dark) {
                 val bar = if (dark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0x22000000)
                 enableEdgeToEdge(bar, bar)
             }
-            PocketTheme(dark) {
-                PocketApp(model,
-                    connect = {
-                        if (Build.VERSION.SDK_INT >= 31 && !model.permitted()) {
-                            nearby.launch(Manifest.permission.BLUETOOTH_CONNECT)
-                        } else model.showDevices()
-                    },
+            // Keep screen awake during long RF operations (hardnested, sniff) and firmware flashing.
+            LaunchedEffect(model.busy, model.flashing) {
+                if (model.busy || model.flashing) {
+                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+            // Request POST_NOTIFICATIONS once on Android 13+ when a live hardware session begins
+            // so the active foreground service notification with its Stop action is visible.
+            LaunchedEffect(model.hardwareConnected, model.flashing) {
+                if ((model.hardwareConnected || model.flashing) &&
+                    !requestedNotifications &&
+                    Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    requestedNotifications = true
+                    notificationsPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+            PocketTheme(night = dark, style = model.themeStyle) {
+                PocketApp(
+                    model = model,
+                    connect = { model.showDevices(null) },
+                    connectTab = { tab -> model.showDevices(tab) },
                     bluetooth = { settings(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) },
-                    permissions = { settings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.parse("package:$packageName"))) },
-                    share = { report ->
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, report.shareText())
+                    permissions = {
+                        settings(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:$packageName")
+                            )
+                        )
+                    },
+                    requestBluetoothPermission = {
+                        if (Build.VERSION.SDK_INT >= 31) {
+                            nearby.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                        } else {
+                            model.showDevices(PickerTab.CLASSIC)
                         }
-                        startActivity(Intent.createChooser(intent, "Share diagnostic report"))
-                    })
+                    },
+                    requestBleScanPermission = {
+                        if (Build.VERSION.SDK_INT >= 31) {
+                            blePermissions.launch(
+                                arrayOf(
+                                    Manifest.permission.BLUETOOTH_SCAN,
+                                    Manifest.permission.BLUETOOTH_CONNECT
+                                )
+                            )
+                        } else {
+                            blePermissions.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION))
+                        }
+                    },
+                    connectUsb = { reader -> requestAndConnectUsb(reader) },
+                    pickImportFile = { importDocument.launch(arrayOf("*/*")) },
+                    pickFirmwareFiles = { unlock, force ->
+                        pendingFlashUnlock = unlock
+                        pendingFlashForce = force
+                        pickFirmwareDocuments.launch(arrayOf("*/*"))
+                    },
+                    share = { report -> sharePlainText(report.shareText(), "Share diagnostic report") },
+                    shareText = { text -> sharePlainText(text, "Share Proxmark output") },
+                    shareFile = { file -> shareWorkspaceFile(file) }
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleUsbAttachIntent(intent)
+    }
+
+    private fun handleUsbAttachIntent(intent: Intent?) {
+        if (intent?.action != UsbManager.ACTION_USB_DEVICE_ATTACHED) return
+        if (model.connected || model.busy || model.flashing) return
+        @Suppress("DEPRECATION")
+        val attached = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE) ?: return
+        model.refreshUsbDevices()
+        val match = model.usbDevices.firstOrNull { it.device.deviceId == attached.deviceId }
+            ?: UsbSerialFinder.connectedDevices(this).firstOrNull { it.device.deviceId == attached.deviceId }
+        if (match != null) {
+            requestAndConnectUsb(match)
+        }
+    }
+
+    private fun requestAndConnectUsb(reader: UsbReaderDevice) {
+        val manager = getSystemService(UsbManager::class.java)
+        if (manager == null) {
+            model.error = "USB Host is unavailable on this device."
+            return
+        }
+        if (manager.hasPermission(reader.device)) {
+            model.connectUsb(reader)
+        } else {
+            pendingUsbReader = reader
+            val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+            val intent = Intent(UsbSerialFinder.ACTION_USB_PERMISSION).setPackage(packageName)
+            val pi = PendingIntent.getBroadcast(this, 0, intent, flags)
+            manager.requestPermission(reader.device, pi)
+        }
+    }
+
+    private fun requestBootloaderUsbPermission(device: UsbDevice) {
+        val manager = getSystemService(UsbManager::class.java) ?: return
+        if (manager.hasPermission(device)) return
+        val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+        val intent = Intent(UsbSerialFinder.ACTION_USB_PERMISSION).setPackage(packageName)
+        val pi = PendingIntent.getBroadcast(this, 1, intent, flags)
+        manager.requestPermission(device, pi)
+    }
+
+    private fun resolveFileName(uri: Uri): String? = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        } ?: uri.lastPathSegment?.substringAfterLast('/')
+    }.getOrNull()
+
+    private fun shareWorkspaceFile(file: File) {
+        if (!file.isFile) {
+            model.error = "File is no longer available to share."
+            return
+        }
+        try {
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                this,
+                "$packageName.fileprovider",
+                file
+            )
+            val mime = when (file.extension.lowercase()) {
+                "json" -> "application/json"
+                "eml", "dic", "lua", "cmd", "txt", "log", "nfc", "rfid", "mct" -> "text/plain"
+                else -> "application/octet-stream"
+            }
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, file.name)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, "Export ${file.name}"))
+        } catch (t: Throwable) {
+            model.error = "Could not export ${file.name}: ${t.message ?: t::class.java.simpleName}"
+        }
+    }
+
+    private fun sharePlainText(text: String, chooserTitle: String) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        startActivity(Intent.createChooser(intent, chooserTitle))
     }
 
     private fun settings(intent: Intent) {
@@ -93,7 +430,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        unregisterReceiver(disconnects)
+        model.setUsbBootloaderPermissionHandler(null)
+        unregisterReceiver(hardwareReceiver)
+        unregisterReceiver(usbPermissionReceiver)
         super.onDestroy()
     }
 }

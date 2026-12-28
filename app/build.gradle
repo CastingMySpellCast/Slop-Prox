@@ -4,16 +4,190 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 
+def pm3SubmoduleDir = rootProject.file('third_party/proxmark3')
+def pm3GeneratedLuaDir = layout.buildDirectory.dir('generated/pm3-lualibs')
+def pm3GeneratedAssetsDir = layout.buildDirectory.dir('generated/pm3-assets')
+
+tasks.register('generatePm3LuaLibs') {
+    def cmdHeader = new File(pm3SubmoduleDir, 'include/pm3_cmd.h')
+    def cmdAwk = new File(pm3SubmoduleDir, 'client/pm3_cmd_h2lua.awk')
+    def keysDic = new File(pm3SubmoduleDir, 'client/dictionaries/mfc_default_keys.dic')
+    def keysAwk = new File(pm3SubmoduleDir, 'client/default_keys_dic2lua.awk')
+    inputs.files(cmdHeader, cmdAwk, keysDic, keysAwk)
+    outputs.dir(pm3GeneratedLuaDir)
+    doLast {
+        [cmdHeader, cmdAwk, keysDic, keysAwk].each { required ->
+            if (!required.exists()) {
+                throw new GradleException("Missing upstream Proxmark3 file: ${required}. Run: git submodule update --init --recursive")
+            }
+        }
+        def outDir = pm3GeneratedLuaDir.get().asFile
+        outDir.mkdirs()
+        def procCmd = new ProcessBuilder('awk', '-f', cmdAwk.absolutePath, cmdHeader.absolutePath)
+            .redirectErrorStream(true).start()
+        new File(outDir, 'pm3_cmd.lua').text = procCmd.inputStream.getText('UTF-8')
+        if (procCmd.waitFor() != 0) throw new GradleException('Failed generating pm3_cmd.lua')
+
+        def procKeys = new ProcessBuilder('awk', '-f', keysAwk.absolutePath, keysDic.absolutePath)
+            .redirectErrorStream(true).start()
+        new File(outDir, 'mfc_default_keys.lua').text = procKeys.inputStream.getText('UTF-8')
+        if (procKeys.waitFor() != 0) throw new GradleException('Failed generating mfc_default_keys.lua')
+    }
+}
+
+tasks.register('packagePm3Resources', Zip) {
+    dependsOn 'generatePm3LuaLibs'
+    archiveFileName.set('pm3-resources.zip')
+    destinationDirectory.set(pm3GeneratedAssetsDir)
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+
+    def clientDir = new File(pm3SubmoduleDir, 'client')
+    ['cmdscripts', 'dictionaries', 'lualibs', 'luascripts', 'resources'].each { sub ->
+        def dir = new File(clientDir, sub)
+        from(dir) { into(sub) }
+    }
+    from(pm3GeneratedLuaDir) { into('lualibs') }
+
+    doFirst {
+        if (!new File(clientDir, 'dictionaries').isDirectory()) {
+            throw new GradleException("Missing upstream Proxmark3 resources in ${clientDir}. Run: git submodule update --init --recursive")
+        }
+    }
+
+    doLast {
+        def stamp = 'pm3-' + archiveFile.get().asFile.length() + '-' +
+            new File(pm3SubmoduleDir, 'include/pm3_cmd.h').length()
+        new File(pm3GeneratedAssetsDir.get().asFile, 'pm3-resources.stamp').text = stamp + '\n'
+    }
+}
+
+def hostPm3BuildDir = layout.buildDirectory.dir('host-jni')
+def hostPm3LibName = System.getProperty('os.name').toLowerCase().contains('mac') ? 'libpm3_jni.dylib' : 'libpm3_jni.so'
+def hostPm3LibFile = layout.buildDirectory.file("host-jni/${hostPm3LibName}")
+
+tasks.register('buildHostPm3Jni') {
+    inputs.file(file('src/main/cpp/CMakeLists.txt'))
+    inputs.file(file('src/main/cpp/pm3_jni.c'))
+    inputs.file(new File(pm3SubmoduleDir, 'include/pm3_cmd.h'))
+    outputs.file(hostPm3LibFile)
+    doLast {
+        def buildDir = hostPm3BuildDir.get().asFile
+        buildDir.mkdirs()
+        def useNinja = ['sh', '-c', 'command -v ninja >/dev/null 2>&1'].execute().waitFor() == 0
+        def cfgCmd = ['cmake']
+        if (useNinja) cfgCmd.addAll(['-G', 'Ninja'])
+        cfgCmd.addAll([
+            '-S', file('src/main/cpp').absolutePath,
+            '-B', buildDir.absolutePath,
+            '-DCMAKE_BUILD_TYPE=Release',
+            "-DJAVA_HOME=${System.getProperty('java.home')}".toString()
+        ])
+        def cfgProc = new ProcessBuilder(cfgCmd).redirectErrorStream(true).start()
+        def cfgOut = cfgProc.inputStream.getText('UTF-8')
+        if (cfgProc.waitFor() != 0) {
+            throw new GradleException("Host CMake configure failed (ensure cmake, libbz2-dev, and liblz4-dev are installed):\n${cfgOut}")
+        }
+        def jobs = Runtime.runtime.availableProcessors().toString()
+        def buildProc = new ProcessBuilder(
+            'cmake', '--build', buildDir.absolutePath, '--target', 'pm3_jni', '-j', jobs
+        ).redirectErrorStream(true).start()
+        def buildOut = buildProc.inputStream.getText('UTF-8')
+        if (buildProc.waitFor() != 0) {
+            throw new GradleException("Host libpm3_jni build failed:\n${buildOut}")
+        }
+    }
+}
+
 android {
     namespace 'dev.proxmark.pocket'
     compileSdk 35
+    ndkVersion '27.2.12479018'
+
     defaultConfig {
         applicationId 'dev.proxmark.pocket'
         minSdk 26
         targetSdk 35
-        versionCode 4
-        versionName '0.3.0'
+        versionCode 9
+        versionName '1.4.0'
+
+        if (!project.hasProperty('splitAbis')) {
+            ndk {
+                abiFilters 'arm64-v8a', 'armeabi-v7a'
+            }
+        }
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_STL=c++_static'
+                targets 'pm3_jni'
+            }
+        }
     }
+
+    if (project.hasProperty('splitAbis')) {
+        splits {
+            abi {
+                enable true
+                reset()
+                include 'arm64-v8a', 'armeabi-v7a'
+                universalApk true
+            }
+        }
+    }
+
+    def releaseKeystorePath = (project.findProperty('PM3_KEYSTORE_PATH') ?: System.getenv('PM3_KEYSTORE_PATH'))?.toString()?.trim()
+    def releaseKeystorePassword = (project.findProperty('PM3_KEYSTORE_PASSWORD') ?: System.getenv('PM3_KEYSTORE_PASSWORD'))?.toString()
+    def releaseKeyAlias = (project.findProperty('PM3_KEY_ALIAS') ?: System.getenv('PM3_KEY_ALIAS'))?.toString()
+    def releaseKeyPassword = (project.findProperty('PM3_KEY_PASSWORD') ?: System.getenv('PM3_KEY_PASSWORD'))?.toString()
+    def hasCustomReleaseSigning = releaseKeystorePath && new File(releaseKeystorePath).isFile() &&
+        releaseKeystorePassword && releaseKeyAlias && releaseKeyPassword
+    def testReleaseKeystore = file('test-release.keystore')
+
+    signingConfigs {
+        if (hasCustomReleaseSigning) {
+            release {
+                storeFile file(releaseKeystorePath)
+                storePassword releaseKeystorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        } else if (testReleaseKeystore.isFile()) {
+            // Public deterministic test-release key so GitHub Release APKs are always
+            // signed, installable, upgrade-compatible, and running R8-compiled Compose.
+            release {
+                storeFile testReleaseKeystore
+                storePassword 'proxmark-pocket-test'
+                keyAlias 'proxmark-pocket-test'
+                keyPassword 'proxmark-pocket-test'
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (signingConfigs.findByName('release') != null) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+        }
+    }
+
+    sourceSets {
+        main {
+            assets.srcDirs += pm3GeneratedAssetsDir
+        }
+    }
+
     buildFeatures {
         compose true
         buildConfig true
@@ -23,7 +197,28 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = '17' }
-    testOptions.unitTests.includeAndroidResources = true
+    testOptions {
+        unitTests {
+            includeAndroidResources = true
+            all {
+                systemProperty 'pm3.host.lib', hostPm3LibFile.get().asFile.absolutePath
+                systemProperty 'pm3.resources.zip', new File(pm3GeneratedAssetsDir.get().asFile, 'pm3-resources.zip').absolutePath
+            }
+        }
+    }
+}
+
+tasks.configureEach { t ->
+    if ((t.name.startsWith('merge') && t.name.endsWith('Assets')) ||
+        t.name.contains('Lint') ||
+        t.name.startsWith('lint')
+    ) {
+        t.dependsOn 'packagePm3Resources'
+    }
+    if (t.name.startsWith('test') && t.name.endsWith('UnitTest')) {
+        t.dependsOn 'packagePm3Resources'
+        t.dependsOn 'buildHostPm3Jni'
+    }
 }
 
 dependencies {

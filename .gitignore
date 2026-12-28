@@ -1,11 +1,13 @@
 .gradle/
 **/build/
+**/.cxx/
 *.iml
 .idea/
 .kotlin/
 local.properties
 *.jks
 *.keystore
+!app/test-release.keystore
 *.apk
 captures/
 .DS_Store

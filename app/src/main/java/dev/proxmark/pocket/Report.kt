@@ -10,7 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 enum class TestKind(val command: String, val title: String, val summary: String, val icon: Int, val action: String, val hint: String) {
-    LINK("hw ping", "Connection test", "Check Bluetooth response time", R.drawable.ic_equalizer, "Test connection",
+    LINK("hw ping", "Connection test", "Check reader response time", R.drawable.ic_equalizer, "Test connection",
         "Send five short pings to the reader and measure the round-trip time."),
     ANTENNA("hw tune", "Antenna test", "Measure LF and HF voltage", R.drawable.ic_sensors, "Test antennas",
         "Move cards, tags and metal away from both antennas. This test briefly powers the LF and HF coils."),

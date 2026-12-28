@@ -31,26 +31,36 @@ import androidx.compose.ui.text.font.FontFamily
 @Composable
 fun CheckScreen(model: PocketModel, kind: TestKind, connect: () -> Unit) {
     val report = model.result
-    if (model.demo || report?.demo == true) DemoNotice()
+    val extras = LocalPocketExtras.current
     if (report != null) {
         Reading(report)
     } else {
-        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = colorScheme.surfaceContainerLowest) {
-            Column(Modifier.padding(22.dp)) {
+        Surface(
+            Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(22.dp),
+            color = colorScheme.surfaceContainerLowest,
+            border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = extras.cardBorderAlpha))
+        ) {
+            Column(Modifier.padding(18.dp)) {
                 BadgeIcon(kind)
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(14.dp))
                 Text(kind.summary, style = typography.titleLarge)
-                Text(kind.hint, Modifier.padding(top = 8.dp), color = colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(24.dp))
+                Text(kind.hint, Modifier.padding(top = 6.dp), color = colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(18.dp))
                 if (model.busy) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                     Text(model.progress ?: "Checking connection…", Modifier.padding(top = 10.dp), style = typography.labelLarge)
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Symbol(if (model.connected) R.drawable.ic_bluetooth_connected else R.drawable.ic_bluetooth_disabled,
-                            tint = colorScheme.primary)
+                        val icon = when {
+                            !model.connected -> R.drawable.ic_bluetooth_disabled
+                            model.transport == dev.proxmark.pocket.transport.TransportKind.USB_OTG -> R.drawable.ic_usb
+                            model.transport == dev.proxmark.pocket.transport.TransportKind.WIFI_TCP -> R.drawable.ic_wifi
+                            else -> R.drawable.ic_bluetooth_connected
+                        }
+                        Symbol(icon, tint = colorScheme.primary)
                         Spacer(Modifier.width(10.dp))
-                        Text(if (model.connected) model.deviceName else "Connect a reader to continue",
+                        Text(if (model.connected) model.deviceName else "Connect a Proxmark to run diagnostics",
                             style = typography.bodyMedium)
                     }
                 }
@@ -58,19 +68,14 @@ fun CheckScreen(model: PocketModel, kind: TestKind, connect: () -> Unit) {
         }
     }
     if (model.test == null) return
-    Spacer(Modifier.height(20.dp))
+    Spacer(Modifier.height(16.dp))
     when {
-        model.busy -> Action(if (model.connecting || model.demo) "Cancel" else "Cancel and disconnect",
+        model.busy -> Action(if (model.connecting) "Cancel" else "Cancel and disconnect",
             R.drawable.ic_close, model::cancel)
-        !model.connected -> {
-            Action("Connect device", R.drawable.ic_bluetooth, connect)
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                TextButton(onClick = model::startDemo) { Text("Try demo") }
-            }
-        }
+        !model.connected -> Action("Connect Proxmark", R.drawable.ic_bluetooth, connect)
         else -> {
             if (report != null && kind == TestKind.ANTENNA) {
-                Text(kind.hint, Modifier.padding(bottom = 14.dp), color = colorScheme.onSurfaceVariant, style = typography.bodyMedium)
+                Text(kind.hint, Modifier.padding(bottom = 12.dp), color = colorScheme.onSurfaceVariant, style = typography.bodyMedium)
             }
             Action(if (report == null) kind.action else "Run again", if (report == null) kind.icon else R.drawable.ic_refresh,
                 model::runCheck)
@@ -80,8 +85,14 @@ fun CheckScreen(model: PocketModel, kind: TestKind, connect: () -> Unit) {
 
 @Composable
 private fun Reading(report: Report) {
-    Surface(Modifier.fillMaxWidth(), color = colorScheme.surfaceContainerLowest, shape = RoundedCornerShape(28.dp)) {
-        Column(Modifier.padding(20.dp)) {
+    val extras = LocalPocketExtras.current
+    Surface(
+        Modifier.fillMaxWidth(),
+        color = colorScheme.surfaceContainerLowest,
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = extras.cardBorderAlpha))
+    ) {
+        Column(Modifier.padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BadgeIcon(report.kind)
                 Column(Modifier.padding(start = 12.dp)) {
@@ -89,23 +100,23 @@ private fun Reading(report: Report) {
                     Text(report.date(), style = typography.bodySmall, color = colorScheme.onSurfaceVariant)
                 }
             }
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(18.dp))
             Text(report.summary, style = typography.titleLarge, fontWeight = FontWeight.Medium)
             if (report.kind == TestKind.ANTENNA && report.samples.size == 256) {
-                Text("LF sweep", Modifier.padding(top = 20.dp), style = typography.labelLarge)
+                Text("LF sweep", Modifier.padding(top = 18.dp), style = typography.labelLarge)
                 Sweep(report.samples)
             }
             if (report.kind == TestKind.LINK) Pings(report.samples)
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
             SelectionContainer {
                 Column {
                     report.lines.forEach { (key, value) ->
                         HorizontalDivider(color = colorScheme.outlineVariant)
                         if (key == "Build") {
-                            Text(key, Modifier.padding(top = 14.dp), color = colorScheme.onSurfaceVariant)
-                            Text(value, Modifier.padding(top = 8.dp), fontFamily = FontFamily.Monospace, style = typography.bodySmall)
+                            Text(key, Modifier.padding(top = 12.dp), color = colorScheme.onSurfaceVariant)
+                            Text(value, Modifier.padding(top = 6.dp), fontFamily = FontFamily.Monospace, style = typography.bodySmall)
                         } else {
-                            Row(Modifier.fillMaxWidth().padding(vertical = 13.dp)) {
+                            Row(Modifier.fillMaxWidth().padding(vertical = 11.dp)) {
                                 Text(key, Modifier.weight(1f), style = typography.bodyMedium, color = colorScheme.onSurfaceVariant)
                                 Text(value, Modifier.weight(1.2f), style = typography.titleSmall, textAlign = TextAlign.End)
                             }
@@ -164,19 +175,62 @@ private fun Sweep(samples: List<Int>) {
     }
 }
 
-@Composable
-private fun DemoNotice() {
-    Text("Demo mode  ·  Sample data", Modifier.fillMaxWidth().padding(bottom = 12.dp)
-        .background(colorScheme.primaryContainer, CircleShape).padding(horizontal = 16.dp, vertical = 10.dp),
-        color = colorScheme.onPrimaryContainer, style = typography.labelLarge, textAlign = TextAlign.Center)
+private enum class HistoryTab(val label: String) {
+    REPORTS("Diagnostics"),
+    WALLET("Saved Wallet")
 }
 
 @Composable
 fun HistoryScreen(model: PocketModel) {
-    if (model.demo) DemoNotice()
+    val wallet = model.visibleSavedTags
+    var tab by remember { mutableStateOf(HistoryTab.REPORTS) }
+
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
+        HistoryTab.entries.forEachIndexed { idx, option ->
+            val label = when (option) {
+                HistoryTab.REPORTS -> "${option.label} (${model.visibleHistory.size})"
+                HistoryTab.WALLET -> "${option.label} (${wallet.size})"
+            }
+            SegmentedButton(
+                selected = tab == option,
+                onClick = { tab = option },
+                shape = SegmentedButtonDefaults.itemShape(idx, HistoryTab.entries.size),
+                icon = {}
+            ) {
+                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+
+    if (tab == HistoryTab.WALLET) {
+        if (wallet.isEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(top = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(84.dp).background(colorScheme.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+                    Symbol(R.drawable.ic_sensors, modifier = Modifier.size(40.dp), tint = colorScheme.primary)
+                }
+                Text("No saved cards yet", Modifier.padding(top = 20.dp), style = typography.titleLarge)
+                Text(
+                    "Scan any HF or LF tag in Guided mode and tap Save to Wallet for 1-tap cloning or emulation later.",
+                    Modifier.padding(top = 8.dp, bottom = 14.dp),
+                    textAlign = TextAlign.Center,
+                    color = colorScheme.onSurfaceVariant
+                )
+                FilledTonalButton(onClick = { model.startGuidedScan("auto") }) { Text("Scan a tag") }
+            }
+        } else {
+            SavedTagWalletSection(
+                tags = wallet,
+                onLoad = model::loadSavedTagIntoWorkflow,
+                onDelete = model::deleteSavedTag,
+                showHeading = false
+            )
+        }
+        return
+    }
+
     val items = model.visibleHistory
     if (items.isEmpty()) {
-        Column(Modifier.fillMaxWidth().padding(top = 68.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxWidth().padding(top = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.size(84.dp).background(colorScheme.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
                 Symbol(R.drawable.ic_history, modifier = Modifier.size(40.dp), tint = colorScheme.primary)
             }
