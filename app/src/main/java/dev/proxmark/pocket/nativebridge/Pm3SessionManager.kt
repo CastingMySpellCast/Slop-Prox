@@ -13,6 +13,9 @@ import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** A reader that did not connect; [output] is what the client printed while trying. */
+class Pm3ConnectException(message: String, val output: String) : IOException(message)
+
 /**
  * Coordinates the Iceman client (or the demo engine), its files and any active
  * socket bridge (Bluetooth Classic SPP, USB OTG, BLE, or Wi-Fi TCP).
@@ -91,7 +94,7 @@ class Pm3SessionManager(
         val result = engine.open(portSpec, onChunk)
         if (!result.ok) {
             closeInternal()
-            throw IOException(result.error ?: "Proxmark did not respond on ${link.label}.")
+            throw Pm3ConnectException(result.error ?: "Proxmark did not respond on ${link.label}.", result.output)
         }
         activeTransport = link.kind
         result
@@ -114,7 +117,7 @@ class Pm3SessionManager(
             if (!result.ok) {
                 closeInternal()
                 val reason = result.error ?: "Proxmark3 did not answer."
-                throw IOException("Could not connect to ${endpoint.label}.\n$reason")
+                throw Pm3ConnectException("Could not connect to ${endpoint.label}.\n$reason", result.output)
             }
             activeTransport = TransportKind.WIFI_TCP
             result

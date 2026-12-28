@@ -8,6 +8,8 @@ import androidx.compose.runtime.setValue
 import dev.proxmark.pocket.nativebridge.Pm3Event
 import dev.proxmark.pocket.nativebridge.Pm3FlashRequest
 import dev.proxmark.pocket.nativebridge.Pm3Graph
+import dev.proxmark.pocket.nativebridge.FirmwareMismatch
+import dev.proxmark.pocket.nativebridge.Pm3ConnectException
 import dev.proxmark.pocket.nativebridge.Pm3Observer
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
@@ -179,6 +181,41 @@ class SessionController(
     private var preferencesJob: Job? = null
 
     private val startOptionsStore = ClientStartOptionsStore(appContext)
+    /** Set when the reader's firmware and this app's client do not match. */
+    var firmwareWarning by mutableStateOf<FirmwareWarning?>(null)
+        private set
+    private var bleDevice: BleDeviceInfo? = null
+
+    fun dismissFirmwareWarning() {
+        firmwareWarning = null
+    }
+
+    private fun warningFor(mismatch: FirmwareMismatch) = FirmwareWarning(
+        mismatch = mismatch,
+        transport = transport,
+        label = deviceName,
+        usbDevice = activeUsbDevice.takeIf { transport == TransportKind.USB_OTG },
+        peer = peer.takeIf { transport == TransportKind.BLUETOOTH_CLASSIC },
+        bleDevice = bleDevice.takeIf { transport == TransportKind.BLE },
+        endpoint = networkEndpoint.takeIf { transport == TransportKind.WIFI_TCP },
+        reopenLink = reopenLink.takeIf {
+            transport == TransportKind.BLUETOOTH_CLASSIC || transport == TransportKind.BLE
+        }
+    )
+
+    /** [port] is the reader a typed `hw connect` went to. */
+    private fun noteFirmware(output: String, port: NetworkEndpoint? = null) {
+        if (demo) return
+        val mismatch = FirmwareMismatch.inspect(output) ?: return
+        firmwareWarning = if (port == null) warningFor(mismatch) else {
+            FirmwareWarning(mismatch, TransportKind.WIFI_TCP, port.label, endpoint = port)
+        }
+    }
+
+    // the port named by a typed `hw connect`, empty when it names none
+    private fun typedPort(command: String) =
+        command.substringAfter(" -p ", command.substringAfter(" --port ", "")).trim().substringBefore(' ')
+
     /** How the client is started, see [applyStartOptions]. */
     var startOptions by mutableStateOf(startOptionsStore.load())
         private set
@@ -382,7 +419,7 @@ class SessionController(
     private fun syncClientConnection(command: String = "") {
         if (demo || connecting || flashing || !session.hasNativeEngine) return
         val online = session.isConnected()
-        val port = command.substringAfter(" -p ", command.substringAfter(" --port ", "")).trim().substringBefore(' ')
+        val port = typedPort(command)
         val endpoint = NetworkEndpoint.fromPortSpec(port)
         if (hardwareConnected && !online) {
             appendOutput("\u001B[33m[!] The client closed the connection to the reader.\u001B[0m\n")
@@ -397,6 +434,7 @@ class SessionController(
             syncConnectedCapabilities(fromNative = true)
             syncForegroundService()
             if (endpoint != null) watchNetwork()
+            schedulePostConnectTelemetryProbe()
         }
     }
 
@@ -565,6 +603,7 @@ class SessionController(
         if (rawOutput.isBlank()) return
         telemetry = HardwareTelemetryParser.ingest(telemetry, rawOutput, command)
         workflow = TagWorkflowEngine.ingest(workflow, command, rawOutput)
+        if (command.startsWith("hw ")) noteFirmware(rawOutput)
     }
 
     private fun syncConnectedCapabilities(fromNative: Boolean = session.hasNativeEngine, handshakeOutput: String = "") {
@@ -666,6 +705,7 @@ class SessionController(
         peer = device
         activeDeviceLabel = device.name
         transport = TransportKind.BLUETOOTH_CLASSIC
+        firmwareWarning = null
         connecting = true
         launchAction(onLog) {
             awaitPendingDisconnect()
@@ -685,6 +725,7 @@ class SessionController(
                 ensureVocabularyLoaded()
                 legacyRadioConnected = false
                 syncConnectedCapabilities(fromNative = true, handshakeOutput = openRes.output)
+                noteFirmware(openRes.output)
             } else {
                 latency = radio.connect(device)
                 legacyRadioConnected = true
@@ -704,6 +745,7 @@ class SessionController(
         activeUsbDevice = reader.device
         activeDeviceLabel = reader.name
         transport = TransportKind.USB_OTG
+        firmwareWarning = null
         connecting = true
         launchAction(onLog) {
             awaitPendingDisconnect()
@@ -721,6 +763,7 @@ class SessionController(
                 clientVersion = session.clientVersion()
                 ensureVocabularyLoaded()
                 syncConnectedCapabilities(fromNative = true, handshakeOutput = openRes.output)
+                noteFirmware(openRes.output)
             } else {
                 link.close()
                 throw IOException("USB OTG requires the native Proxmark3 engine.")
@@ -737,7 +780,9 @@ class SessionController(
         probeJob?.cancel()
         clearOutput()
         activeDeviceLabel = device.name
+        bleDevice = device
         transport = TransportKind.BLE
+        firmwareWarning = null
         connecting = true
         launchAction(onLog) {
             awaitPendingDisconnect()
@@ -756,6 +801,7 @@ class SessionController(
                 clientVersion = session.clientVersion()
                 ensureVocabularyLoaded()
                 syncConnectedCapabilities(fromNative = true, handshakeOutput = openRes.output)
+                noteFirmware(openRes.output)
             } else {
                 link.close()
                 throw IOException("BLE requires the native Proxmark3 engine.")
@@ -777,6 +823,7 @@ class SessionController(
         networkEndpoint = endpoint
         activeDeviceLabel = endpoint.label
         transport = TransportKind.WIFI_TCP
+        firmwareWarning = null
         connecting = true
         launchAction(onLog) {
             awaitPendingDisconnect()
@@ -791,6 +838,7 @@ class SessionController(
                 clientVersion = session.clientVersion()
                 ensureVocabularyLoaded()
                 syncConnectedCapabilities(fromNative = true, handshakeOutput = openRes.output)
+                noteFirmware(openRes.output)
             } else {
                 throw IOException("Network connections require the native Proxmark3 engine.")
             }
@@ -836,6 +884,8 @@ class SessionController(
         reopenLink = null
         networkWatcher.stop()
         networkEndpoint = null
+        // a refused connect stays true until the next attempt
+        if (firmwareWarning?.mismatch == FirmwareMismatch.SOURCE) firmwareWarning = null
         verifyAfterCommand = false
         idleTail = ""
         pictures = emptyList()
@@ -1164,6 +1214,12 @@ class SessionController(
                         if (!res.output.endsWith("\n")) combinedOutput.append('\n')
                     }
                     if (execGeneration == gen) {
+                        if (subLower.startsWith("hw ")) {
+                            val connects = subLower.startsWith("hw connect")
+                            // a new attempt starts with a clean slate
+                            if (connects) firmwareWarning = null
+                            noteFirmware(res.output, if (connects) NetworkEndpoint.fromPortSpec(typedPort(sub)) else null)
+                        }
                         telemetry = HardwareTelemetryParser.ingest(telemetry, res.output, sub)
                         workflow = TagWorkflowEngine.ingest(workflow, sub, res.output)
                             .let { updated ->
@@ -1328,7 +1384,9 @@ class SessionController(
         tcpHost: String,
         tcpPort: Int,
         skipFpga: Boolean = false,
-        skipBwm: Boolean = false
+        skipBwm: Boolean = false,
+        // flash the reader a firmware warning is about, over the link it was found on
+        over: FirmwareWarning? = null
     ) {
         if (busy || imagePaths.isEmpty()) return
         probeJob?.cancel()
@@ -1354,14 +1412,17 @@ class SessionController(
             var finished = false
             try {
                 awaitPendingDisconnect()
-                val wireless = reopenLink?.takeIf {
+                val wireless = if (over != null) over.reopenLink else reopenLink?.takeIf {
                     transport == TransportKind.BLUETOOTH_CLASSIC || transport == TransportKind.BLE
                 }
                 // a reader that failed to connect, or waits in the bootloader, can still be flashed
-                val usb = activeUsbDevice
+                val usb = if (over != null) over.usbDevice else activeUsbDevice
                     ?: if (hardwareConnected || demo) null else {
                         UsbSerialFinder.connectedDevices(appContext).firstOrNull { it.isKnownProxmark }?.device
                     }
+                val network = if (over != null) over.endpoint else {
+                    networkEndpoint.takeIf { transport == TransportKind.WIFI_TCP }
+                }
                 val res = when {
                     demo -> session.flashOverTcp("demo", 18888, request, output)
                     usb != null -> {
@@ -1384,14 +1445,14 @@ class SessionController(
                             output
                         )
                     }
-                    transport == TransportKind.WIFI_TCP -> networkEndpoint?.let {
-                        session.flashOverNetwork(it.portSpec, request, output)
-                    } ?: session.flashOverTcp(tcpHost, tcpPort, request, output)
+                    network != null -> session.flashOverNetwork(network.portSpec, request, output)
+                    transport == TransportKind.WIFI_TCP -> session.flashOverTcp(tcpHost, tcpPort, request, output)
                     else -> throw IOException("Plug the reader in by USB, or connect it first.")
                 }
                 finished = true
                 flushPendingOutput()
                 if (res.ok) {
+                    firmwareWarning = null
                     appendOutput("\u001B[32m[+] Firmware flash finished. Reconnect to resume.\u001B[0m\n")
                 } else {
                     appendOutput("\u001B[31m[-] ${res.error ?: "Flash failed"}\u001B[0m\n")
@@ -1420,8 +1481,12 @@ class SessionController(
                 action()
             } catch (e: IOException) {
                 val dropped = linkDroppedWhileConnecting
+                // taken before disconnect() forgets the link
+                val refused = (e as? Pm3ConnectException)?.let { FirmwareMismatch.inspect(it.output) }
+                    ?.let(::warningFor)
                 onLog("Failed • ${e.message ?: "No reply"}")
                 disconnect()
+                if (refused != null) firmwareWarning = refused
                 val reason = e.message?.takeIf { it.isNotBlank() }
                     ?: "The reader stopped responding. Reconnect and try again."
                 error = if (dropped) "The reader link closed while connecting.\n$reason" else reason

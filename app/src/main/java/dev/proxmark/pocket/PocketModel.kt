@@ -174,6 +174,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun loadClientPreferences() { controller.loadClientPreferences() }
     fun applyPreference(change: PreferenceChange) { controller.applyPreference(change) }
     val startOptions get() = controller.startOptions
+    val firmwareWarning get() = controller.firmwareWarning
+    fun dismissFirmwareWarning() { controller.dismissFirmwareWarning() }
 
     /** Restarts the client with [options] and reconnects the reader that was in use. */
     fun applyStartOptions(options: ClientStartOptions) {
@@ -1204,7 +1206,13 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             .take(8)
     }
 
-    fun flashFirmware(imagePaths: List<String>, unlockBootloader: Boolean, force: Boolean) {
+    /** [overWarnedLink] flashes the reader [firmwareWarning] is about. */
+    fun flashFirmware(
+        imagePaths: List<String>,
+        unlockBootloader: Boolean,
+        force: Boolean,
+        overWarnedLink: Boolean = false
+    ) {
         if (busy || imagePaths.isEmpty()) return
         page = Page.COMMANDS
         test = null
@@ -1214,7 +1222,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             unlockBootloader = unlockBootloader,
             force = force,
             tcpHost = tcpHost,
-            tcpPort = tcpPort.toIntOrNull() ?: 18888
+            tcpPort = tcpPort.toIntOrNull() ?: 18888,
+            over = firmwareWarning?.takeIf { overWarnedLink }
         )
     }
 
