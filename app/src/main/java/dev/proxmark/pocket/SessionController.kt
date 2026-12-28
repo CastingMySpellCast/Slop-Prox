@@ -1786,11 +1786,14 @@ class SessionController(
                 }
                 is ReaderRoute.Wireless -> {
                     requireWirelessFlashing(target)
+                    requireNoFlashRefusal(prepared.copy(wireless = true))
                     session.closeAsync()
                     session.flashWireless({ _ -> runCatching { route.open() }.getOrNull() }, prepared, output)
                 }
                 is ReaderRoute.Tcp -> {
                     requireWirelessFlashing(target)
+                    val port = NetworkEndpoint(NetworkProtocol.TCP, route.host.trim(), route.port).portSpec
+                    requireNoFlashRefusal(prepared.copy(port = port))
                     session.flashOverTcp(route.host, route.port, prepared, output)
                 }
             }
@@ -1973,6 +1976,13 @@ class SessionController(
             throw IOException("Allow USB access, then try again.")
         }
         return route
+    }
+
+    // What the engine would refuse, asked while the link is still up: a refusal that comes back as
+    // the flash's result counts as a finished flash, which disconnects.
+    private suspend fun requireNoFlashRefusal(request: Pm3FlashRequest) {
+        // reads the images
+        withContext(Dispatchers.IO) { session.flashRefusal(request) }?.let { throw IOException(it) }
     }
 
     // the flasher refuses other readers only after they rebooted into their bootloader

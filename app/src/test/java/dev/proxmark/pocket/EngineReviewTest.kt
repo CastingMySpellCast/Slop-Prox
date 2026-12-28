@@ -1,10 +1,12 @@
 package dev.proxmark.pocket
 
 import android.os.Looper
+import dev.proxmark.pocket.firmware.FirmwareTarget
 import dev.proxmark.pocket.nativebridge.PM3_APP_SECRET
 import dev.proxmark.pocket.nativebridge.Pm3Client
 import dev.proxmark.pocket.nativebridge.Pm3Engine
 import dev.proxmark.pocket.nativebridge.Pm3Event
+import dev.proxmark.pocket.nativebridge.Pm3FlashRequest
 import dev.proxmark.pocket.nativebridge.Pm3Graph
 import dev.proxmark.pocket.nativebridge.Pm3Launcher
 import dev.proxmark.pocket.nativebridge.Pm3Migration
@@ -514,6 +516,32 @@ class EngineReviewTest {
         } finally {
             fetched.countDown()
             closed.countDown()
+            controller.shutdown()
+        }
+    }
+
+    @Test
+    fun aRefusedWirelessFlashKeepsTheReaderConnected() {
+        val refusal = "The bootloader can only be flashed over USB."
+        val engine = object : StubEngine() {
+            override fun isPm5() = true
+            override fun flashRefusal(request: Pm3FlashRequest) = refusal
+        }
+        val controller = SessionController(RuntimeEnvironment.getApplication(), manager(engine))
+        try {
+            eventually("startup") { controller.resourcesReady }
+            controller.connectTcp("reader", 18888)
+            eventually("the connection") { controller.hardwareConnected && !controller.busy }
+            for (target in listOf(FirmwareTarget.Current, FirmwareTarget.Ble("00:11:22:33:44:55", "PM5"))) {
+                controller.error = null
+                controller.flash(target, "reader", 18888, "image.elf") {
+                    Pm3FlashRequest("", listOf("image.elf"), unlockBootloader = true)
+                }
+                eventually("the refusal") { !controller.flashing }
+                assertEquals(refusal, controller.error)
+                assertTrue(target.toString(), controller.hardwareConnected && engine.online)
+            }
+        } finally {
             controller.shutdown()
         }
     }
