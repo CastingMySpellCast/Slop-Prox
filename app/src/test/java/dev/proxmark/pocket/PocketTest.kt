@@ -160,6 +160,15 @@ class PocketTest {
         ui.onNodeWithText("Try demo").assertDoesNotExist()
         ui.onNodeWithText("Phone NFC Standalone").assertIsDisplayed()
         screen("home")
+        // Home's shortcuts lead to the pages Tools lists
+        open("All")
+        assertEquals(Page.PHONE_NFC, model.page)
+        back()
+        tap("Tools")
+        open("Firmware")
+        ui.onNodeWithText("Firmware Flasher").assertIsDisplayed()
+        back()
+        tap("Home")
 
         // Connected (to the simulated reader, so Home says demo): no connect actions, and the live deck
         // is on the reader bench
