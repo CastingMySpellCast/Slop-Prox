@@ -49,6 +49,10 @@ fun PocketApp(
         ViewerScreen { viewing = false }
         return
     }
+    if (model.firmwareScreen) {
+        FirmwareScreen(model, shareFile) { model.firmwareScreen = false }
+        return
+    }
     var settings by rememberSaveable { mutableStateOf(false) }
     var clearing by remember(model.demo, model.page) { mutableStateOf(false) }
     var stopping by remember(model.progress != null) { mutableStateOf(false) }

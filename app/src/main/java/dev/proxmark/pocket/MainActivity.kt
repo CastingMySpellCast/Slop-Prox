@@ -29,6 +29,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import dev.proxmark.pocket.firmware.stageImages
 import dev.proxmark.pocket.transport.UsbReaderDevice
 import dev.proxmark.pocket.transport.UsbSerialFinder
 import java.io.ByteArrayOutputStream
@@ -162,24 +163,17 @@ class MainActivity : ComponentActivity() {
         val unlock = pendingFlashUnlock
         val force = pendingFlashForce
         lifecycleScope.launch {
-            val paths = withContext(Dispatchers.IO) {
-                val stagedDir = File(cacheDir, "pm3-flash").apply { mkdirs() }
-                uris.mapIndexedNotNull { idx, uri ->
-                    val rawName = resolveFileName(uri)
-                    val stream = runCatching { contentResolver.openInputStream(uri) }.getOrNull()
-                    FileStaging.stageStream(
-                        stream = stream,
-                        targetDir = stagedDir,
-                        rawName = rawName,
-                        fallbackName = "firmware_$idx.elf",
-                        maxBytes = FileStaging.MAX_FIRMWARE_BYTES
-                    )?.absolutePath
-                }
+            val images = withContext(Dispatchers.IO) {
+                val stagedDir = File(cacheDir, "pm3-flash/tools")
+                stagedDir.deleteRecursively()
+                stageImages(contentResolver, uris, stagedDir)
             }
-            if (paths.isNotEmpty()) {
-                model.flashFirmware(paths, unlock, force)
+            // never flash part of a selection
+            val problem = images.error
+            if (problem == null) {
+                model.flashFirmware(images.files.map { it.absolutePath }, unlock, force)
             } else {
-                model.error = "Could not read selected firmware file(s)."
+                model.error = problem
             }
         }
     }

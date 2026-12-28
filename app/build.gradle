@@ -198,6 +198,8 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7'
     implementation 'androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+    // standalone firmware images are shipped as standalone.tar.xz
+    implementation 'org.tukaani:xz:1.9'
 
     testImplementation compose
     testImplementation 'junit:junit:4.13.2'

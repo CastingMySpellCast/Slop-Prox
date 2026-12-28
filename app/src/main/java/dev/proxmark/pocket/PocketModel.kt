@@ -138,6 +138,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var tcpPort by mutableStateOf(prefs.getString("tcp_port", "18888") ?: "18888")
     var lastConnection by mutableStateOf(loadLastConnection())
         private set
+    /** The full-screen firmware and standalone page is open. */
+    var firmwareScreen by mutableStateOf(false)
 
     // Diagnostics & Tag Wallet state
     var reports by mutableStateOf(history.load())

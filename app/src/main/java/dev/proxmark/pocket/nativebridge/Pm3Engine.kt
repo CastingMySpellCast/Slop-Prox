@@ -28,7 +28,9 @@ data class Pm3FlashRequest(
     val skipFpga: Boolean = false,
     val skipBwm: Boolean = false,
     /** Bluetooth or BLE relayed through a local socket. */
-    val wireless: Boolean = false
+    val wireless: Boolean = false,
+    /** Flash with the iCopy-X (true) or the standard (false) client instead of the selected one. */
+    val icopyx: Boolean? = null
 )
 
 /** Things the client reports outside the output of a command. Calls arrive on reader threads. */
@@ -89,6 +91,9 @@ interface Pm3Engine {
     ): Pm3Result
     fun flash(request: Pm3FlashRequest, onChunk: (String) -> Unit): Pm3Result =
         flash(request.port, request.images, request.unlockBootloader, request.force, onChunk)
+    /** Runs one of the client's one-shot modes on [port]. */
+    fun oneShot(operation: Pm3OneShot, port: String, wireless: Boolean = false, onChunk: (String) -> Unit = {}): Pm3Result =
+        Pm3Result(-1, "", "This needs a real reader and the native client.")
 }
 
 /**

@@ -32,7 +32,7 @@ class Pm3SessionManager(
     @Volatile private var usingDemo: Boolean = false
     private val initMutex = kotlinx.coroutines.sync.Mutex()
 
-    /** While true the link belongs to the flasher and nothing may close it. */
+    /** While true the link belongs to the flasher or another one-shot run and nothing may close it. */
     @Volatile var isFlashing: Boolean = false
         private set
 
@@ -227,6 +227,13 @@ class Pm3SessionManager(
         linkProvider: (attempt: Int) -> HardwareLink?,
         request: Pm3FlashRequest,
         onChunk: (String) -> Unit
+    ): Pm3Result = overBridge(linkProvider) { port ->
+        nativeEngine.flash(request.copy(port = port), onChunk)
+    }
+
+    private fun overBridge(
+        linkProvider: (attempt: Int) -> HardwareLink?,
+        run: (port: String) -> Pm3Result
     ): Pm3Result {
         checkNotFlashing()
         closeInternal()
@@ -236,10 +243,42 @@ class Pm3SessionManager(
         isFlashing = true
         flashBridge.start()
         return try {
-            nativeEngine.flash(request.copy(port = flashBridge.pm3PortSpec), onChunk)
+            run(flashBridge.pm3PortSpec)
         } finally {
             isFlashing = false
             closeInternal()
+        }
+    }
+
+    /** Reboot to bootloader or a memory dump over the same reconnectable bridge as flashing. */
+    suspend fun oneShotOverBridge(
+        linkProvider: (attempt: Int) -> HardwareLink?,
+        operation: Pm3OneShot,
+        wireless: Boolean,
+        onChunk: (String) -> Unit
+    ): Pm3Result = withContext(Dispatchers.IO) {
+        ensureReady()
+        overBridge(linkProvider) { port -> nativeEngine.oneShot(operation, port, wireless, onChunk) }
+    }
+
+    suspend fun oneShotOverTcp(
+        host: String,
+        port: Int,
+        operation: Pm3OneShot,
+        onChunk: (String) -> Unit
+    ): Pm3Result = withContext(Dispatchers.IO) {
+        ensureReady()
+        if (usingDemo) {
+            return@withContext demoEngine.oneShot(operation, "demo", false, onChunk)
+        }
+        checkNotFlashing()
+        closeInternal()
+        usingDemo = false
+        isFlashing = true
+        try {
+            nativeEngine.oneShot(operation, "tcp:${host.trim()}:$port", false, onChunk)
+        } finally {
+            isFlashing = false
         }
     }
 

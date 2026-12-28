@@ -67,7 +67,9 @@ class ProcessPm3Engine(
                     Pm3Result(
                         if (run.status != 0) run.status else -1,
                         output,
-                        lastProblem(output) ?: "Proxmark3 did not answer."
+                        // the client's own last line does not say what to do about it
+                        if (VERSION_MISMATCH in output) MISMATCH_HINT
+                        else lastProblem(output) ?: "Proxmark3 did not answer."
                     )
                 }
             }
@@ -213,12 +215,25 @@ class ProcessPm3Engine(
             }
         }
         val extra = if (request.wireless) mapOf("PM3_WIRELESS_LINK" to "1") else emptyMap()
+        val program = when (request.icopyx) {
+            true -> ClientVariant.ICOPYX_TOOL
+            false -> ClientVariant.STANDARD_TOOL
+            null -> "proxmark3"
+        }
         flashing = true
         return try {
-            runOnce("proxmark3", args, extra, onChunk)
+            runOnce(program, args, extra, onChunk)
         } finally {
             flashing = false
         }
+    }
+
+    // reboot and memory dump runs can be stopped at any time, unlike a flash
+    override fun oneShot(operation: Pm3OneShot, port: String, wireless: Boolean, onChunk: (String) -> Unit): Pm3Result {
+        unavailable()?.let { return it }
+        close()
+        val extra = if (wireless) mapOf("PM3_WIRELESS_LINK" to "1") else emptyMap()
+        return runOnce("proxmark3", operation.arguments(port), extra, onChunk)
     }
 
     // runs the client or a host tool with arguments of its own to completion
@@ -262,18 +277,24 @@ class ProcessPm3Engine(
         }
     }
 
-    private fun lastProblem(output: String): String? = output.lineSequence()
-        .map { ANSI.replace(it, "").trim() }
-        .filter { it.startsWith("[!!]") || it.startsWith("[!]") }
-        .lastOrNull()
-        ?.substringAfter(']')
-        ?.trim()
-        ?.takeIf { it.isNotEmpty() }
+    private fun lastProblem(output: String): String? {
+        val problems = output.lineSequence()
+            .map { ANSI.replace(it, "").trim() }
+            .filter { it.startsWith("[!!]") || it.startsWith("[!]") }
+            .map { it.substringAfter(']').trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
+        // the flasher and memory dump end with a bare "Aborted on error", the reason comes before it
+        return problems.lastOrNull { !it.startsWith("Aborted on error") } ?: problems.lastOrNull()
+    }
 
     private companion object {
         const val CONNECT_TIMEOUT_MS = 60_000L
         const val DISCONNECT_TIMEOUT_MS = 15_000L
         const val INTERRUPT_TIMEOUT_MS = 3_000L
+        const val VERSION_MISMATCH = "with a version matching the client"
+        const val MISMATCH_HINT =
+            "The reader's firmware does not match this app. Flash it in Tools > Hardware > Firmware options."
         val ANSI = Regex("\u001B\\[[0-9;]*[A-Za-z]|\r")
     }
 }
