@@ -608,13 +608,18 @@ class Builder:
             env = {"CC": str(self.cc(abi)), "AR": str(self.tc / "llvm-ar"), "RANLIB": str(self.tc / "llvm-ranlib"),
                    "CC_FOR_BUILD": host, "CFLAGS_FOR_BUILD": quiet,
                    "CFLAGS": f"{quiet} -Wno-implicit-function-declaration -Wno-int-conversion",
-                   "LDFLAGS": "-Wl,-z,max-page-size=16384"}
+                   "LDFLAGS": "-Wl,-z,max-page-size=16384",
+                   # what configure cannot find out when cross compiling; its guess for getcwd
+                   # makes bash walk the parent directories, which an app may not read
+                   "bash_cv_getcwd_malloc": "yes", "bash_cv_job_control_missing": "present",
+                   "bash_cv_sys_named_pipes": "present", "bash_cv_func_sigsetjmp": "present",
+                   "bash_cv_dev_fd": "standard", "bash_cv_dev_stdin": "present"}
             self.run([bash / "configure", f"--host={ABIS[abi]['host']}", "--without-bash-malloc", "--disable-nls"],
                      f"{abi}-shell", cwd=build, env=env)
             self.run(["make", f"-j{self.jobs}"], f"{abi}-shell", cwd=build, env=env)
             shutil.copy2(build / "bash", out / "bash")
 
-        return self.step(f"{abi}-shell", [PINS["bash"][1], PINS["awk"][1]],
+        return self.step(f"{abi}-shell", [PINS["bash"][1], PINS["awk"][1], "getcwd"],
                          [out / n for n in SHELL_PROGRAMS], compile_programs)
 
     # ----------------------------------------------------------- Python modules

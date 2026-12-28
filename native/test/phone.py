@@ -112,6 +112,9 @@ class Phone(emulate.Runtime):
             os.mknod(dev / "tty", 0o666 | 0o020000, os.makedev(5, 0))
             (dev / "tty").chmod(0o666)
         mount("-t", "devpts", "-o", "newinstance,ptmxmode=0666,mode=0620", "devpts", at=dev / "pts")
+        for name, target in [("fd", "/proc/self/fd"), ("stdin", "fd/0"), ("stdout", "fd/1"), ("stderr", "fd/2")]:
+            if not (dev / name).is_symlink():
+                (dev / name).symlink_to(target)
         if not (dev / "ptmx").is_symlink():
             (dev / "ptmx").symlink_to("pts/ptmx")
         mount("-t", "proc", "proc", at=root / "proc")

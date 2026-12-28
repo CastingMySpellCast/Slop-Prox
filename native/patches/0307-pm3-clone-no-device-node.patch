@@ -1,0 +1,16 @@
+tools: pm3-clone does not need a device node under the Android app
+
+diff --git a/tools/pm3-clone.sh b/tools/pm3-clone.sh
+index 62da705..a89d52a 100755
+--- a/tools/pm3-clone.sh
++++ b/tools/pm3-clone.sh
+@@ -27,7 +27,8 @@ check_pm3() {
+     exit 1
+   fi
+ 
+-  if ! compgen -G "/dev/ttyACM*" >/dev/null; then
++  # the Android app reaches the Proxmark3 itself (it sets PM3_CLIENT), there is no device node
++  if [ -z "${PM3_CLIENT:-}" ] && ! compgen -G "/dev/ttyACM*" >/dev/null; then
+     echo "[!] Proxmark3 device node not found (expected /dev/ttyACM*)"
+     exit 1
+   fi

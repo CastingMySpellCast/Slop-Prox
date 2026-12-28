@@ -1,0 +1,29 @@
+mfulc_counterfeit_recovery: run without the CUDA tool
+
+diff --git a/client/pyscripts/mfulc_counterfeit_recovery.py b/client/pyscripts/mfulc_counterfeit_recovery.py
+index 0404310..1039d82 100755
+--- a/client/pyscripts/mfulc_counterfeit_recovery.py
++++ b/client/pyscripts/mfulc_counterfeit_recovery.py
+@@ -38,8 +38,11 @@ if sys.version_info < required_version:
+ 
+ tools = {
+     "mfulc_des_brute": find_tool("mfulc_des_brute"),
+-    "mfulc_des_brute_cuda": find_tool("mfulc_des_brute_cuda"),
+ }
++try:
++    tools["mfulc_des_brute_cuda"] = find_tool("mfulc_des_brute_cuda")
++except FileNotFoundError:
++    tools["mfulc_des_brute_cuda"] = None  # no CUDA build, a phone cannot have one
+ 
+ 
+ def extract_full_key(output: str) -> Optional[str]:
+@@ -540,6 +543,9 @@ def main():
+     get_frequent_chals = args.get_frequent_chals
+     pairs = args.unlock.split(',') if args.unlock else []
+     brute_tool = tools["mfulc_des_brute_cuda"] if use_cuda else tools["mfulc_des_brute"]
++    if brute_tool is None:
++        print("[-] mfulc_des_brute_cuda is not available, run without --cuda")
++        return
+ 
+     if get_frequent_chals and (offline or args.json or force or use_cuda):
+         print("[-] Error: --get_frequent_chal can only be combined with --challenges")
