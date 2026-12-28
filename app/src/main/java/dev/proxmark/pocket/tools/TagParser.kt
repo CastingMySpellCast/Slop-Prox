@@ -22,14 +22,14 @@ internal object TagParser {
         if (text.length <= MAX_LINE) return text
         val out = StringBuilder()
         var start = 0
-        while (start < text.length) {
-            val newline = text.indexOf('\n', start)
-            val end = if (newline < 0) text.length else newline
-            out.append(text, start, minOf(end, start + MAX_LINE))
-            if (newline >= 0) out.append('\n')
-            start = end + 1
+        for (i in text.indices) {
+            // a progress line is redrawn after a carriage return
+            if (text[i] == '\n' || text[i] == '\r') {
+                out.append(text, start, minOf(i, start + MAX_LINE)).append(text[i])
+                start = i + 1
+            }
         }
-        return out.toString()
+        return out.append(text, start, minOf(text.length, start + MAX_LINE)).toString()
     }
 
     private fun logLines(text: String): List<String> =
@@ -1141,7 +1141,8 @@ internal object TagParser {
         """skipping,\s+use|ends\s+before\s+block|time\s+out|all\s+zero\s+config\s+block""", RegexOption.IGNORE_CASE
     )
     // `hf mf restore` status table. Key B is tried first, so the last line of a block is its result.
-    private val restoreStatusRe = Regex("""(\d+)\s*\|[^|\n]*\|\s*\(\s*(ok|fail)\s*\)""")
+    // a match starts at the first digit of a number only, or a long run of digits takes seconds
+    private val restoreStatusRe = Regex("""(?<!\d)(\d++)\s*\|[^|\n]*\|\s*\(\s*(ok|fail)\s*\)""")
 
     fun hasWriteError(clean: String, lowerCmd: String = ""): Boolean {
         val said = clean.lines().filterNot { it.contains("Hint:") }

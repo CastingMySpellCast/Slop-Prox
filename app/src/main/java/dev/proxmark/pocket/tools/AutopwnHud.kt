@@ -41,7 +41,7 @@ object AutopwnHudParser {
     // merely appears elsewhere -- the final key table's legend ("N:Nested", "H:Hardnested") or a
     // found-key annotation ("used for nested / hardnested attack") -- never matches this, so it
     // cannot move the stage on its own.
-    private val enterModeRe = Regex("""enter\s+([a-z ]+?)\s+(?:key\s+)?recovery mode""", RegexOption.IGNORE_CASE)
+    private val enterModeRe = Regex("""enter\s+([a-z ]{1,40}?)\s+(?:key\s+)?recovery mode""", RegexOption.IGNORE_CASE)
 
     // every attack this HUD can show, from the first key check to the final dump; once a later
     // one is reached nothing that matches an earlier one -- a legend, a summary, a retry notice

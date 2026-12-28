@@ -69,7 +69,7 @@ object SmartKeyring {
     // printed as the dash placeholder, never as a hex string, so validHex12 alone (below) already
     // excludes an unfound column without needing to also check its result digit/letter.
     private val tableRowRe = Regex(
-        """^(?:\[\+])?\s*\d{3} \| \d{3} \| ([0-9A-F]{12}|-{12}) \| [^|\s] \| ([0-9A-F]{12}|-{12}) \| [^|\s]""",
+        """^(?:\[\+])?[ \t]*\d{3} \| \d{3} \| ([0-9A-F]{12}|-{12}) \| [^|\s] \| ([0-9A-F]{12}|-{12}) \| [^|\s]""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE)
     )
     private val validHex12 = Regex("""^[0-9A-F]{12}$""")

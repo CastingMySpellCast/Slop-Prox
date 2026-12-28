@@ -54,16 +54,19 @@ object HardwareTelemetryParser {
     // `hw tune` formats of cmdhw.c
     private val upstreamLf125Re = Regex("""125(?:\.00)?\s*kHz\s*\.+\s*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
     private val upstreamLf134Re = Regex("""134(?:\.\d+)?\s*kHz\s*\.+\s*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
-    private val upstreamLfOptRe = Regex("""([0-9]+(?:\.[0-9]+)?)\s*kHz\s+optimal\s*\.+\s*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
+    // starts at the first digit of a number only, or a long run of digits takes minutes
+    private val upstreamLfOptRe =
+        Regex("""(?<!\d)([0-9]++(?:\.[0-9]++)?)\s*kHz\s+optimal\s*\.+\s*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
     private val upstreamHfRe = Regex("""13\.56\s*MHz\s*\.+\s*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
 
     // Upstream `hw version` / `hw status` fields (cmdhw.c:182, 252, 1938-1994, 2114-2145)
     // the firmware's own version: "  OS......... Iceman/master/v4.x-n-ghash 2026-01-01 ..."
-    private val osRe = Regex("""^\s*(?:\[[+=*!#]\]\s*)?OS\s*[.:]+\s*(\S+)""", setOf(RegexOption.MULTILINE, RegexOption.IGNORE_CASE))
+    // `[ \t]` at the start of a line: `\s` runs on through blank lines, which takes seconds for thousands
+    private val osRe = Regex("""^[ \t]*(?:\[[+=*!#]\]\s*)?OS\s*[.:]+\s*(\S+)""", setOf(RegexOption.MULTILINE, RegexOption.IGNORE_CASE))
     private val mcuRe = Regex("""(?:uC:|MCU:)\s*([A-Za-z0-9/_-]+)""", RegexOption.IGNORE_CASE)
     // `hw status`: "[#] Current FPGA image" followed by "[#]   mode.................... X"
     private val fpgaRe = Regex(
-        """(?:FPGA\s+mode\s*[.:]+|Current FPGA image\s*\n\s*(?:\[#]\s*)?mode\s*\.+)[ \t]*(\S.*)""",
+        """(?:FPGA\s+mode\s*[.:]+|Current FPGA image[ \t\r]*\n[ \t]*(?:\[#]\s*)?mode\s*\.+)[ \t]*(\S.*)""",
         RegexOption.IGNORE_CASE
     )
     private val lfVerdictRe = Regex("""LF antenna\.{3,}\s*(ok|marginal|unusable)""", RegexOption.IGNORE_CASE)
@@ -85,7 +88,7 @@ object HardwareTelemetryParser {
     private val btAddonRe = Regex("""(?:Blue\s*Shark|FPC\s+USART\s+.*(?:enabled|present)|Communicating\s+with\s+PM3\s+over\s+FPC\s+UART|BT\s+add-?on\s*[.:]+\s*present)""", RegexOption.IGNORE_CASE)
 
     fun ingest(current: ProxmarkHardwareTelemetry, rawOutput: String, command: String = ""): ProxmarkHardwareTelemetry {
-        val text = AnsiParser.stripAnsi(rawOutput)
+        val text = TagParser.boundLines(AnsiParser.stripAnsi(rawOutput))
         if (text.isBlank()) return current
 
         var next = current

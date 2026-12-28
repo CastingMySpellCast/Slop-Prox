@@ -1,5 +1,7 @@
 package dev.proxmark.pocket.tools
 
+import dev.proxmark.pocket.HardwareTelemetryParser
+import dev.proxmark.pocket.ProxmarkHardwareTelemetry
 import java.io.File
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -651,5 +653,17 @@ class TagWorkflowEngineTest {
         val blank = ingest(loaded, "hf mf info", fixture("hf/mf-info-gen1a"))
         val write = blank.nextSteps().first { it.id == "mf_write_pending_gen1a" }
         assertEquals("hf mf cload -f /d/hf-mf-DEADBEEF-dump.bin", write.command)
+    }
+
+    // the parsers run on the main thread after every command: a long or mostly empty output must not stop it
+    @Test(timeout = 20_000) fun longLinesAndRunsOfBlankLinesAreReadInNoTime() {
+        val save = "\n" + savedLine("/d/hf-mf-DEADBEEF-dump.bin")
+        val outputs = listOf("1".repeat(100_000), "AB ".repeat(40_000), "a/".repeat(50_000), "\n".repeat(20_000))
+        for (output in outputs) {
+            HardwareTelemetryParser.ingest(ProxmarkHardwareTelemetry(), output, "hw status")
+            SmartKeyring.extractKeysFromOutput(output)
+            TagParser.hasWriteError(TagParser.boundLines(output), "hf mf restore")
+            assertEquals("/d/hf-mf-DEADBEEF-dump.bin", ingest(scanned(), "hf mf dump", output + save).lastDumpFile)
+        }
     }
 }
