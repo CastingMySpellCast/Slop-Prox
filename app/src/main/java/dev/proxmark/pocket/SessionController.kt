@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.proxmark.pocket.nativebridge.InputPrompt
+import dev.proxmark.pocket.nativebridge.InputPrompts
 import dev.proxmark.pocket.nativebridge.Pm3Event
 import dev.proxmark.pocket.nativebridge.Pm3FlashRequest
 import dev.proxmark.pocket.nativebridge.Pm3Graph
@@ -1343,7 +1344,7 @@ class SessionController(
         }
         takesText = session.takesText()
         promptCheck = scope.launch {
-            delay(PROMPT_SETTLE_MS)
+            delay(InputPrompts.SETTLE_MS)
             inputPrompt = session.inputPrompt()
             takesText = session.takesText()
         }
@@ -1376,7 +1377,6 @@ class SessionController(
         private const val GUIDED_MAX_CHARS = 16_384
         private const val GUIDED_MAX_LINES = 64
         private const val STREAM_FLUSH_INTERVAL_MS = 24L
-        private const val PROMPT_SETTLE_MS = 200L
         private const val PLOT_REFRESH_MS = 60L
         private const val WAVEFORM_MAX_SAMPLES = 65_536
         private const val BOOTLOADER_WAIT_MS = 25_000L

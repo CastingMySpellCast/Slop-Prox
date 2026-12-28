@@ -273,6 +273,32 @@ class ConsoleInputTest {
         assertTrue(exits.isNotEmpty())
     }
 
+    @Test
+    fun stopPressesEnterWhileAScriptIsOnlyHalfwayThroughALine() {
+        // Lua's print writes its text before its end of line; here the line stays open
+        script(
+            "dots",
+            "io.write('working') io.flush()\nwhile not core.kbd_enter_pressed() do\n  io.write('.') io.flush()\n" +
+                "  local t = os.clock() while os.clock() - t < 0.02 do end\nend\nprint('stopped')\n"
+        )
+        val running = Running("script run dots").await("working...")
+        engine.cancel()
+        assertTrue(running.finish(), "stopped" in running.output)
+        assertTrue("The client must not have been restarted", exits.isEmpty())
+        assertCleanNext()
+    }
+
+    @Test
+    fun stopEndsTheClientOnceAScriptRestsOnAnOpenLine() {
+        // a read the source check does not see
+        script("quiet", "local read = io.read\nio.write('Card in place ') io.flush()\nread()\nprint('programmed')\n")
+        val running = Running("script run quiet").await("Card in place")
+        Thread.sleep(3 * InputPrompts.SETTLE_MS)
+        engine.cancel()
+        assertFalse(running.finish(), "programmed" in running.output)
+        assertTrue(exits.isNotEmpty())
+    }
+
     private fun assertCleanNext() {
         val next = engine.execute("wiegand list")
         assertEquals(0, next.status)

@@ -43,6 +43,8 @@ class Pm3Client(
         var exited = false
         // the output printed last, to see whether the command is asking something
         val tail = StringBuilder()
+        // when the last of it came
+        var printedAt = 0L
         // a question was answered, so more may follow that an Enter would answer too
         var answered = false
         // input was sent that the command may not have read
@@ -169,7 +171,7 @@ class Pm3Client(
                 if (run == null || run.done || run.markPending) return@withLock false
                 if (rawKey && !InputPrompts.readsArrowKeys(run.line)) return@withLock false
                 if (!rawKey && unread && !readsLines(run)) return@withLock false
-                run.answered = run.answered || asked(run) != null
+                run.answered = run.answered || asks(run)
                 run.unread = run.unread || unread
                 run.rawKeys = run.rawKeys || rawKey
                 run.tail.setLength(0)
@@ -213,7 +215,16 @@ class Pm3Client(
 
     // lock is held
     private fun answers(run: Run): Boolean =
-        !run.done && (!run.draining && run.readsLines || run.answered || asked(run) != null)
+        !run.done && (!run.draining && run.readsLines || run.answered || asks(run))
+
+    // lock is held. Whether a question stands, for what an Enter would do: Lua's print
+    // writes its text and its end of line apart, so a merely unfinished line has to stay so.
+    private fun asks(run: Run): Boolean =
+        !run.done && InputPrompts.detect(
+            run.tail.toString(),
+            if (run.draining) "" else run.line,
+            anyOpenLine = System.nanoTime() - run.printedAt >= TimeUnit.MILLISECONDS.toNanos(InputPrompts.SETTLE_MS)
+        ) != null
 
     // lock is held
     private fun readsLines(run: Run): Boolean =
@@ -354,6 +365,7 @@ class Pm3Client(
         (0..data.size - part.size).firstOrNull { at -> part.indices.all { data[at + it] == part[it] } } ?: -1
 
     private fun Run.remember(data: ByteArray) {
+        printedAt = System.nanoTime()
         tail.append(String(data, Charsets.UTF_8))
         if (tail.length > TAIL_CHARS) tail.delete(0, tail.length - TAIL_CHARS)
     }

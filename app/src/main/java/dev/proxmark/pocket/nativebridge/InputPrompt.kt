@@ -27,6 +27,9 @@ data class InputPrompt(
  * while one is showing.
  */
 object InputPrompts {
+    /** How long output has to rest on an unfinished line before it is taken for a question. */
+    const val SETTLE_MS = 200L
+
     /** The commands that read single keys, arrows and Esc included, while they run. */
     fun readsArrowKeys(command: String): Boolean = command.trim().lowercase().startsWith("hf iclass tagsim")
 
@@ -53,9 +56,11 @@ object InputPrompts {
 
     /**
      * [tail] is the output [command] printed last, escape codes and all. Null while the
-     * command is working, and when Enter is simply how it is stopped.
+     * command is working, and when Enter is simply how it is stopped. Without
+     * [anyOpenLine] only the wordings of a question count, not merely that a script
+     * has left a line unfinished.
      */
-    fun detect(tail: String, command: String): InputPrompt? {
+    fun detect(tail: String, command: String, anyOpenLine: Boolean = true): InputPrompt? {
         val line = command.trim().lowercase()
         if (readsArrowKeys(line)) return null
         val lines = escapes.replace(tail, "").replace("\r\n", "\n").split('\n')
@@ -91,7 +96,7 @@ object InputPrompts {
                 else prompt("Use $value" to "")
             }
             // any other unfinished line of a script is taken for a question
-            waiting && isScript(line) -> prompt()
+            anyOpenLine && waiting && isScript(line) -> prompt()
             else -> null
         }
     }
@@ -106,7 +111,7 @@ object InputPrompts {
 
     private fun pythonReads(source: String): Boolean = pythonRead.containsMatchIn(source)
 
-    private val luaRead = Regex("""\bio\.read\s*\(""")
+    private val luaRead = Regex("""\bio\.(stdin:)?read\s*\(""")
     private val luaInput = Regex("""\butils\.input\s*\(""")
     private val luaConfirm = Regex("""\butils\.confirm\s*\(""")
     private val pythonRead = Regex("""(?<![\w.])input\s*\(""")
