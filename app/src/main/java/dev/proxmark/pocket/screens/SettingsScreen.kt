@@ -34,11 +34,8 @@ fun SettingsScreen(app: AppScope) {
     val model = app.model
     Body {
         Text("Interface mode", Modifier.padding(bottom = 8.dp), style = typography.titleMedium)
-        Choice(listOf(false, true), model.fieldMode, { if (it) "Field Mode" else "Full Suite" }, Modifier.fillMaxWidth()) {
-            model.setFieldMode(it)
-            // The cockpit takes the place of the page Settings was opened from.
-            if (it) model.back()
-        }
+        Choice(listOf(false, true), model.fieldMode, { if (it) "Field Mode" else "Full Suite" }, Modifier.fillMaxWidth(),
+            select = model::setFieldMode)
         Note(if (model.fieldMode) "One-handed cockpit with large scan buttons, the card in focus and its next actions."
             else "All pages. Field Mode is one tap away in the top bar.", Modifier.padding(top = 6.dp))
         SectionTitle("Appearance")

@@ -34,8 +34,8 @@ fun PocketApp(app: AppScope) {
         else model.back()
     }
 
-    // Field Mode's one-handed cockpit stands in for the pages, but not for a diagnostic, Settings or the model.
-    if (model.fieldMode && !model.detail && page != Page.SETTINGS && page != Page.VIEWER && page != Page.KIT) {
+    // Field Mode's one-handed cockpit stands in for the pages, but not for a diagnostic, Settings or the guide.
+    if (model.fieldMode && !model.detail && !page.besideCockpit) {
         BackHandler {
             if (model.progress != null) stopping = true else model.setFieldMode(false)
         }
@@ -91,7 +91,8 @@ private fun Shell(app: AppScope, back: () -> Unit) {
     val page = model.page
     // A diagnostic or saved report covers the page it was opened from.
     val check = model.test ?: model.result?.kind
-    val nested = model.detail || page !in model.menu
+    // In Field Mode the pages here are open over the cockpit, so they only lead back to it.
+    val nested = model.detail || model.fieldMode || page !in model.menu
     val wide = LocalConfiguration.current.screenWidthDp >= 600
     val cramped = cramped()
     // On the start page too while a command runs, where Back would otherwise leave the app without asking.

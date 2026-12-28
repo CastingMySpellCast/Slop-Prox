@@ -719,6 +719,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun setFieldMode(enabled: Boolean) {
         fieldMode = enabled
         prefs.edit().putBoolean("field_mode", enabled).apply()
+        // The cockpit takes the place of what is open, so close Settings or the guide if they are.
+        if (enabled) stack = stack.filterNot { it.besideCockpit }
     }
 
     fun showInMenu(page: Page, show: Boolean) {

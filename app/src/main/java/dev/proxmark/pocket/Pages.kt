@@ -92,6 +92,10 @@ enum class Page(
     KIT("UI kit", R.drawable.ic_grid_view, Place.Under(SETTINGS), "Components, colors and icons", debug = true,
         status = false, content = { KitScreen() });
 
+    /** Settings, the guide and what they list. Field Mode shows these as they are, over its cockpit. */
+    val besideCockpit: Boolean
+        get() = this == SETTINGS || this == GUIDE || (place as? Place.Under)?.parent?.besideCockpit == true
+
     companion object {
         /** The bottom of the back stack. */
         val start = HOME

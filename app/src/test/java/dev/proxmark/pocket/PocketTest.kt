@@ -630,6 +630,35 @@ class PocketTest {
         assertEquals("hf mf autopwn", model.activeCommandLabel)
     }
 
+    @Test fun fieldModeOpensSettingsAndTheGuideOverTheCockpit() {
+        ui.runOnIdle { model.setFieldMode(true) }
+        ui.onNodeWithContentDescription("Settings").performClick()
+        open("Pairing steps and help")
+        ui.onNodeWithText("Pair a Blue Shark").assertIsDisplayed()
+        // Nothing here switches pages under the cockpit, so only Back is offered.
+        menu(Page.TOOLS).assertDoesNotExist()
+        open("Connection problems")
+        ui.onNodeWithText("If the connection check still fails", substring = true).assertExists()
+        back()
+        ui.onNodeWithText("Pair a Blue Shark").assertIsDisplayed()
+        systemBack()
+        ui.onNodeWithText("SCAN NFC").assertIsDisplayed()
+        assertTrue(model.fieldMode)
+
+        // Picking Field Mode brings up the cockpit, not the Guide that Settings was opened from.
+        ui.runOnIdle { model.setFieldMode(false) }
+        tap("Guide")
+        ui.onNodeWithContentDescription("Settings").performClick()
+        tap("Field Mode")
+        ui.onNodeWithText("SCAN NFC").assertIsDisplayed()
+        tap("Full UI")
+        assertEquals(Page.HOME, model.page)
+        // So does the Field button on the Guide.
+        tap("Guide")
+        tap("Field")
+        ui.onNodeWithText("SCAN NFC").assertIsDisplayed()
+    }
+
     @Test fun disconnectedPhoneNfcScanSurfacesExecutableStepsAndToolsSearchWorks() {
         // Simulate a phone NFC tap while disconnected
         ui.runOnIdle {
