@@ -3,10 +3,11 @@ package dev.proxmark.pocket
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.runtime.*
@@ -18,101 +19,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.proxmark.pocket.terminal.AnsiParser
-
-enum class TraceCrcState { OK, ERROR, NONE }
-
-data class TraceFrame(
-    val index: Int,
-    val startTime: Long,
-    val endTime: Long,
-    val deltaFromPrev: Long?,
-    val source: String,
-    val isReader: Boolean,
-    val dataHex: String,
-    val hasParityError: Boolean,
-    val crcState: TraceCrcState,
-    val annotation: String
-)
-
-/**
- * Parses verbatim upstream RRG/Iceman `trace list` 6-column tables
- * (`Start | End | Src | Data | CRC | Annotation`) into structured directional RF frames,
- * merging continuation lines for long APDUs/blocks.
- */
-object TraceTimelineParser {
-    fun parse(rawOutput: String): List<TraceFrame> {
-        val frames = mutableListOf<TraceFrame>()
-        var lastEnd: Long? = null
-
-        for (rawLine in rawOutput.lineSequence()) {
-            val clean = AnsiParser.stripAnsi(rawLine).trimEnd()
-            if (!clean.contains('|')) continue
-            if (clean.contains("---+---")) continue
-            val cols = clean.split('|')
-            if (cols.size < 5) continue
-
-            val cStart = cols[0].trim()
-            val cEnd = cols[1].trim()
-            val cSrc = cols[2].trim()
-            val cData = cols[3].trim()
-            val cCrc = cols.getOrNull(4)?.trim().orEmpty()
-            val cAnn = if (cols.size > 5) cols.drop(5).joinToString("|").trim() else ""
-
-            if (cStart.equals("Start", ignoreCase = true) && cSrc.equals("Src", ignoreCase = true)) {
-                continue
-            }
-
-            // Continuation line for long frames: empty Start/End/Src with additional hex bytes.
-            if (cStart.isEmpty() && cSrc.isEmpty() && cData.isNotEmpty() && frames.isNotEmpty()) {
-                val prev = frames.removeAt(frames.lastIndex)
-                val mergedHex = (prev.dataHex + " " + normalizeHexSpacing(cData)).trim()
-                val mergedCrc = if (prev.crcState == TraceCrcState.NONE) parseCrc(cCrc) else prev.crcState
-                val mergedAnn = listOf(prev.annotation, cAnn).filter { it.isNotBlank() }.joinToString(" ")
-                frames += prev.copy(
-                    dataHex = mergedHex,
-                    hasParityError = prev.hasParityError || cData.contains('!'),
-                    crcState = mergedCrc,
-                    annotation = mergedAnn
-                )
-                continue
-            }
-
-            val startVal = cStart.toLongOrNull() ?: continue
-            val endVal = cEnd.toLongOrNull() ?: startVal
-            if (cSrc.isEmpty()) continue
-
-            val isRdr = cSrc.equals("Rdr", ignoreCase = true) ||
-                cSrc.equals("PCD", ignoreCase = true) ||
-                cSrc.equals("Reader", ignoreCase = true)
-            val delta = lastEnd?.let { (startVal - it).coerceAtLeast(0L) }
-            lastEnd = endVal
-
-            frames += TraceFrame(
-                index = frames.size + 1,
-                startTime = startVal,
-                endTime = endVal,
-                deltaFromPrev = delta,
-                source = cSrc,
-                isReader = isRdr,
-                dataHex = normalizeHexSpacing(cData),
-                hasParityError = cData.contains('!'),
-                crcState = parseCrc(cCrc),
-                annotation = cAnn
-            )
-        }
-        return frames
-    }
-
-    private fun normalizeHexSpacing(raw: String): String =
-        raw.trim().replace(Regex("\\s+"), " ").uppercase()
-
-    private fun parseCrc(raw: String): TraceCrcState = when {
-        raw.equals("ok", ignoreCase = true) -> TraceCrcState.OK
-        raw.contains("err", ignoreCase = true) || raw.contains("!") || raw.equals("bad", ignoreCase = true) -> TraceCrcState.ERROR
-        else -> TraceCrcState.NONE
-    }
-}
 
 private enum class TraceFilter(val label: String) {
     ALL("All"),
@@ -133,7 +39,7 @@ fun TraceTimelineCard(
             TraceFilter.ALL -> frames
             TraceFilter.READER -> frames.filter { it.isReader }
             TraceFilter.TAG -> frames.filter { !it.isReader }
-            TraceFilter.ERRORS -> frames.filter { it.hasParityError || it.crcState == TraceCrcState.ERROR }
+            TraceFilter.ERRORS -> frames.filter { it.hasError }
         }
     }
 
@@ -183,48 +89,42 @@ fun TraceTimelineCard(
             }
 
             Spacer(Modifier.height(8.dp))
-            Column(
+            // lazy, so a capture of any length scrolls
+            LazyColumn(
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 120.dp, max = 260.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .heightIn(min = 120.dp, max = 260.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (visible.isEmpty()) {
-                    Text(
-                        "No trace frames match this filter.",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = Color(0xFFAFA49C)
-                    )
-                } else {
-                    visible.take(200).forEach { frame ->
-                        TraceBubbleRow(frame)
-                    }
-                    if (visible.size > 200) {
+                    item {
                         Text(
-                            "… showing first 200 of ${visible.size} frames",
+                            "No trace frames match this filter.",
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             color = Color(0xFFAFA49C)
                         )
                     }
                 }
+                items(visible, key = { it.index }) { TraceBubbleRow(it) }
             }
         }
     }
 }
 
+private val TraceFrame.hasError: Boolean
+    get() = hasParityError || crcState == TraceCrcState.ERROR || decrypted.any { it.crcState == TraceCrcState.ERROR }
+
 @Composable
 private fun TraceBubbleRow(frame: TraceFrame) {
     val align = if (frame.isReader) Alignment.Start else Alignment.End
     val bg = when {
-        frame.hasParityError || frame.crcState == TraceCrcState.ERROR -> Color(0xFF421E1E)
+        frame.hasError -> Color(0xFF421E1E)
         frame.isReader -> Color(0xFF1F3242)
         else -> Color(0xFF21382B)
     }
     val accent = when {
-        frame.hasParityError || frame.crcState == TraceCrcState.ERROR -> Color(0xFFFF8787)
+        frame.hasError -> Color(0xFFFF8787)
         frame.isReader -> Color(0xFF74C0FC)
         else -> Color(0xFF69DB7C)
     }
@@ -252,7 +152,11 @@ private fun TraceBubbleRow(frame: TraceFrame) {
                         color = accent
                     )
                     Text(
-                        "${frame.startTime}–${frame.endTime}" + (frame.deltaFromPrev?.let { " (+$it)" } ?: ""),
+                        "${frame.start}–${frame.end}" + (
+                            frame.frameDelay?.let { " (delay $it)" }
+                                ?: frame.deltaFromPrev?.let { if (it < 0) " ($it)" else " (+$it)" }
+                                ?: ""
+                            ),
                         Modifier.weight(1f),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
@@ -296,6 +200,24 @@ private fun TraceBubbleRow(frame: TraceFrame) {
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
                         color = Color(0xFFFFD43B)
+                    )
+                }
+                frame.decrypted.forEach { line ->
+                    Text(
+                        "* ${line.text}" + (if (line.annotation.isBlank()) "" else "  ${line.annotation}"),
+                        Modifier.padding(top = 2.dp),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = if (line.crcState == TraceCrcState.ERROR) Color(0xFFFFA8A8) else Color(0xFF99E9F2)
+                    )
+                }
+                frame.notes.forEach { note ->
+                    Text(
+                        note,
+                        Modifier.padding(top = 2.dp),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = Color(0xFFB5A9A1)
                     )
                 }
             }

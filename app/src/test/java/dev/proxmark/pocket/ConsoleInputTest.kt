@@ -1,12 +1,15 @@
 package dev.proxmark.pocket
 
+import android.os.Looper
 import dev.proxmark.pocket.nativebridge.InputPrompts
 import dev.proxmark.pocket.nativebridge.Pm3Key
 import dev.proxmark.pocket.nativebridge.Pm3Observer
+import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 import dev.proxmark.pocket.nativebridge.ProcessPm3Engine
 import dev.proxmark.pocket.terminal.AnsiParser
 import java.io.File
 import java.nio.file.Files
+import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -20,6 +23,8 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** Input to a running command, against the real client where it matters. */
@@ -48,6 +53,60 @@ class ConsoleInputTest {
     fun tearDown() {
         engine.kill()
         root.deleteRecursively()
+    }
+
+    // drives the controller's coroutines, which run on the paused main looper
+    private fun SessionController.awaitUntil(what: String, done: SessionController.() -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (!done()) {
+            assertTrue("never $what:\n$output", System.nanoTime() < deadline)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+            Thread.sleep(10)
+        }
+    }
+
+    private fun controller(): SessionController {
+        val app = RuntimeEnvironment.getApplication()
+        return SessionController(app, Pm3SessionManager(app, nativeEngine = engine, resourceExtractor = { launcher.homeDir }))
+    }
+
+    @Test
+    fun theConsoleShowsTheQuestionAndTheAnswerAndClears() {
+        script("ask", "local utils = require('utils')\nif utils.confirm('Write the card') then print('said yes') else print('said no') end\n")
+        val controller = controller()
+        controller.executeCommand("script run ask")
+        controller.awaitUntil("asked") { inputPrompt != null }
+        assertEquals("script run ask", controller.runningCommand)
+        assertTrue(controller.takesText)
+        assertTrue(controller.sendInput("y"))
+        controller.awaitUntil("finished") { activeCommandLabel == null }
+        val text = controller.lineBuffer.plainText()
+        // the answer stands after the question, as on a terminal
+        assertTrue(text, "[y/n] ?y\nsaid yes" in text)
+        assertNull(controller.inputPrompt)
+        assertNull(controller.runningCommand)
+        assertFalse(controller.takesText)
+        assertFalse(controller.sendInput("late"))
+
+        // the client's own clear leaves the screen empty and the scrollback in place
+        controller.executeCommand("clear")
+        controller.awaitUntil("cleared") { activeCommandLabel == null }
+        assertTrue(controller.terminalScreenStart > 0)
+        assertTrue("said yes" in controller.lineBuffer.plainText())
+        controller.shutdown()
+    }
+
+    @Test
+    fun stoppingAtAQuestionSaysWhyTheClientEnded() {
+        script("bulk", "print('Press enter to program card 1')\nio.read()\nprint('programmed')\n")
+        val controller = controller()
+        controller.executeCommand("script run bulk")
+        controller.awaitUntil("asked") { inputPrompt != null }
+        controller.cancel()
+        controller.awaitUntil("stopped") { activeCommandLabel == null }
+        assertTrue(controller.output, "without pressing Enter" in controller.output)
+        assertFalse(controller.output, "programmed" in controller.output)
+        controller.shutdown()
     }
 
     private fun answers(tail: String, command: String = "script run x") =

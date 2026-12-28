@@ -196,6 +196,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         get() = controller.showWaveformPlot
         set(value) { controller.showWaveformPlot = value }
     val traceFrames get() = controller.traceFrames
+    val traceTable get() = controller.traceTable
     var showTraceTimeline: Boolean
         get() = controller.showTraceTimeline
         set(value) { controller.showTraceTimeline = value }

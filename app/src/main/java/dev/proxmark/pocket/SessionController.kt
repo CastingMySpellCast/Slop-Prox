@@ -151,7 +151,9 @@ class SessionController(
     var waveformSamples by mutableStateOf(IntArray(0))
     var waveformDemodBits by mutableStateOf(ByteArray(0))
     var showWaveformPlot by mutableStateOf(false)
-    var traceFrames by mutableStateOf<List<TraceFrame>>(emptyList())
+    /** The last trace table any command printed. */
+    var traceTable by mutableStateOf(TraceTable())
+    val traceFrames: List<TraceFrame> get() = traceTable.frames
     var showTraceTimeline by mutableStateOf(false)
     var workflow by mutableStateOf(WorkflowContext())
     var guidedLiveOutput by mutableStateOf("")
@@ -831,7 +833,7 @@ class SessionController(
             waveformSamples = IntArray(0)
             waveformDemodBits = ByteArray(0)
             showWaveformPlot = false
-            traceFrames = emptyList()
+            traceTable = TraceTable()
             showTraceTimeline = false
             onDemoExited?.invoke()
         }
@@ -1059,12 +1061,11 @@ class SessionController(
                     }
                     val fullOut = combinedOutput.toString()
                     val lowerLast = lastSubCmd.lowercase()
-                    if (lowerLast.startsWith("trace list") || lowerLast.contains(" list -t")) {
-                        val parsedTrace = TraceTimelineParser.parse(fullOut)
-                        if (parsedTrace.isNotEmpty()) {
-                            traceFrames = parsedTrace
-                            showTraceTimeline = true
-                        }
+                    // whatever printed a trace table: `trace list`, `hf 14a list`, a script
+                    val table = withContext(Dispatchers.Default) { TraceTimelineParser.parseTable(fullOut) }
+                    if (table.frames.isNotEmpty()) {
+                        traceTable = table
+                        showTraceTimeline = true
                     }
 
                     // Smartphone Brain post-command automation on Dispatchers.IO:
