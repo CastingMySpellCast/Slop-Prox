@@ -17,14 +17,16 @@ data class ParsedDictionary(
 
 /**
  * Safe reader/writer for Proxmark3 `.dic` key dictionary files inside `~/.proxmark3/dictionaries/`.
- * Supports MIFARE Classic (12 hex chars / 6 bytes), T5577 & Ultralight PWD (8 hex chars / 4 bytes),
- * iCLASS/DES (16 hex chars / 8 bytes), and AES-128 (32 hex chars / 16 bytes) keys.
+ * Accepts every key length the client's dictionary loader knows: 4, 5, 6, 8, 12, 16 and 24 bytes
+ * (T55x7 passwords, MIFARE Classic, iCLASS/DES, AES-128, 3DES and so on).
+ *
+ * Edits keep the rest of the file, comments included, exactly as it was.
  *
  * Uses a fast mtime+size cache for [listDictionaries] so repeated refreshes never re-read
  * unchanged bundled dictionaries (~31k lines).
  */
 object KeyDictionaryStore {
-    private val validKeyLengths = setOf(8, 12, 16, 32)
+    private val validKeyLengths = setOf(8, 10, 12, 16, 24, 32, 48)
     private val safeNameRegex = Regex("[^a-zA-Z0-9._-]")
 
     private data class CachedSummary(
@@ -133,27 +135,28 @@ object KeyDictionaryStore {
         return ParsedDictionary(comments, keys.toList())
     }
 
+    /** Fails with [FileAlreadyExistsException] rather than replace an existing dictionary. */
     fun createDictionary(dictDir: File, rawName: String, initialKeys: List<String> = emptyList()): File {
         dictDir.mkdirs()
         val safeName = sanitizeDictionaryName(rawName)
         val target = File(dictDir, "$safeName.dic")
+        if (target.exists()) throw FileAlreadyExistsException(target, reason = "$safeName.dic already exists")
         val normalized = LinkedHashSet<String>()
         initialKeys.forEach { normalizeKey(it)?.let(normalized::add) }
-        writeAtomic(
+        write(
             target,
-            ParsedDictionary(
-                headerComments = listOf("# Custom key dictionary created in Proxmark Pocket"),
-                keys = normalized.toList()
-            )
+            buildString {
+                appendLine("# Custom key dictionary created in Proxmark Pocket")
+                normalized.forEach { appendLine(it) }
+            }
         )
-        summaryCache.remove(target.absolutePath)
         return target
     }
 
+    /** Appends the keys [file] does not have yet, leaving its existing lines untouched. */
     fun addKeys(file: File, rawInput: String): Pair<Int, List<String>> {
-        val current = read(file)
-        val merged = LinkedHashSet(current.keys)
-        var added = 0
+        val merged = LinkedHashSet(read(file).keys)
+        val additions = ArrayList<String>()
         val rejected = mutableListOf<String>()
         rawInput.split('\n', '\r', ',', ';')
             .map { it.trim() }
@@ -163,37 +166,36 @@ object KeyDictionaryStore {
                 if (norm == null) {
                     rejected += entry
                 } else if (merged.add(norm)) {
-                    added++
+                    additions += norm
                 }
             }
-        if (added > 0 || !file.exists()) {
-            writeAtomic(file, current.copy(keys = merged.toList()))
-            summaryCache.remove(file.absolutePath)
+        if (additions.isNotEmpty() || !file.exists()) {
+            val current = if (file.exists()) file.readText(Charsets.UTF_8) else ""
+            val separator = if (current.isEmpty() || current.endsWith("\n")) "" else "\n"
+            write(file, current + separator + additions.joinToString("") { "$it\n" })
         }
-        return added to rejected
+        return additions.size to rejected
     }
 
+    /** Drops the lines holding [key] and nothing else. */
     fun removeKey(file: File, key: String): Boolean {
         val norm = normalizeKey(key) ?: return false
-        val current = read(file)
-        val next = current.keys.filterNot { it == norm }
-        if (next.size == current.keys.size) return false
-        writeAtomic(file, current.copy(keys = next))
-        summaryCache.remove(file.absolutePath)
+        if (!file.isFile) return false
+        val current = file.readText(Charsets.UTF_8)
+        // Split after each newline so every kept line keeps its own ending.
+        val lines = current.split(Regex("(?<=\n)"))
+        val next = lines.filterNot { line ->
+            val trimmed = line.trim()
+            !trimmed.startsWith("#") && normalizeKey(trimmed.substringBefore('#')) == norm
+        }
+        if (next.size == lines.size) return false
+        write(file, next.joinToString(""))
         return true
     }
 
-    private fun writeAtomic(file: File, parsed: ParsedDictionary) {
+    private fun write(file: File, content: String) {
         file.parentFile?.mkdirs()
-        val tmp = File(file.parentFile, ".${file.name}.tmp")
-        val content = buildString {
-            parsed.headerComments.forEach { appendLine(it) }
-            parsed.keys.forEach { appendLine(it) }
-        }
-        tmp.writeText(content, Charsets.UTF_8)
-        if (!tmp.renameTo(file)) {
-            file.writeText(content, Charsets.UTF_8)
-            tmp.delete()
-        }
+        SafeFiles.writeAtomic(file, content.toByteArray(Charsets.UTF_8))
+        summaryCache.remove(file.absolutePath)
     }
 }

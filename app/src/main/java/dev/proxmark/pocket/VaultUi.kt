@@ -38,6 +38,26 @@ internal fun LazyListScope.vaultSectionItems(
     onCreateDict: () -> Unit,
     onEditDict: (KeyDictionarySummary) -> Unit
 ) {
+    model.vaultNotice?.let { notice ->
+        item(key = "vault_notice", contentType = "vault_notice") {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = colorScheme.secondaryContainer,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+            ) {
+                Row(Modifier.padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        notice,
+                        Modifier.weight(1f).padding(vertical = 8.dp),
+                        style = typography.bodySmall,
+                        color = colorScheme.onSecondaryContainer
+                    )
+                    TextButton(onClick = { model.vaultNotice = null }) { Text("OK") }
+                }
+            }
+        }
+    }
+
     item(key = "vault_tabs", contentType = "vault_tabs") {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
             VaultTab.entries.forEachIndexed { idx, tab ->
@@ -151,7 +171,7 @@ internal fun LazyListScope.vaultSectionItems(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "Manage MIFARE (12 hex), T5577 (8 hex), iCLASS (16 hex), or AES-128 (32 hex) keylists.",
+                        "Manage MIFARE (12 hex), T5577 (8 hex), iCLASS (16 hex), AES-128 (32 hex) or 3DES (48 hex) keylists.",
                         style = typography.bodySmall,
                         color = colorScheme.onSurfaceVariant
                     )
@@ -222,9 +242,17 @@ internal fun LazyListScope.vaultSectionItems(
 @Composable
 internal fun CreateDictionarySheet(
     onDismiss: () -> Unit,
+    existingNames: Set<String> = emptySet(),
     onCreate: (name: String, initialKeys: String) -> Unit
 ) {
-    var name by remember { mutableStateOf("custom_keys") }
+    var name by remember {
+        mutableStateOf(
+            generateSequence(1) { it + 1 }
+                .map { if (it == 1) "custom_keys" else "custom_keys_$it" }
+                .first { it !in existingNames }
+        )
+    }
+    val taken = KeyDictionaryStore.sanitizeDictionaryName(name) in existingNames
     var keys by remember { mutableStateOf("FFFFFFFFFFFF\nA0A1A2A3A4A5\nD3F7D3F7D3F7") }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -248,6 +276,10 @@ internal fun CreateDictionarySheet(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text("Dictionary name (.dic)") },
+                isError = taken,
+                supportingText = if (taken) {
+                    { Text("A dictionary with this name exists. Open it to add keys.") }
+                } else null,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 textStyle = typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
@@ -268,7 +300,7 @@ internal fun CreateDictionarySheet(
                 OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Cancel") }
                 Button(
                     onClick = { onCreate(name, keys) },
-                    enabled = name.isNotBlank(),
+                    enabled = name.isNotBlank() && !taken,
                     modifier = Modifier.weight(1f)
                 ) { Text("Create") }
             }
@@ -336,7 +368,7 @@ internal fun KeyDictionaryEditorSheet(
             OutlinedTextField(
                 value = addInput,
                 onValueChange = { addInput = it.uppercase() },
-                label = { Text("Add hex key(s) — 8, 12, 16, or 32 hex chars") },
+                label = { Text("Add hex key(s) — 8 to 48 hex chars") },
                 placeholder = { Text("A0A1A2A3A4A5 (comma or newline separated)", fontFamily = FontFamily.Monospace) },
                 minLines = 1,
                 maxLines = 3,

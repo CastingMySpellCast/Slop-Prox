@@ -13,19 +13,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nativebridge.WorkspaceEntry
 import dev.proxmark.pocket.tools.AccessBitsPreset
 import dev.proxmark.pocket.tools.DumpDiff
 import dev.proxmark.pocket.tools.DumpDiffResult
+import dev.proxmark.pocket.tools.DumpDocument
 import dev.proxmark.pocket.tools.DumpExportFormat
 import dev.proxmark.pocket.tools.DumpInspector
-import dev.proxmark.pocket.tools.DumpInterop
+import dev.proxmark.pocket.tools.DumpKind
+import dev.proxmark.pocket.tools.DumpType
+import dev.proxmark.pocket.tools.MifareAccess
 import dev.proxmark.pocket.tools.MifareDumpSummary
 import dev.proxmark.pocket.tools.StructuredDump
+import dev.proxmark.pocket.tools.VaultActions
+import dev.proxmark.pocket.tools.VaultFile
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private enum class InspectorTab(val label: String) {
     INSPECT("Inspect"),
@@ -45,23 +54,49 @@ internal fun WorkspaceInspectorSheet(
     onDismiss: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
-    onSaveModifiedDump: (suggestedName: String, bytes: ByteArray, cloneCommand: String?) -> Unit,
+    onSaveModifiedDump: (suggestedName: String, bytes: ByteArray, cloneCommand: String?) -> File?,
     onSyncKeysToDictionary: (File) -> Int,
-    onWriteViaPhoneNfc: (name: String, bytes: ByteArray, structured: StructuredDump) -> Unit = { _, _, _ -> },
+    onWriteViaPhoneNfc: (name: String, bytes: ByteArray, structured: StructuredDump, unknown: Set<Int>) -> Unit =
+        { _, _, _, _ -> },
+    busy: Boolean = false,
     onRunCommand: (String) -> Unit
 ) {
     val ext = entry.file.extension.lowercase()
-    var workingBytes by remember(entry.file.absolutePath, initialBytes?.size) {
-        mutableStateOf(initialBytes?.copyOf())
-    }
-    var dirty by remember(entry.file.absolutePath) { mutableStateOf(false) }
+    val context = LocalContext.current
     var statusMessage by remember(entry.file.absolutePath) { mutableStateOf<String?>(null) }
 
-    val structured: StructuredDump? = remember(workingBytes, initialStructured) {
-        workingBytes?.let { DumpInspector.inspectAnyBytes(it) } ?: initialStructured
+    // Identification and the lossless form of the dump are read off the main thread.
+    val loaded by produceState<Pair<VaultFile, DumpDocument?>?>(null, entry.file.absolutePath, entry.sizeBytes) {
+        value = withContext(Dispatchers.IO) { loadVaultFile(context, entry.file) }
+    }
+    var editedDocument by remember(entry.file.absolutePath) { mutableStateOf<DumpDocument?>(null) }
+    var dirty by remember(entry.file.absolutePath) { mutableStateOf(false) }
+    val document = editedDocument ?: loaded?.second
+    val workingBytes = document?.bytes ?: initialBytes
+
+    val structured: StructuredDump? = remember(document, initialStructured) {
+        document?.let { DumpInspector.inspectAs(it.bytes, it.kind) } ?: initialStructured
     }
 
-    val canEdit = workingBytes != null && structured != null && structured !is StructuredDump.FlipperRfid
+    var confirmDelete by remember(entry.file.absolutePath) { mutableStateOf(false) }
+    var pendingExport by remember(entry.file.absolutePath) { mutableStateOf<DumpExportFormat?>(null) }
+    var pendingClone by remember(entry.file.absolutePath) { mutableStateOf<Pair<VaultFile, String>?>(null) }
+    val scope = rememberCoroutineScope()
+
+    fun saveAs(format: DumpExportFormat, source: DumpDocument): File? {
+        val data = source.export(format)
+        if (data == null) {
+            statusMessage = "${source.sourceName} cannot be written as ${format.label}."
+            return null
+        }
+        val suffix = (if (dirty) "_edited" else "") + (if (source.hidesUnknown(format)) "-partial" else "")
+        val saved = onSaveModifiedDump("${entry.file.nameWithoutExtension}$suffix.${format.extension}", data, null)
+        statusMessage = if (saved == null) "Saving failed." else "Saved ${saved.name} to Vault."
+        if (saved != null) dirty = false
+        return saved
+    }
+
+    val canEdit = document != null && structured != null && structured !is StructuredDump.FlipperRfid
     val availableTabs = remember(structured != null, canEdit, workingBytes != null, otherDumps.isNotEmpty()) {
         buildList {
             if (structured != null) add(InspectorTab.INSPECT)
@@ -138,13 +173,7 @@ internal fun WorkspaceInspectorSheet(
 
             Spacer(Modifier.height(8.dp))
 
-            // Mode chips + upstream CLI & key sync actions
-            val safePath = entry.file.absolutePath.let {
-                if (it.any { ch -> ch.isWhitespace() } && !it.startsWith("\"")) "\"$it\"" else it
-            }
-            val safeName = entry.name.let {
-                if (it.any { ch -> ch.isWhitespace() } && !it.startsWith("\"")) "\"$it\"" else it
-            }
+            // Mode chips + key sync
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -171,33 +200,25 @@ internal fun WorkspaceInspectorSheet(
                         label = { Text("Sync keys → .dic") }
                     )
                 }
-                if (ext in listOf("bin", "eml", "json", "mfd")) {
-                    AssistChip(
-                        onClick = { onRunCommand("hf mf view -f $safePath") },
-                        label = { Text("hf mf view") }
-                    )
-                    AssistChip(
-                        onClick = { onRunCommand("nfc decode -f $safePath") },
-                        label = { Text("nfc decode") }
-                    )
-                }
-                if (ext == "trace") {
-                    AssistChip(
-                        onClick = { onRunCommand("trace load -f $safePath") },
-                        label = { Text("trace load") }
-                    )
-                }
-                if (ext == "lua" || ext == "cmd") {
-                    AssistChip(
-                        onClick = { onRunCommand("script run $safeName") },
-                        label = { Text("script run") }
-                    )
-                }
+            }
+
+            // What the client itself can do with this file.
+            loaded?.first?.let { vault ->
+                VaultActionsBar(vault, busy, onRunCommand) { statusMessage = it }
+            }
+
+            document?.unknownRows?.takeIf { it.isNotEmpty() }?.let { rows ->
+                Text(
+                    "${document.unknown.size} bytes were never read and show as 00 " +
+                        "(${if (document.kind == DumpKind.MIFARE_CLASSIC) "blocks" else "pages"} " +
+                        rows.take(16).joinToString() + (if (rows.size > 16) " and ${rows.size - 16} more" else "") + ").",
+                    style = typography.labelSmall,
+                    color = colorScheme.error
+                )
             }
 
             // Cross-format Export / Convert chips (Iceman JSON, Flipper .nfc, MCT .mct, .bin, .eml)
-            val currentBytes = workingBytes
-            if (currentBytes != null && structured != null && structured !is StructuredDump.FlipperRfid) {
+            if (document != null && structured != null && structured !is StructuredDump.FlipperRfid) {
                 Spacer(Modifier.height(6.dp))
                 Row(
                     Modifier
@@ -207,46 +228,17 @@ internal fun WorkspaceInspectorSheet(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text("Save as:", style = typography.labelSmall, color = colorScheme.onSurfaceVariant)
-                    val formats = remember(structured) {
-                        when (structured) {
-                            is StructuredDump.Mifare -> listOf(
-                                DumpExportFormat.BIN,
-                                DumpExportFormat.ICEMAN_JSON,
-                                DumpExportFormat.FLIPPER_NFC,
-                                DumpExportFormat.MCT,
-                                DumpExportFormat.EML
-                            )
-                            is StructuredDump.Ntag -> listOf(
-                                DumpExportFormat.BIN,
-                                DumpExportFormat.ICEMAN_JSON,
-                                DumpExportFormat.FLIPPER_NFC,
-                                DumpExportFormat.EML
-                            )
-                            is StructuredDump.T55xx -> listOf(
-                                DumpExportFormat.BIN,
-                                DumpExportFormat.ICEMAN_JSON
-                            )
-                            is StructuredDump.FlipperRfid -> emptyList()
-                        }
-                    }
-                    formats.forEach { fmt ->
+                    document.formats.forEach { fmt ->
                         AssistChip(
                             onClick = {
-                                val exported = DumpInterop.exportBytes(currentBytes, fmt)
-                                if (exported != null) {
-                                    val stem = entry.file.nameWithoutExtension
-                                    val outName = if (dirty) "${stem}_edited.${fmt.extension}" else "$stem.${fmt.extension}"
-                                    onSaveModifiedDump(outName, exported, null)
-                                    dirty = false
-                                    statusMessage = "Saved $outName to Vault."
-                                }
+                                if (document.hidesUnknown(fmt)) pendingExport = fmt else saveAs(fmt, document)
                             },
                             label = { Text(fmt.label, fontSize = 11.sp) }
                         )
                     }
                     if (structured is StructuredDump.Mifare || structured is StructuredDump.Ntag) {
                         AssistChip(
-                            onClick = { onWriteViaPhoneNfc(entry.name, currentBytes, structured) },
+                            onClick = { onWriteViaPhoneNfc(entry.name, document.bytes, structured, document.unknown) },
                             label = { Text("Write via Phone NFC", fontSize = 11.sp) }
                         )
                     }
@@ -269,14 +261,14 @@ internal fun WorkspaceInspectorSheet(
                 }
             }
 
-            if (dirty && workingBytes != null) {
+            if (dirty && document != null) {
                 Spacer(Modifier.height(8.dp))
-                val outExt = if (ext == "eml") "eml" else "bin"
-                val suggestedName = "${entry.file.nameWithoutExtension}_edited.$outExt"
-                val cloneCmdTemplate: String? = when (structured) {
-                    is StructuredDump.Mifare -> "hf mf cload -f $suggestedName"
-                    is StructuredDump.Ntag -> "hf mfu restore -f $suggestedName"
-                    is StructuredDump.T55xx -> "lf t55xx restore -f $suggestedName"
+                val format = document.sourceFormat
+                val suggestedName = "${entry.file.nameWithoutExtension}_edited.${format.extension}"
+                val cloneAction = when (structured) {
+                    is StructuredDump.Mifare -> "cload"
+                    is StructuredDump.Ntag -> "restore"
+                    is StructuredDump.T55xx -> "restore".takeIf { document.bytes.size == 48 }
                     else -> null
                 }
                 Surface(
@@ -286,7 +278,7 @@ internal fun WorkspaceInspectorSheet(
                 ) {
                     Column(Modifier.padding(10.dp)) {
                         Text(
-                            "Unsaved dump edits — save as $suggestedName in Vault",
+                            "Unsaved dump edits — the original stays as it is; save a new copy in Vault",
                             style = typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = colorScheme.onPrimaryContainer
@@ -295,33 +287,20 @@ internal fun WorkspaceInspectorSheet(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = {
-                                    val payload = if (outExt == "eml") {
-                                        DumpInspector.toEmlString(
-                                            workingBytes!!,
-                                            if (structured is StructuredDump.Mifare) 16 else 4
-                                        ).toByteArray(Charsets.UTF_8)
-                                    } else {
-                                        workingBytes!!
-                                    }
-                                    onSaveModifiedDump(suggestedName, payload, null)
-                                    dirty = false
-                                    statusMessage = "Saved $suggestedName to Vault."
+                                    if (document.hidesUnknown(format)) pendingExport = format else saveAs(format, document)
                                 },
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                             ) { Text("Save Copy", fontSize = 12.sp) }
-                            if (cloneCmdTemplate != null) {
+                            if (cloneAction != null) {
                                 OutlinedButton(
                                     onClick = {
-                                        val payload = if (outExt == "eml") {
-                                            DumpInspector.toEmlString(
-                                                workingBytes!!,
-                                                if (structured is StructuredDump.Mifare) 16 else 4
-                                            ).toByteArray(Charsets.UTF_8)
-                                        } else {
-                                            workingBytes!!
+                                        saveAs(format, document)?.let { saved ->
+                                            val identity = DumpType.identify(saved)
+                                                .copy(kind = document.kind)
+                                            pendingClone = VaultFile(saved, identity, document.bytes, document.unknown) to
+                                                cloneAction
                                         }
-                                        onSaveModifiedDump(suggestedName, payload, cloneCmdTemplate)
                                     },
                                     modifier = Modifier.weight(1f),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
@@ -330,6 +309,11 @@ internal fun WorkspaceInspectorSheet(
                         }
                     }
                 }
+                Text(
+                    "Copy is saved as $suggestedName (numbered if that name is taken).",
+                    style = typography.labelSmall,
+                    color = colorScheme.onSurfaceVariant
+                )
             }
 
             Spacer(Modifier.height(10.dp))
@@ -371,10 +355,16 @@ internal fun WorkspaceInspectorSheet(
                 }
 
                 InspectorTab.EDIT -> {
-                    val bytes = workingBytes
-                    if (bytes == null || structured == null) {
+                    val editable = document
+                    if (editable == null || structured == null) {
                         RawHexBox(rawContent)
                     } else {
+                        val bytes = editable.bytes
+                        fun apply(next: ByteArray, edited: IntRange, message: String) {
+                            editedDocument = editable.edited(next, edited)
+                            dirty = true
+                            statusMessage = message
+                        }
                         when (structured) {
                             is StructuredDump.Mifare -> MifareDumpEditor(
                                 bytes = bytes,
@@ -383,11 +373,7 @@ internal fun WorkspaceInspectorSheet(
                                 selectedSector = selectedEditSector,
                                 onSelectBlock = { selectedEditBlock = it },
                                 onSelectSector = { selectedEditSector = it },
-                                onApplyBytes = { next, msg ->
-                                    workingBytes = next
-                                    dirty = true
-                                    statusMessage = msg
-                                }
+                                onApplyBytes = ::apply
                             )
                             is StructuredDump.Ntag -> SimplePageEditor(
                                 title = "Edit NTAG / Ultralight 4-byte Page",
@@ -399,9 +385,7 @@ internal fun WorkspaceInspectorSheet(
                                 onApplyHex = { idx, hex ->
                                     val updated = DumpInspector.withUpdatedNtagPage(bytes, idx, hex)
                                     if (updated != null) {
-                                        workingBytes = updated
-                                        dirty = true
-                                        statusMessage = "Updated Page $idx -> ${hex.uppercase()}"
+                                        apply(updated, idx * 4 until idx * 4 + 4, "Updated Page $idx -> ${hex.uppercase()}")
                                         true
                                     } else false
                                 }
@@ -416,9 +400,7 @@ internal fun WorkspaceInspectorSheet(
                                 onApplyHex = { idx, hex ->
                                     val updated = DumpInspector.withUpdatedT55xxBlock(bytes, idx, hex)
                                     if (updated != null) {
-                                        workingBytes = updated
-                                        dirty = true
-                                        statusMessage = "Updated T5577 Block $idx -> ${hex.uppercase()}"
+                                        apply(updated, idx * 4 until idx * 4 + 4, "Updated T5577 Block $idx -> ${hex.uppercase()}")
                                         true
                                     } else false
                                 }
@@ -441,7 +423,7 @@ internal fun WorkspaceInspectorSheet(
 
                 InspectorTab.RAW -> {
                     val liveRaw = if (dirty && workingBytes != null) {
-                        DumpInspector.toEmlString(workingBytes!!, 16)
+                        DumpInspector.toEmlString(workingBytes, 16)
                     } else rawContent
                     RawHexBox(liveRaw)
                 }
@@ -452,7 +434,7 @@ internal fun WorkspaceInspectorSheet(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                TextButton(onClick = onDelete) {
+                TextButton(onClick = { confirmDelete = true }) {
                     Text("Delete", color = colorScheme.error)
                 }
                 Spacer(Modifier.weight(1f))
@@ -461,6 +443,75 @@ internal fun WorkspaceInspectorSheet(
             }
         }
     }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete ${entry.name}?") },
+            text = {
+                Text(
+                    if (entry.isDirectory) "The folder and everything in it is removed. This cannot be undone."
+                    else "The file is removed from the Vault. This cannot be undone."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    onDelete()
+                }) { Text("Delete", color = colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
+        )
+    }
+
+    pendingExport?.let { format ->
+        val source = document ?: return@let
+        AlertDialog(
+            onDismissRequest = { pendingExport = null },
+            title = { Text("Save with unread bytes?") },
+            text = {
+                Text(
+                    "${source.unknown.size} bytes were never read. ${format.label} cannot mark them, so they are " +
+                        "written as 00 (unread MIFARE keys as FFFFFFFFFFFF) in a file named ...-partial. " +
+                        "Flipper .nfc and MCT .mct keep them marked."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingExport = null
+                    saveAs(format, source)
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { pendingExport = null }) { Text("Cancel") } }
+        )
+    }
+
+    pendingClone?.let { (vault, actionId) ->
+        VaultActionPrompt(
+            vault = vault,
+            actionId = actionId,
+            busy = busy,
+            scope = scope,
+            onRun = onRunCommand,
+            onDismiss = { pendingClone = null },
+            onMessage = { statusMessage = it }
+        )
+    }
+}
+
+/** Reads what the actions bar and the editor need; candidate key files come from the dump's folder and the root. */
+private fun loadVaultFile(context: android.content.Context, file: File): Pair<VaultFile, DumpDocument?> {
+    val identity = DumpType.identify(file)
+    val document = DumpDocument.load(file, identity)
+    val folders = listOfNotNull(file.absoluteFile.parentFile, Pm3Resources.pm3Dir(context)).distinctBy { it.absolutePath }
+    val vault = VaultFile(
+        file = file,
+        identity = identity,
+        cardBytes = document?.bytes ?: DumpInspector.readDumpBytes(file),
+        unknown = document?.unknown.orEmpty(),
+        keyFiles = if (identity.kind == DumpKind.MIFARE_CLASSIC) VaultActions.findKeyFiles(folders) else emptyList()
+    )
+    return vault to document
 }
 
 @Composable
@@ -471,13 +522,20 @@ private fun MifareDumpEditor(
     selectedSector: Int,
     onSelectBlock: (Int) -> Unit,
     onSelectSector: (Int) -> Unit,
-    onApplyBytes: (ByteArray, String) -> Unit
+    onApplyBytes: (ByteArray, IntRange, String) -> Unit
 ) {
-    var uidInput by remember(bytes) { mutableStateOf(DumpInspector.hexCompact(bytes, 0, 4)) }
+    val identity = remember(bytes) { DumpInspector.mifareIdentity(bytes) }
+    val uidLength = identity?.uid?.size ?: 4
+    val currentUid = DumpInspector.hexCompact(bytes, 0, uidLength)
+    var uidInput by remember(bytes) { mutableStateOf(currentUid) }
     var sakInput by remember(bytes) { mutableStateOf(summary.sakHex) }
     var atqaInput by remember(bytes) { mutableStateOf(summary.atqaHex.replace(" ", "")) }
-    val previewUidBytes = DumpInspector.parseHexBytes(uidInput, 4)
-    val previewBcc = previewUidBytes?.let { "%02X".format(DumpInspector.computeBcc(it).toInt() and 0xFF) }
+    val previewUidBytes = DumpInspector.parseHexBytes(uidInput, uidLength)
+    val previewBcc = previewUidBytes?.takeIf { uidLength == 4 }
+        ?.let { "%02X".format(DumpInspector.computeBcc(it).toInt() and 0xFF) }
+    val uidChanged = !uidInput.replace(" ", "").equals(currentUid, ignoreCase = true) ||
+        !sakInput.equals(summary.sakHex, ignoreCase = true) ||
+        !atqaInput.equals(summary.atqaHex.replace(" ", ""), ignoreCase = true)
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -485,53 +543,73 @@ private fun MifareDumpEditor(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Block 0 UID & Auto-BCC", style = typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = uidInput,
-                    onValueChange = { uidInput = it.uppercase().take(11) },
-                    label = { Text("4-byte UID") },
-                    singleLine = true,
-                    modifier = Modifier.weight(2f),
-                    textStyle = typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                )
-                OutlinedTextField(
-                    value = sakInput,
-                    onValueChange = { sakInput = it.uppercase().take(2) },
-                    label = { Text("SAK") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                    textStyle = typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                )
-                OutlinedTextField(
-                    value = atqaInput,
-                    onValueChange = { atqaInput = it.uppercase().take(4) },
-                    label = { Text("ATQA") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1.2f),
-                    textStyle = typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                )
-            }
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            Text(
+                if (uidLength == 4) "Block 0 UID & Auto-BCC" else "Block 0 7-byte UID",
+                style = typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (identity == null) {
                 Text(
-                    if (previewBcc != null) "Auto BCC: $previewBcc" else "Enter 8 hex chars for 4-byte UID",
-                    fontFamily = FontFamily.Monospace,
-                    style = typography.labelMedium,
-                    color = if (previewBcc != null) colorScheme.primary else colorScheme.error
+                    "Block 0 follows neither the 4-byte nor the 7-byte layout. Edit it as a raw block below.",
+                    style = typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant
                 )
-                FilledTonalButton(
-                    onClick = {
-                        val updated = DumpInspector.withUpdatedUid4(bytes, uidInput, sakInput, atqaInput)
-                        if (updated != null) {
-                            onApplyBytes(updated, "Updated Block 0 UID -> ${uidInput.uppercase()} (BCC $previewBcc)")
-                        }
-                    },
-                    enabled = previewUidBytes != null
-                ) { Text("Apply UID") }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = uidInput,
+                        onValueChange = { uidInput = it.uppercase().take(uidLength * 3 - 1) },
+                        label = { Text("$uidLength-byte UID") },
+                        singleLine = true,
+                        modifier = Modifier.weight(2f),
+                        textStyle = typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                    )
+                    OutlinedTextField(
+                        value = sakInput,
+                        onValueChange = { sakInput = it.uppercase().take(2) },
+                        label = { Text("SAK") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        textStyle = typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                    )
+                    OutlinedTextField(
+                        value = atqaInput,
+                        onValueChange = { atqaInput = it.uppercase().take(4) },
+                        label = { Text("ATQA") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.2f),
+                        textStyle = typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        when {
+                            previewUidBytes == null -> "Enter ${uidLength * 2} hex chars"
+                            previewBcc != null -> "Auto BCC: $previewBcc"
+                            else -> "No BCC is stored for 7-byte UIDs"
+                        },
+                        fontFamily = FontFamily.Monospace,
+                        style = typography.labelMedium,
+                        color = if (previewUidBytes != null) colorScheme.primary else colorScheme.error
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            val updated = if (uidLength == 4) {
+                                DumpInspector.withUpdatedUid4(bytes, uidInput, sakInput, atqaInput)
+                            } else {
+                                DumpInspector.withUpdatedUid7(bytes, uidInput, sakInput, atqaInput)
+                            }
+                            if (updated != null) {
+                                onApplyBytes(updated, 0 until if (uidLength == 4) 8 else 10, "Updated Block 0 UID -> ${uidInput.uppercase()}")
+                            }
+                        },
+                        enabled = previewUidBytes != null && uidChanged
+                    ) { Text("Apply UID") }
+                }
             }
         }
     }
@@ -550,6 +628,8 @@ private fun MifareDumpEditor(
         accBytes[1].toInt() and 0xFF,
         accBytes[2].toInt() and 0xFF
     )
+    val trailerWarnings = if (accValid) MifareAccess.writeWarnings(ByteArray(6) + accBytes!! + ByteArray(7)) else emptyList()
+    var trailerAcknowledged by remember(safeSec, accInput) { mutableStateOf(false) }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -627,6 +707,7 @@ private fun MifareDumpEditor(
                     )
                 }
             }
+            IrreversibleNotice(trailerWarnings, trailerAcknowledged) { trailerAcknowledged = it }
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -644,10 +725,11 @@ private fun MifareDumpEditor(
                             bytes, safeSec, keyAInput, accInput, userInput, keyBInput
                         )
                         if (updated != null) {
-                            onApplyBytes(updated, "Updated Sector $safeSec trailer (Block ${sector.trailerBlock})")
+                            val start = sector.trailerBlock * 16
+                            onApplyBytes(updated, start until start + 16, "Updated Sector $safeSec trailer (Block ${sector.trailerBlock})")
                         }
                     },
-                    enabled = accValid &&
+                    enabled = accValid && (trailerWarnings.isEmpty() || trailerAcknowledged) &&
                         DumpInspector.parseHexBytes(keyAInput, 6) != null &&
                         DumpInspector.parseHexBytes(keyBInput, 6) != null &&
                         DumpInspector.parseHexBytes(userInput, 1) != null
@@ -663,7 +745,18 @@ private fun MifareDumpEditor(
     var blkHex by remember(safeBlk, bytes) {
         mutableStateOf(DumpInspector.hexCompact(bytes, safeBlk * 16, 16))
     }
-    val validBlk = DumpInspector.parseHexBytes(blkHex, 16) != null
+    val parsedBlk = DumpInspector.parseHexBytes(blkHex, 16)
+    val isTrailer = if (safeBlk < 128) safeBlk % 4 == 3 else safeBlk % 16 == 15
+    val badAccess = isTrailer && parsedBlk != null && !MifareAccess.hasValidComplement(parsedBlk)
+    val validBlk = parsedBlk != null && !badAccess
+    val blockWarnings = when {
+        parsedBlk == null || badAccess -> emptyList()
+        isTrailer -> MifareAccess.writeWarnings(parsedBlk)
+        safeBlk == 0 && DumpInspector.mifareIdentity(parsedBlk) == null ->
+            listOf("The BCC does not match the UID. Writing this block 0 can leave a magic card unreadable.")
+        else -> emptyList()
+    }
+    var blockAcknowledged by remember(safeBlk, blkHex) { mutableStateOf(false) }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -698,17 +791,36 @@ private fun MifareDumpEditor(
                 modifier = Modifier.fillMaxWidth(),
                 textStyle = typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
             )
+            if (badAccess) {
+                Text(
+                    "Block $safeBlk is a sector trailer with invalid access bits (bytes 6–8) — blocked to prevent bricking.",
+                    style = typography.labelSmall,
+                    color = colorScheme.error
+                )
+            }
+            IrreversibleNotice(blockWarnings, blockAcknowledged) { blockAcknowledged = it }
             FilledTonalButton(
                 onClick = {
                     val updated = DumpInspector.withUpdatedBlock(bytes, safeBlk, blkHex)
                     if (updated != null) {
-                        onApplyBytes(updated, "Updated Block $safeBlk")
+                        onApplyBytes(updated, safeBlk * 16 until safeBlk * 16 + 16, "Updated Block $safeBlk")
                     }
                 },
-                enabled = validBlk,
+                enabled = validBlk && (blockWarnings.isEmpty() || blockAcknowledged),
                 modifier = Modifier.align(Alignment.End)
             ) { Text("Apply Block $safeBlk") }
         }
+    }
+}
+
+/** Lists consequences a card can never undo and asks for them to be accepted before applying. */
+@Composable
+private fun IrreversibleNotice(warnings: List<String>, accepted: Boolean, onAccept: (Boolean) -> Unit) {
+    if (warnings.isEmpty()) return
+    warnings.forEach { Text(it, style = typography.labelSmall, color = colorScheme.error) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = accepted, onCheckedChange = onAccept)
+        Text("I understand", style = typography.labelMedium)
     }
 }
 

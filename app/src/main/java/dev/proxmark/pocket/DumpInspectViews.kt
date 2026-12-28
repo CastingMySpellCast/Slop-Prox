@@ -3,6 +3,8 @@ package dev.proxmark.pocket
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -303,6 +305,21 @@ internal fun FlipperRfidInspectView(
     card: FlipperRfidCard,
     onRunCommand: (String) -> Unit
 ) {
+    var confirmClone by remember(card) { mutableStateOf<String?>(null) }
+    confirmClone?.let { command ->
+        AlertDialog(
+            onDismissRequest = { confirmClone = null },
+            title = { Text("Write to a T5577 tag?") },
+            text = { Text("This overwrites the tag on the antenna.\n\n$command") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClone = null
+                    onRunCommand(command)
+                }) { Text("Write", color = colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmClone = null }) { Text("Cancel") } }
+        )
+    }
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = Color(0xFF1A1614),
@@ -331,10 +348,11 @@ internal fun FlipperRfidInspectView(
                 fontSize = 12.sp,
                 color = Color(0xFFF4EEE8)
             )
+            card.note?.let { Text(it, fontSize = 12.sp, color = Color(0xFFAFA49C)) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 card.cloneCommand?.let { cmd ->
                     Button(
-                        onClick = { onRunCommand(cmd) },
+                        onClick = { confirmClone = cmd },
                         modifier = Modifier.weight(1f)
                     ) { Text("Clone to T5577", fontSize = 12.sp) }
                 }
@@ -422,39 +440,41 @@ internal fun DumpDiffView(
             .fillMaxWidth()
             .heightIn(min = 140.dp, max = 340.dp)
     ) {
-        Column(
-            Modifier
-                .padding(10.dp)
-                .verticalScroll(rememberScrollState()),
+        LazyColumn(
+            Modifier.padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (rowsToShow.isEmpty()) {
-                Text(
-                    "No byte differences found.",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    color = Color(0xFF69DB7C)
-                )
+                item {
+                    Text(
+                        "No byte differences found.",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = Color(0xFF69DB7C)
+                    )
+                }
             } else {
-                rowsToShow.take(128).forEach { row ->
-                    Text(
-                        "Row ${row.rowIndex} (0x${row.offsetHex})",
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp,
-                        color = Color(0xFF66D9E8)
-                    )
-                    Text(
-                        highlightDiffBytes("A: ", row.bytesA, row.changedByteIndices, Color(0xFFFF8787)),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp
-                    )
-                    Text(
-                        highlightDiffBytes("B: ", row.bytesB, row.changedByteIndices, Color(0xFF69DB7C)),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp
-                    )
-                    HorizontalDivider(color = Color(0xFF2D2724))
+                items(rowsToShow, key = { it.rowIndex }) { row ->
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Row ${row.rowIndex} (0x${row.offsetHex})",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.sp,
+                            color = Color(0xFF66D9E8)
+                        )
+                        Text(
+                            highlightDiffBytes("A: ", row.bytesA, row.changedByteIndices, Color(0xFFFF8787)),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp
+                        )
+                        Text(
+                            highlightDiffBytes("B: ", row.bytesB, row.changedByteIndices, Color(0xFF69DB7C)),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp
+                        )
+                        HorizontalDivider(color = Color(0xFF2D2724))
+                    }
                 }
             }
         }

@@ -1,0 +1,64 @@
+package dev.proxmark.pocket.tools
+
+/**
+ * Page map of an Ultralight / NTAG part. Pages 0..3 (UID, lock bytes, OTP) and everything after
+ * [userLast] (dynamic locks, counters, AUTH0, keys, password) must not be written by a plain copy.
+ * Page counts follow upstream `UL_MEMORY_ARRAY`.
+ */
+data class MfuLayout(val pages: Int, val userLast: Int, val name: String) {
+
+    val userPages: IntRange get() = 4..userLast
+
+    fun role(page: Int): String = when {
+        page == 0 -> "UID0–2 / BCC0"
+        page == 1 -> "UID3–6"
+        page == 2 -> "BCC1 / Int / Lock"
+        page == 3 -> if (pages == 16 || pages == 48) "OTP" else "CC (NDEF)"
+        page <= userLast -> "User"
+        pages == 48 && page == 40 -> "Lock"
+        pages == 48 && page == 41 -> "Counter"
+        pages == 48 && page in 42..43 -> "AUTH0 / AUTH1"
+        pages == 48 -> "3DES key"
+        pages == 42 && page == 40 -> "Lock"
+        pages == 42 -> "Counter"
+        pages in PASSWORD_PARTS && page == pages - 1 -> "PACK"
+        pages in PASSWORD_PARTS && page == pages - 2 -> "PWD"
+        pages in PASSWORD_PARTS && page == pages - 3 -> "CFG1"
+        pages in PASSWORD_PARTS && page == pages - 4 -> "CFG0"
+        pages in PASSWORD_PARTS && page == pages - 5 -> "DynLock"
+        else -> "Config / Key"
+    }
+
+    companion object {
+        private val PASSWORD_PARTS = setOf(20, 41, 45, 135, 231)
+
+        private val known = listOf(
+            MfuLayout(11, 10, "Ultralight Nano"),
+            MfuLayout(16, 15, "Ultralight"),
+            MfuLayout(20, 15, "Ultralight EV1 / NTAG210"),
+            MfuLayout(41, 35, "Ultralight EV1 / NTAG212"),
+            MfuLayout(42, 39, "NTAG203"),
+            MfuLayout(45, 39, "NTAG213"),
+            MfuLayout(48, 39, "Ultralight C"),
+            MfuLayout(56, 39, "Ultralight AES"),
+            MfuLayout(60, 39, "NTAG223 DNA"),
+            MfuLayout(76, 39, "NTAG224 DNA"),
+            MfuLayout(135, 129, "NTAG215"),
+            MfuLayout(231, 225, "NTAG216"),
+            MfuLayout(234, 225, "NTAG I2C")
+        ).associateBy { it.pages }
+
+        fun forPageCount(pages: Int): MfuLayout? = known[pages]
+
+        fun isKnownPageCount(pages: Int): Boolean = pages in known
+
+        /**
+         * User pages of a dump that may be copied onto a tag with [target] pages: the overlap of both
+         * user areas. A dump of unknown size is treated as ending five pages before its end.
+         */
+        fun copyRange(dumpPages: Int, targetUserLast: Int): IntRange {
+            val dumpLast = forPageCount(dumpPages)?.userLast ?: (dumpPages - 6).coerceAtLeast(3)
+            return 4..minOf(dumpLast, targetUserLast, dumpPages - 1)
+        }
+    }
+}
