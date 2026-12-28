@@ -1484,15 +1484,17 @@ class SessionController(
             var finished = false
             try {
                 awaitPendingDisconnect()
-                val wireless = if (over != null) over.reopenLink else reopenLink?.takeIf {
+                // a reader that failed to connect, or waits in the bootloader, can still be flashed
+                val plugged = if (hardwareConnected || demo) null else {
+                    UsbSerialFinder.connectedDevices(appContext).firstOrNull { it.isKnownProxmark }?.device
+                }
+                // without one, the reader that was refused for its firmware is the one meant
+                val target = over ?: firmwareWarning?.takeIf { !hardwareConnected && !demo && plugged == null }
+                val wireless = if (target != null) target.reopenLink else reopenLink?.takeIf {
                     transport == TransportKind.BLUETOOTH_CLASSIC || transport == TransportKind.BLE
                 }
-                // a reader that failed to connect, or waits in the bootloader, can still be flashed
-                val usb = if (over != null) over.usbDevice else activeUsbDevice
-                    ?: if (hardwareConnected || demo) null else {
-                        UsbSerialFinder.connectedDevices(appContext).firstOrNull { it.isKnownProxmark }?.device
-                    }
-                val network = if (over != null) over.endpoint else {
+                val usb = if (target != null) target.usbDevice else activeUsbDevice ?: plugged
+                val network = if (target != null) target.endpoint else {
                     networkEndpoint.takeIf { transport == TransportKind.WIFI_TCP }
                 }
                 val res = when {
@@ -1519,7 +1521,7 @@ class SessionController(
                     }
                     network != null -> session.flashOverNetwork(network.portSpec, request, output)
                     // a reader that connected to the phone has no address to flash it at
-                    listenLink || over != null -> throw IOException("Connect the reader by USB to flash it.")
+                    listenLink || target != null -> throw IOException("Connect the reader by USB to flash it.")
                     transport == TransportKind.WIFI_TCP -> session.flashOverTcp(tcpHost, tcpPort, request, output)
                     else -> throw IOException("Plug the reader in by USB, or connect it first.")
                 }
