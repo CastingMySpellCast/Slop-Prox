@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import android.hardware.usb.UsbDevice
 import android.net.ConnectivityManager
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 import dev.proxmark.pocket.nativebridge.ProcessPm3Engine
@@ -20,6 +21,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
 
 /** The controller's network links, against the real client and a test reader. */
 @RunWith(RobolectricTestRunner::class)
@@ -67,6 +69,23 @@ class ControllerConnectionTest {
         link.close()
         awaitOnMain("the loss to be noticed") { !controller.connected }
         assertTrue(controller.error.orEmpty(), "connection closed" in controller.error.orEmpty())
+    }
+
+    @Test
+    fun aTypedConnectToAnotherReaderForgetsTheOldOne() {
+        FakeLink("tcp").use { first ->
+            FakeLink("tcp").use { second ->
+                connectTo(first)
+                // as left by a USB or Bluetooth connection
+                controller.activeUsbDevice = Shadow.newInstanceOf(UsbDevice::class.java)
+                controller.peer = Peer("PM3 RDV4", "00:11:22:33:44:55")
+                controller.executeCommand("hw connect -p tcp:127.0.0.1:${second.port}")
+                awaitOnMain("the move") { controller.networkEndpoint?.port == second.port && !controller.busy }
+                assertNull(controller.activeUsbDevice)
+                assertNull(controller.peer)
+                assertTrue(controller.hardwareConnected)
+            }
+        }
     }
 
     @Test

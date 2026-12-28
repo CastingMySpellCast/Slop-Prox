@@ -434,7 +434,13 @@ class SessionController(
             disconnect()
         } else if (online && (!hardwareConnected || endpoint != null && command.startsWith("hw connect"))) {
             // `hw connect` typed while connected moves the client; the old link is not needed
-            if (hardwareConnected) session.abortBridgeNonBlocking()
+            if (hardwareConnected) {
+                session.abortBridgeNonBlocking()
+                // and what happens to the old reader must not end or flash this session
+                activeUsbDevice = null
+                peer = null
+                reopenLink = null
+            }
             // `--wait` turns the address around: the reader connected to the phone
             listenLink = command.startsWith("hw connect") && " --wait" in command
             networkEndpoint = endpoint?.takeUnless { listenLink }
@@ -919,6 +925,8 @@ class SessionController(
         if (busy || connected) return
         probeJob?.cancel()
         clearOutput()
+        // it is about a real reader
+        firmwareWarning = null
         demo = true
         transport = TransportKind.DEMO
         latency = 32
