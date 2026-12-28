@@ -8,6 +8,9 @@ import dev.proxmark.pocket.transport.TransportKind
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -33,6 +36,10 @@ class Pm3SessionManager(
     @Volatile private var initializedHome: File? = null
     @Volatile private var usingDemo: Boolean = false
     private val initMutex = kotlinx.coroutines.sync.Mutex()
+    // held while a link is opened, closed or flashed over
+    private val linkLock = ReentrantLock()
+    // disconnects asked for, a connect that was in flight then must not stay open
+    private val aborts = AtomicLong()
 
     /** While true the link belongs to the flasher and nothing may close it. */
     @Volatile var isFlashing: Boolean = false
@@ -81,68 +88,93 @@ class Pm3SessionManager(
         link: HardwareLink,
         onDisconnected: () -> Unit,
         onChunk: (String) -> Unit
-    ): Pm3Result = withContext(Dispatchers.IO) {
-        ensureReady()
-        checkNotFlashing()
-        closeInternal()
-        usingDemo = false
-        val (portSpec, newBridge) = bridgeFactory(link, onDisconnected)
-        bridge = newBridge
-        val result = engine.open(portSpec, onChunk)
-        if (!result.ok) {
-            closeInternal()
-            throw IOException(result.error ?: "Proxmark did not respond on ${link.label}.")
+    ): Pm3Result {
+        val asked = aborts.get()
+        return withContext(Dispatchers.IO) {
+            ensureReady()
+            checkNotFlashing()
+            linkLock.withLock {
+                closeLocked()
+                val (portSpec, newBridge) = bridgeFactory(link, onDisconnected)
+                bridge = newBridge
+                val result = engine.open(portSpec, onChunk)
+                checkStillWanted(asked)
+                if (!result.ok) {
+                    closeLocked()
+                    throw IOException(result.error ?: "Proxmark did not respond on ${link.label}.")
+                }
+                activeTransport = link.kind
+                result
+            }
         }
-        activeTransport = link.kind
-        result
     }
 
     suspend fun openTcp(
         host: String,
         port: Int,
         onChunk: (String) -> Unit
-    ): Pm3Result = withContext(Dispatchers.IO) {
-        ensureReady()
-        checkNotFlashing()
-        closeInternal()
-        usingDemo = false
+    ): Pm3Result {
+        val asked = aborts.get()
+        return withContext(Dispatchers.IO) {
+            ensureReady()
+            checkNotFlashing()
+            val spec = tcpSpec(host, port)
+            linkLock.withLock {
+                closeLocked()
+                val result = engine.open(spec, onChunk)
+                checkStillWanted(asked)
+                if (!result.ok) {
+                    closeLocked()
+                    throw IOException(result.error ?: "Could not reach Proxmark at ${host.trim()}:$port.")
+                }
+                activeTransport = TransportKind.WIFI_TCP
+                result
+            }
+        }
+    }
+
+    // the host becomes part of a command line
+    private fun tcpSpec(host: String, port: Int): String {
         val cleanHost = host.trim()
-        if (cleanHost.isEmpty() || port !in 1..65535) {
+        val unsafe = cleanHost.any { it.isWhitespace() || it.isISOControl() || it in ";\"'" }
+        if (cleanHost.isEmpty() || unsafe || port !in 1..65535) {
             throw IOException("Enter a valid host and TCP port (1–65535).")
         }
-        val spec = "tcp:$cleanHost:$port"
-        val result = engine.open(spec, onChunk)
-        if (!result.ok) {
-            closeInternal()
-            throw IOException(result.error ?: "Could not reach Proxmark at $cleanHost:$port.")
-        }
-        activeTransport = TransportKind.WIFI_TCP
-        result
+        return "tcp:$cleanHost:$port"
+    }
+
+    private fun checkStillWanted(asked: Long) {
+        if (aborts.get() == asked) return
+        closeLocked()
+        throw IOException("Connection cancelled.")
     }
 
     suspend fun openOffline(onChunk: (String) -> Unit = {}): Pm3Result = withContext(Dispatchers.IO) {
         ensureReady()
         checkNotFlashing()
-        closeInternal()
-        usingDemo = false
-        activeTransport = TransportKind.OFFLINE
-        if (!nativeEngine.isNativeAvailable) {
-            return@withContext Pm3Result(
-                -1,
-                "",
-                "Proxmark3 client unavailable: ${nativeEngine.unavailableReason ?: "unsupported ABI"}"
-            )
+        linkLock.withLock {
+            closeLocked()
+            if (!nativeEngine.isNativeAvailable) {
+                Pm3Result(
+                    -1,
+                    "",
+                    "Proxmark3 client unavailable: ${nativeEngine.unavailableReason ?: "unsupported ABI"}"
+                )
+            } else {
+                nativeEngine.open(null, onChunk)
+            }
         }
-        nativeEngine.open(null, onChunk)
     }
 
     suspend fun openDemo(onChunk: (String) -> Unit = {}): Pm3Result = withContext(Dispatchers.IO) {
         ensureReady()
         checkNotFlashing()
-        closeInternal()
-        usingDemo = true
-        activeTransport = TransportKind.DEMO
-        demoEngine.open("demo", onChunk)
+        linkLock.withLock {
+            closeLocked()
+            usingDemo = true
+            activeTransport = TransportKind.DEMO
+            demoEngine.open("demo", onChunk)
+        }
     }
 
     suspend fun execute(command: String, onChunk: (String) -> Unit): Pm3Result = withContext(Dispatchers.IO) {
@@ -231,17 +263,18 @@ class Pm3SessionManager(
         onChunk: (String) -> Unit
     ): Pm3Result {
         checkNotFlashing()
-        closeInternal()
-        usingDemo = false
-        val flashBridge = flashBridgeFactory(linkProvider)
-        bridge = flashBridge
-        isFlashing = true
-        flashBridge.start()
-        return try {
-            nativeEngine.flash(request.copy(port = flashBridge.pm3PortSpec), onChunk)
-        } finally {
-            isFlashing = false
-            closeInternal()
+        linkLock.withLock {
+            closeLocked()
+            val flashBridge = flashBridgeFactory(linkProvider)
+            isFlashing = true
+            bridge = flashBridge
+            flashBridge.start()
+            return try {
+                nativeEngine.flash(request.copy(port = flashBridge.pm3PortSpec), onChunk)
+            } finally {
+                isFlashing = false
+                closeLocked()
+            }
         }
     }
 
@@ -256,13 +289,15 @@ class Pm3SessionManager(
             return@withContext demoEngine.flash(request, onChunk)
         }
         checkNotFlashing()
-        closeInternal()
-        usingDemo = false
-        isFlashing = true
-        try {
-            nativeEngine.flash(request.copy(port = "tcp:${host.trim()}:$port"), onChunk)
-        } finally {
-            isFlashing = false
+        val spec = tcpSpec(host, port)
+        linkLock.withLock {
+            closeLocked()
+            isFlashing = true
+            try {
+                nativeEngine.flash(request.copy(port = spec), onChunk)
+            } finally {
+                isFlashing = false
+            }
         }
     }
 
@@ -272,6 +307,11 @@ class Pm3SessionManager(
      */
     fun abortBridgeNonBlocking() {
         if (isFlashing) return
+        aborts.incrementAndGet()
+        dropLink()
+    }
+
+    private fun dropLink() {
         runCatching { engine.interrupt() }
         val activeBridge = bridge
         bridge = null
@@ -293,8 +333,23 @@ class Pm3SessionManager(
 
     private fun closeInternal() {
         if (isFlashing) return
-        // the bridge goes first so a command waiting on the link can return
         abortBridgeNonBlocking()
+        if (!linkLock.tryLock()) {
+            // makes a connect in flight return
+            runCatching { engine.close() }
+            linkLock.lock()
+        }
+        try {
+            closeLocked()
+        } finally {
+            linkLock.unlock()
+        }
+    }
+
+    // linkLock is held
+    private fun closeLocked() {
+        // the bridge goes first so a command waiting on the link can return
+        dropLink()
         val currentEngine = engine
         runCatching { currentEngine.close() }
         activeTransport = TransportKind.OFFLINE

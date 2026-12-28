@@ -1,0 +1,1751 @@
+{
+ "upstream": "4f1fe428ce8e7b0cd95748534cfc7d3c35e41287",
+ "upstreamUrl": "https://github.com/RfidResearchGroup/proxmark3",
+ "appUrl": "https://github.com/castingmyspellcast/slop-prox",
+ "components": [
+  {
+   "id": "app",
+   "name": "Proxmark Pocket",
+   "version": "this build",
+   "license": "GPL-3.0-or-later",
+   "part": "app",
+   "texts": [
+    {
+     "title": "GNU General Public License, version 3",
+     "file": "texts/8ceb4b9ee5adedde.txt"
+    },
+    {
+     "title": "native/python/pyaudio.py",
+     "file": "texts/25b6926bede03c35.txt"
+    }
+   ],
+   "source": "https://github.com/castingmyspellcast/slop-prox",
+   "note": "The Android app, its terminal launcher and its PyAudio stand-in."
+  },
+  {
+   "id": "proxmark3",
+   "name": "Proxmark3 (Iceman fork): client, host tools, scripts, firmware",
+   "version": "4f1fe428",
+   "license": "GPL-3.0-or-later",
+   "part": "client, tools, scripts, firmware",
+   "texts": [
+    {
+     "title": "LICENSE.txt",
+     "file": "texts/8ceb4b9ee5adedde.txt"
+    },
+    {
+     "title": "AUTHORS.md",
+     "file": "texts/1e230cc6dfce54f6.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287",
+   "note": "Modified for Android by the patches in native/patches. Some files are GPL-2.0-or-later or carry the notices listed separately here."
+  },
+  {
+   "id": "lua",
+   "name": "Lua",
+   "version": "5.4.7",
+   "license": "MIT",
+   "part": "client",
+   "texts": [
+    {
+     "title": "lua.h",
+     "file": "texts/b66c57df1c7de7a6.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/liblua",
+   "paths": [
+    "client/deps/liblua"
+   ]
+  },
+  {
+   "id": "jansson",
+   "name": "Jansson",
+   "version": "2.12",
+   "license": "MIT",
+   "part": "client",
+   "texts": [
+    {
+     "title": "client/deps/jansson/dump.c",
+     "file": "texts/8c1d7582211d3608.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/jansson",
+   "note": "Permission notice: the MIT License, as reproduced for tinycbor below; the vendored copy carries only the copyright header.",
+   "paths": [
+    "client/deps/jansson"
+   ]
+  },
+  {
+   "id": "tinycbor",
+   "name": "TinyCBOR",
+   "version": "vendored",
+   "license": "MIT",
+   "part": "client",
+   "texts": [
+    {
+     "title": "client/deps/tinycbor/cbor.h",
+     "file": "texts/f5e749a8b3c6f313.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/tinycbor",
+   "paths": [
+    "client/deps/tinycbor"
+   ]
+  },
+  {
+   "id": "cliparser",
+   "name": "cliparser",
+   "version": "vendored",
+   "license": "GPL-2.0-or-later",
+   "part": "client",
+   "texts": [
+    {
+     "title": "client/deps/cliparser/cliparser.c",
+     "file": "texts/30158c74b0678d82.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/cliparser",
+   "paths": [
+    "client/deps/cliparser"
+   ]
+  },
+  {
+   "id": "argtable3",
+   "name": "argtable3 (inside cliparser)",
+   "version": "vendored",
+   "license": "BSD-3-Clause",
+   "part": "client",
+   "texts": [
+    {
+     "title": "client/deps/cliparser/argtable3.c",
+     "file": "texts/212b1a67ff684b2a.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/cliparser",
+   "paths": [
+    "client/deps/cliparser"
+   ]
+  },
+  {
+   "id": "whereami",
+   "name": "whereami",
+   "version": "vendored",
+   "license": "WTFPL OR MIT",
+   "part": "client",
+   "texts": [
+    {
+     "title": "client/deps/whereami/whereami.h",
+     "file": "texts/834c3a6b552170b5.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/whereami",
+   "paths": [
+    "client/deps/whereami"
+   ]
+  },
+  {
+   "id": "vec",
+   "name": "rxi vec",
+   "version": "vendored",
+   "license": "MIT",
+   "part": "client",
+   "texts": [
+    {
+     "title": "client/deps/vec/LICENSE",
+     "file": "texts/c9c55a4c14867328.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/vec",
+   "paths": [
+    "client/deps/vec"
+   ]
+  },
+  {
+   "id": "mqtt",
+   "name": "MQTT-C",
+   "version": "vendored",
+   "license": "MIT",
+   "part": "client",
+   "texts": [
+    {
+     "title": "client/deps/mqtt/LICENSE",
+     "file": "texts/cbe37055767cf19a.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/mqtt",
+   "paths": [
+    "client/deps/mqtt"
+   ]
+  },
+  {
+   "id": "openjpeg",
+   "name": "OpenJPEG",
+   "version": "2.5.4",
+   "license": "BSD-2-Clause",
+   "part": "client",
+   "texts": [
+    {
+     "title": "client/deps/openjpeg/LICENSE",
+     "file": "texts/7a81d5bbd4008c63.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/openjpeg",
+   "paths": [
+    "client/deps/openjpeg"
+   ]
+  },
+  {
+   "id": "amiitool",
+   "name": "amiitool",
+   "version": "vendored",
+   "license": "MIT",
+   "part": "client",
+   "texts": [
+    {
+     "title": "client/deps/amiitool/LICENSE",
+     "file": "texts/6176b3c703cd3877.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/amiitool",
+   "paths": [
+    "client/deps/amiitool"
+   ]
+  },
+  {
+   "id": "id48",
+   "name": "libid48",
+   "version": "vendored",
+   "license": "MIT",
+   "part": "client, firmware",
+   "texts": [
+    {
+     "title": "client/deps/id48/LICENSE",
+     "file": "texts/e2d3d740d84eb021.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/id48",
+   "paths": [
+    "client/deps/id48"
+   ]
+  },
+  {
+   "id": "hardnested",
+   "name": "Hardnested attack (piwi, aczid)",
+   "version": "vendored",
+   "license": "GPL-2.0-or-later",
+   "part": "client",
+   "texts": [
+    {
+     "title": "client/deps/hardnested/hardnested_bruteforce.c",
+     "file": "texts/62951486fddf0235.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/hardnested",
+   "paths": [
+    "client/deps/hardnested"
+   ]
+  },
+  {
+   "id": "reveng",
+   "name": "CRC RevEng",
+   "version": "vendored",
+   "license": "GPL-3.0-or-later",
+   "part": "client",
+   "texts": [
+    {
+     "title": "client/deps/reveng/reveng.h",
+     "file": "texts/f729c8b719cd2dbc.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/reveng",
+   "paths": [
+    "client/deps/reveng"
+   ]
+  },
+  {
+   "id": "mbedtls",
+   "name": "Mbed TLS",
+   "version": "2.26.0",
+   "license": "Apache-2.0",
+   "part": "client, tools, firmware",
+   "texts": [
+    {
+     "title": "common/mbedtls/aes.c",
+     "file": "texts/553fc2ad1c7a326a.txt"
+    },
+    {
+     "title": "LICENSE.APACHE",
+     "file": "texts/c1b9df1275e769f3.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/common/mbedtls",
+   "paths": [
+    "common/mbedtls"
+   ]
+  },
+  {
+   "id": "lz4-common",
+   "name": "LZ4 (upstream copy)",
+   "version": "vendored",
+   "license": "BSD-2-Clause",
+   "part": "firmware",
+   "texts": [
+    {
+     "title": "common/lz4/lz4.c",
+     "file": "texts/0d6bb02fd4f238a8.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/common/lz4",
+   "paths": [
+    "common/lz4"
+   ]
+  },
+  {
+   "id": "qrcode",
+   "name": "QRCode (Richard Moore, Project Nayuki)",
+   "version": "vendored",
+   "license": "MIT",
+   "part": "client",
+   "texts": [
+    {
+     "title": "client/src/qrcode/qrcode.c",
+     "file": "texts/3307e2658e85be3b.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/src/qrcode",
+   "paths": [
+    "client/src/qrcode"
+   ]
+  },
+  {
+   "id": "aes-detect",
+   "name": "AES-NI detection (Kryukov and others)",
+   "version": "vendored",
+   "license": "MIT",
+   "part": "tools",
+   "texts": [
+    {
+     "title": "tools/mfd_aes_brute/detectaes.h",
+     "file": "texts/af3ae244492d90fe.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/tools/mfd_aes_brute/detectaes.h",
+   "paths": [
+    "tools/mfd_aes_brute/detectaes.h"
+   ]
+  },
+  {
+   "id": "dkjson",
+   "name": "dkjson",
+   "version": "vendored",
+   "license": "MIT",
+   "part": "Lua scripts",
+   "texts": [
+    {
+     "title": "client/lualibs/dkjson.lua",
+     "file": "texts/c4fe4ece68d8d400.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/lualibs/dkjson.lua",
+   "paths": [
+    "client/lualibs/dkjson.lua"
+   ]
+  },
+  {
+   "id": "getopt-lua",
+   "name": "getopt.lua",
+   "version": "vendored",
+   "license": "MIT",
+   "part": "Lua scripts",
+   "texts": [
+    {
+     "title": "client/lualibs/getopt.lua",
+     "file": "texts/e0f9662615b8570a.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/lualibs/getopt.lua",
+   "paths": [
+    "client/lualibs/getopt.lua"
+   ]
+  },
+  {
+   "id": "md5-lua",
+   "name": "md5.lua",
+   "version": "vendored",
+   "license": "MIT",
+   "part": "Lua scripts",
+   "texts": [
+    {
+     "title": "client/lualibs/md5.lua",
+     "file": "texts/577a2c0ec239af83.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/lualibs/md5.lua",
+   "paths": [
+    "client/lualibs/md5.lua"
+   ]
+  },
+  {
+   "id": "niimbot",
+   "name": "niimbot_tag_patcher.py MIT portions",
+   "version": "vendored",
+   "license": "MIT",
+   "part": "Python scripts",
+   "texts": [
+    {
+     "title": "client/pyscripts/niimbot_tag_patcher.py",
+     "file": "texts/a644315c84be1554.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/pyscripts/niimbot_tag_patcher.py",
+   "paths": [
+    "client/pyscripts/niimbot_tag_patcher.py"
+   ]
+  },
+  {
+   "id": "fm11rf08s",
+   "name": "fm11rf08s_full.py (BlueChip), MIT original",
+   "version": "vendored",
+   "license": "MIT",
+   "part": "Python scripts",
+   "texts": [
+    {
+     "title": "client/pyscripts/fm11rf08s_full.py",
+     "file": "texts/f7543d2a10c90499.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/pyscripts/fm11rf08s_full.py",
+   "paths": [
+    "client/pyscripts/fm11rf08s_full.py"
+   ]
+  },
+  {
+   "id": "compass-stations",
+   "name": "Compass station names (Toomas Losin)",
+   "version": "vendored",
+   "license": "Apache-2.0",
+   "part": "data",
+   "texts": [
+    {
+     "title": "client/src/parsers/parsenextfareul.c",
+     "file": "texts/d3d5e734421d54b4.txt"
+    },
+    {
+     "title": "LICENSE.APACHE",
+     "file": "texts/c1b9df1275e769f3.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/resources/stations",
+   "paths": [
+    "client/resources/stations"
+   ]
+  },
+  {
+   "id": "atmel",
+   "name": "Atmel AT91SAM7S headers",
+   "version": "2009",
+   "license": "BSD-style (Atmel)",
+   "part": "firmware",
+   "texts": [
+    {
+     "title": "include/at91sam7s512.h",
+     "file": "texts/f42f2ec3d5f548d9.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/include/at91sam7s512.h",
+   "paths": [
+    "include/at91sam7s512.h"
+   ]
+  },
+  {
+   "id": "subr-prf",
+   "name": "BSD printf (University of California)",
+   "version": "vendored",
+   "license": "BSD (relicensed GPL-3.0-or-later)",
+   "part": "firmware",
+   "texts": [
+    {
+     "title": "armsrc/printf.c",
+     "file": "texts/f74b2a4b6e88762a.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/armsrc/printf.c",
+   "paths": [
+    "armsrc/printf.c"
+   ]
+  },
+  {
+   "id": "gowin-jtag",
+   "name": "Gowin JTAG (DXL)",
+   "version": "vendored",
+   "license": "MIT",
+   "part": "firmware",
+   "texts": [
+    {
+     "title": "common_arm/fpga/fpga_gw_jtag.c",
+     "file": "texts/0df5c35d459bf97a.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/common_arm/fpga/fpga_gw_jtag.c",
+   "paths": [
+    "common_arm/fpga/fpga_gw_jtag.c"
+   ]
+  },
+  {
+   "id": "cmsis",
+   "name": "Arm CMSIS headers",
+   "version": "vendored",
+   "license": "Apache-2.0",
+   "part": "firmware (Proxmark5)",
+   "texts": [
+    {
+     "title": "armlib/at32_sys/cmsis/cm4/core_support/core_cm4.h",
+     "file": "texts/1b9283a764d148ca.txt"
+    },
+    {
+     "title": "LICENSE.APACHE",
+     "file": "texts/c1b9df1275e769f3.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/armlib/at32_sys/cmsis",
+   "paths": [
+    "armlib/at32_sys/cmsis"
+   ]
+  },
+  {
+   "id": "artery-bsp",
+   "name": "Artery AT32F435 board support package",
+   "version": "vendored",
+   "license": "Artery BSP notice (not a standard free license)",
+   "part": "firmware (Proxmark5)",
+   "texts": [
+    {
+     "title": "armlib/at32_usb/usb_drivers/src/usb_core.c",
+     "file": "texts/af0706921ba445f3.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/armlib",
+   "note": "Upstream links this into the Proxmark5 firmware. Its terms limit use to Artery microcontrollers; compatibility with the GPL has not been established.",
+   "paths": [
+    "armlib"
+   ]
+  },
+  {
+   "id": "bwm-firmware",
+   "name": "Proxmark5 Wi-Fi/Bluetooth module firmware (prebuilt, ESP32-C2)",
+   "version": "V10",
+   "license": "GPL-3.0",
+   "part": "client resources",
+   "texts": [
+    {
+     "title": "LICENSE.txt",
+     "file": "texts/8ceb4b9ee5adedde.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/Proxmark5_BWM_esp32/tree/V10",
+   "note": "Built by upstream with ESP-IDF 5.5, whose own components (mostly Apache-2.0) have notices in Espressif's sources. That the image matches tag V10 has not been verified.",
+   "files": [
+    "client/resources/proxmark5_ble_wifi_module.bin"
+   ]
+  },
+  {
+   "id": "fpga-pm5",
+   "name": "Proxmark5 FPGA image (prebuilt)",
+   "version": "4f1fe428",
+   "license": "GPL-2.0-or-later",
+   "part": "client resources",
+   "texts": [
+    {
+     "title": "LICENSE.txt",
+     "file": "texts/8ceb4b9ee5adedde.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/fpga",
+   "files": [
+    "client/resources/fpga_pm5.bin"
+   ]
+  },
+  {
+   "id": "sim-firmware",
+   "name": "Smart card SIM module firmware (prebuilt)",
+   "version": "sim024",
+   "license": "Not established",
+   "part": "client resources",
+   "texts": [
+    {
+     "title": "Status",
+     "file": "texts/a4e3f561e3bb31e2.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/resources",
+   "note": "Upstream ships this file without a license or source for it. Redistribution terms have not been established.",
+   "files": [
+    "client/resources/sim024.bin"
+   ]
+  },
+  {
+   "id": "amiibo-keys",
+   "name": "Amiibo retail keys (data)",
+   "version": "vendored",
+   "license": "Not established",
+   "part": "client resources",
+   "texts": [
+    {
+     "title": "Status",
+     "file": "texts/a4e3f561e3bb31e2.txt"
+    }
+   ],
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/resources",
+   "note": "Upstream ships this file without a license or source for it. Redistribution terms have not been established.",
+   "files": [
+    "client/resources/key_retail.bin"
+   ]
+  },
+  {
+   "id": "lz4",
+   "name": "LZ4 library",
+   "version": "1.10.0",
+   "license": "BSD-2-Clause",
+   "part": "client",
+   "texts": [
+    {
+     "title": "lib/LICENSE",
+     "file": "texts/8b58c446121a109c.txt"
+    }
+   ],
+   "source": "https://github.com/lz4/lz4/releases/download/v1.10.0/lz4-1.10.0.tar.gz",
+   "pins": {
+    "lz4": {
+     "file": "lz4-1.10.0.tar.gz",
+     "sha256": "537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b",
+     "url": "https://github.com/lz4/lz4/releases/download/v1.10.0/lz4-1.10.0.tar.gz"
+    }
+   }
+  },
+  {
+   "id": "bzip2",
+   "name": "bzip2",
+   "version": "1.0.8",
+   "license": "bzip2-1.0.6",
+   "part": "client, Python",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/f7b455c0cb3e2723.txt"
+    }
+   ],
+   "source": "https://archive.ubuntu.com/ubuntu/pool/main/b/bzip2/bzip2_1.0.8.orig.tar.gz",
+   "pins": {
+    "bzip2": {
+     "file": "bzip2-1.0.8.tar.gz",
+     "sha256": "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269",
+     "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/bzip2/bzip2_1.0.8.orig.tar.gz"
+    }
+   }
+  },
+  {
+   "id": "libpng",
+   "name": "libpng",
+   "version": "1.6.44",
+   "license": "libpng-2.0",
+   "part": "client",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/7317e078e2d3b5d7.txt"
+    }
+   ],
+   "source": "https://codeload.github.com/pnggroup/libpng/tar.gz/refs/tags/v1.6.44",
+   "pins": {
+    "libpng": {
+     "file": "libpng-1.6.44.tar.gz",
+     "sha256": "0ef5b633d0c65f780c4fced27ff832998e71478c13b45dfb6e94f23a82f64f7c",
+     "url": "https://codeload.github.com/pnggroup/libpng/tar.gz/refs/tags/v1.6.44"
+    }
+   }
+  },
+  {
+   "id": "libjpeg-turbo",
+   "name": "libjpeg-turbo",
+   "version": "3.1.0",
+   "license": "IJG AND BSD-3-Clause AND Zlib",
+   "part": "client",
+   "texts": [
+    {
+     "title": "LICENSE.md",
+     "file": "texts/96f5b328adbb78ee.txt"
+    },
+    {
+     "title": "README.ijg",
+     "file": "texts/75815e3bf6484201.txt"
+    }
+   ],
+   "source": "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.1.0/libjpeg-turbo-3.1.0.tar.gz",
+   "note": "This software is based in part on the work of the Independent JPEG Group.",
+   "pins": {
+    "jpeg": {
+     "file": "libjpeg-turbo-3.1.0.tar.gz",
+     "sha256": "9564c72b1dfd1d6fe6274c5f95a8d989b59854575d4bbee44ade7bc17aa9bc93",
+     "url": "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.1.0/libjpeg-turbo-3.1.0.tar.gz"
+    }
+   }
+  },
+  {
+   "id": "libgd",
+   "name": "GD Graphics Library",
+   "version": "2.3.3",
+   "license": "GD License",
+   "part": "client",
+   "texts": [
+    {
+     "title": "COPYING",
+     "file": "texts/005f4b6b0141d1bd.txt"
+    }
+   ],
+   "source": "https://github.com/libgd/libgd/releases/download/gd-2.3.3/libgd-2.3.3.tar.gz",
+   "pins": {
+    "gd": {
+     "file": "libgd-2.3.3.tar.gz",
+     "sha256": "dd3f1f0bb016edcc0b2d082e8229c822ad1d02223511997c80461481759b1ed2",
+     "url": "https://github.com/libgd/libgd/releases/download/gd-2.3.3/libgd-2.3.3.tar.gz"
+    }
+   }
+  },
+  {
+   "id": "libffi",
+   "name": "libffi",
+   "version": "3.4.6",
+   "license": "MIT",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/67894089811f93fc.txt"
+    }
+   ],
+   "source": "https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz",
+   "note": "Also linked into Chaquopy's _ctypes module, at a version the binary does not state.",
+   "pins": {
+    "ffi": {
+     "file": "libffi-3.4.6.tar.gz",
+     "sha256": "b0dea9df23c863a7a50e825440f3ebffabd65df1497108e5d437747843895a4e",
+     "url": "https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz"
+    }
+   }
+  },
+  {
+   "id": "tesseract",
+   "name": "Tesseract OCR",
+   "version": "5.5.0",
+   "license": "Apache-2.0",
+   "part": "tools",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/c71d239df91726fc.txt"
+    }
+   ],
+   "source": "https://codeload.github.com/tesseract-ocr/tesseract/tar.gz/refs/tags/5.5.0",
+   "pins": {
+    "tesseract": {
+     "file": "tesseract-5.5.0.tar.gz",
+     "sha256": "f2fb34ca035b6d087a42875a35a7a5c4155fa9979c6132365b1e5a28ebc3fc11",
+     "url": "https://codeload.github.com/tesseract-ocr/tesseract/tar.gz/refs/tags/5.5.0"
+    }
+   }
+  },
+  {
+   "id": "leptonica",
+   "name": "Leptonica",
+   "version": "1.85.0",
+   "license": "BSD-2-Clause",
+   "part": "tools",
+   "texts": [
+    {
+     "title": "leptonica-license.txt",
+     "file": "texts/4d3065116f182e29.txt"
+    }
+   ],
+   "source": "https://github.com/DanBloomberg/leptonica/releases/download/1.85.0/leptonica-1.85.0.tar.gz",
+   "pins": {
+    "leptonica": {
+     "file": "leptonica-1.85.0.tar.gz",
+     "sha256": "3745ae3bf271a6801a2292eead83ac926e3a9bc1bf622e9cd4dd0f3786e17205",
+     "url": "https://github.com/DanBloomberg/leptonica/releases/download/1.85.0/leptonica-1.85.0.tar.gz"
+    }
+   }
+  },
+  {
+   "id": "tessdata-eng",
+   "name": "Tesseract English model (tessdata_fast)",
+   "version": "4.1.0",
+   "license": "Apache-2.0",
+   "part": "data",
+   "texts": [
+    {
+     "title": "LICENSE.APACHE",
+     "file": "texts/c1b9df1275e769f3.txt"
+    }
+   ],
+   "source": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata",
+   "note": "The model file comes without a license file; its repository is under the Apache License 2.0.",
+   "pins": {
+    "tessdata-eng": {
+     "file": "eng.traineddata",
+     "sha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+     "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata"
+    }
+   }
+  },
+  {
+   "id": "cpython",
+   "name": "CPython (Android build by Chaquopy)",
+   "version": "3.11.17",
+   "license": "PSF-2.0",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/3b2f81fe21d181c4.txt"
+    },
+    {
+     "title": "Doc/license.rst",
+     "file": "texts/2b734ec5975b21b2.txt"
+    }
+   ],
+   "source": "https://repo1.maven.org/maven2/com/chaquo/python/target/3.11.17-0/target-3.11.17-0-arm64-v8a.zip",
+   "note": "Chaquopy's build recipes and patches are MIT licensed: https://github.com/chaquo/chaquopy",
+   "pins": {
+    "py-arm64-v8a": {
+     "file": "target-3.11.17-0-arm64-v8a.zip",
+     "sha256": "399b58d04898f2c7d5f0044e141bdf3818552e538e5f36d06d7fe0bebc298582",
+     "url": "https://repo1.maven.org/maven2/com/chaquo/python/target/3.11.17-0/target-3.11.17-0-arm64-v8a.zip"
+    },
+    "py-armeabi-v7a": {
+     "file": "target-3.11.17-0-armeabi-v7a.zip",
+     "sha256": "7516b90fcb8a5a2df70e5f9899aab7e63fa43efa0455c3ba7b846ae54d70ee2c",
+     "url": "https://repo1.maven.org/maven2/com/chaquo/python/target/3.11.17-0/target-3.11.17-0-armeabi-v7a.zip"
+    },
+    "py-x86_64": {
+     "file": "target-3.11.17-0-x86_64.zip",
+     "sha256": "a479a9c74ca9e900f30b6089ffd23a10d74fe7a9f427d967bceddf8f3fe206f1",
+     "url": "https://repo1.maven.org/maven2/com/chaquo/python/target/3.11.17-0/target-3.11.17-0-x86_64.zip"
+    },
+    "py-stdlib": {
+     "file": "target-3.11.17-0-stdlib-pyc.zip",
+     "sha256": "5b853d5631b8f482f4f181af3d7b8162c17f440da5eafc5e1f64b23faf53f773",
+     "url": "https://repo1.maven.org/maven2/com/chaquo/python/target/3.11.17-0/target-3.11.17-0-stdlib-pyc.zip"
+    },
+    "cpython": {
+     "file": "cpython-3.11.17.tar.gz",
+     "sha256": "b1370f87a41dab68ab0d7f04268cc891196a64de2211f7bfdf99c2e68c123370",
+     "url": "https://codeload.github.com/python/cpython/tar.gz/refs/tags/v3.11.17"
+    }
+   }
+  },
+  {
+   "id": "openssl",
+   "name": "OpenSSL",
+   "version": "3.5.9",
+   "license": "Apache-2.0",
+   "part": "Python, tools",
+   "texts": [
+    {
+     "title": "LICENSE.txt",
+     "file": "texts/9568a2b155e66ac3.txt"
+    },
+    {
+     "title": "AUTHORS.md",
+     "file": "texts/b9f638dfc06b59c2.txt"
+    }
+   ],
+   "source": "https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz",
+   "pins": {
+    "openssl": {
+     "file": "openssl-3.5.9.tar.gz",
+     "sha256": "603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a",
+     "url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz"
+    }
+   }
+  },
+  {
+   "id": "sqlite",
+   "name": "SQLite",
+   "version": "3.53.4",
+   "license": "Public domain (blessing)",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "sqlite3.h",
+     "file": "texts/a4073095982a8442.txt"
+    }
+   ],
+   "source": "https://github.com/chaquo/chaquopy"
+  },
+  {
+   "id": "xz",
+   "name": "liblzma (XZ Utils)",
+   "version": "5.4.6",
+   "license": "Public domain",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "COPYING",
+     "file": "texts/832543f4c3524b2d.txt"
+    }
+   ],
+   "source": "https://github.com/tukaani-project/xz/releases/download/v5.4.6/xz-5.4.6.tar.gz",
+   "pins": {
+    "xz": {
+     "file": "xz-5.4.6.tar.gz",
+     "sha256": "aeba3e03bf8140ddedf62a0a367158340520f6b384f75ca6045ccc6c0d43fd5c",
+     "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.6/xz-5.4.6.tar.gz"
+    }
+   }
+  },
+  {
+   "id": "expat",
+   "name": "Expat",
+   "version": "2.8.5",
+   "license": "MIT",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "COPYING",
+     "file": "texts/31b15de82aa19a84.txt"
+    }
+   ],
+   "source": "https://github.com/chaquo/chaquopy"
+  },
+  {
+   "id": "libmpdec",
+   "name": "libmpdec",
+   "version": "2.5.1",
+   "license": "BSD-2-Clause",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "mpdecimal.h",
+     "file": "texts/b07528d8b1dbf1e2.txt"
+    }
+   ],
+   "source": "https://github.com/chaquo/chaquopy"
+  },
+  {
+   "id": "cffi",
+   "name": "cffi",
+   "version": "2.1.1",
+   "license": "MIT",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/1d2438cadca31cb1.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/9e/ef/008a1939e372c06329a3fce4279c02f328488f3526744906eeec3da7ad5f/cffi-2.1.1.tar.gz",
+   "pins": {
+    "cffi": {
+     "file": "cffi-2.1.1.tar.gz",
+     "sha256": "dd31f52ea1086513bb9df30f8fcee9b8918323ae067a3d5b78bc826a000712be",
+     "url": "https://files.pythonhosted.org/packages/9e/ef/008a1939e372c06329a3fce4279c02f328488f3526744906eeec3da7ad5f/cffi-2.1.1.tar.gz"
+    }
+   }
+  },
+  {
+   "id": "bitarray",
+   "name": "bitarray",
+   "version": "3.13.0",
+   "license": "PSF-2.0",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/e19b1180b6ee7330.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/59/ce/15d484298062a4e190d09099e261c56a09ad7fcbba4835c240ac29e4f523/bitarray-3.13.0.tar.gz",
+   "pins": {
+    "bitarray": {
+     "file": "bitarray-3.13.0.tar.gz",
+     "sha256": "b022a531f1010e01f9d7336760243429684f05e2499d5c4c2ce29edb08f30e53",
+     "url": "https://files.pythonhosted.org/packages/59/ce/15d484298062a4e190d09099e261c56a09ad7fcbba4835c240ac29e4f523/bitarray-3.13.0.tar.gz"
+    }
+   }
+  },
+  {
+   "id": "cryptography",
+   "name": "cryptography",
+   "version": "51.0.1",
+   "license": "Apache-2.0 OR BSD-3-Clause",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/3e0c7c091a948b82.txt"
+    },
+    {
+     "title": "LICENSE.APACHE",
+     "file": "texts/c1b9df1275e769f3.txt"
+    },
+    {
+     "title": "LICENSE.BSD",
+     "file": "texts/602c4c7482de6479.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/e5/a7/3c9b78fd33e9c264b88fb9233dba784eb3516c892386b404f93e4cb5c68b/cryptography-51.0.1.tar.gz",
+   "pins": {
+    "cryptography": {
+     "file": "cryptography-51.0.1.tar.gz",
+     "sha256": "1f763c5bcb70bd3edcf94ba085ea576de3e1f8ca77703b7c06838a67762d7483",
+     "url": "https://files.pythonhosted.org/packages/e5/a7/3c9b78fd33e9c264b88fb9233dba784eb3516c892386b404f93e4cb5c68b/cryptography-51.0.1.tar.gz"
+    }
+   }
+  },
+  {
+   "id": "pycryptodomex",
+   "name": "PyCryptodomex",
+   "version": "3.24.2",
+   "license": "BSD-2-Clause AND public domain",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE.rst",
+     "file": "texts/4e04660d77c1c64e.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/f3/c2/f5855412372e47d635599a97c00cfcf9fc40accac9436a11bf9ded19f859/pycryptodomex-3.24.2.tar.gz",
+   "pins": {
+    "pycryptodomex": {
+     "file": "pycryptodomex-3.24.2.tar.gz",
+     "sha256": "e4dbc29e2575365d15e272f769329106277649aea081e2119cf43d66950f8f8f",
+     "url": "https://files.pythonhosted.org/packages/f3/c2/f5855412372e47d635599a97c00cfcf9fc40accac9436a11bf9ded19f859/pycryptodomex-3.24.2.tar.gz"
+    }
+   }
+  },
+  {
+   "id": "pycparser",
+   "name": "pycparser",
+   "version": "3.12",
+   "license": "BSD-3-Clause",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/5be5ebd3dece39db.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl",
+   "pins": {
+    "pycparser": {
+     "file": "pycparser-3.12-py3-none-any.whl",
+     "sha256": "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e",
+     "url": "https://files.pythonhosted.org/packages/b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl"
+    }
+   }
+  },
+  {
+   "id": "pyamiibo",
+   "name": "pyamiibo",
+   "version": "0.2",
+   "license": "GPL-3.0",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE.txt",
+     "file": "texts/589ed823e9a84c56.txt"
+    },
+    {
+     "title": "METADATA",
+     "file": "texts/12edcd755fb35422.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/e1/71/bfe582bf46b7bec226309d11f8d7c0e274ab54892e860f2780f7676dd326/pyamiibo-0.2-py2.py3-none-any.whl",
+   "pins": {
+    "pyamiibo": {
+     "file": "pyamiibo-0.2-py2.py3-none-any.whl",
+     "sha256": "f5482eaeb653c6c7677f64e2b44f3d9a0a4b4f9d36dd0fb4b8b02839716ebf03",
+     "url": "https://files.pythonhosted.org/packages/e1/71/bfe582bf46b7bec226309d11f8d7c0e274ab54892e860f2780f7676dd326/pyamiibo-0.2-py2.py3-none-any.whl"
+    }
+   }
+  },
+  {
+   "id": "requests",
+   "name": "requests",
+   "version": "2.34.2",
+   "license": "Apache-2.0",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/cc4d4de0920b0d39.txt"
+    },
+    {
+     "title": "NOTICE",
+     "file": "texts/f5110972dedad2b4.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl",
+   "pins": {
+    "requests": {
+     "file": "requests-2.34.2-py3-none-any.whl",
+     "sha256": "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0",
+     "url": "https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl"
+    }
+   }
+  },
+  {
+   "id": "urllib3",
+   "name": "urllib3",
+   "version": "2.8.1",
+   "license": "MIT",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE.txt",
+     "file": "texts/130e3a64d5fdd5d0.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/2a/6c/4df62db7d535c9b55abf7dfc92f86f15234eb82f7f45ce9ffc2be9f70743/urllib3-2.8.1-py3-none-any.whl",
+   "pins": {
+    "urllib3": {
+     "file": "urllib3-2.8.1-py3-none-any.whl",
+     "sha256": "12e17a1ecf5a4b92c85b50e43c624b039033bf0ffadb98f77cd8e53fa57b0435",
+     "url": "https://files.pythonhosted.org/packages/2a/6c/4df62db7d535c9b55abf7dfc92f86f15234eb82f7f45ce9ffc2be9f70743/urllib3-2.8.1-py3-none-any.whl"
+    }
+   }
+  },
+  {
+   "id": "idna",
+   "name": "idna",
+   "version": "3.22",
+   "license": "BSD-3-Clause",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE.md",
+     "file": "texts/1a9a4f0e3d479a27.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/30/a7/caf58945e4b58d65a2e1600a58874c054186ed409c4ea39de423a0862dcb/idna-3.22-py3-none-any.whl",
+   "pins": {
+    "idna": {
+     "file": "idna-3.22-py3-none-any.whl",
+     "sha256": "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4",
+     "url": "https://files.pythonhosted.org/packages/30/a7/caf58945e4b58d65a2e1600a58874c054186ed409c4ea39de423a0862dcb/idna-3.22-py3-none-any.whl"
+    }
+   }
+  },
+  {
+   "id": "charset-normalizer",
+   "name": "charset-normalizer",
+   "version": "3.5.3",
+   "license": "MIT",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/6d0d41bfe170ac6c.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/d2/0d/07ab8eb9b7015274353eac2add4067bde1ab1b51912bbae505392905eedd/charset_normalizer-3.5.3-py3-none-any.whl",
+   "pins": {
+    "charset-normalizer": {
+     "file": "charset_normalizer-3.5.3-py3-none-any.whl",
+     "sha256": "96e268b0cbda016ac519513294fcd17032264085b600abaac58b93049477e132",
+     "url": "https://files.pythonhosted.org/packages/d2/0d/07ab8eb9b7015274353eac2add4067bde1ab1b51912bbae505392905eedd/charset_normalizer-3.5.3-py3-none-any.whl"
+    }
+   }
+  },
+  {
+   "id": "certifi",
+   "name": "certifi",
+   "version": "2026.11.20",
+   "license": "MPL-2.0",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/e93716da6b9c0d5a.txt"
+    },
+    {
+     "title": "Mozilla Public License 2.0",
+     "file": "texts/1f256ecad1928805.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl",
+   "note": "Shipped as source, as published.",
+   "pins": {
+    "certifi": {
+     "file": "certifi-2026.11.20-py3-none-any.whl",
+     "sha256": "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f",
+     "url": "https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl"
+    }
+   }
+  },
+  {
+   "id": "ansicolors",
+   "name": "ansicolors",
+   "version": "1.1.8",
+   "license": "ISC",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "METADATA",
+     "file": "texts/eed128d937eb0546.txt"
+    },
+    {
+     "title": "colors/colors.py",
+     "file": "texts/54d33c7618f06f9d.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/53/18/a56e2fe47b259bb52201093a3a9d4a32014f9d85071ad07e9d60600890ca/ansicolors-1.1.8-py2.py3-none-any.whl",
+   "note": "The wheel has no license file; these are its metadata and source.",
+   "pins": {
+    "ansicolors": {
+     "file": "ansicolors-1.1.8-py2.py3-none-any.whl",
+     "sha256": "00d2dde5a675579325902536738dd27e4fac1fd68f773fe36c21044eb559e187",
+     "url": "https://files.pythonhosted.org/packages/53/18/a56e2fe47b259bb52201093a3a9d4a32014f9d85071ad07e9d60600890ca/ansicolors-1.1.8-py2.py3-none-any.whl"
+    }
+   }
+  },
+  {
+   "id": "llvm-runtime",
+   "name": "libc++, compiler-rt and libatomic (Android NDK)",
+   "version": "28.2.13676358",
+   "license": "Apache-2.0 WITH LLVM-exception",
+   "part": "client, tools, Python",
+   "texts": [
+    {
+     "title": "LLVM license",
+     "file": "texts/eb425408dc2905e3.txt"
+    }
+   ],
+   "source": "https://android.googlesource.com/toolchain/llvm-project",
+   "ndk": "28.2.13676358"
+  },
+  {
+   "id": "ndk-cpufeatures",
+   "name": "cpufeatures (Android NDK)",
+   "version": "28.2.13676358",
+   "license": "BSD-2-Clause",
+   "part": "tools",
+   "texts": [
+    {
+     "title": "cpu-features.c",
+     "file": "texts/4102cd5ae35cbdeb.txt"
+    }
+   ],
+   "source": "https://android.googlesource.com/platform/ndk",
+   "note": "Linked into Tesseract."
+  },
+  {
+   "id": "libgcc",
+   "name": "libgcc (Arm GCC toolchain)",
+   "version": "the build machine's arm-none-eabi-gcc",
+   "license": "GPL-3.0-or-later WITH GCC-exception-3.1",
+   "part": "firmware",
+   "texts": [
+    {
+     "title": "GCC Runtime Library Exception",
+     "file": "texts/a3f4704ee2857024.txt"
+    },
+    {
+     "title": "LICENSE.txt",
+     "file": "texts/8ceb4b9ee5adedde.txt"
+    }
+   ],
+   "source": "https://gcc.gnu.org/",
+   "note": "The toolchain is not pinned by build.py."
+  },
+  {
+   "id": "rust-std",
+   "name": "Rust standard library",
+   "version": "the build machine's rustc",
+   "license": "MIT OR Apache-2.0",
+   "part": "Python (cryptography)",
+   "texts": [
+    {
+     "title": "MIT",
+     "file": "texts/b85dcd3e453d0598.txt"
+    },
+    {
+     "title": "Apache-2.0",
+     "file": "texts/074e6e32c86a4c0e.txt"
+    }
+   ],
+   "source": "https://github.com/rust-lang/rust",
+   "note": "The toolchain is not pinned by build.py."
+  },
+  {
+   "id": "crate-asn1-0.25.1",
+   "name": "asn1 (Rust crate)",
+   "version": "0.25.1",
+   "license": "BSD-3-Clause",
+   "part": "Python (cryptography)",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/c6deb2d156619439.txt"
+    }
+   ],
+   "source": "https://crates.io/api/v1/crates/asn1/0.25.1/download"
+  },
+  {
+   "id": "crate-base64-0.23.1",
+   "name": "base64 (Rust crate)",
+   "version": "0.23.1",
+   "license": "MIT OR Apache-2.0",
+   "part": "Python (cryptography)",
+   "texts": [
+    {
+     "title": "LICENSE-APACHE",
+     "file": "texts/a60eea8175145316.txt"
+    },
+    {
+     "title": "LICENSE-MIT",
+     "file": "texts/ab499c75a0f0da8e.txt"
+    }
+   ],
+   "source": "https://crates.io/api/v1/crates/base64/0.23.1/download"
+  },
+  {
+   "id": "crate-bitflags-2.13.2",
+   "name": "bitflags (Rust crate)",
+   "version": "2.13.2",
+   "license": "MIT OR Apache-2.0",
+   "part": "Python (cryptography)",
+   "texts": [
+    {
+     "title": "LICENSE-APACHE",
+     "file": "texts/a60eea8175145316.txt"
+    },
+    {
+     "title": "LICENSE-MIT",
+     "file": "texts/6485b8ed310d3f03.txt"
+    }
+   ],
+   "source": "https://crates.io/api/v1/crates/bitflags/2.13.2/download"
+  },
+  {
+   "id": "crate-cfg-if-1.0.5",
+   "name": "cfg-if (Rust crate)",
+   "version": "1.0.5",
+   "license": "MIT OR Apache-2.0",
+   "part": "Python (cryptography)",
+   "texts": [
+    {
+     "title": "LICENSE-APACHE",
+     "file": "texts/a60eea8175145316.txt"
+    },
+    {
+     "title": "LICENSE-MIT",
+     "file": "texts/378f5840b258e277.txt"
+    }
+   ],
+   "source": "https://crates.io/api/v1/crates/cfg-if/1.0.5/download"
+  },
+  {
+   "id": "crate-foreign-types-0.3.2",
+   "name": "foreign-types (Rust crate)",
+   "version": "0.3.2",
+   "license": "MIT/Apache-2.0",
+   "part": "Python (cryptography)",
+   "texts": [
+    {
+     "title": "LICENSE-APACHE",
+     "file": "texts/b40930bbcf80744c.txt"
+    },
+    {
+     "title": "LICENSE-MIT",
+     "file": "texts/333ea3aaa3cadb81.txt"
+    }
+   ],
+   "source": "https://crates.io/api/v1/crates/foreign-types/0.3.2/download"
+  },
+  {
+   "id": "crate-foreign-types-shared-0.1.1",
+   "name": "foreign-types-shared (Rust crate)",
+   "version": "0.1.1",
+   "license": "MIT/Apache-2.0",
+   "part": "Python (cryptography)",
+   "texts": [
+    {
+     "title": "LICENSE-APACHE",
+     "file": "texts/b40930bbcf80744c.txt"
+    },
+    {
+     "title": "LICENSE-MIT",
+     "file": "texts/333ea3aaa3cadb81.txt"
+    }
+   ],
+   "source": "https://crates.io/api/v1/crates/foreign-types-shared/0.1.1/download"
+  },
+  {
+   "id": "crate-itoa-1.0.19",
+   "name": "itoa (Rust crate)",
+   "version": "1.0.19",
+   "license": "MIT OR Apache-2.0",
+   "part": "Python (cryptography)",
+   "texts": [
+    {
+     "title": "LICENSE-APACHE",
+     "file": "texts/62c7a1e35f564068.txt"
+    },
+    {
+     "title": "LICENSE-MIT",
+     "file": "texts/23f18e03dc49df91.txt"
+    }
+   ],
+   "source": "https://crates.io/api/v1/crates/itoa/1.0.19/download"
+  },
+  {
+   "id": "crate-libc-0.2.191",
+   "name": "libc (Rust crate)",
+   "version": "0.2.191",
+   "license": "MIT OR Apache-2.0",
+   "part": "Python (cryptography)",
+   "texts": [
+    {
+     "title": "LICENSE-APACHE",
+     "file": "texts/62c7a1e35f564068.txt"
+    },
+    {
+     "title": "LICENSE-MIT",
+     "file": "texts/123a331b5dbf04c3.txt"
+    }
+   ],
+   "source": "https://crates.io/api/v1/crates/libc/0.2.191/download"
+  },
+  {
+   "id": "crate-once_cell-1.21.4",
+   "name": "once_cell (Rust crate)",
+   "version": "1.21.4",
+   "license": "MIT OR Apache-2.0",
+   "part": "Python (cryptography)",
+   "texts": [
+    {
+     "title": "LICENSE-APACHE",
+     "file": "texts/a60eea8175145316.txt"
+    },
+    {
+     "title": "LICENSE-MIT",
+     "file": "texts/23f18e03dc49df91.txt"
+    }
+   ],
+   "source": "https://crates.io/api/v1/crates/once_cell/1.21.4/download"
+  },
+  {
+   "id": "crate-openssl-0.10.82",
+   "name": "openssl (Rust crate)",
+   "version": "0.10.82",
+   "license": "Apache-2.0",
+   "part": "Python (cryptography)",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/f3d4287b4a21c517.txt"
+    },
+    {
+     "title": "LICENSE-APACHE",
+     "file": "texts/b40930bbcf80744c.txt"
+    }
+   ],
+   "source": "https://crates.io/api/v1/crates/openssl/0.10.82/download"
+  },
+  {
+   "id": "crate-openssl-sys-0.9.118",
+   "name": "openssl-sys (Rust crate)",
+   "version": "0.9.118",
+   "license": "MIT",
+   "part": "Python (cryptography)",
+   "texts": [
+    {
+     "title": "LICENSE-MIT",
+     "file": "texts/378f5840b258e277.txt"
+    }
+   ],
+   "source": "https://crates.io/api/v1/crates/openssl-sys/0.9.118/download"
+  },
+  {
+   "id": "crate-pem-4.0.0",
+   "name": "pem (Rust crate)",
+   "version": "4.0.0",
+   "license": "MIT",
+   "part": "Python (cryptography)",
+   "texts": [
+    {
+     "title": "LICENSE.md",
+     "file": "texts/b7c76ff4466a3aeb.txt"
+    }
+   ],
+   "source": "https://crates.io/api/v1/crates/pem/4.0.0/download"
+  },
+  {
+   "id": "crate-pyo3-0.30.1",
+   "name": "pyo3 (Rust crate)",
+   "version": "0.30.1",
+   "license": "MIT OR Apache-2.0",
+   "part": "Python (cryptography)",
+   "texts": [
+    {
+     "title": "LICENSE-APACHE",
+     "file": "texts/32c76dbe0e73d791.txt"
+    },
+    {
+     "title": "LICENSE-MIT",
+     "file": "texts/afcbe3b2e6b37172.txt"
+    }
+   ],
+   "source": "https://crates.io/api/v1/crates/pyo3/0.30.1/download"
+  },
+  {
+   "id": "crate-pyo3-ffi-0.30.1",
+   "name": "pyo3-ffi (Rust crate)",
+   "version": "0.30.1",
+   "license": "MIT OR Apache-2.0",
+   "part": "Python (cryptography)",
+   "texts": [
+    {
+     "title": "LICENSE-APACHE",
+     "file": "texts/32c76dbe0e73d791.txt"
+    },
+    {
+     "title": "LICENSE-MIT",
+     "file": "texts/afcbe3b2e6b37172.txt"
+    }
+   ],
+   "source": "https://crates.io/api/v1/crates/pyo3-ffi/0.30.1/download"
+  },
+  {
+   "id": "crate-self_cell-1.3.0",
+   "name": "self_cell (Rust crate)",
+   "version": "1.3.0",
+   "license": "Apache-2.0 OR GPL-2.0-only",
+   "part": "Python (cryptography)",
+   "texts": [
+    {
+     "title": "LICENSE-APACHE",
+     "file": "texts/c71d239df91726fc.txt"
+    },
+    {
+     "title": "LICENSE-GPLv2",
+     "file": "texts/8177f97513213526.txt"
+    }
+   ],
+   "source": "https://crates.io/api/v1/crates/self_cell/1.3.0/download"
+  },
+  {
+   "id": "androidx",
+   "name": "AndroidX and Jetpack Compose",
+   "version": "74 libraries",
+   "license": "Apache-2.0",
+   "part": "app",
+   "texts": [
+    {
+     "title": "Libraries",
+     "file": "texts/3a00d501a4f8d00d.txt"
+    },
+    {
+     "title": "LICENSE.APACHE",
+     "file": "texts/c1b9df1275e769f3.txt"
+    }
+   ],
+   "source": "https://android.googlesource.com/platform/frameworks/support",
+   "maven": [
+    "androidx.activity:activity",
+    "androidx.activity:activity-compose",
+    "androidx.activity:activity-ktx",
+    "androidx.annotation:annotation",
+    "androidx.annotation:annotation-experimental",
+    "androidx.annotation:annotation-jvm",
+    "androidx.arch.core:core-common",
+    "androidx.arch.core:core-runtime",
+    "androidx.autofill:autofill",
+    "androidx.collection:collection",
+    "androidx.collection:collection-jvm",
+    "androidx.collection:collection-ktx",
+    "androidx.compose.animation:animation",
+    "androidx.compose.animation:animation-android",
+    "androidx.compose.animation:animation-core",
+    "androidx.compose.animation:animation-core-android",
+    "androidx.compose.foundation:foundation",
+    "androidx.compose.foundation:foundation-android",
+    "androidx.compose.foundation:foundation-layout",
+    "androidx.compose.foundation:foundation-layout-android",
+    "androidx.compose.material3:material3",
+    "androidx.compose.material3:material3-android",
+    "androidx.compose.material:material-icons-core",
+    "androidx.compose.material:material-icons-core-android",
+    "androidx.compose.material:material-ripple",
+    "androidx.compose.material:material-ripple-android",
+    "androidx.compose.runtime:runtime",
+    "androidx.compose.runtime:runtime-android",
+    "androidx.compose.runtime:runtime-saveable",
+    "androidx.compose.runtime:runtime-saveable-android",
+    "androidx.compose.ui:ui",
+    "androidx.compose.ui:ui-android",
+    "androidx.compose.ui:ui-geometry",
+    "androidx.compose.ui:ui-geometry-android",
+    "androidx.compose.ui:ui-graphics",
+    "androidx.compose.ui:ui-graphics-android",
+    "androidx.compose.ui:ui-text",
+    "androidx.compose.ui:ui-text-android",
+    "androidx.compose.ui:ui-unit",
+    "androidx.compose.ui:ui-unit-android",
+    "androidx.compose.ui:ui-util",
+    "androidx.compose.ui:ui-util-android",
+    "androidx.compose:compose-bom",
+    "androidx.concurrent:concurrent-futures",
+    "androidx.core:core",
+    "androidx.core:core-ktx",
+    "androidx.core:core-viewtree",
+    "androidx.customview:customview-poolingcontainer",
+    "androidx.emoji2:emoji2",
+    "androidx.graphics:graphics-path",
+    "androidx.interpolator:interpolator",
+    "androidx.lifecycle:lifecycle-common",
+    "androidx.lifecycle:lifecycle-common-java8",
+    "androidx.lifecycle:lifecycle-common-jvm",
+    "androidx.lifecycle:lifecycle-livedata-core",
+    "androidx.lifecycle:lifecycle-process",
+    "androidx.lifecycle:lifecycle-runtime",
+    "androidx.lifecycle:lifecycle-runtime-android",
+    "androidx.lifecycle:lifecycle-runtime-compose",
+    "androidx.lifecycle:lifecycle-runtime-compose-android",
+    "androidx.lifecycle:lifecycle-runtime-ktx",
+    "androidx.lifecycle:lifecycle-runtime-ktx-android",
+    "androidx.lifecycle:lifecycle-viewmodel",
+    "androidx.lifecycle:lifecycle-viewmodel-android",
+    "androidx.lifecycle:lifecycle-viewmodel-compose",
+    "androidx.lifecycle:lifecycle-viewmodel-compose-android",
+    "androidx.lifecycle:lifecycle-viewmodel-ktx",
+    "androidx.lifecycle:lifecycle-viewmodel-savedstate",
+    "androidx.profileinstaller:profileinstaller",
+    "androidx.savedstate:savedstate",
+    "androidx.savedstate:savedstate-ktx",
+    "androidx.startup:startup-runtime",
+    "androidx.tracing:tracing",
+    "androidx.versionedparcelable:versionedparcelable"
+   ]
+  },
+  {
+   "id": "kotlin",
+   "name": "Kotlin standard library and JetBrains annotations",
+   "version": "3 libraries",
+   "license": "Apache-2.0",
+   "part": "app",
+   "texts": [
+    {
+     "title": "Libraries",
+     "file": "texts/1b3ba09a8ac5152d.txt"
+    },
+    {
+     "title": "LICENSE.APACHE",
+     "file": "texts/c1b9df1275e769f3.txt"
+    }
+   ],
+   "source": "https://github.com/JetBrains/kotlin",
+   "maven": [
+    "org.jetbrains.kotlin:kotlin-stdlib",
+    "org.jetbrains.kotlin:kotlin-stdlib-common",
+    "org.jetbrains:annotations"
+   ]
+  },
+  {
+   "id": "coroutines",
+   "name": "kotlinx.coroutines",
+   "version": "4 libraries",
+   "license": "Apache-2.0",
+   "part": "app",
+   "texts": [
+    {
+     "title": "Libraries",
+     "file": "texts/53cde6f8b8e84bba.txt"
+    },
+    {
+     "title": "LICENSE.APACHE",
+     "file": "texts/c1b9df1275e769f3.txt"
+    }
+   ],
+   "source": "https://github.com/Kotlin/kotlinx.coroutines",
+   "maven": [
+    "org.jetbrains.kotlinx:kotlinx-coroutines-android",
+    "org.jetbrains.kotlinx:kotlinx-coroutines-bom",
+    "org.jetbrains.kotlinx:kotlinx-coroutines-core",
+    "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm"
+   ]
+  },
+  {
+   "id": "jspecify",
+   "name": "JSpecify",
+   "version": "1 libraries",
+   "license": "Apache-2.0",
+   "part": "app",
+   "texts": [
+    {
+     "title": "Libraries",
+     "file": "texts/110bd5fb99ddbfcf.txt"
+    },
+    {
+     "title": "LICENSE.APACHE",
+     "file": "texts/c1b9df1275e769f3.txt"
+    }
+   ],
+   "source": "https://github.com/jspecify/jspecify",
+   "maven": [
+    "org.jspecify:jspecify"
+   ]
+  },
+  {
+   "id": "guava-listenablefuture",
+   "name": "Guava ListenableFuture",
+   "version": "1 libraries",
+   "license": "Apache-2.0",
+   "part": "app",
+   "texts": [
+    {
+     "title": "Libraries",
+     "file": "texts/f587043836600242.txt"
+    },
+    {
+     "title": "LICENSE.APACHE",
+     "file": "texts/c1b9df1275e769f3.txt"
+    }
+   ],
+   "source": "https://github.com/google/guava",
+   "maven": [
+    "com.google.guava:listenablefuture"
+   ]
+  },
+  {
+   "id": "three",
+   "name": "three.js",
+   "version": "r174",
+   "license": "MIT",
+   "part": "app",
+   "texts": [
+    {
+     "title": "three-LICENSE.txt",
+     "file": "texts/bfe119ea4fd413f5.txt"
+    }
+   ],
+   "source": "https://github.com/mrdoob/three.js"
+  },
+  {
+   "id": "material-icons",
+   "name": "Material Icons",
+   "version": "vendored",
+   "license": "Apache-2.0",
+   "part": "app",
+   "texts": [
+    {
+     "title": "material-icons-LICENSE.txt",
+     "file": "texts/c71d239df91726fc.txt"
+    }
+   ],
+   "source": "https://github.com/google/material-design-icons"
+  }
+ ]
+}

@@ -255,12 +255,22 @@ int main(int argc, char **argv) {
         {STDIN_FILENO, POLLIN, 0},
         {master, POLLIN, 0},
     };
+    // input waits here while the terminal is full, so that output keeps flowing:
+    // a blocking write would stall a program that prints and does not read
+    fcntl(master, F_SETFL, fcntl(master, F_GETFL) | O_NONBLOCK);
+    char input[8192];
+    size_t pending = 0, sent = 0;
+    int full = 0;
+
     char buf[8192];
     int status = 0;
     int exited = 0;
 
     for (;;) {
-        int n = poll(fds, 2, exited ? 100 : 500);
+        fds[0].events = pending ? 0 : POLLIN;
+        fds[1].events = (pending && !full) ? POLLIN | POLLOUT : POLLIN;
+        int n = poll(fds, 2, exited ? 100 : (full ? 20 : 500));
+        full = 0;
         if (n < 0 && errno != EINTR) {
             break;
         }
@@ -276,14 +286,26 @@ int main(int argc, char **argv) {
                 break; // every writer of the terminal has closed it
             }
         }
-        if (n > 0 && fds[0].fd >= 0 && (fds[0].revents & (POLLIN | POLLHUP | POLLERR))) {
-            ssize_t got = read(STDIN_FILENO, buf, sizeof(buf));
+        if (n > 0 && !pending && fds[0].fd >= 0 && (fds[0].revents & (POLLIN | POLLHUP | POLLERR))) {
+            ssize_t got = read(STDIN_FILENO, input, sizeof(input));
             if (got > 0) {
-                write_all(master, buf, (size_t)got);
+                pending = (size_t)got;
+                sent = 0;
             } else if (got == 0 || (errno != EINTR && errno != EAGAIN)) {
                 // the app closed our input: end the session
                 fds[0].fd = -1;
                 kill(-child, SIGHUP);
+            }
+        }
+        if (pending) {
+            ssize_t put = write(master, input + sent, pending);
+            if (put > 0) {
+                sent += (size_t)put;
+                pending -= (size_t)put;
+            } else if (put < 0 && errno != EINTR && errno != EAGAIN) {
+                pending = 0;
+            } else {
+                full = 1;
             }
         }
         if (relayed) {

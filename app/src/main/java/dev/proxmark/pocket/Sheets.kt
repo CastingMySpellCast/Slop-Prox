@@ -312,6 +312,7 @@ fun Appearance(model: PocketModel, dismiss: () -> Unit) {
                 .padding(bottom = 30.dp)
         ) {
             Text("Settings", style = typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            AboutEntry()
 
             // Workspace Layout: Full Suite vs Focused 1-Hand Field Mode
             Text("Interface Mode", Modifier.padding(top = 20.dp, bottom = 8.dp), style = typography.titleMedium)

@@ -105,8 +105,10 @@ class Pm3Runtime(
             else -> Build.SUPPORTED_ABIS.first()
         }
 
-    @Synchronized
-    override fun prepare(onProgress: ((Int) -> Unit)?) {
+    // the documentation and passport screens have runtimes of their own, one unpacks at a time
+    override fun prepare(onProgress: ((Int) -> Unit)?) = synchronized(Pm3Runtime::class.java) { unpack(onProgress) }
+
+    private fun unpack(onProgress: ((Int) -> Unit)?) {
         unavailableReason?.let { throw IOException(it) }
         val text = manifestText ?: throw IOException("This build does not include the Proxmark3 client.")
         // the library directory moves with every app update, links must follow it

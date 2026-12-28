@@ -3,6 +3,7 @@ package dev.proxmark.pocket.nativebridge
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The real Iceman client, run as its own process. Everything the desktop client
@@ -15,9 +16,12 @@ class ProcessPm3Engine(
 ) : Pm3Engine {
     val client = Pm3Client(launcher, columns)
 
-    // a host tool and the flasher run beside the client
+    // a host tool or the flasher, which run beside the client
     @Volatile private var tool: Process? = null
-    @Volatile private var flasher: Process? = null
+    private val toolTaken = AtomicBoolean(false)
+    // end of the tool's output, for the flasher's question
+    private val toolTail = StringBuffer()
+    @Volatile private var flashing = false
     // the flasher asks before it writes anything with an outdated bootloader
     @Volatile private var awaitingConfirmation = false
     @Volatile private var observer: Pm3Observer? = null
@@ -27,7 +31,7 @@ class ProcessPm3Engine(
 
     private fun unavailable(): Pm3Result? =
         launcher.unavailableReason?.let { Pm3Result(-1, "", "Proxmark3 client unavailable: $it") }
-    override val isBusy: Boolean get() = client.isBusy || tool != null || flasher != null
+    override val isBusy: Boolean get() = client.isBusy || tool != null
 
     override fun ensureInitialized(homeDir: File) = ensureInitialized(homeDir, null)
 
@@ -79,7 +83,7 @@ class ProcessPm3Engine(
     override fun close() {
         if (!client.isRunning) return
         if (client.isBusy && !stopRunningCommand()) return
-        if (!client.connected) return
+        // also when already offline: it ends the client's background reconnect
         runCatching {
             if (client.execute("hw disconnect", {}, DISCONNECT_TIMEOUT_MS).timedOut) client.kill()
         }
@@ -109,6 +113,8 @@ class ProcessPm3Engine(
             val output = collector.finish()
             val error = when {
                 run.exited -> "The client stopped. It restarts with the next command."
+                run.status == Pm3Client.REFUSED ->
+                    "Not sent: the client would run what follows a ';' inside quotes as another command."
                 run.status != 0 -> lastProblem(output)
                 else -> null
             }
@@ -119,29 +125,28 @@ class ProcessPm3Engine(
     }
 
     override fun cancel() {
-        val writer = flasher
         val running = tool
         when {
+            running == null -> client.cancel()
             // stopping a flash half way can leave the reader without firmware
-            writer != null -> if (awaitingConfirmation) writer.destroy()
-            running != null -> running.destroy()
-            else -> client.cancel()
+            !flashing || awaitingConfirmation -> running.destroy()
         }
     }
 
     override fun interrupt() = client.interrupt()
 
     override fun kill() {
-        tool?.destroy()
+        if (!flashing) tool?.destroy()
         client.kill()
     }
 
     override fun sendInput(text: String): Boolean {
-        val running = flasher ?: tool ?: return client.sendInput(text)
+        val running = tool ?: return client.sendInput(text)
         return try {
             running.outputStream.write((Pm3Client.sanitize(text.trimEnd('\r', '\n')) + "\n").toByteArray())
             running.outputStream.flush()
-            if (running === flasher) awaitingConfirmation = false
+            toolTail.setLength(0)
+            awaitingConfirmation = false
             true
         } catch (_: IOException) {
             false
@@ -185,8 +190,15 @@ class ProcessPm3Engine(
 
     override fun runTool(name: String, args: List<String>, onChunk: (String) -> Unit): Pm3Result {
         unavailable()?.let { return it }
-        return runOnce(name, args, emptyMap(), onChunk)
+        if (!toolTaken.compareAndSet(false, true)) return toolRunning()
+        return try {
+            runOnce(name, args, emptyMap(), onChunk)
+        } finally {
+            toolTaken.set(false)
+        }
     }
+
+    private fun toolRunning() = Pm3Result(-1, "", "Another tool is still running.")
 
     override fun flash(
         port: String,
@@ -199,6 +211,7 @@ class ProcessPm3Engine(
     override fun flash(request: Pm3FlashRequest, onChunk: (String) -> Unit): Pm3Result {
         unavailable()?.let { return it }
         if (request.images.isEmpty()) return Pm3Result(-1, "", "No firmware image selected.")
+        if (!toolTaken.compareAndSet(false, true)) return toolRunning()
         // the port belongs to the flashing process now
         close()
         val args = buildList {
@@ -215,7 +228,13 @@ class ProcessPm3Engine(
             }
         }
         val extra = if (request.wireless) mapOf("PM3_WIRELESS_LINK" to "1") else emptyMap()
-        return runOnce("proxmark3", args, extra, onChunk)
+        flashing = true
+        return try {
+            runOnce("proxmark3", args, extra, onChunk)
+        } finally {
+            flashing = false
+            toolTaken.set(false)
+        }
     }
 
     // runs the client or a host tool with arguments of its own to completion
@@ -225,23 +244,26 @@ class ProcessPm3Engine(
         extra: Map<String, String>,
         onChunk: (String) -> Unit
     ): Pm3Result {
-        val isFlasher = "--flash" in args
-        var tail = ""
+        toolTail.setLength(0)
         val collector = StreamingUtf8Collector { text ->
-            if (isFlasher) {
-                // the prompt can arrive in pieces
-                tail = (tail + text).takeLast(PROMPT_TAIL)
-                awaitingConfirmation = asksToContinue(tail)
+            if (flashing) {
+                // a read can end inside the question; anything after it means it was answered
+                toolTail.append(text)
+                if (toolTail.length > TAIL) toolTail.delete(0, toolTail.length - TAIL)
+                awaitingConfirmation = QUESTION.containsMatchIn(ANSI.replace(toolTail, ""))
             }
             onChunk(text)
         }
         val parser = Pm3OutputParser(
             { data, start, length -> collector.onOutputBytes(data.copyOfRange(start, start + length), length) },
-            { observer?.onEvent(it) }
+            {
+                if (it is Pm3Event.Flash) awaitingConfirmation = false
+                observer?.onEvent(it)
+            }
         )
         return try {
             val process = launcher.startTool(name, args, columns(), extra)
-            if (isFlasher) flasher = process else tool = process
+            tool = process
             val buffer = ByteArray(16 * 1024)
             process.inputStream.use { input ->
                 while (true) {
@@ -260,19 +282,9 @@ class ProcessPm3Engine(
         } catch (e: IOException) {
             Pm3Result(-1, collector.finish(), e.message ?: "$name could not start.")
         } finally {
-            if (isFlasher) {
-                flasher = null
-                awaitingConfirmation = false
-            } else {
-                tool = null
-            }
+            tool = null
+            awaitingConfirmation = false
         }
-    }
-
-    // nothing but the end of the question itself has been printed since it was asked
-    private fun asksToContinue(output: String): Boolean {
-        val after = ANSI.replace(output, "").substringAfterLast("CTRL-C to cancel", "-")
-        return after.all { it == '.' || it.isWhitespace() }
     }
 
     private fun lastProblem(output: String): String? = output.lineSequence()
@@ -287,7 +299,8 @@ class ProcessPm3Engine(
         const val CONNECT_TIMEOUT_MS = 60_000L
         const val DISCONNECT_TIMEOUT_MS = 15_000L
         const val INTERRUPT_TIMEOUT_MS = 3_000L
-        const val PROMPT_TAIL = 200
+        const val TAIL = 256
+        val QUESTION = Regex("CTRL-C to cancel[.\\s]*$")
         val ANSI = Regex("\u001B\\[[0-9;]*[A-Za-z]|\r")
     }
 }
