@@ -63,6 +63,9 @@ object UsbAdapters {
     // what the four drivers and the firmware's USART can be asked for
     val BAUD_RANGE = 300..6_000_000
 
+    // read requests kept waiting, so a busy phone does not overrun the few bytes an adapter holds
+    private const val PENDING_READS = 16
+
     const val FLASH_REFUSED = "Firmware cannot be flashed through a serial adapter: the bootloader only answers " +
         "on the Proxmark's own USB port. Unplug the adapter, connect the Proxmark to the phone with a USB cable, " +
         "then flash."
@@ -123,6 +126,10 @@ object UsbAdapters {
         runCatching {
             for (i in 0 until 4) if (port.read(stale, 15) <= 0) break
         }
+        // One packet for each request. A longer request ends only with a short packet, so a
+        // long download would arrive in bursts further apart than the client waits for the
+        // rest of a frame.
+        port.setReadQueue(PENDING_READS, port.readEndpoint.maxPacketSize)
     }
 }
 
@@ -139,8 +146,16 @@ internal interface SerialChannel {
 }
 
 private class UsbPortChannel(private val port: UsbSerialPort) : SerialChannel {
-    // timeout 0 reads through a queued UsbRequest, which cannot drop data as short bulk timeouts can
-    override fun read(into: ByteArray): Int = port.read(into, 0)
+    // the size of the queued requests
+    private val packet = ByteArray(port.readEndpoint.maxPacketSize)
+
+    // timeout 0 waits for a queued request, which cannot drop data as short bulk timeouts can
+    override fun read(into: ByteArray): Int {
+        val count = port.read(packet, 0)
+        packet.copyInto(into, 0, 0, count)
+        return count
+    }
+
     override fun write(data: ByteArray, length: Int, timeoutMs: Int) = port.write(data, length, timeoutMs)
     override fun close() = port.close()
 }

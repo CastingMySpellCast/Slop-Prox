@@ -5,6 +5,7 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbManager
+import android.hardware.usb.UsbRequest
 import android.os.Looper
 import android.os.Parcelable
 import dev.proxmark.pocket.nativebridge.Pm3Engine
@@ -21,6 +22,8 @@ import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.lang.reflect.Proxy
+import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -39,12 +42,27 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.annotation.RealObject
 import org.robolectric.shadows.ShadowUsbDeviceConnection
+import org.robolectric.shadows.ShadowUsbRequest
 
-/** A USB connection that records control requests and never has bulk data waiting. */
+/**
+ * A USB connection that records control requests, has no bulk data waiting and completes
+ * the queued read requests with the packets a test provides.
+ */
 @Implements(UsbDeviceConnection::class)
 class RecordingUsbConnection : ShadowUsbDeviceConnection() {
     class Control(val request: Int, val value: Int, val data: ByteArray)
+    class Queued(val request: UsbRequest, val buffer: ByteBuffer, val length: Int)
+
+    @Implementation
+    override fun requestWait(): UsbRequest? {
+        val packet = packets.poll() ?: return null
+        val next = queued.removeAt(0)
+        next.buffer.clear()
+        next.buffer.put(packet)
+        return next.request
+    }
 
     @Implementation
     override fun controlTransfer(
@@ -65,6 +83,20 @@ class RecordingUsbConnection : ShadowUsbDeviceConnection() {
 
     companion object {
         val controls = CopyOnWriteArrayList<Control>()
+        val queued = CopyOnWriteArrayList<Queued>()
+        val packets = ConcurrentLinkedQueue<ByteArray>()
+    }
+}
+
+/** Holds a read request until [RecordingUsbConnection] has a packet for it. */
+@Implements(UsbRequest::class)
+class HeldUsbRequest : ShadowUsbRequest() {
+    @RealObject private lateinit var held: UsbRequest
+
+    @Implementation
+    override fun queue(buffer: ByteBuffer, length: Int): Boolean {
+        RecordingUsbConnection.queued += RecordingUsbConnection.Queued(held, buffer, length)
+        return true
     }
 }
 
@@ -104,14 +136,18 @@ private class UartEngine : Pm3Engine {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], shadows = [RecordingUsbConnection::class])
+@Config(sdk = [35], shadows = [RecordingUsbConnection::class, HeldUsbRequest::class])
 class UsbAdapterTest {
 
     private val context = RuntimeEnvironment.getApplication()
     private val manager = context.getSystemService(UsbManager::class.java)
     private val controllers = mutableListOf<SessionController>()
 
-    @Before fun clearRecord() = RecordingUsbConnection.controls.clear()
+    @Before fun clearRecord() {
+        RecordingUsbConnection.controls.clear()
+        RecordingUsbConnection.queued.clear()
+        RecordingUsbConnection.packets.clear()
+    }
 
     @After fun shutDown() = controllers.forEach { it.shutdown() }
 
@@ -255,6 +291,25 @@ class UsbAdapterTest {
             assertTrue(expected.message!!.contains("closed"))
         }
         assertEquals(-1, link.input.read(ByteArray(16)))
+    }
+
+    @Test fun anAdapterIsReadOnePacketAtATimeWithRequestsKeptWaiting() {
+        val link = UsbSerialFinder.open(context, cp2102(), 115200)
+        // a request for more than a packet would hold a long download back until it is full
+        assertEquals(List(16) { 64 }, RecordingUsbConnection.queued.map { it.length })
+        RecordingUsbConnection.packets += byteArrayOf(1, 2, 3)
+        RecordingUsbConnection.packets += ByteArray(64) { it.toByte() }
+
+        val buffer = ByteArray(4096)
+        assertEquals(3, link.input.read(buffer))
+        assertArrayEquals(byteArrayOf(1, 2, 3), buffer.copyOf(3))
+        // the completed request waits again
+        assertEquals(16, RecordingUsbConnection.queued.size)
+        assertEquals(64, link.input.read(buffer))
+        assertArrayEquals(ByteArray(64) { it.toByte() }, buffer.copyOf(64))
+        // no request completes any more, as when the adapter is pulled out
+        assertEquals(-1, link.input.read(buffer))
+        link.close()
     }
 
     @Test fun openingAnAdapterExplainsWhatWentWrong() {
