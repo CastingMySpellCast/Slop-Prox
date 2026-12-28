@@ -34,6 +34,7 @@ import dev.proxmark.pocket.tools.StructuredDump
 import dev.proxmark.pocket.tools.VaultFile
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class InspectorTab(val label: String) {
@@ -76,6 +77,9 @@ internal fun WorkspaceInspectorSheet(
     }
     var editedDocument by remember(entry.file.absolutePath) { mutableStateOf<DumpDocument?>(null) }
     var dirty by remember(entry.file.absolutePath) { mutableStateOf(false) }
+    // The file on disk stays as it was, saved copy or not: whatever names it does not get the edits.
+    val edited = editedDocument != null
+    var confirmDiscard by remember(entry.file.absolutePath) { mutableStateOf(false) }
     val document = editedDocument ?: loaded?.second
     val workingBytes = document?.bytes ?: initialBytes
 
@@ -94,7 +98,7 @@ internal fun WorkspaceInspectorSheet(
             statusMessage = "${source.sourceName} cannot be written as ${format.label}."
             return null
         }
-        val suffix = (if (dirty) "_edited" else "") + (if (source.hidesUnknown(format)) "-partial" else "")
+        val suffix = (if (edited) "_edited" else "") + (if (source.hidesUnknown(format)) "-partial" else "")
         val saved = onSaveModifiedDump("${entry.file.nameWithoutExtension}$suffix.${format.extension}", data, null)
         statusMessage = if (saved == null) "Saving failed." else "Saved ${saved.name} to Vault."
         if (saved != null) dirty = false
@@ -140,9 +144,18 @@ internal fun WorkspaceInspectorSheet(
             entry.name.contains("key", ignoreCase = true) && ext in setOf("bin", "dic")
     }
 
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    fun close() {
+        if (dirty) confirmDiscard = true else onDismiss()
+    }
+
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        onDismissRequest = {
+            // a swipe, Back or a tap outside has hidden the sheet by now: bring it back to ask
+            if (dirty) scope.launch { sheetState.show() }
+            close()
+        },
+        sheetState = sheetState
     ) {
         Column(
             Modifier
@@ -171,7 +184,7 @@ internal fun WorkspaceInspectorSheet(
                         color = if (dirty) colorScheme.primary else colorScheme.onSurfaceVariant
                     )
                 }
-                IconButton(onClick = onDismiss) {
+                IconButton(onClick = ::close) {
                     Symbol(R.drawable.ic_close, "Close inspector")
                 }
             }
@@ -201,7 +214,7 @@ internal fun WorkspaceInspectorSheet(
                         label = { Text(tab.label) }
                     )
                 }
-                if (canSyncKeys) {
+                if (canSyncKeys && !edited) {
                     AssistChip(
                         onClick = {
                             val added = onSyncKeysToDictionary(entry.file)
@@ -214,7 +227,7 @@ internal fun WorkspaceInspectorSheet(
                         label = { Text("Sync keys → .dic") }
                     )
                 }
-                if (ext in listOf("bin", "eml", "json", "mfd")) {
+                if (!edited && ext in listOf("bin", "eml", "json", "mfd")) {
                     AssistChip(
                         onClick = { onRunCommand("hf mf view -f $safePath") },
                         label = { Text("hf mf view") }
@@ -224,13 +237,13 @@ internal fun WorkspaceInspectorSheet(
                         label = { Text("nfc decode") }
                     )
                 }
-                if (ext == "trace") {
+                if (!edited && ext == "trace") {
                     AssistChip(
                         onClick = { onRunCommand("trace load -f $safePath") },
                         label = { Text("trace load") }
                     )
                 }
-                if (ext == "lua" || ext == "cmd") {
+                if (!edited && (ext == "lua" || ext == "cmd")) {
                     AssistChip(
                         onClick = { onRunCommand("script run $scriptRunPath") },
                         label = { Text("script run") }
@@ -239,7 +252,14 @@ internal fun WorkspaceInspectorSheet(
             }
 
             // What the client itself can do with this file.
-            loaded?.first?.let { vault ->
+            if (edited) {
+                Text(
+                    "Client commands read the file as it was, without your edits. Save a copy, then open it " +
+                        "from the Vault to use it.",
+                    style = typography.labelSmall,
+                    color = colorScheme.onSurfaceVariant
+                )
+            } else loaded?.first?.let { vault ->
                 VaultActionsBar(vault, busy, onRunCommand) { statusMessage = it }
             }
 
@@ -460,7 +480,7 @@ internal fun WorkspaceInspectorSheet(
                 }
 
                 InspectorTab.RAW -> {
-                    val liveRaw = if (dirty && workingBytes != null) {
+                    val liveRaw = if (edited && workingBytes != null) {
                         DumpInspector.toEmlString(workingBytes, 16)
                     } else rawContent
                     RawHexBox(liveRaw)
@@ -476,10 +496,25 @@ internal fun WorkspaceInspectorSheet(
                     Text("Delete", color = colorScheme.error)
                 }
                 Spacer(Modifier.weight(1f))
-                OutlinedButton(onClick = onShare) { Text("Export file") }
-                Button(onClick = onDismiss) { Text("Close") }
+                OutlinedButton(onClick = onShare, enabled = !edited) { Text("Export file") }
+                Button(onClick = ::close) { Text("Close") }
             }
         }
+    }
+
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text("Discard your edits?") },
+            text = { Text("They have not been saved. ${entry.name} stays as it was.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDiscard = false
+                    onDismiss()
+                }) { Text("Discard", color = colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } }
+        )
     }
 
     if (confirmDelete) {
