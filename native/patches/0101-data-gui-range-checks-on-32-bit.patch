@@ -1,0 +1,26 @@
+data gui: check the poke and trim ranges in 64 bits
+
+On 32-bit ABIs the casts to size_t wrapped large values back into range:
+`data gui trim 5 4294967298` moved past the end of the buffer (FORTIFY
+abort) and `data gui poke g 4294967296 5` changed sample 0.
+
+diff --git a/client/src/guiexport.c b/client/src/guiexport.c
+index d66c35f..842096a 100644
+--- a/client/src/guiexport.c
++++ b/client/src/guiexport.c
+@@ -413,13 +413,13 @@ int CmdDataGui(const char *Cmd) {
+ 
+     } else if (strcmp(verb, "poke") == 0) {
+         if (sscanf(args, "%15s %lld %lld", target, &a, &b) != 3) return PM3_EINVARG;
+-        if (a < 0 || (size_t)a >= n) return PM3_EINVARG;
++        if (a < 0 || (unsigned long long)a >= n) return PM3_EINVARG;
+         int32_t *buf = (strcmp(target, "op") == 0) ? g_OperationBuffer : g_GraphBuffer;
+         buf[a] += (int32_t)b;
+ 
+     } else if (strcmp(verb, "trim") == 0) {
+         if (sscanf(args, "%lld %lld", &a, &b) != 2) return PM3_EINVARG;
+-        if (a < 0 || b <= a || (size_t)b > n) return PM3_EINVARG;
++        if (a < 0 || b <= a || (unsigned long long)b > n) return PM3_EINVARG;
+         uint32_t lref = (uint32_t)a;
+         uint32_t rref = (uint32_t)b;
+         trim_marker(&g_MarkerA, lref);
