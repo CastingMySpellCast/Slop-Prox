@@ -261,6 +261,22 @@ class PocketTest {
         assertTrue(history.load().isEmpty())
     }
 
+    @Test fun antennaRatingsFollowTheDesktopClient() {
+        assertEquals(listOf(Rating.UNUSABLE, Rating.MARGINAL, Rating.MARGINAL, Rating.OK),
+            listOf(1_999, 2_000, 9_999, 10_000).map(Rating::lf))
+        assertEquals(listOf(Rating.UNUSABLE, Rating.MARGINAL, Rating.MARGINAL, Rating.OK),
+            listOf(2_999, 3_000, 4_999, 5_000).map(Rating::hf))
+        fun report(peak: Int, hf: Int) = Report.antenna("Reader", 0, 0, hf, peak, 0, List(256) { 0 }, false)
+        assertFalse(report(24_580, 18_420).lowVoltage)
+        val low = report(0, 18_420)
+        assertTrue(low.lowVoltage)
+        assertTrue(low.shareText().contains("LF rating  Unusable"))
+        ui.runOnIdle { model.view(low) }
+        ui.onNodeWithText("Voltage is low.", substring = true).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Unusable").assertExists()
+        screen("antenna-low")
+    }
+
     @Test fun interactiveTerminalRunsCommandsWithHistoryAndAutocomplete() {
         tap("Terminal")
         ui.onNodeWithText("pm3 terminal").assertIsDisplayed()
