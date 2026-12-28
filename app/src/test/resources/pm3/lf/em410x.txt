@@ -1,0 +1,30 @@
+[=] Note: False Positives ARE possible
+[=]
+[=] Checking for known tags...
+[=]
+[+] EM 410x ID 0F0368568B
+[+] EM410x ( RF/64 )
+[=] -------- Possible de-scramble patterns ---------
+[+] Unique TAG ID      : F0C0166AD1
+[=] HoneyWell IdentKey
+[+]     DEZ 8          : 06837899
+[+]     DEZ 10         : 0057169547
+[+]     DEZ 5.5        : 00872.22155
+[+]     DEZ 3.5A       : 015.22155
+[+]     DEZ 3.5B       : 003.22155
+[+]     DEZ 3.5C       : 104.22155
+[+]     DEZ 14/IK2     : 00064481678987
+[+]     DEZ 15/IK3     : 001034014845649
+[+]     DEZ 20/ZK      : 15001200010606101301
+[=]
+[+] Other              : 22155_104_06837899
+[+] Pattern Paxton     : 259822731 [0xF7C948B]
+[+] Pattern 1          : 9750181 [0x94C6A5]
+[+] Pattern Sebury     : 22155 104 6837899  [0x568B 0x68 0x68568B]
+[+] VD / ID            : 015 / 0057169547
+[+] Pattern ELECTRA    : 3843 6837899
+[+] Pattern CDVI       : FC: 104 CN: 22155
+[+] Pattern EYEonGATE  : 0006837899
+[=] ------------------------------------------------
+
+[+] Valid EM410x ID found!

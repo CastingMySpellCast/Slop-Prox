@@ -1,0 +1,15 @@
+[=] Note: False Positives ARE possible
+[=]
+[=] Checking for known tags...
+[=]
+[+] Securakey - len: 26 FC: 0x35 Card: 64169, Raw: 7FCB400001ADEA5344300000
+[+] Wiegand: 006BF553 parity ( ok )
+
+[=] How the FC translates to printed FC is unknown
+
+[=] How the checksum is calculated is unknown
+[=] Help the community identify this format further
+[=] by sharing your tag on the pm3 forum or discord
+
+
+[+] Valid Securakey ID found!

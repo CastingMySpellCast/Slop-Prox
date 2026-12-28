@@ -1,0 +1,14 @@
+[-] Searching for ISO14443-A tag...
+[=] ---------- ISO14443-A Information ----------
+[+]  UID: A1 B2 C3 D4   ( ONUID, re-used )
+[+] ATQA: 00 02
+[+]  SAK: 18 [2]
+[+] Possible types:
+[+]    MIFARE Classic 4K
+
+[=] Proprietary non iso14443-4 card found
+[=] RATS not supported
+
+[?] Hint: Try `hf mf info`
+
+[+] Valid ISO 14443-A tag found

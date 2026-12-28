@@ -1,0 +1,7 @@
+[=] Note: False Positives ARE possible
+[=]
+[=] Checking for known tags...
+[=]
+[+] Paradox - ID: 004209dea FC: 96 Card: 40426, Checksum: b2 ( ok ), Raw: 0f55555695596a6a9999a59a
+
+[+] Valid Paradox ID found!

@@ -1,0 +1,6 @@
+[|] Searching for FeliCa tag...
+[+] IDm: 012E4CD8A1B2C3D4
+
+[+] Valid ISO 18092 / FeliCa tag found
+
+[?] Hint: Try `hf felica` commands

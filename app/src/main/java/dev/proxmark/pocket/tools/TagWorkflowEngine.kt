@@ -7,12 +7,21 @@ import dev.proxmark.pocket.terminal.AnsiParser
  * "If This → Then That" next steps for both connected Proxmark and standalone Phone NFC flows.
  */
 object TagWorkflowEngine {
+    private val dumpCommands = mapOf(
+        TagFamily.LEGIC to "hf legic dump",
+        TagFamily.TOPAZ to "hf topaz dump",
+        TagFamily.LTO to "hf lto dump",
+        TagFamily.XEROX to "hf xerox dump",
+        TagFamily.ICTEL to "hf ictel dump"
+    )
+
     private fun quoteArg(arg: String): String =
         if (arg.any { it.isWhitespace() } && !arg.startsWith("\"")) "\"$arg\"" else arg
 
     fun parseTag(cleanText: String): DetectedTag? = TagParser.parseTag(cleanText)
 
-    fun ingest(current: WorkflowContext, command: String, rawOutput: String): WorkflowContext {
+    /** [status] is the client's status for the command, when it came from the client. */
+    fun ingest(current: WorkflowContext, command: String, rawOutput: String, status: Int? = null): WorkflowContext {
         val clean = AnsiParser.stripAnsi(rawOutput)
         val cmd = command.trim().lowercase()
 
@@ -36,11 +45,13 @@ object TagWorkflowEngine {
         if (foundDump != null) next = next.copy(lastDumpFile = foundDump)
         if (foundKey != null) next = next.copy(lastKeyFile = foundKey)
 
-        if (TagParser.isWriteCommand(cmd) && clean.isNotBlank() && !TagParser.hasWriteError(clean)) {
+        if (TagParser.isWriteCommand(cmd) && (status == null || status == 0) &&
+            clean.isNotBlank() && !TagParser.hasWriteError(clean)
+        ) {
             next = next.copy(lastWriteSucceeded = true)
         }
 
-        val detected = TagParser.parseTag(clean)
+        val detected = TagParser.parseTag(clean)?.let { keepKnown(current.detectedTag, it) }
         if (detected != null) {
             val lfCloneable = if (detected.cloneCommand != null && detected.frequency != TagFrequency.HF_13_56) {
                 detected
@@ -91,6 +102,19 @@ object TagWorkflowEngine {
         return next
     }
 
+    // a plain reader command says less about the same card than `hf mf info` did
+    private fun keepKnown(previous: DetectedTag?, found: DetectedTag): DetectedTag {
+        if (previous == null || previous.family != found.family ||
+            !previous.uidOrId.equals(found.uidOrId, ignoreCase = true)
+        ) {
+            return found
+        }
+        return found.copy(
+            prngStrength = found.prngStrength ?: previous.prngStrength,
+            magicType = found.magicType ?: previous.magicType
+        )
+    }
+
     private fun mfuSimType(title: String): Int = when {
         title.contains("AES", ignoreCase = true) -> 14
         title.contains("Ultralight C", ignoreCase = true) -> 13
@@ -98,21 +122,8 @@ object TagWorkflowEngine {
         else -> 2
     }
 
-    private fun verifyCommandFor(tag: DetectedTag): String = when (tag.family) {
-        TagFamily.MIFARE_CLASSIC -> "hf mf info"
-        TagFamily.NTAG_ULTRALIGHT -> "hf mfu info"
-        TagFamily.EM410X -> "lf em 410x reader"
-        TagFamily.HID_PROX -> "lf hid reader"
-        TagFamily.AWID -> "lf awid reader"
-        TagFamily.INDALA -> "lf indala reader"
-        TagFamily.IOPROX -> "lf io reader"
-        TagFamily.PARADOX -> "lf paradox reader"
-        TagFamily.PYRAMID -> "lf pyramid reader"
-        TagFamily.VIKING -> "lf viking reader"
-        TagFamily.FDXB -> "lf fdxb reader"
-        TagFamily.T55XX -> "lf t55xx detect"
-        else -> if (tag.frequency == TagFrequency.HF_13_56) "hf search" else "lf search"
-    }
+    private fun verifyCommandFor(tag: DetectedTag): String =
+        tag.readCommand ?: if (tag.frequency == TagFrequency.HF_13_56) "hf search" else "lf search"
 
     fun suggestNextSteps(ctx: WorkflowContext, connected: Boolean = true): List<NextStepAction> {
         val steps = mutableListOf<NextStepAction>()
@@ -259,6 +270,7 @@ object TagWorkflowEngine {
                     val prngNote = when (tag.prngStrength?.lowercase()) {
                         "weak" -> "Weak PRNG detected — Smart Keyring + nested will recover keys very quickly."
                         "static" -> "Static nonce detected — Smart Keyring + staticnested will recover keys quickly."
+                    "static encrypted" -> "Static encrypted nonce — autopwn runs the backdoor (SEN) recovery for it."
                         "hard", "hardened" -> "Hardened PRNG — tests your personal/Vault keyring first, then multi-core ARM NEON hardnested."
                         else -> "Tests your personal + Vault Smart Keyring first, then runs darkside/nested/hardnested on all phone cores."
                     }
@@ -572,15 +584,36 @@ object TagWorkflowEngine {
             TagFamily.PARADOX,
             TagFamily.PYRAMID,
             TagFamily.VIKING,
-            TagFamily.FDXB -> {
+            TagFamily.FDXB,
+            TagFamily.ELECTRA,
+            TagFamily.AVID,
+            TagFamily.DESTRON,
+            TagFamily.GALLAGHER,
+            TagFamily.NORALSY,
+            TagFamily.PRESCO,
+            TagFamily.SECURAKEY,
+            TagFamily.VISA2000,
+            TagFamily.JABLOTRON,
+            TagFamily.GPROXII,
+            TagFamily.NEDAP,
+            TagFamily.PAC,
+            TagFamily.WATCHNET,
+            TagFamily.ICT,
+            TagFamily.IDTECK,
+            TagFamily.KERI,
+            TagFamily.NEXWATCH,
+            TagFamily.TROVAN,
+            TagFamily.COTAG,
+            TagFamily.PAXTON,
+            TagFamily.MOTOROLA -> {
                 tag.cloneCommand?.let { cloneCmd ->
                     steps += NextStepAction(
                         id = "lf_clone_${tag.family.name}",
                         stepBadge = "Step 1 · Clone to Blank",
-                        title = "Clone ${tag.title} to T5577",
-                        subtitle = "Writes ${tag.summaryBadge} directly onto a rewritable T5577 blank.",
+                        title = "Clone ${tag.title} to ${tag.cloneTarget}",
+                        subtitle = "Writes ${tag.summaryBadge} directly onto a rewritable ${tag.cloneTarget} blank.",
                         command = cloneCmd,
-                        placementPrompt = "1. Remove the original ${tag.title} card.\n2. Place a blank T5577 fob/card on the ${tag.frequency.antennaHint}.",
+                        placementPrompt = "1. Remove the original ${tag.title} card.\n2. Place a blank ${tag.cloneTarget} fob/card on the ${tag.frequency.antennaHint}.",
                         isPrimary = !ctx.lastWriteSucceeded,
                         isDestructive = true
                     )
@@ -603,13 +636,63 @@ object TagWorkflowEngine {
                         command = "wiegand decode --raw ${tag.rawHex}"
                     )
                 }
-                steps += NextStepAction(
-                    id = "lf_check_blank",
-                    stepBadge = "Prepare Blank",
-                    title = "Check Blank T5577 First",
-                    subtitle = "Swap to your blank fob and verify it isn't password-locked before cloning.",
-                    command = "lf t55xx detect"
-                )
+                if (tag.cloneCommand != null && tag.cloneTarget == "T5577") {
+                    steps += NextStepAction(
+                        id = "lf_check_blank",
+                        stepBadge = "Prepare Blank",
+                        title = "Check Blank T5577 First",
+                        subtitle = "Swap to your blank fob and verify it isn't password-locked before cloning.",
+                        command = "lf t55xx detect"
+                    )
+                }
+                if (tag.cloneCommand == null) {
+                    tag.readCommand?.let { read ->
+                        steps += NextStepAction(
+                            id = "lf_read_${tag.family.name}",
+                            stepBadge = "Read",
+                            title = "Read the ${tag.family.label} Tag Again",
+                            subtitle = "The client has no command that copies this tag.",
+                            command = read,
+                            isPrimary = true
+                        )
+                    }
+                }
+            }
+
+            TagFamily.EM4X05,
+            TagFamily.EM4X50,
+            TagFamily.EM4X70,
+            TagFamily.HITAG,
+            TagFamily.NTAG424,
+            TagFamily.EMV,
+            TagFamily.SEOS,
+            TagFamily.ST25TA,
+            TagFamily.LEGIC,
+            TagFamily.TOPAZ,
+            TagFamily.LTO,
+            TagFamily.THINFILM,
+            TagFamily.TEXKOM,
+            TagFamily.XEROX,
+            TagFamily.ICTEL -> {
+                tag.infoCommand?.let { info ->
+                    steps += NextStepAction(
+                        id = "info_${tag.family.name}",
+                        stepBadge = "Step 1 · Inspect",
+                        title = "Read ${tag.family.label} Details",
+                        subtitle = "Read what this ${tag.family.label} tag holds.",
+                        command = info,
+                        isPrimary = true
+                    )
+                }
+                dumpCommands[tag.family]?.let { dumpCommand ->
+                    steps += NextStepAction(
+                        id = "dump_${tag.family.name}",
+                        stepBadge = "Dump",
+                        title = "Dump ${tag.family.label} Memory",
+                        subtitle = "Read the tag's memory and save a copy to your Vault.",
+                        command = dumpCommand
+                    )
+                }
             }
         }
 

@@ -1,0 +1,7 @@
+[|] Searching for Fuji/Xerox tag...
+[+]  UID..... 0A 0B 0C 0D 0E 0F 10 11
+[+]  ATQB.... 50 12 34 56 00 00 00
+
+[+] Valid Fuji/Xerox tag found
+
+[?] Hint: Try `hf xerox` commands

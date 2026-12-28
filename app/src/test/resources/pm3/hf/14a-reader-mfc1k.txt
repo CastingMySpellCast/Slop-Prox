@@ -1,0 +1,3 @@
+[+]  UID: DE AD BE EF
+[+] ATQA: 00 04
+[+]  SAK: 08 [2]

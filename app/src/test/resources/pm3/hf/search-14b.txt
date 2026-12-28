@@ -1,0 +1,24 @@
+[-] Searching for ISO14443-B tag...
+[+]  UID    : 12 34 56 78 90
+[+]  ATQB   : 11 22 33 44 00 81 71
+[+]  CHIPID : 42
+[+]       App Data: 11 22 33 44
+[+]       Protocol: 00 81 71
+[+]       Bit Rate: 106 kbit/s only PICC <-> PCD
+[+] Max Frame Size: 256 bytes
+[+]  Protocol Type: Protocol is compliant with ISO/IEC 14443-4
+[+] Frame Wait Integer: 7 - 4096 ETUs | 38656 us
+[+]  App Data Code: Application is Proprietary
+[+]  Frame Options: NAD is not supported
+[+]  Frame Options: CID is supported
+[+] Tag :
+[+]   Max Buf Length: 0 (MBLI) chained frames not supported
+[+]   CID : 0
+
+[=] --- ATR fingerprint ---------------------------
+[+]     n/a
+
+
+[+] Valid ISO 14443-B tag found
+
+[?] Hint: Try `hf 14b` commands

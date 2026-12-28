@@ -1,0 +1,8 @@
+[|] Searching for ThinFilm tag...
+[=] --- Tag Information ---------------------------
+[+]     Manufacturer : Kovio USA ( 37 )
+[+]  Decoded NFC URL : http://www.proxmark.com
+
+[+] Valid Thinfilm tag found
+
+[?] Hint: Try `hf thinfilm` commands

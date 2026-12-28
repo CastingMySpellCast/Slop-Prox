@@ -1,0 +1,9 @@
+
+[=] Note: False Positives ARE possible
+[=] 
+[=] Checking for known tags...
+[=] 
+[+] Electra - EM ID: 0F0368568B Electra: 1991 ( 0x7C7 ), Raw: FF83C03322A646E47E1E000000000000
+
+[+] Valid Electra ID found!
+

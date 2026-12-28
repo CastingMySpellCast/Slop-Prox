@@ -1,0 +1,6 @@
+[-] Searching for iCLASS / PicoPass tag...
+[+] iCLASS / Picopass CSN: 8E 2F 5A 01 F7 FF 12 E0
+
+[+] Valid iCLASS tag / PicoPass tag found
+
+[?] Hint: Try `hf iclass` commands

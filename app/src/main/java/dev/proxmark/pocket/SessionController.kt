@@ -973,7 +973,7 @@ class SessionController(
                     }
                     if (execGeneration == gen) {
                         telemetry = HardwareTelemetryParser.ingest(telemetry, res.output, sub)
-                        workflow = TagWorkflowEngine.ingest(workflow, sub, res.output)
+                        workflow = TagWorkflowEngine.ingest(workflow, sub, res.output, res.status)
                             .let { updated ->
                                 updated.copy(
                                     capabilities = updated.capabilities.copy(

@@ -25,13 +25,55 @@ enum class TagFamily(val label: String) {
     PYRAMID("Pyramid"),
     VIKING("Viking"),
     FDXB("FDX-B"),
-    T55XX("T55xx Rewritable")
+    T55XX("T55xx Rewritable"),
+
+    // the other families `lf search` identifies
+    ELECTRA("Electra"),
+    AVID("AVID"),
+    DESTRON("FDX-A Destron"),
+    GALLAGHER("Gallagher"),
+    NORALSY("Noralsy"),
+    PRESCO("Presco"),
+    SECURAKEY("Securakey"),
+    VISA2000("Visa2000"),
+    JABLOTRON("Jablotron"),
+    GPROXII("G-Prox II"),
+    NEDAP("Nedap"),
+    PAC("PAC/Stanley"),
+    WATCHNET("WatchNET"),
+    ICT("ICT"),
+    IDTECK("Idteck"),
+    KERI("KERI"),
+    NEXWATCH("NexWatch"),
+    TROVAN("Trovan"),
+    COTAG("COTAG"),
+    PAXTON("Paxton"),
+    MOTOROLA("Motorola FlexPass"),
+    EM4X50("EM4x50"),
+    EM4X05("EM4x05 / EM4x69"),
+    EM4X70("EM4x70"),
+    HITAG("Hitag"),
+
+    // the other families `hf search` identifies
+    NTAG424("NTAG 424 DNA"),
+    EMV("EMV payment card"),
+    SEOS("HID SEOS"),
+    ST25TA("ST25TA"),
+    LEGIC("LEGIC Prime"),
+    TOPAZ("Topaz"),
+    LTO("LTO-CM"),
+    THINFILM("Thinfilm"),
+    TEXKOM("TEXKOM"),
+    XEROX("Fuji/Xerox"),
+    ICTEL("NTT IC Telephone")
 }
 
 enum class MagicCardType(val label: String) {
     GEN1A("Gen1A Magic"),
     GEN2_CUID("Gen2 / CUID Magic"),
-    GEN4("Gen4 Ultimate Magic")
+    GEN3("Gen3 / APDU Magic"),
+    GEN4("Gen4 Ultimate Magic"),
+    GDM("Gen4 GDM / USCUID Magic")
 }
 
 /** Native Android Phone NFC action attached to a guided step (standalone or dual-radio verify). */
@@ -54,12 +96,22 @@ data class DetectedTag(
     val uidOrId: String,
     val fields: List<Pair<String, String>> = emptyList(),
     val mifareSizeFlag: String? = null, // "--1k", "--2k", "--4k", "--mini"
-    val prngStrength: String? = null,   // "Weak", "Static", "Hard"
+    val prngStrength: String? = null,   // "Weak", "Static", "Static encrypted", "Hard"
     val magicType: MagicCardType? = null,
     val passwordLocked: Boolean = false,
     val cloneCommand: String? = null,
     val simCommand: String? = null,
-    val rawHex: String? = null
+    val rawHex: String? = null,
+    /** Command that reads this kind of tag again, used to check a copy. */
+    val readCommand: String? = null,
+    /** Command that shows more about this tag. */
+    val infoCommand: String? = null,
+    /** The blank [cloneCommand] writes onto. */
+    val cloneTarget: String = "T5577",
+    /** Applications a 14443-4 card answered to in `hf search`, e.g. "EMV", "eMRTD". */
+    val applications: List<String> = emptyList(),
+    /** Chip `lf search` identified the LF tag as, e.g. "T55xx". */
+    val chipset: String? = null
 )
 
 data class HfDumpArtifact(

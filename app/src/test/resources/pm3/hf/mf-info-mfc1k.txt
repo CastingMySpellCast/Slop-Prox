@@ -1,0 +1,15 @@
+[=] --- ISO14443-a Information -----------------------------
+[+]  UID: DE AD BE EF
+[+] ATQA: 00 04
+[+]  SAK: 08 [2]
+
+[=] --- Keys Information
+
+[=] --- Fingerprint
+[=] n/a
+
+[=] --- Magic Tag Information
+[=] n/a
+
+[=] --- PRNG Information
+[+] Prng............... weak

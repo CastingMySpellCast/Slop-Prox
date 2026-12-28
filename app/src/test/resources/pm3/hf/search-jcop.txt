@@ -1,0 +1,23 @@
+[-] Searching for ISO14443-A tag...
+[=] ---------- ISO14443-A Information ----------
+[+]  UID: 3A 2B 1C 0D   ( ONUID, re-used )
+[+] ATQA: 00 04
+[+]  SAK: 28 [1]
+[+] Possible types:
+[+]    SmartMX with MIFARE Classic 1K
+[+]    FM1208-10 with MIFARE Classic 1K
+[+]    FM1216-137 with MIFARE Classic 1K
+[=] -------------------------- ATS ----------------------------------
+[+] ATS: 05 78 80 70 02 [ 11 22 ]
+[=]      05...............  TL    length is 5 bytes
+[=]      ...78............  T0    TA1 is present, TB1 is present, TC1 is present, FSCI is 8 (FSC = 256)
+[=]      ......80.........  TA1   different divisors are NOT supported, DR: [], DS: []
+[=]      .........70......  TB1   SFGI = 0 (SFGT = (not needed) 0/fc), FWI = 7 (FWT = 524288/fc)
+[=]      ............02...  TC1   NAD is NOT supported, CID is supported
+
+[?] Hint: Try `hf mf info`
+
+[+] Valid ISO 14443-A tag found
+
+[!] No ISO14443-B Card in field
+[=] Testing ISO14443-B... ( fail )

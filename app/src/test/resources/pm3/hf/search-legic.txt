@@ -1,0 +1,9 @@
+[|] Searching for LEGIC tag...
+[+]  MCD: 3D
+[+]  MSN: 0A CE 42
+[+] TYPE: MIM256 card (234 bytes)
+
+[+] Valid LEGIC Prime tag found
+
+[-] Searching for TEXKOM tag...[!] timeout while waiting for reply
+[?] Hint: Try `hf legic` commands

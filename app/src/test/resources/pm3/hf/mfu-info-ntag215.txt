@@ -1,0 +1,18 @@
+[=] --- Tag Information --------------------------
+[+]       TYPE: NTAG 215 504bytes (NT2H1511G0DU)
+[+]        UID: 04 5E 1F A2 C3 6A 80
+[+]     UID[0]: 04, NXP Semiconductors Germany
+      BCC0: 88, crc should be CD
+      BCC1: 00, crc should be 8B
+[+]   Internal: 00 ( not default )
+[+]       Lock: 00 00  - 0000000000000000
+[+]        OTP: 00 00 00 00  - 00000000000000000000000000000000
+
+[=] --- Tag Silicon Information
+[=]        Wafer Counter: 17651828 ( 0x10D5874 )
+[=]    Wafer Coordinates: x 94, y 31 (0x5E, 0x1F)
+[=]            Test Site: 2
+
+[=] --- Tag Counter
+[=]        [02]: 00 00 00
+[!!] Error: tag didn't answer to READ SIGNATURE

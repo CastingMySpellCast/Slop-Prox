@@ -1,0 +1,25 @@
+[-] Searching for ISO14443-A tag...
+[=] ---------- ISO14443-A Information ----------
+[+]  UID: 04 33 5B 9A C3 26 80   ( double )
+[+] ATQA: 03 44
+[+]  SAK: 20 [1]
+[+]       NXP Semiconductors Germany
+[+] Possible types:
+[+]    MIFARE DESFire EV2
+[=] -------------------------- ATS ----------------------------------
+[+] ATS: 06 75 77 81 02 80 [ 02 2F ]
+[=]      06...............  TL    length is 6 bytes
+[=]      ...75............  T0    TA1 is present, TB1 is present, TC1 is present, FSCI is 5 (FSC = 64)
+[=]      ......77.........  TA1   different divisors are supported, DR: [2, 4, 8], DS: [2, 4, 8]
+[=]      .........81......  TB1   SFGI = 1 (SFGT = 8192/fc), FWI = 8 (FWT = 1048576/fc)
+[=]      ............02...  TC1   NAD is NOT supported, CID is supported
+
+[=] -------------------- Historical bytes ---------------------------
+[+] 80  (compact TLV data object)
+
+[?] Hint: Try `hf mfdes info`
+
+[+] Valid ISO 14443-A tag found
+
+[!] No ISO14443-B Card in field
+[=] Testing ISO14443-B... ( fail )

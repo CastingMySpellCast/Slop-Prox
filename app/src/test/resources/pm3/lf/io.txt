@@ -1,0 +1,8 @@
+[=] Note: False Positives ARE possible
+[=]
+[=] Checking for known tags...
+[=]
+[+] IO Prox - XSF(01)01:01337, Raw: 007840603059cf3f ( ok )
+[+] IO Prox SSF - 0101:01337
+
+[+] Valid IO Prox ID found!

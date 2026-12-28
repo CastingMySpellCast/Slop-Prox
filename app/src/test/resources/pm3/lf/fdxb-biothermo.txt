@@ -1,0 +1,25 @@
+[=] Note: False Positives ARE possible
+[=]
+[=] Checking for known tags...
+[=]
+
+[+] FDX-B / ISO 11784/5 Animal
+[+] Animal code......... 999 000000112233
+[+] National ID code.... 000000112233 ( 0x000001B669 )
+[+] Country code........ 999 - Test range
+[+] Starting digit...... 0 ( 0x00 )
+[+] Reserved field...... 0 ( 0x00 )
+[+] Animal bit.......... False
+[+] Data block flag..... True
+[+] Trailer............. 0x00016A
+[+] RUDI-bit............ False
+[+] User information.... 00 ( 0x00 )
+[+] Retagging counter... 0 ( 0x00 )
+[+] CRC-16.............. 0x4198 ( ok )
+[+] Raw................. 96 6D 80 00 03 9F 80 00 19 82 56 80 00
+
+[+] Bio-Thermo detected
+[=]   temperature... 95.20 F / 35.11 C
+
+
+[+] Valid FDX-B ID found!

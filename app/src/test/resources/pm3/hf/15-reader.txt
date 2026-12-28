@@ -1,0 +1,3 @@
+[+] UID.... E0 04 01 50 12 34 56 78
+[+] DSFID.. 00
+[+] TYPE MATCH NXP (Philips); IC SL2 ICS2002/ICS2102 ( SLIX )

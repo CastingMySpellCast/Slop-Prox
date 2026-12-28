@@ -1,0 +1,11 @@
+[=] Note: False Positives ARE possible
+[=]
+[=] Checking for known tags...
+[=]
+[+]  NexWatch raw id : 0x213c9f8f
+[+]      fingerprint : Quadrakey
+[+]         88bit id : 521512301 (0x1f15a56d)
+[+]             mode : 1
+[=]  Raw : 5600000000213C9F8F150C00
+
+[+] Valid NexWatch ID found!

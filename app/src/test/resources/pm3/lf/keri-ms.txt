@@ -1,0 +1,2 @@
+[+] KERI - Internal ID: 1343504569, Raw: E0000000D01440B9
+[+] Descrambled MS - FC: 6 Card: 12345
