@@ -55,16 +55,20 @@ data class MfuLayout(val pages: Int, val userLast: Int, val name: String) {
         /**
          * Where the user area of a dump of [dumpPages] pages ends. The chip its header names, of
          * [versionPages] pages, is believed when the dump fits in it, so a dump of part of a tag is not
-         * taken for a smaller tag. An Ultralight C dump made without its key has 44 of the 48 pages.
-         * Any other unlisted length is a partial read, and all of it was read from the user area.
+         * taken for a smaller tag. [noVersion] is a header that names no chip. Ultralight, Ultralight C
+         * and NTAG203 have no version and no user memory past page 39, so such a file of up to 48 pages
+         * is user data up to there, not a smaller part with configuration pages at its end. An
+         * Ultralight C dump made without its key has 44 of the 48 pages. Any other unlisted length is a
+         * partial read, and all of it was read from the user area.
          */
-        fun dumpUserLast(dumpPages: Int, versionPages: Int? = null): Int {
+        fun dumpUserLast(dumpPages: Int, versionPages: Int? = null, noVersion: Boolean = false): Int {
             versionPages?.let(::forPageCount)?.takeIf { dumpPages <= it.pages }?.let { return it.userLast }
+            if (noVersion && dumpPages <= 48) return minOf(39, dumpPages - 1)
             return forPageCount(dumpPages)?.userLast ?: if (dumpPages == 44) 39 else dumpPages - 1
         }
 
         /** User pages of a dump that may be copied onto a tag: what it holds of both user areas. */
-        fun copyRange(dumpPages: Int, targetUserLast: Int, versionPages: Int? = null): IntRange =
-            4..minOf(dumpUserLast(dumpPages, versionPages), targetUserLast, dumpPages - 1)
+        fun copyRange(dumpPages: Int, targetUserLast: Int, versionPages: Int? = null, noVersion: Boolean = false): IntRange =
+            4..minOf(dumpUserLast(dumpPages, versionPages, noVersion), targetUserLast, dumpPages - 1)
     }
 }

@@ -141,17 +141,24 @@ object Type2Ops {
 
             val targetUserLast = identity.layout?.userLast ?: 15
             val sourcePages = plan.version?.let(PhoneNfcProtocol::parseGetVersion)?.totalPages
-            val sourceUserLast = MfuLayout.dumpUserLast(dumpPages, sourcePages)
-            val range = MfuLayout.copyRange(dumpPages, targetUserLast, sourcePages)
+            // A header without a version, as of a part without GET_VERSION.
+            val noVersion = plan.version?.all { it == 0.toByte() } == true
+            val sourceUserLast = MfuLayout.dumpUserLast(dumpPages, sourcePages, noVersion)
+            val range = MfuLayout.copyRange(dumpPages, targetUserLast, sourcePages, noVersion)
             leftOut = (range.last + 1..minOf(sourceUserLast, dumpPages - 1)).filterNot(::unread)
             if (leftOut.isNotEmpty()) {
                 notes += "The tag holds user pages up to $targetUserLast; " +
                     "pages ${leftOut.first()}..${leftOut.last()} of the dump were not written."
             }
             if (identity.layout == null) notes += "The tag was not identified, so only pages 4..15 were written."
-            // A dump of part of a tag does not hold the rest of its user area.
-            for (page in dumpPages..minOf(sourceUserLast, targetUserLast)) {
-                skipped += PageIssue(page, "never read from the source")
+            // A dump of part of a tag does not hold the rest of its user area. Without a version nothing says how
+            // large that was, so a file that stops short of page 39 is measured against the largest such part.
+            val absent = dumpPages..minOf(if (noVersion && dumpPages < 40) 39 else sourceUserLast, targetUserLast)
+            if (noVersion && dumpPages == 16 && !absent.isEmpty()) {
+                // This can as well be a whole Ultralight, so the pages are not counted as skipped.
+                notes += "The file holds pages 0..15 only, so pages 16..${absent.last} of this tag were not written."
+            } else {
+                for (page in absent) skipped += PageIssue(page, "never read from the source")
             }
 
             for (page in range) {

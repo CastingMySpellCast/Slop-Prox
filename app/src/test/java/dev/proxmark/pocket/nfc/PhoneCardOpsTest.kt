@@ -414,6 +414,33 @@ class PhoneCardOpsTest {
     }
 
     @Test
+    fun aReadCutShortOnATagWithoutAVersionIsCopiedWholeAndTheRestIsListed() {
+        // A phone read of a read-protected Ultralight C: its header names no chip, only the length is left.
+        for (pages in listOf(16, 20, 28, 41)) {
+            val source = FakeType2Card(48, null, ultralightC = true).also { it.auth0 = pages; it.protectReads = true }
+            for (page in 4 until 40) ByteArray(4) { page.toByte() }.copyInto(source.memory, page * 4)
+            val dump = Type2Ops.dump(source, null)
+            assertEquals(pages, dump.pages.size / 4)
+            val target = FakeType2Card(48, null, ultralightC = true)
+            val report = Type2Ops.write(target, Type2WritePlan(dump.pages, version = dump.header.copyOf(8)))
+            assertEquals("$pages pages read", (4..minOf(39, pages - 1)).toList(), target.writes)
+            if (pages == 16) {
+                // As long as a whole Ultralight, so it is only noted.
+                assertTrue(report.notes.toString(), report.notes.any { "16..39" in it })
+                assertTrue(report.skipped.isEmpty())
+            } else {
+                assertEquals("$pages pages read", (pages..39).toList(), report.skipped.map { it.page })
+            }
+        }
+        // On a tag that cannot take what was read, the pages are missed, not taken for configuration.
+        val small = Type2Ops.write(FakeType2Card(16, null), Type2WritePlan(ByteArray(20 * 4), version = ByteArray(8)))
+        assertEquals((16..19).toList(), small.leftOut)
+        // A whole Ultralight copied to another has nothing to report.
+        val whole = Type2Ops.write(FakeType2Card(16, null), Type2WritePlan(ByteArray(16 * 4), version = ByteArray(8)))
+        assertTrue(whole.notes.toString(), whole.ok && whole.notes.isEmpty() && whole.skipped.isEmpty())
+    }
+
+    @Test
     fun aLostVersionReplyDoesNotPutUserDataOnAConfigurationPage() {
         for (lost in 1..2) {
             // An NTAG212: user pages end at 35, and configuration starts right after.
