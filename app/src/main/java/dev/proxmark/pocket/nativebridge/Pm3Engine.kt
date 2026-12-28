@@ -63,7 +63,16 @@ interface Pm3Engine {
     fun interrupt() = cancel()
     /** Stops the client; the next command starts a fresh one. */
     fun kill() {}
+    /** One line for the running command, Enter alone when empty; false if nothing would read it. */
     fun sendInput(text: String): Boolean
+    /** A key for the running command; only one that reads keys takes more than Enter. */
+    fun sendKey(key: Pm3Key): Boolean = key == Pm3Key.ENTER && sendInput("")
+    /** What the running command is asking, or null. */
+    val inputPrompt: InputPrompt? get() = null
+    /** Whether the running command would read a typed line. */
+    val takesText: Boolean get() = isBusy
+    /** Whether stopping it ends the client, because Enter would answer a question of its. */
+    val enterAnswers: Boolean get() = false
     fun vocabulary(onlyAvailable: Boolean = true): List<String>
     /** The client's plot, or null when there is nothing to show. */
     fun graph(): Pm3Graph? = null

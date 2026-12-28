@@ -5,9 +5,11 @@ import android.hardware.usb.UsbDevice
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.proxmark.pocket.nativebridge.InputPrompt
 import dev.proxmark.pocket.nativebridge.Pm3Event
 import dev.proxmark.pocket.nativebridge.Pm3FlashRequest
 import dev.proxmark.pocket.nativebridge.Pm3Graph
+import dev.proxmark.pocket.nativebridge.Pm3Key
 import dev.proxmark.pocket.nativebridge.Pm3Observer
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
@@ -123,6 +125,16 @@ class SessionController(
     var terminalScreenStart by mutableStateOf(-1)
     var vocabulary by mutableStateOf<List<String>>(emptyList())
     var activeCommandLabel by mutableStateOf<String?>(null)
+    /** The command line the client is running now, one part of a chain at a time. */
+    var runningCommand by mutableStateOf<String?>(null)
+        private set
+    /** What that command is asking, once its output has settled. */
+    var inputPrompt by mutableStateOf<InputPrompt?>(null)
+        private set
+    /** Whether it would read a typed line. */
+    var takesText by mutableStateOf(false)
+        private set
+    private var promptCheck: Job? = null
     var cancelRequested by mutableStateOf(false)
     var liveTune by mutableStateOf<LiveTuneState?>(null)
     var hapticRadarEnabled by mutableStateOf(true)
@@ -257,6 +269,7 @@ class SessionController(
         }
         if (chunkAll.isNotEmpty()) {
             appendOutput(chunkAll)
+            checkInput()
         }
         if (chunkGuided.isNotEmpty() && chunkGuidedGen == execGeneration) {
             appendGuidedOutput(chunkGuided)
@@ -772,6 +785,7 @@ class SessionController(
         progress = null
         activeCommandLabel = null
         cancelRequested = false
+        endInput()
         autopwnStage = null
         lastDumpIntel = null
         lastAutoHarvestCount = 0
@@ -838,8 +852,16 @@ class SessionController(
         }
         if (activeCommandLabel != null && !connecting && !cancelRequested) {
             cancelRequested = true
+            val unanswered = session.enterAnswers()
             session.cancel()
-            appendNotice("\n\u001B[33m[^C] Stop requested… (tap Force Reset if the reader is stuck)\u001B[0m\n")
+            appendNotice(
+                if (unanswered) {
+                    "\n\u001B[33m[^C] This command asks questions, so it was ended without pressing Enter, " +
+                        "which would answer one. The client starts again with the next command.\u001B[0m\n"
+                } else {
+                    "\n\u001B[33m[^C] Stop requested… (tap Force Reset if the reader is stuck)\u001B[0m\n"
+                }
+            )
             if (demo) {
                 task?.cancel()
                 progress = null
@@ -977,6 +999,7 @@ class SessionController(
                         subLower.startsWith("hw tune")
                     val subTrackHud = dev.proxmark.pocket.tools.AutopwnHudParser.shouldTrack(sub)
 
+                    runningCommand = sub
                     val res = session.execute(sub) { chunk ->
                         enqueueStreamChunk(chunk, guidedGen = gen, isTuneCmd = subIsTune, trackHud = subTrackHud)
                     }
@@ -1097,6 +1120,7 @@ class SessionController(
                 progress = null
                 activeCommandLabel = null
                 cancelRequested = false
+                endInput()
                 syncForegroundService()
             }
         }
@@ -1225,6 +1249,7 @@ class SessionController(
                 flashPercent = null
                 activeCommandLabel = null
                 cancelRequested = false
+                endInput()
                 if (finished && !demo) disconnect()
                 syncForegroundService()
             }
@@ -1247,19 +1272,62 @@ class SessionController(
         }
     }
 
-    fun sendInput(text: String) {
-        if (activeCommandLabel == null) return
-        val payload = text.trimEnd('\r', '\n')
-        session.sendInput("$payload\n")
-        if (payload.isNotEmpty()) {
-            appendOutput("\u001B[33m> $payload\u001B[0m\n")
+    /**
+     * Answers the running command: [text] as one line, Enter alone when empty. False
+     * when nothing was sent, such as text for a command that is not asking.
+     */
+    fun sendInput(text: String): Boolean {
+        if (activeCommandLabel == null) return false
+        val line = text.trimEnd('\r', '\n').replace(Regex("[\r\n]+"), " ")
+        flushPendingOutput()
+        if (!session.sendInput(line)) {
+            if (line.isNotEmpty()) {
+                appendNotice("\u001B[33m[!] Nothing was sent: the running command is not asking for input.\u001B[0m\n")
+            }
+            return false
         }
+        // the terminal does not echo, so show the answer where a desktop would
+        val atLineStart = lineBuffer.cursorColumn == 0
+        if (line.isNotEmpty()) appendOutput("\u001B[33m${if (atLineStart) "> " else ""}$line\u001B[0m\n")
+        else if (!atLineStart) appendOutput("\n")
+        checkInput()
+        return true
+    }
+
+    /** A key for the running command; arrows and Esc only for one that reads them. */
+    fun sendKey(key: Pm3Key): Boolean {
+        if (key == Pm3Key.ENTER) return sendInput("")
+        if (activeCommandLabel == null || !session.sendKey(key)) return false
+        checkInput()
+        return true
     }
 
     fun sendEnter() {
-        if (activeCommandLabel != null) {
-            session.sendInput("\n")
+        sendInput("")
+    }
+
+    // a question is only taken as one when the output stops after it
+    private fun checkInput() {
+        promptCheck?.cancel()
+        inputPrompt = null
+        if (activeCommandLabel == null) {
+            takesText = false
+            return
         }
+        takesText = session.takesText()
+        promptCheck = scope.launch {
+            delay(PROMPT_SETTLE_MS)
+            inputPrompt = session.inputPrompt()
+            takesText = session.takesText()
+        }
+    }
+
+    private fun endInput() {
+        promptCheck?.cancel()
+        promptCheck = null
+        inputPrompt = null
+        takesText = false
+        runningCommand = null
     }
 
     /** Tears down standalone test controllers (never called on the PocketApplication singleton). */
@@ -1281,6 +1349,7 @@ class SessionController(
         private const val GUIDED_MAX_CHARS = 16_384
         private const val GUIDED_MAX_LINES = 64
         private const val STREAM_FLUSH_INTERVAL_MS = 24L
+        private const val PROMPT_SETTLE_MS = 200L
         private const val PLOT_REFRESH_MS = 60L
         private const val WAVEFORM_MAX_SAMPLES = 65_536
         private const val BOOTLOADER_WAIT_MS = 25_000L
@@ -1288,35 +1357,10 @@ class SessionController(
         private const val LINK_LOST = "Communicating with Proxmark3 device failed"
 
         /**
-         * Splits semicolon-chained Proxmark CLI commands (e.g. `hf mf eload -f dump.bin; hf mf sim --1k`)
-         * while preserving semicolons inside single or double quotes.
+         * The commands of a chain, at every ';' and line break, quoted or not: that is
+         * where the client itself splits a line, so each part gets its own result.
          */
-        internal fun splitChainedCommands(raw: String): List<String> {
-            val out = mutableListOf<String>()
-            val cur = StringBuilder()
-            var inSingle = false
-            var inDouble = false
-            for (ch in raw) {
-                when {
-                    ch == '\'' && !inDouble -> {
-                        inSingle = !inSingle
-                        cur.append(ch)
-                    }
-                    ch == '"' && !inSingle -> {
-                        inDouble = !inDouble
-                        cur.append(ch)
-                    }
-                    ch == ';' && !inSingle && !inDouble -> {
-                        val part = cur.toString().trim()
-                        if (part.isNotEmpty()) out.add(part)
-                        cur.setLength(0)
-                    }
-                    else -> cur.append(ch)
-                }
-            }
-            val tail = cur.toString().trim()
-            if (tail.isNotEmpty()) out.add(tail)
-            return out
-        }
+        internal fun splitChainedCommands(raw: String): List<String> =
+            raw.split(';', '\n', '\r').map { it.trim() }.filter { it.isNotEmpty() }
     }
 }

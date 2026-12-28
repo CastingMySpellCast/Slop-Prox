@@ -180,6 +180,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     val terminalScreenStart get() = controller.terminalScreenStart
     val vocabulary get() = controller.vocabulary
     val activeCommandLabel get() = controller.activeCommandLabel
+    val runningCommand get() = controller.runningCommand
+    val inputPrompt get() = controller.inputPrompt
+    val takesText get() = controller.takesText
     val cancelRequested get() = controller.cancelRequested
     val liveTune get() = controller.liveTune
     val hapticRadarEnabled get() = controller.hapticRadarEnabled
@@ -1044,10 +1047,11 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         controller.executeCommand(cmd)
     }
 
-    fun sendTerminalInput(text: String) {
-        controller.sendInput(text)
-        terminalInput = ""
-    }
+    /** Answers the running command; the text stays in the field when nothing took it. */
+    fun sendTerminalInput(text: String): Boolean =
+        controller.sendInput(text).also { if (it) terminalInput = "" }
+
+    fun sendTerminalKey(key: dev.proxmark.pocket.nativebridge.Pm3Key): Boolean = controller.sendKey(key)
 
     fun sendTerminalEnter() = controller.sendEnter()
 

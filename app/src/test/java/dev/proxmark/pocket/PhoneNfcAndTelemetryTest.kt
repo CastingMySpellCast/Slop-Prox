@@ -213,9 +213,9 @@ class PhoneNfcAndTelemetryTest {
 
     @Test
     fun sessionCommandChainingSocketNamesDictionaryCacheAndCatalogIndexWork() {
-        // Semicolon chaining preserves quoted arguments and ignores empty segments.
+        // Chains split where the client splits them, quotes included, and empty segments go.
         assertEquals(
-            listOf("hf mf eload -f \"my;card.bin\"", "hf mf sim --1k -u 04A1B2C3"),
+            listOf("hf mf eload -f \"my", "card.bin\"", "hf mf sim --1k -u 04A1B2C3"),
             SessionController.splitChainedCommands("hf mf eload -f \"my;card.bin\"; ; hf mf sim --1k -u 04A1B2C3 ;")
         )
         assertEquals(

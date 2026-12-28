@@ -1,0 +1,82 @@
+package dev.proxmark.pocket.nativebridge
+
+/** A key a running command reads by itself, rather than a line of text. */
+enum class Pm3Key(val bytes: String) {
+    ENTER("\n"),
+    ESCAPE("\u001B"),
+    UP("\u001B[A"),
+    DOWN("\u001B[B"),
+    RIGHT("\u001B[C"),
+    LEFT("\u001B[D")
+}
+
+/** The question a running command waits on, with the answers it spells out. */
+data class InputPrompt(
+    val question: String,
+    val answers: List<Answer> = emptyList()
+) {
+    /** [send] is the line to send, empty for Enter alone. */
+    data class Answer(val label: String, val send: String)
+}
+
+/**
+ * Reads what a command is asking from the last things it printed. Enter answers most
+ * of these questions ("Press Enter to write the next card"), so Stop must not press it
+ * while one is showing.
+ */
+object InputPrompts {
+    /** The commands that read single keys, arrows and Esc included, while they run. */
+    fun readsArrowKeys(command: String): Boolean = command.trim().lowercase().startsWith("hf iclass tagsim")
+
+    /** Scripts read typed lines; the client's own commands only do where they ask. */
+    fun isScript(command: String): Boolean = command.trim().lowercase().startsWith("script run ")
+
+    /**
+     * [tail] is the output [command] printed last, escape codes and all. Null while the
+     * command is working, and when Enter is simply how it is stopped.
+     */
+    fun detect(tail: String, command: String): InputPrompt? {
+        val line = command.trim().lowercase()
+        if (readsArrowKeys(line)) return null
+        val lines = escapes.replace(tail, "").replace("\r\n", "\n").split('\n')
+        // a line ended by CR is being redrawn, the command is busy
+        if (lines.last().endsWith('\r')) return null
+        // what stands before the cursor on its unfinished line
+        val open = lines.last().substringAfterLast('\r').trim()
+        val before = lines.dropLast(1).map { it.trimEnd('\r').substringAfterLast('\r').trim() }
+            .filter { it.isNotEmpty() }
+        val focus = open.ifEmpty { before.lastOrNull() ?: return null }
+        // utils.input asks on the line above its " > "
+        val question = if (focus == ">") before.lastOrNull() ?: focus else focus
+        val asked = question.lowercase()
+        val waiting = open.isNotEmpty()
+
+        fun prompt(vararg answers: Pair<String, String>) =
+            InputPrompt(question, answers.map { InputPrompt.Answer(it.first, it.second) })
+
+        return when {
+            waiting && yesNo.containsMatchIn(asked) -> prompt("Yes" to "y", "No" to "n")
+            waiting && "(enter/n)" in asked -> prompt("Yes" to "", "No" to "n")
+            "type 'q' and press enter" in asked -> prompt(
+                *listOfNotNull("Continue" to "", ("Retry" to "r").takeIf { "type 'r'" in asked }, "Quit" to "q")
+                    .toTypedArray()
+            )
+            pressEnter.containsMatchIn(asked) -> prompt("Continue" to "")
+            before.takeLast(4).any { "enter this line as given" in it.lowercase() } -> prompt()
+            waiting && "(h/d)" in asked -> prompt("Hex" to "h", "Decimal" to "d")
+            waiting && focus == ">" && default.containsMatchIn(question) -> {
+                val value = default.find(question)!!.groupValues[1]
+                if (value.equals("y", ignoreCase = true)) prompt("Yes" to "", "No" to "n")
+                else prompt("Use $value" to "")
+            }
+            // any other unfinished line of a script is taken for a question
+            waiting && isScript(line) -> prompt()
+            else -> null
+        }
+    }
+
+    private val escapes = Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]|\u001B\\][^\u0007\u001B]*(?:\u0007|\u001B\\\\)")
+    private val yesNo = Regex("""\[y/n]|\(y/n\)|\(y or n\)|y\(es\)/n\(o\)""")
+    private val pressEnter = Regex("""\benter>?\s+to\s+(continue|program|write|create|retry)\b|\bpress\s+<?enter>?\s*(\.{2,}|$)""")
+    private val default = Regex("""\(default:\s*(.*?)\s*\)$""")
+}

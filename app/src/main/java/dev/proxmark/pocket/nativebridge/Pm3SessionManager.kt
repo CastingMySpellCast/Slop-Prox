@@ -159,6 +159,14 @@ class Pm3SessionManager(
 
     fun sendInput(text: String): Boolean = engine.sendInput(text)
 
+    fun sendKey(key: Pm3Key): Boolean = engine.sendKey(key)
+
+    fun inputPrompt(): InputPrompt? = engine.inputPrompt
+
+    fun takesText(): Boolean = engine.takesText
+
+    fun enterAnswers(): Boolean = engine.enterAnswers
+
     suspend fun vocabulary(onlyAvailable: Boolean = true): List<String> = withContext(Dispatchers.IO) {
         ensureReady()
         if (usingDemo) {
