@@ -10,7 +10,8 @@ await build({
   target:'chrome90',
   minify:true,
   bundle:true,
-  banner:{js:'/*!\n'+license+'*/'},
+  // the bundle is the app's own code (GPL) with three.js (MIT) inside
+  banner:{js:'/*!\nProxmark Pocket 3D viewer\nSPDX-License-Identifier: GPL-3.0-or-later\n\nIncludes three.js:\n\n'+license+'*/'},
   outfile:assets+'viewer.js',
 });
 

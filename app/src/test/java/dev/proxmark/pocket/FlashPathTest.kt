@@ -65,6 +65,10 @@ class FlashPathTest {
 
     @Before
     fun setUp() {
+        // CI builds the firmware first and passes -Ppm3.requireFirmware: there, skipping would hide a failure
+        if (System.getProperty("pm3.requireFirmware") == "true") {
+            assertTrue("No firmware in $firmware", fullimage.isFile)
+        }
         assumeTrue("No firmware in $firmware", fullimage.isFile)
         root = Files.createTempDirectory("pm3-flash-path-").toFile()
         launcher = HostPm3Launcher(root)

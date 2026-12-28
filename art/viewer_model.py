@@ -7,19 +7,21 @@ from rdv4.py without rendering its still or touching the original PNG.
 """
 from pathlib import Path
 from math import pi
+import re
 import bpy as b
 
 source_path = Path(__file__).with_name("rdv4.py")
 output = source_path.resolve().parents[1] / "app/src/main/assets/viewer/reader.glb"
 output.parent.mkdir(parents=True, exist_ok=True)
 source = source_path.read_text(encoding="utf8")
-setup, antenna_code = source.split("# Stacked antenna boards")
-antenna_code, battery_code = antenna_code.split("# Flex cable")
-battery_code, _ = battery_code.split("# Studio lighting and camera")
-board_code, plate_code = antenna_code.split("box(-6.2, 0, 3,", 1)
-plate_code = "box(-6.2, 0, 3," + plate_code
-# The bottom PCB belongs to the reader. The other boards are removable.
-base_code, board_code = board_code.strip().split("\n", 1)
+# rdv4.py marks where each part starts with a "#: name" line. A missing or
+# unknown marker stops the build here instead of putting geometry in the wrong part.
+pieces = re.split(r"^#: (\S+)\n", source, flags=re.M)
+assert pieces[1::2] == ["base", "hf", "lf", "flex", "enclosure", "module", "studio"], pieces[1::2]
+section = dict(zip(pieces[1::2], pieces[2::2]))
+setup, base_code, board_code, plate_code = pieces[0], section["base"], section["hf"], section["lf"]
+# the still's solid enclosure and its studio lighting are left out
+flex, module = section["flex"], section["module"]
 exec(compile(setup, str(source_path), "exec"))
 
 # Preserve the profile of the still at lower tessellation. Remove bevels from
@@ -132,8 +134,6 @@ label(33.1,0,8.81,"Li-Po   3.7 V\n+             −",3.6,gray)
 finish("cell")
 
 # Replace the opaque solid enclosure of the still with a hollow sleeve.
-flex, module = battery_code.split("# Blue Shark enclosure and cooling fins")
-module = module[module.index("box(15.77"):]
 exec(flex)
 box(32.6,0,9.56,34.7,55.55,2.29,black,2.12,.39)
 for x in (16.08,49.11):

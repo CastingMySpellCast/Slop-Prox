@@ -1,4 +1,9 @@
 /*!
+Proxmark Pocket 3D viewer
+SPDX-License-Identifier: GPL-3.0-or-later
+
+Includes three.js:
+
 The MIT License
 
 Copyright © 2010-2025 three.js authors

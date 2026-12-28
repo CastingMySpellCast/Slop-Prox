@@ -76,7 +76,6 @@ Medium
 
 | Branch | State |
 |---|---|
-| `claude/fix-ci-notices` | License notices, 3D model slicing, Gradle inputs. Untested. CI workflow changes not done. |
 | `claude/fix-card-data` | Draft tests only for the parsing hardening. Never run. |
 | `claude/iceman-parity-tests` | Desktop-versus-phone comparison tests and findings. Barely tested since merging. |
 | `claude/ui-wip/*` | New scan/copy interface, unfinished (see below). |
