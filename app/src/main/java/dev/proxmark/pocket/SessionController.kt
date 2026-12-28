@@ -181,7 +181,6 @@ class SessionController(
         private set
     private var preferencesJob: Job? = null
 
-    private val startOptionsStore = ClientStartOptionsStore(appContext)
     /** Set when the reader's firmware and this app's client do not match. */
     var firmwareWarning by mutableStateOf<FirmwareWarning?>(null)
         private set
@@ -223,6 +222,7 @@ class SessionController(
     // the reader connected to the phone, so there is no address to reach it at
     private var listenLink = false
 
+    private val startOptionsStore = ClientStartOptionsStore(appContext)
     /** How the client is started, see [applyStartOptions]. */
     var startOptions by mutableStateOf(startOptionsStore.load())
         private set
