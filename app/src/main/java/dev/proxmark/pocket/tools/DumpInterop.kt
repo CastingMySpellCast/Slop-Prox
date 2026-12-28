@@ -36,7 +36,6 @@ object DumpInterop {
     /** JSON field listing byte offsets that were never read, for the ones `??` cannot mark. The client ignores it. */
     const val UNREAD_FIELD = "PocketUnreadBytes"
     private val validNtagBodySizes = setOf(64, 80, 164, 168, 180, 192, 224, 240, 304, 540, 924, 936)
-    private val validMfcKeyBinSizes = setOf(60, 192, 216, 384, 480) // Mini (5), 1K (16), EV1 (18), 2K (32), 4K (40) * 12 B
 
     /** Length of the client's `mfu_dump_t` header at the start of [bytes], or 0 when there is none. */
     fun mfuHeaderLength(bytes: ByteArray): Int {
@@ -549,7 +548,7 @@ object DumpInterop {
         val kind = DumpType.identify(file).kind
         if (kind !in setOf(DumpKind.MIFARE_CLASSIC, DumpKind.MIFARE_KEY_FILE, DumpKind.UNKNOWN)) return emptyList()
 
-        if (ext == "bin" && file.length().toInt() in validMfcKeyBinSizes) {
+        if (ext == "bin" && DumpType.isKeyTableSize(file.length())) {
             val raw = runCatching { file.readBytes() }.getOrNull() ?: return emptyList()
             val out = LinkedHashSet<String>()
             for (off in raw.indices step 6) {

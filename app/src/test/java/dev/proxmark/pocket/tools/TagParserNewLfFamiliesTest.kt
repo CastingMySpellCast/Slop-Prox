@@ -302,7 +302,7 @@ class TagParserNewLfFamiliesTest {
 
     @Test fun em4x05RestoreOffersOnceADumpExistsAndMarksWriteSucceeded() {
         val scan = TagWorkflowEngine.ingest(WorkflowContext(), "lf em 4x05 info", "[+] Chip type..... EM4305\n[+] Serialno...... 1A2B3C4D")
-        val afterDump = TagWorkflowEngine.ingest(scan, "lf em 4x05 dump", "[+] Saved 16 blocks to binary file `lf-4x05-1A2B3C4D-dump.bin`")
+        val afterDump = TagWorkflowEngine.ingest(scan, "lf em 4x05 dump", "[+] Saved 64 bytes to binary file `lf-4x05-1A2B3C4D-dump.bin`")
         val restoreStep = afterDump.nextSteps().first { it.id == "em4x05_restore" }
         assertEquals("lf em 4x05 restore -f lf-4x05-1A2B3C4D-dump.bin", restoreStep.command)
 

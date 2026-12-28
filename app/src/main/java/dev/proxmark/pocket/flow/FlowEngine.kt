@@ -493,6 +493,8 @@ class FlowEngine(
         val pending = ctx.lastHfDump ?: return emptyList()
         val safe = quoteArgPublic(pending.dumpFile)
         val size = pending.mifareSizeFlag ?: "--1k"
+        // without a key file of the source's, the client looks for its own hf-mf-<UID>-key.bin
+        val keys = pending.keyFile?.let { "-k ${quoteArgPublic(it)}" } ?: "--uid ${pending.uidOrId}"
         return listOf(
             FlowChoice(
                 id = "write_manual_cload", title = "Write to Gen1A Blank",
@@ -503,7 +505,7 @@ class FlowEngine(
             FlowChoice(
                 id = "write_manual_restore", title = "Write to Gen2 / CUID Blank",
                 subtitle = "Assumes a Gen2/CUID writable-UID blank.",
-                command = "hf mf restore $size -f $safe --uid ${pending.uidOrId}", destructive = true,
+                command = "hf mf restore $size -f $safe $keys", destructive = true,
                 placementPrompt = "Keep the Gen2 / CUID blank on the HF (flat) antenna."
             )
         )

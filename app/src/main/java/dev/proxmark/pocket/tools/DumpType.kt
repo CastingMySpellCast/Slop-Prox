@@ -74,7 +74,9 @@ object DumpType {
 
     private const val MAX_CONTENT_BYTES = 4L * 1024 * 1024
     private val mifareSizes = setOf(320, 1024, 1152, 2048, 4096)
-    private val keyFileSizes = setOf(60, 192, 216, 384, 480)
+    // 6 byte keys A and B for 5, 16, 17 (FM11RF08S), 18, 32 or 40 sectors
+    private val keyTableSizes = setOf(60, 192, 204, 216, 384, 480)
+    fun isKeyTableSize(bytes: Long): Boolean = bytes in 0..480 && bytes.toInt() in keyTableSizes
     /** Lengths of the client's ISO 15693 memory structure, the only `.bin` form it reads. */
     val ISO15693_STRUCT_SIZES = setOf(2139, 2235, 2236, 2331, 2332)
 
@@ -196,7 +198,7 @@ object DumpType {
             }
         }
 
-        if (bytes != null && isKeyFileName(lower) && bytes.size in keyFileSizes) {
+        if (bytes != null && isKeyFileName(lower) && bytes.size in keyTableSizes) {
             return DumpIdentity(DumpKind.MIFARE_KEY_FILE, IdentitySource.FILE_NAME)
         }
         siblingFileType?.let { type ->

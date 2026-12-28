@@ -465,6 +465,32 @@ object VaultActions {
         return out
     }
 
+    /** False when [path] is a file on this phone that cannot hold keys A and B for [sectors], such as a dump. */
+    fun mayBeKeyFile(path: String, sectors: Int = 0): Boolean = File(path).let {
+        !it.isFile || DumpType.isKeyTableSize(it.length()) && it.length() >= sectors * 12L
+    }
+
+    private val hexUidRe = Regex("""[0-9A-Fa-f]{8,20}""")
+
+    /**
+     * The key file of a MIFARE Classic dump the client saved without one (`csave` and friends), written
+     * beside it from its sector trailers. An identical file is used again and none is replaced. Null when
+     * [dumpPath] is not such a dump or cannot be read from here.
+     */
+    fun keyFileBeside(dumpPath: String, uid: String): String? = runCatching {
+        val dump = File(dumpPath)
+        if (!hexUidRe.matches(uid) || !dump.extension.equals("bin", ignoreCase = true) || !dump.isFile ||
+            dump.length() > 4096
+        ) {
+            return@runCatching null
+        }
+        val keys = keyFileFromDump(dump.readBytes()) ?: return@runCatching null
+        val directory = dump.absoluteFile.parentFile ?: return@runCatching null
+        val name = "hf-mf-${uid.uppercase(Locale.US)}-key.bin"
+        val same = File(directory, name).takeIf { it.isFile && it.length() == keys.size.toLong() && it.readBytes().contentEquals(keys) }
+        (same ?: SafeFiles.writeNew(directory, name, keys)).absolutePath
+    }.getOrNull()
+
     /** Files that look like client key files in [folders], newest first. */
     fun findKeyFiles(folders: List<File>): List<File> = folders
         .flatMap { folder -> folder.listFiles().orEmpty().toList() }

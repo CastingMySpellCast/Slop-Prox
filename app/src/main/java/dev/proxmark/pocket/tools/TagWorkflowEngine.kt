@@ -20,12 +20,16 @@ object TagWorkflowEngine {
 
     fun parseTag(cleanText: String): DetectedTag? = TagParser.parseTag(cleanText)
 
+    private val whitespaceRe = Regex("\\s+")
+
     /** [status] is the client's status for the command, when it came from the client. */
     fun ingest(current: WorkflowContext, command: String, rawOutput: String, status: Int? = null): WorkflowContext {
-        val clean = AnsiParser.stripAnsi(rawOutput)
         val cmd = command.trim().lowercase()
-
         var next = current.copy(lastCommand = command.trim(), lastWriteSucceeded = false)
+        // help text runs nothing, and the files its examples name are not there
+        if (cmd.split(whitespaceRe).any { it == "-h" || it == "--help" }) return next
+
+        val clean = TagParser.boundLines(AnsiParser.stripAnsi(rawOutput))
 
         TagParser.parseCapabilities(current.capabilities, cmd, clean)?.let { caps ->
             next = next.copy(capabilities = caps)
@@ -38,12 +42,20 @@ object TagWorkflowEngine {
             cmd.startsWith("hf iclass sniff") -> next = next.copy(lastTraceProtocol = "iclass")
             cmd.startsWith("hf felica sniff") -> next = next.copy(lastTraceProtocol = "felica")
             // `lf sniff` records raw LF samples into the graph buffer, same as `lf read` — it has no
-            // `trace list -t <proto>` decoder of its own ("raw" is not a trace protocol name).
-            cmd.startsWith("lf sniff") -> next = next.copy(hasRawLfSamples = true)
-            cmd.startsWith("lf read") -> next = next.copy(hasRawLfSamples = true)
+            // `trace list -t <proto>` decoder of its own ("raw" is not a trace protocol name). Both
+            // also erase whatever trace the reader held.
+            cmd.startsWith("lf sniff") || cmd.startsWith("lf read") ->
+                next = next.copy(hasRawLfSamples = true, lastTraceProtocol = null)
         }
 
-        val (foundDump, foundKey) = TagParser.extractSavedArtifacts(clean)
+        val detected = identifiedTag(current.detectedTag, cmd, clean)?.let { keepKnown(current.detectedTag, it) }
+
+        // The client names what it saves after the card: a file named after another one was not read
+        // from the card shown here.
+        val card = detected ?: current.detectedTag
+        val (savedDump, savedKey) = TagParser.extractSavedArtifacts(clean, cmd)
+        val foundDump = savedDump?.takeIf { TagParser.mayBeFrom(it, card) }
+        val foundKey = savedKey?.takeIf { TagParser.mayBeFrom(it, card) && VaultActions.mayBeKeyFile(it) }
         if (foundDump != null) next = next.copy(lastDumpFile = foundDump)
         if (foundKey != null) next = next.copy(lastKeyFile = foundKey)
 
@@ -56,7 +68,6 @@ object TagWorkflowEngine {
         // A recovered T55xx password lives on the tag itself (TagParser/DetectedTag.t55xxPassword),
         // set fresh each parse, so it is never stale: a wipe or a different chip simply parses to a
         // new DetectedTag with no password, rather than needing separate clearing logic here.
-        val detected = TagParser.parseTag(clean)?.let { keepKnown(current.detectedTag, it) }
         if (detected != null) {
             val lfCloneable = if (detected.cloneCommand != null && detected.frequency != TagFrequency.HF_13_56) {
                 detected
@@ -104,7 +115,64 @@ object TagWorkflowEngine {
             }
         }
 
-        return next
+        // a new dump, or a blank that could take the last one
+        return if (foundDump != null || detected != null) withSourceKeys(next) else next
+    }
+
+    // only these say which card is on the antenna; dump, view and decode output can name anything
+    private val identifyingVerbs = setOf("auto", "search", "info", "reader", "watch", "detect", "p1detect", "demod")
+    // `lf t55xx` prints the chip again with the password it found
+    private val t55xxPasswordVerbs = setOf("chk", "bruteforce", "recoverpw")
+
+    private fun identifiedTag(known: DetectedTag?, cmd: String, clean: String): DetectedTag? {
+        val words = cmd.split(whitespaceRe).takeWhile { !it.startsWith("-") }
+        val verb = words.lastOrNull() ?: return null
+        return when {
+            verb in identifyingVerbs -> TagParser.parseTag(clean)
+            cmd.startsWith("lf t55xx ") && verb in t55xxPasswordVerbs -> TagParser.parseTag(clean)
+            // A dump or autopwn keeps a card it could have read. With none shown, or another kind of
+            // card, its output says which card it was.
+            verb == "autopwn" || verb == "dump" ->
+                if (known != null && isReadBy(words, known)) null
+                else TagParser.parseTag(clean)?.takeIf { isReadBy(words, it) }
+            else -> null
+        }
+    }
+
+    // the cards the `hf <name> dump` commands read
+    private val familyByCommand = mapOf(
+        "mf" to TagFamily.MIFARE_CLASSIC, "mfu" to TagFamily.NTAG_ULTRALIGHT, "mfdes" to TagFamily.DESFIRE,
+        "14b" to TagFamily.ISO14443B, "15" to TagFamily.ISO15693, "iclass" to TagFamily.ICLASS,
+        "felica" to TagFamily.FELICA, "legic" to TagFamily.LEGIC, "lto" to TagFamily.LTO,
+        "topaz" to TagFamily.TOPAZ, "xerox" to TagFamily.XEROX, "ictel" to TagFamily.ICTEL
+    )
+
+    // `hf mf dump` reads a MIFARE Classic: an ID that a transit decoder printed is not the card's
+    private fun isReadBy(words: List<String>, tag: DetectedTag): Boolean {
+        if (words.firstOrNull() == "lf") return tag.frequency != TagFrequency.HF_13_56
+        val family = familyByCommand[words.getOrNull(1)] ?: return tag.frequency == TagFrequency.HF_13_56
+        return tag.family == family
+    }
+
+    // `hf mf restore` takes the keys it writes from a key file, and `csave` and the like save none:
+    // build it from the dump. Only a file that can be a key file goes on a write command.
+    private fun withSourceKeys(ctx: WorkflowContext): WorkflowContext {
+        val source = ctx.lastHfDump?.takeIf { it.family == TagFamily.MIFARE_CLASSIC } ?: return ctx
+        val sectors = when (source.mifareSizeFlag) {
+            "--4k" -> 40
+            "--2k" -> 32
+            "--1k" -> 16
+            else -> 5
+        }
+        val keys = source.keyFile?.takeIf { VaultActions.mayBeKeyFile(it, sectors) }
+            ?: VaultActions.keyFileBeside(source.dumpFile, source.uidOrId)
+        if (keys == source.keyFile) return ctx
+        val onSource = ctx.detectedTag?.uidOrId.equals(source.uidOrId, ignoreCase = true)
+        val adopt = onSource && (ctx.lastKeyFile == null || ctx.lastKeyFile == source.keyFile)
+        return ctx.copy(
+            lastHfDump = source.copy(keyFile = keys),
+            lastKeyFile = if (adopt) keys else ctx.lastKeyFile
+        )
     }
 
     // a plain reader command says less about the same card than `hf mf info` did
@@ -137,6 +205,8 @@ object TagWorkflowEngine {
     private fun verifyCommandFor(tag: DetectedTag): String =
         tag.readCommand ?: if (tag.frequency == TagFrequency.HF_13_56) "hf search" else "lf search"
 
+    private val macCaptureRe = Regex("""(?:^|/)iclass_mac_attack(?:-\d+)?\.bin$""", RegexOption.IGNORE_CASE)
+
     fun suggestNextSteps(ctx: WorkflowContext, connected: Boolean = true): List<NextStepAction> {
         val steps = mutableListOf<NextStepAction>()
         val tag = ctx.detectedTag
@@ -148,7 +218,8 @@ object TagWorkflowEngine {
 
         // Sniff follow-ups
         ctx.lastTraceProtocol?.let { proto ->
-            if (ctx.lastCommand?.contains("sniff", ignoreCase = true) == true) {
+            // any other command, another kind of sniff included, may have replaced the trace
+            if (ctx.lastCommand?.trim()?.startsWith("hf $proto sniff", ignoreCase = true) == true) {
                 steps += NextStepAction(
                     id = "trace_list_$proto",
                     stepBadge = "Follow-up · Dissect",
@@ -168,9 +239,10 @@ object TagWorkflowEngine {
         }
 
         // `hf iclass sim -t 2` (not a plain sniff) is what actually produces the nr/mac pairs loclass wants,
-        // saved as iclass_mac_attack.bin — see cmdhficlass.c's own "Try `hf iclass loclass -f ...`" hint.
+        // saved as iclass_mac_attack.bin — see cmdhficlass.c's own "Try `hf iclass loclass -f ...`" hint;
+        // later captures are iclass_mac_attack-001.bin and so on.
         if (ctx.lastCommand?.trim()?.lowercase()?.startsWith("hf iclass sim") == true &&
-            ctx.lastDumpFile?.endsWith("iclass_mac_attack.bin", ignoreCase = true) == true
+            ctx.lastDumpFile?.let { macCaptureRe.containsMatchIn(it) } == true
         ) {
             steps += NextStepAction(
                 id = "iclass_loclass_followup",
@@ -247,10 +319,8 @@ object TagWorkflowEngine {
 
                 if (!hasDump && pendingHf != null) {
                     val safeDump = quoteArg(pendingHf.dumpFile)
-                    // Without -k, `hf mf restore` looks for hf-mf-<--uid>-key.bin; pass the source card's own
-                    // UID so that lookup still finds the key file autopwn/csave saved under its standard name,
-                    // even when we never parsed the saved key filename ourselves (map-*.txt restore-without-key bug).
-                    val keyArg = pendingHf.keyFile?.let { " -k ${quoteArg(it)}" } ?: " --uid ${pendingHf.uidOrId}"
+                    // `hf mf restore` needs a key file; [withSourceKeys] made one where the dump could be read
+                    val keyArg = pendingHf.keyFile?.let { " -k ${quoteArg(it)}" }
                     val srcSize = pendingHf.mifareSizeFlag ?: sizeFlag
                     when (tag.magicType) {
                         MagicCardType.GEN1A -> steps += NextStepAction(
@@ -281,7 +351,7 @@ object TagWorkflowEngine {
                                 "then `hf mf gen3blk` for the rest of block 0, before restoring `${pendingHf.dumpFile}`.",
                             command = "hf mf gen3uid -h"
                         )
-                        else -> steps += NextStepAction(
+                        else -> if (keyArg != null) steps += NextStepAction(
                             id = "mf_write_pending_gen2",
                             stepBadge = "Ready · 1-Tap Clone",
                             title = "Write ${pendingHf.title} to This Blank",
@@ -295,7 +365,7 @@ object TagWorkflowEngine {
                 }
 
                 if (!hasDump) {
-                    val primaryAvailable = !ctx.lastWriteSucceeded && pendingHf == null
+                    val primaryAvailable = !ctx.lastWriteSucceeded && steps.none { it.id.startsWith("mf_write_pending_") }
                     if (tag.magicType == MagicCardType.GEN1A) {
                         steps += NextStepAction(
                             id = "mf_step1_csave",
@@ -340,7 +410,7 @@ object TagWorkflowEngine {
                 } else {
                     val dump = ctx.lastDumpFile!!
                     val safeDump = quoteArg(dump)
-                    val keyArg = ctx.lastKeyFile?.let { " -k ${quoteArg(it)}" } ?: " --uid ${tag.uidOrId}"
+                    val keyArg = ctx.lastKeyFile?.let { " -k ${quoteArg(it)}" }
                     steps += NextStepAction(
                         id = "mf_step2_cload",
                         stepBadge = "Step 2 · Clone (Gen1A)",
@@ -351,7 +421,7 @@ object TagWorkflowEngine {
                         isPrimary = !ctx.lastWriteSucceeded,
                         isDestructive = true
                     )
-                    steps += NextStepAction(
+                    if (keyArg != null) steps += NextStepAction(
                         id = "mf_step2_restore",
                         stepBadge = "Step 2 · Clone (Gen2 / CUID)",
                         title = "Restore to Gen2 / CUID Blank",
@@ -508,7 +578,7 @@ object TagWorkflowEngine {
                     id = "iclass_loclass_capture",
                     stepBadge = "Attack",
                     title = "Capture Reader Keys (Loclass)",
-                    subtitle = "Emulate 9 CSNs so a real reader authenticates to this phone; recovers its elite/legacy key offline. Press Stop once it reports MACs obtained.",
+                    subtitle = "Hold the Proxmark to a real reader; it emulates 9 CSNs and saves the MACs by itself, giving up after about 40 s. Stop discards the capture.",
                     command = "hf iclass sim -t 2"
                 )
                 steps += NextStepAction(

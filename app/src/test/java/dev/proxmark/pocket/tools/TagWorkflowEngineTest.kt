@@ -1,13 +1,19 @@
 package dev.proxmark.pocket.tools
 
+import java.io.File
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class TagWorkflowEngineTest {
+    @get:Rule val temp = TemporaryFolder()
+
     // output the client printed, see TagParserTest
     private fun fixture(path: String): String =
         requireNotNull(javaClass.classLoader?.getResourceAsStream("pm3/$path.txt")) { path }
@@ -481,5 +487,157 @@ class TagWorkflowEngineTest {
         val lfSteps = lfAfterWrite.nextSteps(connected = true)
         assertEquals("lf em 410x reader", lfSteps.first().command)
         assertFalse(lfSteps.any { it.phoneNfcKind == PhoneNfcStepKind.IDENTIFY_VERIFY })
+    }
+
+    // --- what a command's output may change -------------------------------------------------
+
+    private fun ingest(context: WorkflowContext, command: String, output: String, status: Int? = 0) =
+        TagWorkflowEngine.ingest(context, command, output, status)
+
+    private fun scanned(): WorkflowContext = ingest(WorkflowContext(), "hf mf info", fixture("hf/mf-info-mfc1k"))
+
+    private fun savedLine(path: String, bytes: Int = 1024) = "[+] Saved $bytes bytes to binary file `$path`\n"
+
+    @Test fun viewingAnotherCardsDumpDoesNotMakeItTheDumpToWrite() {
+        val dumped = ingest(scanned(), "hf mf dump --1k", savedLine("/d/hf-mf-DEADBEEF-dump.bin"))
+        val other = "/d/hf-mf-11223344-dump.bin"
+        for ((command, output) in listOf(
+            "hf mf view -f $other" to "[+] Loaded 1024 bytes from binary file `$other`",
+            "nfc decode -f $other" to "[+] Loaded 1024 bytes from binary file `$other`",
+            "hf mf eload -f $other" to "[+] Loaded 1024 bytes from binary file `$other`\n[+] Done!"
+        )) {
+            val after = ingest(dumped, command, output)
+            assertEquals(command, "/d/hf-mf-DEADBEEF-dump.bin", after.lastDumpFile)
+            assertEquals(command, "/d/hf-mf-DEADBEEF-dump.bin", after.lastHfDump?.dumpFile)
+        }
+        val fresh = ingest(WorkflowContext(), "hf mf view -f $other", "[+] Loaded 1024 bytes from binary file `$other`")
+        assertNull(fresh.lastDumpFile)
+        assertNull(fresh.lastHfDump)
+    }
+
+    @Test fun savingSettingsDoesNotReplaceThePendingDump() {
+        val dumped = ingest(scanned(), "hf mf dump --1k", savedLine("/d/hf-mf-DEADBEEF-dump.bin"))
+        val after = ingest(dumped, "prefs set color --off", "[+] Saved to json file /d/.proxmark3/preferences.json")
+        assertEquals("/d/hf-mf-DEADBEEF-dump.bin", after.lastDumpFile)
+        assertEquals("/d/hf-mf-DEADBEEF-dump.bin", after.lastHfDump?.dumpFile)
+    }
+
+    @Test fun aDumpNamedLikeAKeyIsADumpAndNeverTheKeyFile() {
+        for (name in listOf("hotel_key", "keyfob_dump", "my-key")) {
+            val (dump, key) = TagParser.extractSavedArtifacts(
+                savedLine("/d/$name.bin") + "[+] Saved to json file /d/$name.json", "hf mf dump --1k -f $name"
+            )
+            assertEquals("/d/$name.bin", dump)
+            assertNull(name, key)
+        }
+    }
+
+    @Test fun keyFilesComeFromTheClientsKeyMessages() {
+        fun key(command: String, output: String) = TagParser.extractSavedArtifacts(output, command).second
+        val loaded = "[+] Loaded binary key file `/d/my keys.bin`"
+        assertEquals("/d/my keys.bin", key("hf mf dump -k \"/d/my keys.bin\"", loaded))
+        // the keys given to a write are what goes onto the card, not what was read from one
+        assertNull(key("hf mf restore -f dump.bin -k \"/d/my keys.bin\"", loaded))
+        // static encrypted recovery saves its keys with the plain message, 17 sectors by default
+        val (dump, recovered) =
+            TagParser.extractSavedArtifacts(savedLine("/d/hf-mf-DEADBEEF-key.bin", 204), "hf mf autopwn")
+        assertEquals("/d/hf-mf-DEADBEEF-key.bin", recovered)
+        assertNull(dump)
+        assertEquals(
+            "/d/hf-mf-DEADBEEF-dump.bin",
+            TagParser.extractSavedArtifacts("[+] Data has been dumped to `/d/hf-mf-DEADBEEF-dump.bin`", "script run x").first
+        )
+    }
+
+    @Test fun aFileNamedAfterAnotherCardIsNotAttachedToTheScannedOne() {
+        val swapped = ingest(
+            scanned(), "hf mf autopwn --1k",
+            "[+] Found keys have been dumped to `/d/hf-mf-04A1B2C3-key.bin`\n" + savedLine("/d/hf-mf-04A1B2C3-dump.bin")
+        )
+        assertNull(swapped.lastDumpFile)
+        assertNull(swapped.lastKeyFile)
+        assertNull(swapped.lastHfDump)
+        // esave and csave name a 7 byte card after the first four bytes of block 0
+        val long = ingest(WorkflowContext(), "hf mf info", "[+]  UID: 04 11 22 33 44 55 66\n[+]  SAK: 08\n[+] MIFARE Classic 1K")
+        val saved = ingest(long, "hf mf esave", savedLine("/d/hf-mf-04112233-dump.bin"))
+        assertEquals("/d/hf-mf-04112233-dump.bin", saved.lastDumpFile)
+    }
+
+    @Test fun aDecoderPrintingAnotherNumberAsUidDoesNotChangeTheCard() {
+        // a transit card decoder, run by autopwn, dump and view
+        val decoded = "[=]  UID.............. 4022250974\n"
+        for (command in listOf("hf mf autopwn --1k", "hf mf dump --1k")) {
+            val after = ingest(scanned(), command, decoded + savedLine("/d/hf-mf-DEADBEEF-dump.bin"))
+            assertEquals(command, "DEADBEEF", after.detectedTag?.uidOrId)
+            assertEquals(command, TagFamily.MIFARE_CLASSIC, after.detectedTag?.family)
+            assertEquals(command, "/d/hf-mf-DEADBEEF-dump.bin", after.lastHfDump?.dumpFile)
+        }
+        assertEquals("DEADBEEF", ingest(scanned(), "hf mf view -f a.bin", decoded).detectedTag?.uidOrId)
+        assertNull(ingest(WorkflowContext(), "hf mf dump --1k", decoded).detectedTag)
+    }
+
+    @Test fun aDumpOfACardThatWasNeverScannedStillSaysWhichCardItWas() {
+        val output = "[+]  UID: DE AD BE EF\n[+]  SAK: 08\n[+] MIFARE Classic 1K\n" + savedLine("/d/hf-mf-DEADBEEF-dump.bin")
+        val lfKnown = ingest(WorkflowContext(), "lf search", fixture("lf/em410x"))
+        for (start in listOf(WorkflowContext(), lfKnown)) {
+            val after = ingest(start, "hf mf dump --1k", output)
+            assertEquals("DEADBEEF", after.detectedTag?.uidOrId)
+            assertEquals("/d/hf-mf-DEADBEEF-dump.bin", after.lastHfDump?.dumpFile)
+        }
+    }
+
+    @Test fun helpTextSavesAndIdentifiesNothing() {
+        val dumped = ingest(scanned(), "hf mf dump --1k", savedLine("/d/hf-mf-DEADBEEF-dump.bin"))
+        val help = "[+]  UID: 11 22 33 44\n[+]  SAK: 08\n" + savedLine("/d/hf-mf-11223344-dump.bin")
+        val after = ingest(dumped, "hf mf info -h", help, -10)
+        assertEquals("DEADBEEF", after.detectedTag?.uidOrId)
+        assertEquals("/d/hf-mf-DEADBEEF-dump.bin", after.lastDumpFile)
+    }
+
+    @Test fun traceFollowUpsOnlyFollowTheSniffThatRecordedTheTrace() {
+        val sniffed = ingest(WorkflowContext(), "hf 14a sniff", "[+] Trace captured")
+        assertTrue(sniffed.nextSteps().any { it.command == "trace list -t 14a" })
+        for (command in listOf("hf sniff", "hf topaz sniff", "lf sniff", "lf em 4x70 info")) {
+            val after = ingest(sniffed, command, "[+] Done")
+            assertTrue(command, after.nextSteps().none { it.command == "trace list -t 14a" })
+        }
+    }
+
+    @Test fun laterMacCapturesAreOfferedToLoclassToo() {
+        for (name in listOf("iclass_mac_attack.bin", "iclass_mac_attack-001.bin")) {
+            val after = ingest(WorkflowContext(), "hf iclass sim -t 2", savedLine("/d/$name", 216))
+            assertTrue(name, after.nextSteps().any { it.command == "hf iclass loclass -f /d/$name" })
+        }
+    }
+
+    @Test fun restoreGetsAKeyFileMadeFromADumpSavedWithoutOne() {
+        val folder = temp.newFolder("saves")
+        val dump = File(folder, "hf-mf-DEADBEEF-dump.bin")
+        dump.writeBytes(ByteArray(1024) { (it % 251).toByte() })
+        val saved = ingest(scanned(), "hf mf csave", savedLine(dump.absolutePath))
+        val keys = File(folder, "hf-mf-DEADBEEF-key.bin")
+        assertArrayEquals(VaultActions.keyFileFromDump(dump.readBytes()), keys.readBytes())
+        val restore = saved.nextSteps().first { it.id == "mf_step2_restore" }.command
+        assertTrue(restore, restore.endsWith("-k ${keys.absolutePath}"))
+        // the same keys go with the dump to the next blank, without a second copy of the file
+        val blank = ingest(saved, "hf mf info", "[+]  UID: 99 88 77 66\n[+]  SAK: 08\n[+] MIFARE Classic 1K")
+        val write = blank.nextSteps().first { it.id == "mf_write_pending_gen2" }.command
+        assertTrue(write, write.endsWith("-k ${keys.absolutePath}"))
+        assertEquals(setOf(dump.name, keys.name), folder.list()!!.toSet())
+    }
+
+    @Test fun restoreIsNotOfferedWithoutAKeyFile() {
+        // a dump the app cannot read, so there is nothing to make the keys from
+        val saved = ingest(scanned(), "hf mf csave", savedLine("hf-mf-DEADBEEF-dump.bin"))
+        assertTrue(saved.nextSteps().any { it.command.startsWith("hf mf cload") })
+        assertTrue(saved.nextSteps().none { it.command.startsWith("hf mf restore") })
+        val blank = ingest(saved, "hf mf info", "[+]  UID: 99 88 77 66\n[+]  SAK: 08\n[+] MIFARE Classic 1K")
+        assertTrue(blank.nextSteps().none { it.command.startsWith("hf mf restore") })
+    }
+
+    @Test fun aFileThatCannotHoldTheKeysIsNotRecordedAsTheKeyFile() {
+        val dump = File(temp.newFolder("other"), "old-dump.bin").apply { writeBytes(ByteArray(1024)) }
+        val after = ingest(scanned(), "hf mf dump -k ${dump.absolutePath}", "[+] Loaded binary key file `${dump.absolutePath}`")
+        assertNull(after.lastKeyFile)
     }
 }

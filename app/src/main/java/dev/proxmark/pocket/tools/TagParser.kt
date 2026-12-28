@@ -14,6 +14,24 @@ internal object TagParser {
     // the client's prompt, which a terminal capture has in front of the first line it printed
     private val promptRe = Regex("""^\s*\[[^\]\n]*] pm3 --> """)
 
+    // The client's print buffer holds 2048 characters; a script or a long dump can print more on a line.
+    private const val MAX_LINE = 4096
+
+    /** [text] with each line cut to [MAX_LINE]: several line patterns cost the square of a line's length. */
+    fun boundLines(text: String): String {
+        if (text.length <= MAX_LINE) return text
+        val out = StringBuilder()
+        var start = 0
+        while (start < text.length) {
+            val newline = text.indexOf('\n', start)
+            val end = if (newline < 0) text.length else newline
+            out.append(text, start, minOf(end, start + MAX_LINE))
+            if (newline >= 0) out.append('\n')
+            start = end + 1
+        }
+        return out.toString()
+    }
+
     private fun logLines(text: String): List<String> =
         text.lineSequence().map { logPrefixRe.replaceFirst(promptRe.replaceFirst(it, ""), "").trimEnd() }.toList()
 
@@ -1194,33 +1212,84 @@ internal object TagParser {
         )
     }
 
-    // fileutils.c: Saved 1024 bytes to binary file `hf-mf-UID-dump.bin`
-    private val savedFileRe = Regex(
-        """(?:Saved|Wrote)[^\n`']*?(?:to\s+|file\s+)[`']?([^\s`'",)]+\.(?:bin|eml|json|mfd|trace))[`']?""",
+    // Files count only where the client says it saved or loaded them. A file name anywhere else, in a
+    // "Loaded ... from" line, a view or help text, says nothing about the card on the antenna.
+
+    // fileutils.c: Saved 1024 bytes to binary file `hf-mf-UID-dump.bin` (an .eml is a "text file")
+    private val savedBytesRe =
+        Regex("""Saved\s+(\d{1,12}+)\s+bytes\s+to\s+(?:binary|text)\s+file\s+`([^`\n]+)`""", RegexOption.IGNORE_CASE)
+    // fileutils.c: Saved to json file /path/name.json -- unquoted, so the path runs to the end of the line
+    private val savedJsonRe = Regex(
+        """Saved\s+to\s+json\s+file\s+`?([^`\n]{1,1024}?\.json)`?[ \t]*$""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE)
+    )
+    // the fm11rf08s_recovery script
+    private val dataDumpedRe = Regex("""Data has been dumped to\s+`([^`\n]+)`""", RegexOption.IGNORE_CASE)
+    // fileutils.c: "Found keys have been dumped to `hf-mf-UID-key.bin`", after `chk` and `autopwn`
+    private val keysDumpedRe = Regex("""Found keys have been dumped to\s+`([^`\n]+\.bin)`""", RegexOption.IGNORE_CASE)
+    // fileutils.c: the key file a dump or check was given
+    private val keysLoadedRe = Regex("""Loaded binary key file\s+`([^`\n]+)`""", RegexOption.IGNORE_CASE)
+    // the client's name for the key files it saves with the plain "Saved" line (`--sk`, static encrypted recovery)
+    private val keyFileNameRe = Regex(
+        """^hf-mf-[0-9a-f]{8}(?:[0-9a-f]{6}|[0-9a-f]{12})?-key(?:-[^/]*)?\.bin$""", RegexOption.IGNORE_CASE
+    )
+    // saves that are not a card's memory: client settings, nonces, reader captures and key files
+    private val notADumpRe = Regex(
+        """^preferences\.json$|-nonces|keyroll|^(?:hf|lf)-[a-z0-9]{1,12}-[0-9a-f]{8,20}-key[-.]""",
         RegexOption.IGNORE_CASE
     )
-    private val dumpFileRe = Regex("""([A-Za-z0-9_./-]+dump[A-Za-z0-9_.-]*\.(?:bin|eml|json|mfd))""", RegexOption.IGNORE_CASE)
-    // fileutils.c: "Found keys have been dumped to `hf-mf-UID-key.bin`" -- `hf mf chk`'s own save path
-    private val keysDumpedRe = Regex("""Found keys have been dumped to\s+`([^`\n]+\.bin)`""", RegexOption.IGNORE_CASE)
+    // commands whose files hold reader settings, flash or samples, loclass keys or a decrypted copy
+    private val notACardCommandRe = Regex("""^(?:prefs|mem|data|trace|hf iclass (?:managekeys|loclass|decrypt))\b""")
+    private val dumpExtensions = setOf("bin", "eml", "json", "mfd")
 
     private fun baseName(path: String): String = path.substringAfterLast('/')
 
-    /** Extracts `(dumpFile, keyFile)`, preferring `.bin` over `.json` when both are saved in one command. */
-    fun extractSavedArtifacts(clean: String): Pair<String?, String?> {
-        val saved = savedFileRe.findAll(clean).map { it.groupValues[1] }.toList()
-        val dumpCandidates = buildList {
-            dumpFileRe.findAll(clean).forEach { add(it.groupValues[1]) }
-            saved.filter { !it.endsWith(".trace", ignoreCase = true) && !baseName(it).contains("key", ignoreCase = true) }
-                .forEach { add(it) }
+    /**
+     * Extracts `(dumpFile, keyFile)` from what [lowerCmd] says it saved, preferring `.bin` over `.json`
+     * when both are saved in one command.
+     */
+    fun extractSavedArtifacts(clean: String, lowerCmd: String = ""): Pair<String?, String?> {
+        fun paths(re: Regex) = re.findAll(clean).map { it.range.first to it.groupValues[1] }
+        val saved = savedBytesRe.findAll(clean).toList()
+
+        val written = (
+            paths(keysDumpedRe) + saved.asSequence()
+                .filter { it.groupValues[1].toLongOrNull()?.let(DumpType::isKeyTableSize) == true }
+                .filter { keyFileNameRe.matches(baseName(it.groupValues[2])) }
+                .map { it.range.first to it.groupValues[2] }
+            ).sortedBy { it.first }.map { it.second }.toList()
+        // a write is given keys to put on the card, which are not read off it
+        val loaded = if (isWriteCommand(lowerCmd)) emptyList() else paths(keysLoadedRe).map { it.second }.toList()
+
+        val dumps = if (notACardCommandRe.containsMatchIn(lowerCmd)) emptyList() else {
+            (saved.asSequence().map { it.range.first to it.groupValues[2] } + paths(savedJsonRe) + paths(dataDumpedRe))
+                .sortedBy { it.first }
+                .map { it.second }
+                .filter { it.substringAfterLast('.').lowercase() in dumpExtensions }
+                .filter { it !in written && !notADumpRe.containsMatchIn(baseName(it)) }
+                .toList()
         }
-        val foundDump = dumpCandidates.lastOrNull { it.endsWith(".bin", ignoreCase = true) }
-            ?: dumpCandidates.lastOrNull()
-        // a key file counts only where the client actually just saved or dumped one -- a line that
-        // merely names a `.bin` it loaded from (a dictionary, a decryption key) must not count.
-        val foundKey = keysDumpedRe.findAll(clean).lastOrNull()?.groupValues?.get(1)
-            ?: saved.lastOrNull {
-                baseName(it).contains("key", ignoreCase = true) && it.endsWith(".bin", ignoreCase = true)
-            }
-        return foundDump to foundKey
+        val foundDump = dumps.lastOrNull { it.endsWith(".bin", ignoreCase = true) } ?: dumps.lastOrNull()
+        return foundDump to (written.lastOrNull() ?: loaded.lastOrNull())
+    }
+
+    // the client names what it reads off a card `hf-<technology>-<UID>-...`
+    private val namedUidRe = Regex("""^hf-[a-z0-9]{1,12}-((?:[0-9a-f]{2}){4,10})(?=[-.])""", RegexOption.IGNORE_CASE)
+
+    /** False when the name of the file at [path] says it was not read off [card]. */
+    fun mayBeFrom(path: String, card: DetectedTag?): Boolean {
+        if (card == null) return true
+        val name = baseName(path)
+        val hf = card.frequency == TagFrequency.HF_13_56
+        if (name.startsWith("lf-", ignoreCase = true)) return !hf
+        if (!name.startsWith("hf-", ignoreCase = true)) return true
+        if (!hf) return false
+        val named = namedUidRe.find(name)?.groupValues?.get(1)?.uppercase() ?: return true
+        val uid = card.uidOrId.uppercase()
+        if (uid == named || uid.any { it !in "0123456789ABCDEF" }) return true
+        // `esave`, `csave` and `--sk` name a 7 byte card after the first four bytes of block 0
+        if (named.length == 8 && uid.startsWith(named) && name.startsWith("hf-mf-", ignoreCase = true)) return true
+        // a phone, and the client for Topaz and Xerox, print some UIDs in the other byte order
+        return uid.chunked(2).asReversed().joinToString("") == named
     }
 }
