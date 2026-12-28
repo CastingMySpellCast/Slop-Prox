@@ -32,6 +32,7 @@ import dev.proxmark.pocket.tools.DetectedTag
 import dev.proxmark.pocket.tools.NextStepAction
 import dev.proxmark.pocket.tools.SavedTag
 import dev.proxmark.pocket.tools.TagFamily
+import dev.proxmark.pocket.ui.Confirm
 import dev.proxmark.pocket.screens.cramped
 
 @Composable
@@ -344,6 +345,14 @@ internal fun SavedTagWalletSection(
     onDelete: (String) -> Unit,
     showHeading: Boolean = true
 ) {
+    var removing by remember { mutableStateOf<SavedTag?>(null) }
+    removing?.let { tag ->
+        Confirm("Remove saved tag?", "${tag.label} leaves the wallet. Dump files on this phone are kept.",
+            confirm = "Remove", dismiss = "Cancel", danger = true, onDismiss = { removing = null }) {
+            removing = null
+            onDelete(tag.id)
+        }
+    }
     if (showHeading) {
         Text(
             "Saved Tag Wallet (${tags.size})",
@@ -401,7 +410,7 @@ internal fun SavedTagWalletSection(
                             )
                         }
                     }
-                    IconButton(onClick = { onDelete(item.id) }) {
+                    IconButton(onClick = { removing = item }) {
                         Symbol(R.drawable.ic_delete_outline, "Remove saved tag", tint = colorScheme.onSurfaceVariant)
                     }
                 }

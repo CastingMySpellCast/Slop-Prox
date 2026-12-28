@@ -467,6 +467,11 @@ class PocketTest {
         tap("Cards")
         ui.onNodeWithText("Saved Wallet (1)").assertIsDisplayed()
         screen("cards")
+        // Removing from the wallet asks first
+        ui.onNodeWithContentDescription("Remove saved tag").performClick()
+        ui.onNodeWithText("Remove saved tag?").assertIsDisplayed()
+        tap("Cancel")
+        ui.onNodeWithText("Saved Wallet (1)").assertIsDisplayed()
         open("MIFARE Classic 1K (04A1B2C3)")
         assertEquals(Page.HOME, model.page)
         ui.onNodeWithText("Crack Keys & Dump Card").performScrollTo().assertIsDisplayed()
