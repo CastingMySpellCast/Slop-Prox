@@ -30,20 +30,38 @@ interface Pm3Launcher {
     /** doc/commands.json of the client's source, for completion and the command browser. */
     val commandsFile: File
 
+    /**
+     * The user says the reader is an iCopy-X, which needs a client build of its own: its
+     * bootloader acknowledges, and ignores, what other builds write. Kept across restarts.
+     */
+    var iCopyX: Boolean
+        get() = false
+        set(_) {}
+
     /** Unpacks what the client needs. Cheap when already done. */
     @Throws(IOException::class)
     fun prepare(onProgress: ((Int) -> Unit)? = null)
 
-    /** Starts the interactive client on a pseudo terminal, with [extra] environment variables. */
+    /**
+     * Starts the interactive client on a pseudo terminal, with [extra] environment variables,
+     * in the build [iCopyX] picks.
+     */
     @Throws(IOException::class)
     fun start(columns: Int, extra: Map<String, String> = emptyMap()): Process
 
-    /** Starts the client, or one of the bundled host tools, with arguments of its own. */
+    /**
+     * Starts the client ("proxmark3", or [ICOPYX_CLIENT] for its iCopy-X build, whatever
+     * [iCopyX] says), or one of the bundled host tools, with arguments of its own.
+     */
     @Throws(IOException::class)
     fun startTool(name: String, args: List<String>, columns: Int, extra: Map<String, String> = emptyMap()): Process
 
     /** Names of the bundled host tools (mfkey32, hardnested helpers, ht2crack…). */
     fun toolNames(): List<String>
+
+    companion object {
+        const val ICOPYX_CLIENT = "proxmark3-icopyx"
+    }
 }
 
 /**
@@ -67,8 +85,17 @@ class Pm3Runtime(
     val firmwareDir = File(base, "firmware")
     override val commandsFile = File(base, "commands.json")
 
-    val client = File(nativeDir, "libpm3.so")
+    private val standardClient = File(nativeDir, "libpm3.so")
+    private val iCopyXClient = File(nativeDir, "libpm3icopyx.so")
     private val pty = File(nativeDir, "libpm3pty.so")
+    private val settings by lazy { context.getSharedPreferences("pm3-engine", Context.MODE_PRIVATE) }
+
+    override var iCopyX: Boolean
+        get() = settings.getBoolean("icopyx", false)
+        set(value) = settings.edit().putBoolean("icopyx", value).apply()
+
+    /** The client build sessions run. */
+    val client: File get() = if (iCopyX) iCopyXClient else standardClient
 
     private val manifestText: String? by lazy {
         try {
@@ -173,7 +200,9 @@ class Pm3Runtime(
 
     override fun startTool(name: String, args: List<String>, columns: Int, extra: Map<String, String>): Process {
         val program = when (name) {
-            "proxmark3" -> client
+            "proxmark3" -> standardClient
+            Pm3Launcher.ICOPYX_CLIENT -> iCopyXClient.takeIf { it.isFile }
+                ?: throw IOException("This build has no iCopy-X client.")
             else -> {
                 if (name !in toolNames()) throw IOException("No bundled tool named $name.")
                 File(nativeDir, "lib$name.so")
