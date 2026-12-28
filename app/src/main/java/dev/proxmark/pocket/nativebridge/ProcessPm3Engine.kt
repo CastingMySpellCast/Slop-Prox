@@ -15,7 +15,9 @@ const val FIRMWARE_MISMATCH = "The reader's firmware does not match this app."
  */
 class ProcessPm3Engine(
     private val launcher: Pm3Launcher,
-    private val columns: () -> Int = { 80 }
+    private val columns: () -> Int = { 80 },
+    // off only in tests that drive a simulated bootloader over TCP
+    private val guardsWirelessFlashing: Boolean = true
 ) : Pm3Engine {
     val client = Pm3Client(launcher, columns)
 
@@ -312,7 +314,7 @@ class ProcessPm3Engine(
 
     override fun flashRefusal(request: Pm3FlashRequest): String? {
         val network = NETWORK_PORT.containsMatchIn(request.port)
-        if (!request.wireless && !network) return null
+        if (!guardsWirelessFlashing || !request.wireless && !network) return null
         wirelessFlashBlock?.let { return it }
         // a network port names a reader of its own
         if (network && request.port != linked?.port) return "Connect to the reader at that address first."

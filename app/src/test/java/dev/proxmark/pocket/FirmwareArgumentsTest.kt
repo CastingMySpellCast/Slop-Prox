@@ -28,7 +28,8 @@ class FirmwareArgumentsTest {
         assertEquals(expected, start.environment - PM3_APP_SECRET)
     }
 
-    private val engine = ProcessPm3Engine(object : Pm3Launcher {
+    // the wireless rule has its own tests; here every option reaches the command line
+    private val engine = ProcessPm3Engine(guardsWirelessFlashing = false, launcher = object : Pm3Launcher {
         override val unavailableReason: String? = null
         override val version = "Iceman/pocket/test"
         override val guiDir = File("gui")

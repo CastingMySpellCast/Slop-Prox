@@ -44,7 +44,8 @@ class NativeFirmwareHostTest {
         root = Files.createTempDirectory("pm3-firmware-test-").toFile()
         val launcher = HostPm3Launcher(root)
         launcher.prepare()
-        engine = ProcessPm3Engine(launcher)
+        // the simulated bootloader listens on TCP, which the app only flashes for a Proxmark5
+        engine = ProcessPm3Engine(launcher, guardsWirelessFlashing = false)
     }
 
     @After
