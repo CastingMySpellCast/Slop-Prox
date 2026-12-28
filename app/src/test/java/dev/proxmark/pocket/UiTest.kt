@@ -66,6 +66,10 @@ class UiTest {
     private fun inMenu(page: Page) = ui.onNode(hasText(page.title) and hasClickAction())
 
     @Before fun reset() = ui.runOnIdle {
+        // The session and saved choices outlive a test, so don't rely on what ran before.
+        model.disconnect()
+        model.setFieldMode(false)
+        model.navigate(Page.start)
         model.appearance(Theme.Light)
         model.showModelOnHome(true)
         Page.entries.forEach { model.showInMenu(it, true) }
