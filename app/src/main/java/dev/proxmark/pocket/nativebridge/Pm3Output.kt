@@ -83,7 +83,8 @@ internal class Pm3OutputParser(
                         parsePm3Event(event.toString("UTF-8"))?.let(onEvent)
                         textStart = i + 1
                     }
-                    event.size() >= MAX_EVENT -> {
+                    // events hold no ESC: the earlier start was not one of ours
+                    b == ESC || event.size() >= MAX_EVENT -> {
                         // not one of ours after all, let it through
                         inEvent = false
                         val held = PREFIX + event.toByteArray()
@@ -125,6 +126,7 @@ internal class Pm3OutputParser(
     private companion object {
         val PREFIX = byteArrayOf(0x1b) + "]5113;".toByteArray(Charsets.US_ASCII)
         const val BEL: Byte = 0x07
+        const val ESC: Byte = 0x1b
         const val MAX_EVENT = 1024
     }
 }

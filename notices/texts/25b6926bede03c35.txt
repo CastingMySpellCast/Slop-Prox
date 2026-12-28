@@ -1,0 +1,5 @@
+"""The part of PyAudio the Proxmark3 scripts use, playing through Android's AAudio.
+
+Only output streams exist, fed by a callback or by write().
+
+SPDX-License-Identifier: GPL-3.0-or-later

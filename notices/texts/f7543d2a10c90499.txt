@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""This script recovers Fudan FM11RF08S cards, including functionalities for Bambu tags decoding."""
+
+# ------------------------------------------------------------------------------
+# Imports
+#
+import re
+import os
+import sys
+import argparse
+import pm3
+import struct
+import json
+
+from fm11rf08s_recovery import recovery
+
+author = "@csBlueChip"
+script_ver = "1.4.0"
+
+# Copyright @csBlueChip
+
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+
+# See LICENSE.txt for the text of the license.
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# The original version of this script can be found at:
+# https://github.com/csBlueChip/Proxmark_Stuff/tree/main/MiFare_Docs/Fudan_RF08S/PM3_Script
+# The original version is released with an MIT Licence.
