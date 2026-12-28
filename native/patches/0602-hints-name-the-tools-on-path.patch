@@ -1,0 +1,28 @@
+Hints: name the helper tools as they are on PATH, not their source tree paths
+
+diff --git a/client/src/cmdhflist.c b/client/src/cmdhflist.c
+index 815cc20..56c2c68 100644
+--- a/client/src/cmdhflist.c
++++ b/client/src/cmdhflist.c
+@@ -3697,7 +3697,7 @@ bool DecodeMifareData(uint8_t *cmd, uint16_t cmdsize, uint8_t *parity, bool isRe
+                 mf_get_paritybinstr(sat, AuthData.at_enc, AuthData.at_enc_par);
+ 
+                 PrintAndLogEx(NORMAL, "Nested authentication detected!");
+-                PrintAndLogEx(NORMAL, "tools/mfc/card_reader/mf_nonce_brute %x %x %s %x %x %s %x %s %s\n"
++                PrintAndLogEx(NORMAL, "mf_nonce_brute %x %x %s %x %x %s %x %s %s\n"
+                               , AuthData.uid
+                               , AuthData.nt_enc
+                               , snt
+diff --git a/client/src/cmdlfhitag.c b/client/src/cmdlfhitag.c
+index 4897895..d9c8fee 100644
+--- a/client/src/cmdlfhitag.c
++++ b/client/src/cmdlfhitag.c
+@@ -2583,7 +2583,7 @@ static int CmdLFHitag2Crack2(const char *Cmd) {
+             }
+             PrintAndLogEx(NORMAL, "");
+             PrintAndLogEx(SUCCESS, "Nonce replay and length extension attack ( %s )", _GREEN_("ok"));
+-            PrintAndLogEx(HINT, "Hint: Try `" _YELLOW_("tools/hitag2crack/crack2/ht2crack2search <FILE_with_above_bytes>") "`");
++            PrintAndLogEx(HINT, "Hint: Try `" _YELLOW_("ht2crack2search <FILE_with_above_bytes>") "`");
+             break;
+         } else {
+             PrintAndLogEx(NORMAL, "");
