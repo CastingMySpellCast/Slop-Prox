@@ -155,7 +155,7 @@ internal fun plainLines(text: String): String = ANSI.replace(text, "").replace("
 internal fun redact(text: String): String = KEY_MATERIAL.replace(text) { "${it.groupValues[1]}${it.groupValues[2]}<redacted>" }
 
 /** The passport dumps of the workspace, one folder per read, named by its time only. */
-internal class PassportStore(val userDir: File) {
+internal class PassportStore(val userDir: File, private val remove: (File) -> Boolean = File::delete) {
     val root = File(userDir, "passports")
 
     fun newDump(now: Date = Date()): File {
@@ -173,31 +173,34 @@ internal class PassportStore(val userDir: File) {
      * `hf emrtd dump` writes.
      */
     fun dumps(): List<File> {
-        val own = root.listFiles().orEmpty().filter { it.isDirectory && holdsDump(it) }.sortedByDescending { it.name }
-        val others = userDir.listFiles().orEmpty().filter { it.isDirectory && it != root && holdsDump(it) }.sortedBy { it.name }
-        return own + others + listOfNotNull(userDir.takeIf(::holdsDump))
+        val own = root.listFiles().orEmpty().filter { it.isDirectory && listed(it) }.sortedByDescending { it.name }
+        val others = userDir.listFiles().orEmpty().filter { it.isDirectory && it != root && listed(it) }.sortedBy { it.name }
+        return own + others + listOfNotNull(userDir.takeIf(::listed))
     }
 
-    /** Removes a dump and everything read from it. */
-    fun delete(dir: File) {
+    private fun listed(dir: File) = runCatching { files(dir).isNotEmpty() }.getOrDefault(false)
+
+    private fun files(dir: File) = recordFiles(dir, log = dir.parentFile == root)
+
+    /**
+     * Removes the files of one record. Whatever else its folder holds stays, and
+     * the folder goes only once it is empty. Returns the files of the record
+     * that are still there.
+     */
+    fun delete(dir: File): List<File> {
         val target = dir.canonicalFile
         val base = userDir.canonicalFile
-        if (target == base) {
-            // loose in the workspace: only the files of the dump
-            target.listFiles().orEmpty().filter { it.isFile && DUMP_NAMES.matches(it.name) }.forEach { it.delete() }
-        } else {
-            require(target.path.startsWith(base.path + File.separator))
-            target.deleteRecursively()
-        }
+        require(target == base || target.path.startsWith(base.path + File.separator))
+        files(dir).forEach { remove(it) }
+        val left = files(dir)
+        // File.delete refuses a folder that still holds something
+        if (left.isEmpty() && target != base && target != root.canonicalFile) dir.delete()
+        return left
     }
 
     /** Folders of reads that got nothing. */
     fun discardIfEmpty(dir: File) {
         if (dir.parentFile == root && !holdsDump(dir)) dir.deleteRecursively()
-    }
-
-    private companion object {
-        val DUMP_NAMES = Regex("(EF_(COM|DG\\d+|SOD|CardAccess|CardSecurity)|FrontOfDocument|BackOfDocument|ProofOfCitizenship)(-\\d+)?\\.(bin|jpg|jp2|p7b|bmp)")
     }
 }
 

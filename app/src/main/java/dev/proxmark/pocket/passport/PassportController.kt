@@ -31,9 +31,9 @@ internal class PassportController(
     private val launcher: Pm3Launcher,
     private val scratch: File,
     private val reader: PassportReaderLink,
-    private val io: CoroutineDispatcher = Dispatchers.IO
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    val store: PassportStore = PassportStore(launcher.userDir)
 ) : ViewModel() {
-    val store = PassportStore(launcher.userDir)
 
     var key by mutableStateOf(PassportKey())
 
@@ -82,7 +82,7 @@ internal class PassportController(
                 log = text.trim()
                 val failure = PassportErrors.classify(text.lines())
                 if (withContext(io) { holdsDump(dir) }) {
-                    withContext(io) { File(dir, "pm3.log").writeText(text) }
+                    withContext(io) { File(dir, READ_LOG).writeText(text) }
                     load(dir)
                     error = failure
                 } else {
@@ -114,7 +114,7 @@ internal class PassportController(
         log = ""
         viewModelScope.launch {
             try {
-                log = withContext(io) { File(dir, "pm3.log").takeIf { it.isFile }?.readText().orEmpty() }
+                log = withContext(io) { File(dir, READ_LOG).takeIf { it.isFile }?.readText().orEmpty() }
                 load(dir)
             } catch (e: CancellationException) {
                 throw e
@@ -141,12 +141,27 @@ internal class PassportController(
         log = ""
     }
 
+    /** Deletes a record. An open one closes only once its files are confirmed gone. */
     fun delete(dir: File) {
         if (working != null) return
-        if (record?.directory == dir) close()
+        working = "Deleting the dump…"
+        error = null
         viewModelScope.launch {
-            withContext(io) { runCatching { store.delete(dir) } }
-            refresh()
+            try {
+                val left = withContext(io) { store.delete(dir) }
+                if (left.isNotEmpty()) {
+                    error = ReadError("Not everything was deleted", "Still on the phone: ${left.joinToString { it.name }}. Try Delete again.")
+                } else if (record?.directory == dir) {
+                    close()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = ReadError("The dump could not be deleted", e.message ?: "Its files are still on the phone.")
+            } finally {
+                working = null
+                refresh()
+            }
         }
     }
 
