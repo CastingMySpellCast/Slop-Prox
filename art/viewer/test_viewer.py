@@ -11,6 +11,44 @@ MIME = {"index.html": "text/html", "reader.glb": "model/gltf-binary",
         "viewer.css": "text/css", "viewer.js": "text/javascript"}
 
 
+def keyboard_stays_visible(page):
+    """Tab through everything on short screens: the focused control must be on screen."""
+    for width, height, font in [(640, 240, 16), (700, 230, 32), (640, 240, 32), (800, 390, 16)]:
+        page.set_viewport_size({"width": width, "height": height})
+        page.evaluate("n => document.documentElement.style.fontSize = n + 'px'", font)
+        page.locator("#defaults").click()
+        page.locator("[data-id=cell]").click()  # shows the deselect button too
+        expected = page.evaluate("""() => [...document.querySelectorAll('button, canvas')]
+            .filter(el => el.offsetWidth && !el.disabled).length""")
+        for key in ["Tab", "Shift+Tab"]:
+            page.evaluate("() => { document.activeElement.blur(); scrollTo(0, 0); }")
+            # start the walk from the end it begins at
+            page.locator("#smaller" if key == "Tab" else "#parts button:last-child").focus()
+            visited = set()
+            for _ in range(expected * 2):
+                page.keyboard.press(key)
+                page.wait_for_timeout(30)
+                found = page.evaluate("""() => {
+                    const el = document.activeElement;
+                    if (el === document.body) return null;
+                    const r = el.getBoundingClientRect();
+                    return [el.id || el.dataset.id || el.dataset.mode || el.getAttribute('aria-label'),
+                            Math.round(r.top), Math.round(r.bottom), innerHeight];
+                }""")
+                if not found:
+                    continue
+                name, top, bottom, screen = found
+                visited.add(name)
+                assert top >= 0 and bottom <= screen, (width, height, font, key, found)
+            assert len(visited) == expected, (width, height, font, key, expected, sorted(visited))
+    page.evaluate("document.documentElement.style.fontSize = ''")
+    page.set_viewport_size({"width": 1060, "height": 740})
+    page.wait_for_timeout(100)
+    # where the whole panel fits, the model still follows the reader down the page
+    assert page.locator(".view").evaluate("el => getComputedStyle(el).position") == "sticky"
+    page.set_viewport_size({"width": 390, "height": 810})
+
+
 def verify(browser, standalone=None, failure=None):
     page = browser.new_page(viewport={"width": 390, "height": 810}, is_mobile=True,
                             has_touch=True, reduced_motion="reduce")
@@ -193,6 +231,9 @@ def verify(browser, standalone=None, failure=None):
             return !gl.isContextLost() && gl.getError() === gl.NO_ERROR;
         }""")
         print("Keyboard focus, large text, narrow layouts and WebGL recovery passed", flush=True)
+    click("#defaults")
+    keyboard_stays_visible(page)
+    print("Focused controls stay on short screens", flush=True)
     click("#defaults")
     assert node("#shark").get_attribute("aria-checked") == "true"
     assert node("#antenna-name").inner_text() == "Standard · LF + HF"

@@ -69,6 +69,11 @@ function parts() {
 
 async function init() {
   restore();
+  const view = document.querySelector('.view');
+  // viewer.css lets the panel scroll with the page when it is too tall to stay in place.
+  const fit = () => view.parentElement.classList.toggle('short', view.offsetHeight + 10 > innerHeight);
+  new ResizeObserver(fit).observe(view);
+  addEventListener('resize', fit);
   const canvas = $('model');
   let scene;
   try {

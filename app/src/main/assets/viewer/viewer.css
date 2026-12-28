@@ -94,6 +94,8 @@ small{display:block;color:var(--sub);font-size:0.78125rem;font-weight:400;line-h
   main{display:grid;max-width:none;grid-template-columns:minmax(0,1fr) minmax(315px,36%);gap:clamp(14px,3vw,40px);padding:12px 0 20px}
   #file-header{max-width:none;padding-left:4px}
   .view{position:sticky;top:10px;align-self:start}
+  /* a panel taller than the screen would hold its own lower controls out of reach */
+  main.short .view{position:static}
   #stage{height:clamp(220px,calc(100vh - 110px),720px)}
   .standalone #stage{height:clamp(220px,calc(100vh - 175px),720px)}
   .options>.row{padding-top:0}
