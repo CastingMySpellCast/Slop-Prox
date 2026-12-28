@@ -48,6 +48,8 @@ SUBMODULE = ROOT / "third_party" / "proxmark3"
 NDK_VERSION = "28.2.13676358"
 CMAKE_VERSION = "3.31.6"
 API = 26
+# clang fuses a*b+c into one instruction on 64-bit ARM, which rounds differently from an x86 desktop
+FLOATS_AS_DESKTOP = "-ffp-contract=off"
 PYTHON_TAG = "3.11"
 
 ABIS = {
@@ -597,7 +599,8 @@ class Builder:
                   "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
                   f"-DCMAKE_INSTALL_PREFIX={self.prefix(abi)}", "-DCMAKE_INSTALL_LIBDIR=lib",
                   # asserts hold __FILE__; the toolchain puts its own flags before these
-                  *[f'-DCMAKE_{language}_FLAGS="-ffile-prefix-map={self.work}=pm3"' for language in ("C", "CXX")],
+                  *[f'-DCMAKE_{language}_FLAGS="-ffile-prefix-map={self.work}=pm3" {FLOATS_AS_DESKTOP}'
+                    for language in ("C", "CXX")],
                   *args], f"{abi}-{name}")
         self.run([self.cmake, "--build", build, "--parallel", str(self.jobs)], f"{abi}-{name}")
         self.run([self.cmake, "--install", build], f"{abi}-{name}")
@@ -666,7 +669,7 @@ class Builder:
         keys = [
             self.step(f"{abi}-lz4", PINS["lz4"][1], [prefix / "lib/liblz4.a"], lz4),
             self.step(f"{abi}-bzip2", PINS["bzip2"][1], [prefix / "lib/libbz2.a"], bzip2),
-            self.step(f"{abi}-images", [PINS["libpng"][1], PINS["jpeg"][1], PINS["gd"][1]],
+            self.step(f"{abi}-images", [PINS["libpng"][1], PINS["jpeg"][1], PINS["gd"][1], FLOATS_AS_DESKTOP],
                       [prefix / "lib/libgd.a", prefix / "lib/pkgconfig/gdlib.pc"], images),
             self.step(f"{abi}-ffi", PINS["ffi"][1], [prefix / "lib/libffi.a"], ffi),
             self.step(f"{abi}-python", PINS[f"py-{abi}"][1], [prefix / "lib/pkgconfig/python3-embed.pc"], python),
@@ -696,8 +699,8 @@ class Builder:
                       f"-DBZIP2_INCLUDE_DIR={prefix}/include", f"-DBZIP2_LIBRARY_RELEASE={prefix}/lib/libbz2.a",
                       f"-DLZ4_INCLUDE_DIRS={prefix}/include", f"-DLZ4_LIBRARIES={prefix}/lib/liblz4.a",
                       # char is signed as on x86 desktops, the client relies on it in places
-                      "-DCMAKE_C_FLAGS=-fsigned-char -Wno-error=unused-but-set-variable",
-                      "-DCMAKE_CXX_FLAGS=-fsigned-char",
+                      f"-DCMAKE_C_FLAGS=-fsigned-char {FLOATS_AS_DESKTOP} -Wno-error=unused-but-set-variable",
+                      f"-DCMAKE_CXX_FLAGS=-fsigned-char {FLOATS_AS_DESKTOP}",
                       "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-z,max-page-size=16384"],
                      f"{abi}-client-{variant}", env=env)
             self.run([self.cmake, "--build", build, "--parallel", str(self.jobs), "--target", "proxmark3"],
@@ -707,7 +710,8 @@ class Builder:
                 if re.search(rf"{feature}:\s*.*(not found|disabled|skipped)", summary, re.I):
                     raise SystemExit(f"client built without {feature}, see the {abi}-client-{variant} log")
 
-        return self.step(f"{abi}-client-{variant}", [self.source_key, deps_key, platform, "signed-char"],
+        return self.step(f"{abi}-client-{variant}",
+                         [self.source_key, deps_key, platform, "signed-char", FLOATS_AS_DESKTOP],
                          [binary], compile_client)
 
     # ---------------------------------------------------------- launcher, tools
@@ -732,7 +736,8 @@ class Builder:
             out.mkdir(parents=True)
             for name, (sources, includes, libraries) in tools.items():
                 cxx = any(s.endswith(".cpp") for s in sources)
-                flags = ["-O3", "-D_GNU_SOURCE", "-fsigned-char", "-fPIE", "-pie", "-Wl,-z,max-page-size=16384"]
+                flags = ["-O3", "-D_GNU_SOURCE", "-fsigned-char", FLOATS_AS_DESKTOP, "-fPIE", "-pie",
+                         "-Wl,-z,max-page-size=16384"]
                 for directory in ["include", "common", "common/mbedtls", "tools/mfc/card_only",
                                   "tools/mfc/card_reader", "tools/mfd_aes_brute", *includes]:
                     flags.append(f"-I{self.src / directory}")
@@ -756,7 +761,7 @@ class Builder:
                 for obj in objects:
                     obj.unlink()
 
-        inputs = [self.source_key, deps_key, {k: v for k, v in tools.items()}, "signed-char"]
+        inputs = [self.source_key, deps_key, {k: v for k, v in tools.items()}, "signed-char", FLOATS_AS_DESKTOP]
         return self.step(f"{abi}-tools", inputs, [out / n for n in tools], compile_tools)
 
     def shell_programs(self, abi):
@@ -798,7 +803,9 @@ class Builder:
             self.run(["make", f"-j{self.jobs}"], f"{abi}-shell", cwd=build, env=env)
             shutil.copy2(build / "bash", out / "bash")
 
-        return self.step(f"{abi}-shell", [PINS["bash"][1], PINS["awk"][1], "getcwd"],
+        # the flags and configure answers are in the function, so its text stands for them
+        return self.step(f"{abi}-shell",
+                         [PINS["bash"][1], PINS["awk"][1], NDK_VERSION, inspect.getsource(compile_programs)],
                          [out / n for n in SHELL_PROGRAMS], compile_programs)
 
     def python_launcher(self, abi, deps_key):
