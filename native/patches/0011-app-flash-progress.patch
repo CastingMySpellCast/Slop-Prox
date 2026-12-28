@@ -1,0 +1,68 @@
+Flashing for the Android app: progress events, one packet in flight
+
+diff --git a/client/src/flash.c b/client/src/flash.c
+index 83e80f6..7236841 100644
+--- a/client/src/flash.c
++++ b/client/src/flash.c
+@@ -951,8 +951,9 @@ int flash_start_flashing(int enable_bl_writes, char *serial_port_name, flash_dev
+     // Not when writing the bootloader: it is small, and a failure there is the one that bricks.
+     // Not on macOS: the USB-CDC TTY stack splits queued writes at non-64-byte boundaries,
+     // stranding zero padding at the start of the next command.
++    // Not on Android: the app relays the bytes to USB and cannot keep packet boundaries.
+     flash_dev->os_pipeline_depth = 1;
+-#if !defined(ICOPYX) && !defined(__APPLE__)
++#if !defined(ICOPYX) && !defined(__APPLE__) && !defined(__ANDROID__)
+     if (((state & DEVICE_INFO_FLAG_UNDERSTANDS_WRITE_PIPELINE) == DEVICE_INFO_FLAG_UNDERSTANDS_WRITE_PIPELINE) &&
+             (port_is_wireless(serial_port_name) == false) &&
+             ((flash_dev->block_size % PM3_CMD_DATA_SIZE_OLD) == 0)) {
+diff --git a/client/src/frame_progress.c b/client/src/frame_progress.c
+index 086cb38..37e1b44 100644
+--- a/client/src/frame_progress.c
++++ b/client/src/frame_progress.c
+@@ -23,6 +23,9 @@
+ #include <math.h>
+ #include <pthread.h>
+ #include "frame_progress.h"
++#include "ui.h"   // app_marker
++#include <stdbool.h>
++#include <stdlib.h>
+ #include "frame_data.h"
+ #include "util_posix.h"
+ #include "ansi.h"
+@@ -423,7 +426,16 @@ static void *anim_thread(void *arg) {
+  *   glyph_mode – 1 = ASCII glyphs instead of colour blocks
+  *   wave_mode  – 0 = radial rings, 1 = forward beam
+  */
++// the Android app draws the progress itself
++static bool g_app_progress = false;
++
+ void hadouken_start(double fps, int glyph_mode, int wave_mode) {
++    g_app_progress = (getenv("PM3_APP_MARKERS") != NULL);
++    if (g_app_progress) {
++        g_progress = 0;
++        app_marker("flash;0");
++        return;
++    }
+     g_fps        = (fps > 0) ? fps : 30.0;
+     g_glyph_mode = glyph_mode;
+     g_wave_mode  = wave_mode;
+@@ -449,6 +461,9 @@ void hadouken_set_progress(int pct) {
+     if (pct > 100) {
+         pct = 100;
+     }
++    if (g_app_progress && pct != g_progress) {
++        app_marker("flash;%d", pct);
++    }
+     g_progress = pct;
+ }
+ 
+@@ -457,6 +472,9 @@ void hadouken_set_progress(int pct) {
+  * progress bar and restore it so subsequent printf/puts output is visible.
+  */
+ void hadouken_stop(void) {
++    if (g_app_progress) {
++        return;
++    }
+     /* Wait 2 frame durations so the thread renders at least one more frame
+      * with the final g_progress value (e.g. 100%) before we signal exit.
+      * Without this, the thread may be mid-sleep and exit before painting 100%. */
