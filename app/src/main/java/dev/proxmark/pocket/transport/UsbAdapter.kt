@@ -92,7 +92,8 @@ object UsbAdapters {
         val ports = chip.ports(device)
         val port = ports.getOrNull(portIndex)
             ?: throw IOException("The ${chip.label} serial adapter has no port ${portIndex + 1}.")
-        val connection = manager.openDevice(device)
+        // throws, rather than returning null, when the adapter has just been unplugged
+        val connection = runCatching { manager.openDevice(device) }.getOrNull()
             ?: throw IOException("Could not open the serial adapter. Unplug it and plug it in again.")
         configure(port, connection, chip, baudRate)
         val label = "${chip.label} serial adapter" + if (ports.size > 1) " port ${portIndex + 1}" else ""
