@@ -192,7 +192,7 @@ class TagWorkflowEngineTest {
         val afterLfRead = TagWorkflowEngine.ingest(WorkflowContext(), "lf read", "[+] Captured 40000 samples")
         val lfSteps = afterLfRead.nextSteps()
         assertEquals("data rawdemod --ab", lfSteps[0].command)
-        assertTrue(lfSteps.any { it.command == "lf search -u" })
+        assertTrue(lfSteps.any { it.command == "lf search -1" })
     }
 
     @Test fun scanningDifferentCardClearsOldDumpFiles() {

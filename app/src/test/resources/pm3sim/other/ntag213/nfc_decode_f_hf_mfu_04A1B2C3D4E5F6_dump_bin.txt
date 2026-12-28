@@ -1,0 +1,21 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[32m+[0m] Loaded [33m236[0m bytes from binary file `[33mhf-mfu-04A1B2C3D4E5F6-dump.bin[0m`
+
+[[33m=[0m] --- [36mNDEF parsing[0m ----------------
+
+[[32m+[0m] --- [36mNDEF Lock Control[0m ---
+[[32m+[0m]  Pages addr (number of pages).... 10
+[[32m+[0m]  Byte offset (number of bytes)... 0
+[[32m+[0m]  Lock Area size in bits.......... 12 ( 2 bytes )
+[[32m+[0m]         Number of bytes / page... 16
+[[32m+[0m]  Bytes Locked Per LockBit
+[[32m+[0m]   number of bytes that each dynamic lock bit locks... 8
+
+[[32m+[0m] --- [36mNDEF Message[0m ---
+[[32m+[0m] Found NDEF message ( [33m16[0m bytes )
+
+[[32m+[0m] [36mRecord[0m [33m1[0m
+[[33m=[0m] -----------------------------------------------------
+[[33m=[0m] 
+[[33m=[0m] [36mURL[0m
+[[33m=[0m]     uri... [32mhttps://example.com[0m
+[[33m=[0m] 

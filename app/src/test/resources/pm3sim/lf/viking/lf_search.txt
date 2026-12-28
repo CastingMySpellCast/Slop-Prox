@@ -1,0 +1,11 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> 
+[[33m=[0m] Note: False Positives [33mARE[0m possible
+[[33m=[0m] 
+[[33m=[0m] [36mChecking for known tags...[0m
+[[33m=[0m] 
+[[32m+[0m] Viking - Card [32m00001337[0m, Raw: F20000000013377E
+
+[[32m+[0m] Valid [32mViking ID[0m found!
+
+[[33m=[0m] Searching for auth LF and special cases...
+[[33m=[0m] Couldn't identify a chipset

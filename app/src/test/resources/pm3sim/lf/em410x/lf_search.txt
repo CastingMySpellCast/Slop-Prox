@@ -1,0 +1,34 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> 
+[[33m=[0m] Note: False Positives [33mARE[0m possible
+[[33m=[0m] 
+[[33m=[0m] [36mChecking for known tags...[0m
+[[33m=[0m] 
+[[32m+[0m] EM 410x ID [32m0F0368568B[0m
+[[32m+[0m] EM410x ( RF/64 )
+[[33m=[0m] -------- [36mPossible de-scramble patterns[0m ---------
+[[32m+[0m] Unique TAG ID      : F0C0166AD1
+[[33m=[0m] HoneyWell IdentKey
+[[32m+[0m]     DEZ 8          : 06837899
+[[32m+[0m]     DEZ 10         : 0057169547
+[[32m+[0m]     DEZ 5.5        : 00872.22155
+[[32m+[0m]     DEZ 3.5A       : 015.22155
+[[32m+[0m]     DEZ 3.5B       : 003.22155
+[[32m+[0m]     DEZ 3.5C       : 104.22155
+[[32m+[0m]     DEZ 14/IK2     : 00064481678987
+[[32m+[0m]     DEZ 15/IK3     : 001034014845649
+[[32m+[0m]     DEZ 20/ZK      : 15001200010606101301
+[[33m=[0m] 
+[[32m+[0m] Other              : 22155_104_06837899
+[[32m+[0m] Pattern Paxton     : 259822731 [0xF7C948B]
+[[32m+[0m] Pattern 1          : 9750181 [0x94C6A5]
+[[32m+[0m] Pattern Sebury     : 22155 104 6837899  [0x568B 0x68 0x68568B]
+[[32m+[0m] VD / ID            : 015 / 0057169547
+[[32m+[0m] Pattern ELECTRA    : 3843 6837899
+[[32m+[0m] Pattern CDVI       : FC: 104 CN: 22155
+[[32m+[0m] Pattern EYEonGATE  : 0006837899
+[[33m=[0m] ------------------------------------------------
+
+[[32m+[0m] Valid [32mEM410x ID[0m found!
+
+[[33m=[0m] Searching for auth LF and special cases...
+[[33m=[0m] Couldn't identify a chipset

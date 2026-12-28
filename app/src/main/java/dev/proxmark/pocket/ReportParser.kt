@@ -11,7 +11,7 @@ import kotlin.math.roundToLong
 object ReportParser {
     // Real upstream `hw tune` formats (cmdhw.c:1183, 1186, 1192, 1272)
     private val upstream125 = Regex("""125(?:\.00)?\s*kHz\s*\.+\s*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
-    private val upstream134 = Regex("""134(?:\.00)?\s*kHz\s*\.+\s*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
+    private val upstream134 = Regex("""134(?:\.\d+)?\s*kHz\s*\.+\s*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
     private val upstreamOpt = Regex("""([0-9]+(?:\.[0-9]+)?)\s*kHz\s+optimal\s*\.+\s*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
     private val upstreamHf = Regex("""13\.56\s*MHz\s*\.+\s*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
 
@@ -26,6 +26,8 @@ object ReportParser {
     private val at91FlashRe = Regex("""Embedded\s+flash\s+memory\s+(\d+)K\s+bytes\s*\(\s*([0-9]+(?:\.[0-9]+)?)%\s*used\s*\)""", RegexOption.IGNORE_CASE)
     private val pm5FlashRe = Regex("""Nonvolatile\s+Program\s+Memory\s+Size:\s*(\d+)\s*KB,\s*Used:\s*(\d+)\s*bytes""", RegexOption.IGNORE_CASE)
     private val compactFlashRe = Regex("""([0-9]+(?:\.[0-9]+)?)\s*(?:bytes|KiB|KB)\s*/\s*([0-9]+)\s*(?:bytes|KiB|KB)""", RegexOption.IGNORE_CASE)
+
+    private val armOsRe = Regex("""^\s*(?:\[[+=*!#]\]\s*)?OS\s*[.:]""", RegexOption.IGNORE_CASE)
 
     fun parseFirmware(device: String, rawOutput: String, demo: Boolean): Report {
         val clean = AnsiParser.stripAnsi(rawOutput).trim()
@@ -60,10 +62,12 @@ object ReportParser {
             }
         }
 
-        val osLine = clean.lineSequence().firstOrNull { line ->
-            line.contains("OS", ignoreCase = true) || line.contains("Iceman", ignoreCase = true) ||
-                line.contains("v4.", ignoreCase = true)
-        }
+        // the reader's own `OS:` line; the client prints its version above it
+        val osLine = clean.lineSequence().firstOrNull { armOsRe.containsMatchIn(it) }
+            ?: clean.lineSequence().firstOrNull { line ->
+                line.contains("OS", ignoreCase = true) || line.contains("Iceman", ignoreCase = true) ||
+                    line.contains("v4.", ignoreCase = true)
+            }
         val release = osLine?.let { Regex("""\bv?\d+\.\d+(?:\.\d+)?""").find(it)?.value }
         val lines = buildList {
             if (!idHex.isNullOrBlank()) {

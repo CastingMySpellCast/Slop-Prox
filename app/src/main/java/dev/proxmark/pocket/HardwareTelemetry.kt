@@ -45,7 +45,7 @@ data class ProxmarkHardwareTelemetry(
 object HardwareTelemetryParser {
     // Real upstream `hw tune` formats (cmdhw.c:1183, 1186, 1192, 1272)
     private val upstreamLf125Re = Regex("""125(?:\.00)?\s*kHz\s*\.+\s*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
-    private val upstreamLf134Re = Regex("""134(?:\.00|\.20)?\s*kHz\s*\.+\s*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
+    private val upstreamLf134Re = Regex("""134(?:\.\d+)?\s*kHz\s*\.+\s*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
     private val upstreamLfOptRe = Regex("""([0-9]+(?:\.[0-9]+)?)\s*kHz\s+optimal\s*\.+\s*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
     private val upstreamHfRe = Regex("""13\.56\s*MHz\s*\.+\s*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
 
@@ -53,7 +53,7 @@ object HardwareTelemetryParser {
     private val legacyLf125Re = Regex("""(?:LF antenna:|LF)\s*(\d+(?:\.\d+)?)\s*V\s*(?:at|[-@])\s*125""", RegexOption.IGNORE_CASE)
     private val lf125MvRe = Regex("""125(?:\.00)?\s*kHz[^0-9\n]*?(\d{3,5})\s*mV""", RegexOption.IGNORE_CASE)
     private val legacyLf134Re = Regex("""(?:LF antenna:|LF)\s*(\d+(?:\.\d+)?)\s*V\s*(?:at|[-@])\s*134""", RegexOption.IGNORE_CASE)
-    private val lf134MvRe = Regex("""134(?:\.00|\.20)?\s*kHz[^0-9\n]*?(\d{3,5})\s*mV""", RegexOption.IGNORE_CASE)
+    private val lf134MvRe = Regex("""134(?:\.\d+)?\s*kHz[^0-9\n]*?(\d{3,5})\s*mV""", RegexOption.IGNORE_CASE)
     private val legacyLfOptRe = Regex("""LF optimal:\s*(\d+(?:\.\d+)?)\s*V\s*(?:at|[-@])\s*([0-9.]+\s*kHz)""", RegexOption.IGNORE_CASE)
     private val legacyHfVoltRe = Regex("""(?:HF antenna:|HF)\s*(\d+(?:\.\d+)?)\s*V\s*(?:at|[-@])\s*13\.56""", RegexOption.IGNORE_CASE)
     private val hfMvRe = Regex("""13\.56\s*MHz[^0-9\n]*?(\d{3,5})\s*mV""", RegexOption.IGNORE_CASE)
@@ -146,13 +146,16 @@ object HardwareTelemetryParser {
         }
 
         // Also capture live `lf tune` / `hf tune` stream final mV reading into the meters.
+        // The client redraws the reading after `\r` and erases it when it stops, which stripAnsi
+        // follows like a terminal would, so look at every redraw.
+        val redraws = AnsiParser.stripAnsi(rawOutput.replace('\r', '\n'))
         val lowerCmd = command.trim().lowercase()
         if (lowerCmd.startsWith("lf tune") && lf125Mv == null) {
-            liveTuneMvRe.findAll(text).lastOrNull()?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { mv ->
+            liveTuneMvRe.findAll(redraws).lastOrNull()?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { mv ->
                 next = next.copy(lf125Mv = mv)
             }
         } else if (lowerCmd.startsWith("hf tune") && hfMv == null) {
-            liveTuneMvRe.findAll(text).lastOrNull()?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { mv ->
+            liveTuneMvRe.findAll(redraws).lastOrNull()?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { mv ->
                 next = next.copy(hfMv = mv)
             }
         }

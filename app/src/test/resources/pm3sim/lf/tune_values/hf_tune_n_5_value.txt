@@ -1,0 +1,4 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[33m=[0m] Measuring HF antenna
+[[33m=[0m] Press [32mpm3 button[0m or [32m<Enter>[0m to exit
+[[33m=[0m] 0 mV /  0 V / 65 Vmax   [[33m=[0m] 24580 mV / 24 V / 24 Vmax   [[33m=[0m] 24638 mV / 24 V / 24 Vmax   [[33m=[0m] 24681 mV / 24 V / 24 Vmax   [[33m=[0m] 24700 mV / 24 V / 24 Vmax   [[33m=[0m] 24689 mV / 24 V / 24 Vmax   [2K
+[[33m=[0m] Done!

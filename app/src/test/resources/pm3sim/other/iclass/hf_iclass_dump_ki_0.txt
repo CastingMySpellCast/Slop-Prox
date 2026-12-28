@@ -1,0 +1,36 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[32m+[0m] Using AA1 (debit) key[0] [32mAE A6 84 A6 DA B2 32 78 [0m
+[[33m=[0m] Card has at least 2 application areas. AA1 limit 18 (0x12) AA2 limit 31 (0x1F)
+.
+
+[[33m=[0m] --------------------------- [36mTag memory[0m ----------------------------
+
+[[33m=[0m]  block#  | data                    | ascii    |lck| info
+[[33m=[0m] ---------+-------------------------+----------+---+----------------
+[[33m=[0m]   0/0x00 | [32m4A 67 8E 15 FE FF 12 E0 [0m| [32mJg......[0m |   | CSN 
+[[33m=[0m]   1/0x01 | 12 FF FF FF 7F 1F FF 3C | .......< |   | Config
+[[33m=[0m]   2/0x02 | FE FF FF FF FF FF FF FF | ........ |   | E-purse
+[[33m=[0m]   3/0x03 | FF FF FF FF FF FF FF FF | ........ |   | Debit
+[[33m=[0m]   4/0x04 | FF FF FF FF FF FF FF FF | ........ |   | Credit
+[[33m=[0m]   5/0x05 | FF FF FF FF FF FF FF FF | ........ |   | AIA
+[[33m=[0m]   6/0x06 | [33m03 03 03 03 00 03 E0 14 [0m| [33m........[0m |   | User / HID CFG 
+[[33m=[0m]   7/0x07 | [33m00 00 00 00 04 3E 0A 73 [0m| [33m.....>.s[0m |   | User / Cred 
+[[33m=[0m]   8/0x08 | [33m00 00 00 00 00 00 00 00 [0m| [33m........[0m |   | User / Cred 
+[[33m=[0m]   9/0x09 | [33m00 00 00 00 00 00 00 00 [0m| [33m........[0m |   | User / Cred 
+[[33m=[0m]  10/0x0A | FF FF FF FF FF FF FF FF | ........ |   | User
+[[33m=[0m]  11/0x0B | FF FF FF FF FF FF FF FF | ........ |   | User
+[[33m=[0m]  12/0x0C | FF FF FF FF FF FF FF FF | ........ |   | User
+[[33m=[0m]  13/0x0D | FF FF FF FF FF FF FF FF | ........ |   | User
+[[33m=[0m]  14/0x0E | FF FF FF FF FF FF FF FF | ........ |   | User
+[[33m=[0m]  15/0x0F | FF FF FF FF FF FF FF FF | ........ |   | User
+[[33m=[0m]  16/0x10 | FF FF FF FF FF FF FF FF | ........ |   | User
+[[33m=[0m]  17/0x11 | FF FF FF FF FF FF FF FF | ........ |   | User
+[[33m=[0m]  18/0x12 | FF FF FF FF FF FF FF FF | ........ |   | User
+[[33m=[0m] ---------+-------------------------+----------+---+----------------
+[[33m?[0m] [33myellow[0m = legacy credential
+
+[[32m+[0m] saving dump file - 19 blocks read
+[[32m+[0m] Saved [33m152[0m bytes to binary file `[33m/tmp/pm3sim-eyyfl3uu/hf-iclass-4A678E15FEFF12E0-dump.bin[0m`
+[[32m+[0m] Saved to json file [33m/tmp/pm3sim-eyyfl3uu/hf-iclass-4A678E15FEFF12E0-dump.json[0m
+[[33m?[0m] Hint: Try `[33mhf iclass decrypt -f[0m` to decrypt dump file
+[[33m?[0m] Hint: Try `[33mhf iclass view -f[0m` to view dump file
+
