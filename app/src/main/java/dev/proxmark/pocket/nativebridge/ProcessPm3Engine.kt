@@ -4,6 +4,9 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 
+/** Starts the error of a connection that failed because the reader needs other firmware. */
+const val FIRMWARE_MISMATCH = "The reader's firmware does not match this app."
+
 /**
  * The real Iceman client, run as its own process. Everything the desktop client
  * does is available: commands, Lua, Python and cmd scripts, hardnested, the
@@ -284,8 +287,8 @@ class ProcessPm3Engine(
             .map { it.substringAfter(']').trim() }
             .filter { it.isNotEmpty() }
             .toList()
-        // the flasher and memory dump end with a bare "Aborted on error", the reason comes before it
-        return problems.lastOrNull { !it.startsWith("Aborted on error") } ?: problems.lastOrNull()
+        // the flasher and memory dump end with generic lines, the reason comes before them
+        return problems.lastOrNull { line -> GENERIC_ENDINGS.none(line::startsWith) } ?: problems.lastOrNull()
     }
 
     private companion object {
@@ -293,8 +296,8 @@ class ProcessPm3Engine(
         const val DISCONNECT_TIMEOUT_MS = 15_000L
         const val INTERRUPT_TIMEOUT_MS = 3_000L
         const val VERSION_MISMATCH = "with a version matching the client"
-        const val MISMATCH_HINT =
-            "The reader's firmware does not match this app. Flash it in Tools > Hardware > Firmware options."
+        const val MISMATCH_HINT = "$FIRMWARE_MISMATCH Flash the firmware bundled with the app, then connect again."
+        val GENERIC_ENDINGS = listOf("Aborted on error", "The flashing procedure failed")
         val ANSI = Regex("\u001B\\[[0-9;]*[A-Za-z]|\r")
     }
 }

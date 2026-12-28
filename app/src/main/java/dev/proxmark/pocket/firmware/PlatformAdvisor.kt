@@ -10,6 +10,8 @@ data class ReaderTraits(
     val isRdv4: Boolean = false,
     val hasBwm: Boolean = false,
     val hasBtAddon: Boolean = false,
+    val hasFlash: Boolean = false,
+    val hasSmartcard: Boolean = false,
     /** ARM flash in KiB, when `hw version` told it. */
     val flashKb: Int? = null,
     val fpga: Fpga? = null,
@@ -20,13 +22,16 @@ data class ReaderTraits(
     enum class Fpga { ULTIMATE, ICOPYX }
 }
 
+/** Whether the reader runs the firmware this app bundles. */
+enum class ReaderFirmware { UNKNOWN, BUNDLED, OTHER }
+
 /** Picks and checks a firmware platform of native/build.py for the reader. */
 object PlatformAdvisor {
     private val BOOTROM = Regex("""^\s*Bootrom\.+\s*(\S.*?)\s*$""", RegexOption.MULTILINE)
     private val OS = Regex("""^\s*OS\.+\s*(\S.*?)\s*$""", RegexOption.MULTILINE)
     private val BT_ADDON = Regex("""FPC USART for BT add-on\.+\s*present""")
     private val FLASH_SIZE = Regex("""(?:Embedded flash memory|Nonvolatile Program Memory Size:)\s*(\d+)\s*K""")
-    private val GENERIC = setOf("generic", "easy", "ultimate", "generic-256")
+    private const val ULTIMATE = "ultimate"
 
     fun traits(
         connected: Boolean,
@@ -45,6 +50,8 @@ object PlatformAdvisor {
             hasBwm = capabilities?.hasBwm == true,
             // Bluetooth Classic to a Proxmark3 is the BT add-on
             hasBtAddon = !pm5 && (capabilities?.viaFpc == true || bluetoothClassic || BT_ADDON.containsMatchIn(text)),
+            hasFlash = capabilities?.hasFlash == true,
+            hasSmartcard = capabilities?.hasSmartcard == true,
             flashKb = FLASH_SIZE.find(text)?.groupValues?.get(1)?.toIntOrNull(),
             fpga = when {
                 "fpga_icopyx" in text -> ReaderTraits.Fpga.ICOPYX
@@ -56,58 +63,85 @@ object PlatformAdvisor {
         )
     }
 
+    /** [bundled] is the manifest's version, which `hw version` repeats for the same build. */
+    fun readerFirmware(traits: ReaderTraits, bundled: String?): ReaderFirmware {
+        val running = traits.osVersion
+        return when {
+            bundled.isNullOrBlank() || running == null -> ReaderFirmware.UNKNOWN
+            running == bundled || running.startsWith("$bundled ") -> ReaderFirmware.BUNDLED
+            else -> ReaderFirmware.OTHER
+        }
+    }
+
     /**
      * The platform to preselect, or null when the reader does not tell. [remembered]
      * is the one flashed last, which tells the generic readers apart.
      */
     fun suggest(
         traits: ReaderTraits,
-        available: Collection<String>,
+        platforms: List<FirmwarePlatform>,
         icopyxClient: Boolean,
         remembered: String?
     ): String? {
-        val choice = when {
-            traits.isPm5 -> if (traits.hasBwm) "pm5-bwm" else "pm5"
-            traits.isRdv4 -> if (traits.hasBtAddon) "rdv4-bt" else "rdv4"
-            icopyxClient || traits.fpga == ReaderTraits.Fpga.ICOPYX -> "icopyx"
-            traits.fpga == ReaderTraits.Fpga.ULTIMATE -> "ultimate"
-            !traits.connected -> remembered
-            traits.flashKb == 256 -> "generic-256"
-            remembered != null && remembered in GENERIC &&
-                (remembered != "generic-256" || traits.flashKb == null) -> remembered
-            else -> "generic"
+        val byId = platforms.associateBy { it.id }
+        val last = byId[remembered]
+        fun only(id: String) = id.takeIf { it in byId }
+        return when {
+            traits.isPm5 -> last?.takeIf { it.isPm5 && ("bwm" in it.id) == traits.hasBwm }?.id
+                ?: only(if (traits.hasBwm) "pm5-bwm" else "pm5")
+            traits.isRdv4 -> only(if (traits.hasBtAddon) "rdv4-bt" else "rdv4")
+            icopyxClient || traits.fpga == ReaderTraits.Fpga.ICOPYX -> only(FirmwarePlanner.ICOPYX)
+            traits.fpga == ReaderTraits.Fpga.ULTIMATE -> only(ULTIMATE)
+            !traits.connected -> last?.id
+            traits.flashKb == 256 -> last?.takeIf { isGeneric(it) && it.flashKb == 256 }?.id ?: only("generic-256")
+            last != null && isGeneric(last) && fits(last, traits) -> last.id
+            else -> {
+                val mods = listOfNotNull("flash".takeIf { traits.hasFlash }, "smartcard".takeIf { traits.hasSmartcard })
+                only((listOf("generic") + mods).joinToString("-")) ?: only("generic")
+            }
         }
-        return choice?.takeIf { it in available }
     }
 
+    // the boards that are told apart only by what the user picked before
+    private fun isGeneric(platform: FirmwarePlatform) =
+        !platform.isPm5 && !platform.isRdv4 && platform.id != FirmwarePlanner.ICOPYX
+
+    // whether the build still covers what the reader reports
+    private fun fits(platform: FirmwarePlatform, traits: ReaderTraits) =
+        (traits.flashKb == null || platform.flashKb >= 512) &&
+            (!traits.hasFlash || platform.hasSpiFlash) &&
+            (!traits.hasSmartcard || platform.hasSmartcard)
+
     /** Why flashing [platform] on this reader may be wrong. */
-    fun warnings(platform: String, traits: ReaderTraits): List<String> = buildList {
-        val pm5 = platform.startsWith("pm5")
-        val rdv4 = platform.startsWith("rdv4")
+    fun warnings(platform: FirmwarePlatform, traits: ReaderTraits): List<String> = buildList {
         if (traits.connected) {
-            if (traits.isPm5 && !pm5) add("This reader is a Proxmark5; the flasher refuses Proxmark3 images.")
-            if (!traits.isPm5 && pm5) add("This reader is not a Proxmark5.")
-            if (traits.isRdv4 && !rdv4 && !pm5) {
+            if (traits.isPm5 && !platform.isPm5) add("This reader is a Proxmark5; the flasher refuses Proxmark3 images.")
+            if (!traits.isPm5 && platform.isPm5) add("This reader is not a Proxmark5.")
+            if (traits.isRdv4 && !platform.isRdv4 && !platform.isPm5) {
                 add("This reader runs RDV4 firmware. This image drops external flash and smartcard support.")
             }
-            if (!traits.isRdv4 && !traits.isPm5 && rdv4) add("This reader does not report RDV4 hardware.")
-            if (platform == "rdv4" && traits.hasBtAddon) {
+            if (!traits.isRdv4 && !traits.isPm5 && platform.isRdv4) add("This reader does not report RDV4 hardware.")
+            if (platform.isRdv4 && !platform.hasBtAddon && traits.hasBtAddon) {
                 add("Without the Blue Shark build, Bluetooth stops working after flashing.")
             }
-            if (platform == "rdv4-bt" && traits.isRdv4 && !traits.hasBtAddon) {
+            if (platform.isRdv4 && platform.hasBtAddon && traits.isRdv4 && !traits.hasBtAddon) {
                 add("This build expects the Blue Shark add-on.")
             }
-            if (traits.flashKb == 256 && platform != "generic-256" && !pm5) {
-                add("This reader has 256K of flash; only the 256K build is made for it.")
+            if (!traits.isRdv4 && !traits.isPm5 && !platform.isPm5) {
+                if (traits.hasFlash && !platform.hasSpiFlash) add("This image leaves the reader's added flash unused.")
+                if (traits.hasSmartcard && !platform.hasSmartcard) add("This image leaves the reader's smart card slot unused.")
             }
-            if (platform == "generic-256" && traits.flashKb == 512) {
+            if (traits.flashKb == 256 && platform.flashKb > 256 && !platform.isPm5) {
+                add("This reader has 256K of flash; only a 256K build fits it.")
+            }
+            if (platform.flashKb == 256 && traits.flashKb == 512) {
                 add("This reader has 512K of flash; the 256K build leaves out LF and other features.")
             }
         }
-        if (platform == "icopyx" && traits.fpga != ReaderTraits.Fpga.ICOPYX) {
+        if (platform.id == FirmwarePlanner.ICOPYX && traits.fpga != ReaderTraits.Fpga.ICOPYX) {
             add("Only for the iCopy-X, which has a different FPGA.")
         }
-        if (platform == "ultimate" && traits.fpga != ReaderTraits.Fpga.ULTIMATE) {
+        if (platform.id == ULTIMATE && traits.fpga != ReaderTraits.Fpga.ULTIMATE) {
             add("Only for the Proxmark3 Ultimate, which has a different FPGA.")
         }
     }

@@ -5,9 +5,19 @@ import android.hardware.usb.UsbDevice
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.proxmark.pocket.firmware.FirmwareBundle
+import dev.proxmark.pocket.firmware.FirmwareDiagnosis
+import dev.proxmark.pocket.firmware.FirmwarePlanner
+import dev.proxmark.pocket.firmware.FirmwarePreferences
 import dev.proxmark.pocket.firmware.FirmwareStatus
 import dev.proxmark.pocket.firmware.FirmwareTarget
 import dev.proxmark.pocket.firmware.FlashBackups
+import dev.proxmark.pocket.firmware.FlashJob
+import dev.proxmark.pocket.firmware.FlashSource
+import dev.proxmark.pocket.firmware.NextStep
+import dev.proxmark.pocket.firmware.PlatformAdvisor
+import dev.proxmark.pocket.firmware.ReaderTraits
+import dev.proxmark.pocket.nativebridge.ClientVariant
 import dev.proxmark.pocket.nativebridge.Pm3Capabilities
 import dev.proxmark.pocket.nativebridge.Pm3Event
 import dev.proxmark.pocket.nativebridge.Pm3FlashRequest
@@ -836,6 +846,7 @@ class SessionController(
         if (flashing) {
             // only stops the flasher while it asks before writing; reboot and dump runs stop any time
             val stops = firmware.oneShot || firmware.waitingForEnter
+            if (stops) firmwareStopped = true
             session.cancel()
             appendFirmware(
                 if (stops) "\n\u001B[33m[^C] Stopping…\u001B[0m\n"
@@ -1163,6 +1174,30 @@ class SessionController(
     }
 
     /**
+     * Flashes what the user confirmed. Bundled images are unpacked off the main thread;
+     * their platform is remembered and written by the client built for it.
+     */
+    fun flashFirmware(job: FlashJob) {
+        if (busy) return
+        val names = when (val source = job.source) {
+            is FlashSource.Bundled -> source.parts.images.joinToString(", ") { it.file }
+            is FlashSource.Standalone -> "${source.mode}.elf"
+            is FlashSource.Files -> source.images.joinToString(", ") { it.file.name }
+        }
+        val icopyx = FirmwarePlanner.clientFor(job.platform, ClientVariant.isIcopyx(appContext))
+        job.platform?.let { FirmwarePreferences.setLastPlatform(appContext, it) }
+        val options = job.options
+        flash(job.target, job.tcpHost, job.tcpPort, names, job) {
+            val bundle = if (job.source is FlashSource.Files) null else FirmwareBundle.load(appContext)
+            val files = FirmwarePlanner.unpack(job.source, bundle, FirmwareBundle.unpackDirectory(appContext))
+            Pm3FlashRequest(
+                "", files.map { it.absolutePath }, options.unlockBootloader, options.force,
+                options.skipFpga, options.skipBwm, icopyx = icopyx
+            )
+        }
+    }
+
+    /**
      * Flashes through [target]. [request] runs first, off the main thread, so bundled
      * images can be unpacked there.
      */
@@ -1171,9 +1206,11 @@ class SessionController(
         tcpHost: String,
         tcpPort: Int,
         names: String,
+        job: FlashJob? = null,
         request: suspend () -> Pm3FlashRequest
     ) {
-        readerJob("Flashing Proxmark firmware", "pm3_flash", "Flashing $names…", false, target, tcpHost, tcpPort) { route, output ->
+        val title = "Flashing Proxmark firmware"
+        readerJob(title, "pm3_flash", "Flashing $names…", false, target, tcpHost, tcpPort, job) { route, output ->
             val prepared = withContext(Dispatchers.IO) { request() }
             val result = when (route) {
                 ReaderRoute.Demo -> session.flashOverTcp("demo", 18888, prepared, output)
@@ -1196,8 +1233,15 @@ class SessionController(
                     session.flashOverTcp(route.host, route.port, prepared, output)
                 }
             }
-            if (result.ok) FirmwareStatus.Outcome(true, "Firmware flash finished. Reconnect to resume.")
-            else FirmwareStatus.Outcome(false, result.error ?: "Flash failed")
+            if (result.ok) {
+                val next = listOfNotNull(
+                    NextStep.CONNECT,
+                    NextStep.START_STANDALONE.takeIf { job?.source is FlashSource.Standalone }
+                )
+                FirmwareStatus.Outcome(true, "Firmware flash finished. Reconnect to resume.", next = next)
+            } else {
+                failedJob(result, "Flash failed")
+            }
         }
     }
 
@@ -1232,17 +1276,44 @@ class SessionController(
                 is ReaderRoute.Tcp -> session.oneShotOverTcp(route.host, route.port, operation, output)
             }
             when {
-                !result.ok -> FirmwareStatus.Outcome(false, result.error ?: "$title failed")
+                !result.ok -> failedJob(result, "$title failed")
                 operation is Pm3OneShot.DumpMemory -> {
                     onResourcesChanged?.invoke()
                     val saved = FlashBackups.saved(result.output)
-                    if (saved == null) FirmwareStatus.Outcome(false, "The reader's memory was not saved.")
-                    else FirmwareStatus.Outcome(true, "Saved ${saved.second} bytes to ${saved.first.name}.", saved.first)
+                    if (saved == null) {
+                        FirmwareStatus.Outcome(false, "The reader's memory was not saved.", next = listOf(NextStep.RETRY))
+                    } else {
+                        FirmwareStatus.Outcome(
+                            true, "Saved ${saved.second} bytes to ${saved.first.name}.", saved.first,
+                            listOf(NextStep.SHARE_BACKUP)
+                        )
+                    }
                 }
-                else -> FirmwareStatus.Outcome(true, "The reader is in its bootloader. Flash it, or replug it to start the firmware.")
+                else -> FirmwareStatus.Outcome(
+                    true, "The reader is in its bootloader. Flash it, or replug it to start the firmware.",
+                    next = listOf(NextStep.FLASH)
+                )
             }
         }
     }
+
+    // the client's own messages say why, and what to do about it
+    private fun failedJob(result: Pm3Result, fallback: String): FirmwareStatus.Outcome {
+        val advice = FirmwareDiagnosis.explain(result.output)
+        return FirmwareStatus.Outcome(
+            false, advice?.message ?: result.error ?: fallback, next = advice?.next ?: listOf(NextStep.RETRY)
+        )
+    }
+
+    /** What is known about the connected reader, for choosing and checking firmware. */
+    val readerTraits: ReaderTraits
+        get() = PlatformAdvisor.traits(
+            connected = hardwareConnected,
+            isPm5 = isPm5,
+            capabilities = readerCapabilities,
+            hwVersion = hwVersionText,
+            bluetoothClassic = transport == TransportKind.BLUETOOTH_CLASSIC
+        )
 
     /** Stops the client so the next one is started afresh, after another one was selected. */
     fun restartClient() {
@@ -1316,6 +1387,8 @@ class SessionController(
         }
     }
 
+    private var firmwareStopped = false
+
     private fun appendFirmware(text: String) {
         appendOutput(text)
         firmware.append(text)
@@ -1330,11 +1403,13 @@ class SessionController(
         target: FirmwareTarget,
         tcpHost: String,
         tcpPort: Int,
+        job: FlashJob? = null,
         run: suspend (ReaderRoute, (String) -> Unit) -> FirmwareStatus.Outcome
     ) {
         if (busy) return
         probeJob?.cancel()
-        firmware.start(title, oneShot)
+        firmware.start(title, oneShot, job)
+        firmwareStopped = false
         appendFirmware("\u001B[1;33m[flash]\u001B[0m $intro\n")
         progress = if (oneShot) "$title…" else "Flashing firmware…"
         flashPercent = null
@@ -1348,15 +1423,26 @@ class SessionController(
         }
         task = scope.launch {
             var finished = false
-            var outcome = FirmwareStatus.Outcome(false, "$title was interrupted.")
+            var outcome = FirmwareStatus.Outcome(false, "$title was interrupted.", next = listOf(NextStep.RETRY))
             try {
                 awaitPendingDisconnect()
                 outcome = run(readerRoute(target, tcpHost, tcpPort), output)
                 finished = true
+                // stopped on request: not a fault of the reader or the cable
+                if (firmwareStopped && !outcome.ok) {
+                    outcome = if (oneShot) {
+                        FirmwareStatus.Outcome(false, "Stopped. Nothing was saved or changed.", next = listOf(NextStep.RETRY))
+                    } else {
+                        FirmwareStatus.Outcome(
+                            false, "Stopped before anything was written. The reader waits in its bootloader: flash it, or replug it.",
+                            next = listOf(NextStep.FLASH)
+                        )
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                outcome = FirmwareStatus.Outcome(false, e.message ?: "$title failed")
+                outcome = FirmwareStatus.Outcome(false, e.message ?: "$title failed", next = listOf(NextStep.RETRY))
                 error = outcome.message
             } finally {
                 flushPendingOutput()

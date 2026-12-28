@@ -9,10 +9,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.proxmark.pocket.FileStaging
 import dev.proxmark.pocket.Peer
+import dev.proxmark.pocket.nativebridge.Pm3OneShot
 import dev.proxmark.pocket.terminal.AnsiParser
 import dev.proxmark.pocket.terminal.TerminalLine
 import dev.proxmark.pocket.terminal.TerminalLineBuffer
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** Which reader a firmware job talks to. */
 sealed interface FirmwareTarget {
@@ -26,7 +30,15 @@ sealed interface FirmwareTarget {
 
 /** The running or last flash, reboot or memory dump. Main thread only. */
 class FirmwareStatus {
-    data class Outcome(val ok: Boolean, val message: String, val file: File? = null)
+    data class Outcome(
+        val ok: Boolean,
+        /** What happened, and after a failure what to do about it. */
+        val message: String,
+        /** The backup that was saved. */
+        val file: File? = null,
+        /** What to offer next. */
+        val next: List<NextStep> = emptyList()
+    )
 
     private val buffer = TerminalLineBuffer(maxLines = 300)
     private var answeredPrompt: Long? = null
@@ -44,13 +56,17 @@ class FirmwareStatus {
         private set
     var outcome by mutableStateOf<Outcome?>(null)
         private set
+    /** The running or last flash, so that [FlashJob.after] can change and repeat it. */
+    var job by mutableStateOf<FlashJob?>(null)
+        private set
 
-    fun start(title: String, oneShot: Boolean) {
+    fun start(title: String, oneShot: Boolean, job: FlashJob? = null) {
         buffer.clear()
         lines = emptyList()
         answeredPrompt = null
         waitingForEnter = false
         outcome = null
+        this.job = job
         this.title = title
         this.oneShot = oneShot
     }
@@ -79,17 +95,41 @@ class FirmwareStatus {
         ?.takeIf { "CTRL-C to cancel" in it.raw }
 }
 
+/** One of the user's images, with what it would do to a reader. */
+data class StagedImage(val file: File, val elf: ElfImage)
+
 /** The user's own images, copied where the flasher can read them. */
-class StagedImages(val files: List<File>, val unreadable: List<String>) {
+class StagedImages(
+    val images: List<StagedImage>,
+    val unreadable: List<String>,
+    /** Readable files the flasher would refuse. */
+    val rejected: List<String> = emptyList()
+) {
+    val files: List<File> get() = images.map { it.file }
+
+    /** Why nothing of the selection should be flashed, or null. */
     val error: String?
-        get() = if (unreadable.isEmpty()) null
-        else "Nothing was flashed. Could not read, or larger than 8 MiB: ${unreadable.joinToString(", ")}"
+        get() {
+            val problems = listOfNotNull(
+                unreadable.takeIf { it.isNotEmpty() }?.let {
+                    "Could not read, or larger than 8 MiB: ${it.joinToString(", ")}."
+                },
+                rejected.takeIf { it.isNotEmpty() }?.let {
+                    "Not a firmware image (a 32 bit ARM ELF file): ${it.joinToString(", ")}."
+                }
+            )
+            return if (problems.isEmpty()) null else "Nothing was flashed. ${problems.joinToString(" ")}"
+        }
 }
 
-/** Copies each picked image into its own directory below [root], so equal names stay apart. */
+/**
+ * Copies each picked image into its own directory below [root], so equal names stay
+ * apart, and checks it. Reads files, so not for the main thread.
+ */
 internal fun stageImages(resolver: ContentResolver, uris: List<Uri>, root: File): StagedImages {
-    val files = mutableListOf<File>()
+    val images = mutableListOf<StagedImage>()
     val unreadable = mutableListOf<String>()
+    val rejected = mutableListOf<String>()
     uris.forEachIndexed { index, uri ->
         val name = displayName(resolver, uri)
         val staged = runCatching {
@@ -101,9 +141,14 @@ internal fun stageImages(resolver: ContentResolver, uris: List<Uri>, root: File)
                 maxBytes = FileStaging.MAX_FIRMWARE_BYTES
             )
         }.getOrNull()
-        if (staged != null) files.add(staged) else unreadable.add(name ?: "file ${index + 1}")
+        if (staged == null) {
+            unreadable.add(name ?: "file ${index + 1}")
+        } else {
+            val elf = ElfImage.inspect(staged)
+            if (elf != null) images.add(StagedImage(staged, elf)) else rejected.add(name ?: staged.name)
+        }
     }
-    return StagedImages(files, unreadable)
+    return StagedImages(images, unreadable, rejected)
 }
 
 private fun displayName(resolver: ContentResolver, uri: Uri): String? = runCatching {
@@ -129,10 +174,39 @@ fun parseByteCount(text: String): Long? {
     return value?.takeIf { it in 0..Long.MAX_VALUE / factor }?.times(factor)
 }
 
+/** The typed fields of a backup, checked. [operation] is null while one of them is wrong. */
+data class BackupRequest(
+    val operation: Pm3OneShot.DumpMemory? = null,
+    val addressError: String? = null,
+    val lengthError: String? = null,
+    val nameError: String? = null
+)
+
 /** Flash backups go to their own folder of the workspace. */
 object FlashBackups {
     const val FOLDER = "firmware-backups"
     private val SAVED = Regex("""Saved (\d+) bytes to binary file `([^`]+)`""")
+
+    fun defaultName(now: Date = Date()): String =
+        "flash-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(now)}.bin"
+
+    /** [address] and [length] take decimal or 0x hex, with an optional K or M suffix. */
+    fun request(workspace: File, name: String, address: String, length: String, raw: Boolean): BackupRequest {
+        val start = parseByteCount(address)?.takeIf { it <= 0xFFFF_FFFFL }
+        val size = parseByteCount(length)?.takeIf { it in 1..Pm3OneShot.DumpMemory.MAX_LENGTH }
+        val nameError = if (name.isBlank()) "Name the backup file." else null
+        val operation = if (start != null && size != null && nameError == null) {
+            Pm3OneShot.DumpMemory(file(workspace, name).absolutePath, start, size, raw)
+        } else {
+            null
+        }
+        return BackupRequest(
+            operation,
+            addressError = if (start == null) "A number up to 0xFFFFFFFF." else null,
+            lengthError = if (size == null) "A number from 1 to ${Pm3OneShot.DumpMemory.MAX_LENGTH / 1024 / 1024}M." else null,
+            nameError = nameError
+        )
+    }
 
     fun file(workspace: File, name: String): File {
         val safe = FileStaging.sanitizeFileName(name, "flash.bin")
