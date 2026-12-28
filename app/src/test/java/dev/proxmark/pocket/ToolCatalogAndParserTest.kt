@@ -158,6 +158,8 @@ class ToolCatalogAndParserTest {
         assertTrue(tune.lines.contains("HF at 13.56 MHz" to "24.58 V"))
         assertTrue(tune.lines.contains("LF antenna" to "ok"))
         assertTrue(tune.lines.contains("HF antenna" to "ok"))
+        assertEquals(2, ReportParser.pingMillis(fixture("hw/ping")))
+        assertEquals(null, ReportParser.pingMillis("[!] Ping response timeout"))
         // P1-2: Never fabricate a synthetic Gaussian sweep curve when text-mode `hw tune` has no samples.
         assertTrue("Text-mode hw tune must not fabricate synthetic curve samples", tune.samples.isEmpty())
     }

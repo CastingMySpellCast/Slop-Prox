@@ -1,6 +1,7 @@
 package dev.proxmark.pocket
 
 import dev.proxmark.pocket.terminal.AnsiParser
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -90,6 +91,11 @@ object ReportParser {
             demo = demo
         )
     }
+
+    /** Round trip that `hw ping` measured, rounded up to whole milliseconds. */
+    fun pingMillis(rawOutput: String): Int? =
+        Regex("""Ping response received in ([0-9]+(?:\.[0-9]+)?) ms""").find(AnsiParser.stripAnsi(rawOutput))
+            ?.groupValues?.get(1)?.toDoubleOrNull()?.let { ceil(it).toInt().coerceAtLeast(1) }
 
     private fun verdictText(verdict: String) = if (verdict == "ok") verdict
     else "$verdict: take tags off the antenna, move away from metal and test again"

@@ -1165,7 +1165,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                                 val t0 = System.nanoTime()
                                 val r = session.execute("hw ping") {}
                                 if (!r.ok) throw IOException(r.error ?: "Ping failed")
-                                ((System.nanoTime() - t0 + 999_999) / 1_000_000).toInt().coerceAtLeast(1)
+                                // the client's own timing leaves out the app's process I/O
+                                ReportParser.pingMillis(r.output)
+                                    ?: ((System.nanoTime() - t0 + 999_999) / 1_000_000).toInt().coerceAtLeast(1)
                             }
                         }
                         log("Reply ${index + 1}/$count   $elapsed ms")
