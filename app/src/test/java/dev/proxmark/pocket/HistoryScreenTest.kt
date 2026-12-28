@@ -48,23 +48,24 @@ class HistoryScreenTest {
     private val model get() = ViewModelProvider(ui.activity)[PocketModel::class.java]
     private fun tap(label: String) { ui.onNodeWithText(label).performClick() }
     private fun trash() = ui.onNodeWithContentDescription("Clear history")
-    private fun open(summary: String) { tap("History"); tap(summary) }
+    private fun history() { tap("Cards"); tap("History") }
+    private fun open(summary: String) { history(); tap(summary) }
     private fun back() { ui.onNodeWithContentDescription("Back").performClick() }
     private val prompt = "This permanently removes 3 diagnostic reports."
 
-    @Test fun onlyTheDiagnosticsTabOffersToClear() {
-        tap("History")
-        trash().assertIsDisplayed()
-        tap("Saved Wallet (0)")
+    @Test fun onlyTheReportListOffersToClear() {
+        tap("Cards")
         trash().assertDoesNotExist()
-        tap("Diagnostics (3)")
+        tap("History")
         trash().assertIsDisplayed()
         tap("3 ms average")
         trash().assertDoesNotExist()
+        back()
+        trash().assertIsDisplayed()
     }
 
     @Test fun thePromptNamesTheCountAndCancelKeepsEverything() {
-        tap("History")
+        history()
         trash().performClick()
         ui.onNodeWithText(prompt).assertIsDisplayed()
         tap("Cancel")
@@ -74,21 +75,18 @@ class HistoryScreenTest {
         assertEquals(0, model.reports.size)
         ui.onNodeWithText("No reports yet").assertIsDisplayed()
         trash().assertDoesNotExist()
-        tap("Saved Wallet (0)")
-        trash().assertDoesNotExist()
     }
 
-    @Test fun thePromptAndTheTabSurviveRotation() {
-        tap("History")
+    @Test fun thePromptAndThePageSurviveRotation() {
+        history()
         trash().performClick()
         ui.activityRule.scenario.recreate()
         ui.onNodeWithText(prompt).assertIsDisplayed()
         tap("Cancel")
         assertEquals(3, model.reports.size)
-        tap("Saved Wallet (0)")
         ui.activityRule.scenario.recreate()
-        ui.onNodeWithText("No saved cards yet").assertIsDisplayed()
-        trash().assertDoesNotExist()
+        ui.onNodeWithText("3 ms average").assertIsDisplayed()
+        trash().assertIsDisplayed()
     }
 
     @Test fun aConnectionReportWithNoSamplesStillOpens() {
@@ -99,10 +97,10 @@ class HistoryScreenTest {
 
     @Test fun oneAndSeveralSamplesAreCharted() {
         open("2 ms average")
-        ui.onNodeWithText("#1").assertIsDisplayed()
+        ui.onNodeWithText("7").performScrollTo().assertIsDisplayed()
         ui.onNode(hasText("No samples")).assertDoesNotExist()
         back()
         tap("3 ms average")
-        ui.onNodeWithText("#3").assertIsDisplayed()
+        ui.onNodeWithText("5").performScrollTo().assertIsDisplayed()
     }
 }

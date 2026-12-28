@@ -111,8 +111,8 @@ class VaultActionsTest {
         DumpKind.FLIPPER_RFID to listOf(
             flipper("badge", "EM4100", "01 02 03 04 05"),
             flipper("gate", "H10301", "01 00 2A"),
-            flipper("door", "Indala26", "00 11 22 33 44 55 66 77"),
-            flipper("lift", "IoProxXSF", "00 11 22 33 44 55 66 77")
+            flipper("door", "Indala26", "00 11 22 33"),
+            flipper("lift", "IoProxXSF", "00 11 22 33")
         ),
         DumpKind.PM3_SAMPLES to listOf(file("capture.pm3", "1\n-1\n")),
         DumpKind.TRACE to listOf(file("session.trace", ByteArray(16))),

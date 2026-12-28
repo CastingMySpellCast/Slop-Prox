@@ -7,7 +7,6 @@ import android.net.Uri
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -75,7 +74,7 @@ class PassportImportTest {
     private fun pick(stream: InputStream) {
         val uri = Uri.parse("content://synthetic/photo")
         shadowOf(ui.activity.contentResolver).registerInputStream(uri, stream)
-        ui.onNodeWithText("From a photo").performScrollTo().performClick()
+        ui.onNodeWithText("Use a photo").performScrollTo().performClick()
         ui.waitForIdle()
         val request = shadowOf(ui.activity).nextStartedActivityForResult
         ui.runOnUiThread { shadowOf(ui.activity).receiveResult(request.intent, Activity.RESULT_OK, Intent().setData(uri)) }
@@ -171,7 +170,9 @@ class PassportImportTest {
             override fun close() = closed.countDown()
         })
         assertTrue(reading.await(5, TimeUnit.SECONDS))
-        ui.onNodeWithContentDescription("Back").performClick()
+        ui.waitForIdle()
+        assertTrue(controller.importing)
+        ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
         ui.waitForIdle()
         // the provider still hangs: the screen is free again and the partial copy is gone
         assertNull(controller.working)

@@ -85,10 +85,10 @@ class TagWorkflowEngineTest {
             step2[1].command
         )
         assertTrue(step2[1].isDestructive)
-        // eload needs the same size flag as the dump, or it silently truncates to the --1k default.
+        // eload takes 1K unless told otherwise, so only other sizes are named
         assertTrue(
             step2.any {
-                it.command == "hf mf eload --1k -f /data/user/0/dev.proxmark.pocket/files/.proxmark3/hf-mf-DEADBEEF-dump.bin; hf mf sim --1k -u DEADBEEF"
+                it.command == "hf mf eload -f /data/user/0/dev.proxmark.pocket/files/.proxmark3/hf-mf-DEADBEEF-dump.bin; hf mf sim --1k -u DEADBEEF"
             }
         )
         assertTrue(step2.any { it.command.startsWith("hf mf view -f ") })

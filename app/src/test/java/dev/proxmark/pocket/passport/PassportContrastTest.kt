@@ -2,6 +2,7 @@ package dev.proxmark.pocket.passport
 
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -101,9 +102,10 @@ class PassportContrastTest {
         var card = Color.Unspecified
         ui.setContent {
             PocketTheme(night, style) {
-                background = MaterialTheme.colorScheme.background
+                background = MaterialTheme.colorScheme.surface
                 card = MaterialTheme.colorScheme.surfaceContainerLowest
-                PassportView(controller)
+                // as the app's shell draws every page, which gives text its color
+                Surface(color = MaterialTheme.colorScheme.surface) { PassportView(controller) }
             }
         }
         ui.runOnIdle { controller.open(dir) }
@@ -112,7 +114,7 @@ class PassportContrastTest {
         val failures = mutableListOf<String>()
         val pages = listOf(
             // tab, wanted text, whether it sits on a card
-            Triple("Data page", Regex("^ {2}✓$"), true),
+            Triple("Data page", Regex(" ✓$"), false),
             Triple("Data page", Regex("check digits are valid"), false),
             Triple("Security", Regex("hash-matched|^match$|^not checked$"), false),
             Triple("Files", Regex("^\\d+ B$|^protected$|^unreadable$"), true)
