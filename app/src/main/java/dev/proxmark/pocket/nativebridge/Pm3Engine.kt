@@ -99,6 +99,10 @@ interface Pm3Engine {
     ): Pm3Result
     fun flash(request: Pm3FlashRequest, onChunk: (String) -> Unit): Pm3Result =
         flash(request.port, request.images, request.unlockBootloader, request.force, onChunk)
+    /** Why the reader of the last [open] can't be flashed over BT, BLE or Wi-Fi, null when it can. */
+    val wirelessFlashBlock: String? get() = null
+    /** Why [flash] would refuse [request] without touching the reader, or null. */
+    fun flashRefusal(request: Pm3FlashRequest): String? = null
 }
 
 /**

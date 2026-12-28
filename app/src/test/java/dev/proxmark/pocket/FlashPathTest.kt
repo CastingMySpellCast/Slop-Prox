@@ -8,6 +8,7 @@ import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 import dev.proxmark.pocket.nativebridge.ProcessPm3Engine
 import dev.proxmark.pocket.terminal.AnsiParser
+import dev.proxmark.pocket.transport.AbstractSocketBridge
 import dev.proxmark.pocket.transport.HardwareLink
 import dev.proxmark.pocket.transport.ReconnectableSocketBridge
 import java.io.File
@@ -17,12 +18,15 @@ import java.nio.ByteOrder
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -66,10 +70,17 @@ class FlashPathTest {
         launcher = HostPm3Launcher(root)
         launcher.prepare()
         engine = ProcessPm3Engine(launcher)
+        val bridges = AtomicInteger()
         manager = Pm3SessionManager(
             context = RuntimeEnvironment.getApplication(),
             nativeEngine = engine,
             resourceExtractor = { launcher.homeDir },
+            bridgeFactory = { link, onDisconnect ->
+                val name = "slop_link_${root.name}_${bridges.incrementAndGet()}"
+                val bridge = AbstractSocketBridge(link, onDisconnect, name, RelayBridgeServer(name))
+                bridge.start()
+                bridge.pm3PortSpec to bridge
+            },
             flashBridgeFactory = { provider ->
                 ReconnectableSocketBridge(provider, "slop_test_" + root.name, ::RelayBridgeServer, true)
             }
@@ -118,7 +129,9 @@ class FlashPathTest {
             val type = elf.getInt(at)
             val length = elf.getInt(at + 16)
             if (type == 1 && length > 0) {
-                val address = elf.getInt(at + 12) - 0x00100000
+                val start = elf.getInt(at + 12)
+                // AT32 flash on the Proxmark5, AT91 before it
+                val address = start - if (start >= 0x08000000) 0x08000000 else 0x00100000
                 assertArrayEquals(
                     "${image.name} at $address",
                     elf.array().copyOfRange(elf.getInt(at + 4), elf.getInt(at + 4) + length),
@@ -268,39 +281,127 @@ class FlashPathTest {
         assertFalse(result.ok)
     }
 
+    private fun pm5Image(name: String, platform: String = "pm5-bwm") = File(firmware, "$platform/$name.elf")
+
+    /** A Proxmark5 with the wireless module, whose bootloader listens to it. */
+    private fun pm5(): FlashableReader {
+        val module = File(launcher.shareDir, "resources/proxmark5_ble_wifi_module.bin").readBytes()
+        val version = module.copyOfRange(0x30, 0x50).takeWhile { it != 0.toByte() }.toByteArray().decodeToString()
+        return reader(
+            "chip" to "\"at32\"", "bwm" to true, "bwm_bootrom" to true, "bwm_new_version" to "\"$version\""
+        )
+    }
+
+    // as the app does before it flashes without a cable: connect, then give the link up
+    private fun connect(overWifi: Boolean = false) = runBlocking {
+        if (overWifi) manager.openTcp("127.0.0.1", reader!!.port) {}
+        else manager.openHardwareLink(reader!!.open()!!, {}) {}
+        manager.closeAsync()
+    }
+
+    private fun flashWireless(request: Pm3FlashRequest) =
+        runBlocking { manager.flashWireless({ reader!!.open() }, request) { output.append(it) } }
+
+    private fun flashOverWifi(request: Pm3FlashRequest) =
+        runBlocking { manager.flashOverTcp("127.0.0.1", reader!!.port, request) { output.append(it) } }
+
     @Test
     fun wireless() {
-        val reader = reader("bwm_bootrom" to true)
-        val result = runBlocking {
-            manager.flashWireless({ reader.open() }, request(fullimage)) { output.append(it) }
-        }
+        val reader = pm5()
+        connect()
+        assertNull(manager.wirelessFlashBlock)
+        val result = flashWireless(request(pm5Image("fullimage")))
 
         assertTrue(text(), result.ok)
-        assertFlashed(reader.flash(), fullimage)
+        assertFlashed(reader.flash(), pm5Image("fullimage"))
+        assertTrue(reader.named("ota_end").isNotEmpty())
         assertOneCommandPerWrite()
     }
 
     @Test
     fun overWifi() {
-        val reader = reader("bwm_bootrom" to true)
-        val result = runBlocking {
-            manager.flashOverTcp("127.0.0.1", reader.port, request(fullimage)) { output.append(it) }
-        }
+        val reader = pm5()
+        connect(overWifi = true)
+        val result = flashOverWifi(request(pm5Image("fullimage")))
 
         assertTrue(text(), result.ok)
-        assertFlashed(reader.flash(), fullimage)
+        assertFlashed(reader.flash(), pm5Image("fullimage"))
         assertFalse(manager.isFlashing)
     }
 
+    private fun assertRefused(result: Pm3Result, why: String) {
+        assertFalse(text(), result.ok)
+        assertTrue("${result.error}", why in result.error.orEmpty())
+        assertTrue("the reader was touched", reader!!.named("os_start_flash").isEmpty())
+        assertTrue(reader!!.named("write").isEmpty())
+    }
+
     @Test
-    fun aProxmark5CanLeaveItsFpgaAndWirelessModuleAlone() {
-        val reader = reader("chip" to "\"at32\"", "bwm" to true)
-        val image = File(firmware, "pm5-bwm/fullimage.elf")
-        val result = flash(request(image).copy(skipFpga = true, skipBwm = true))
+    fun otherReadersAreNotFlashedWithoutACable() {
+        val image = request(pm5Image("fullimage"))
+        // a Proxmark3, then a Proxmark5 without the module
+        for (options in listOf(emptyArray(), arrayOf<Pair<String, Any>>("chip" to "\"at32\""))) {
+            reader?.close()
+            reader(*options)
+            assertRefused(flashWireless(image), "Only a Proxmark5")
+            connect()
+            assertNotNull(manager.wirelessFlashBlock)
+            assertRefused(flashWireless(image), "Only a Proxmark5")
+            connect(overWifi = true)
+            assertRefused(flashOverWifi(image), "Only a Proxmark5")
+        }
+    }
+
+    @Test
+    fun aReaderDisconnectedSinceDoesNotCount() {
+        pm5()
+        connect()
+        runBlocking { manager.openOffline() }
+
+        assertRefused(flashWireless(request(pm5Image("fullimage"))), "Only a Proxmark5")
+    }
+
+    @Test
+    fun theBootloaderAndOtherBuildsNeedACable() {
+        pm5()
+        connect()
+        val both = request(pm5Image("bootrom"), pm5Image("fullimage"), unlock = true)
+        assertRefused(flashWireless(both), "bootloader")
+        assertRefused(flashWireless(request(pm5Image("fullimage", "pm5"))), "not firmware for")
+        assertRefused(flashWireless(request(fullimage)), "not firmware for")
+        assertEquals(manager.flashRefusal(both.copy(wireless = true)), flashWireless(both).error)
+        assertNull("USB takes them", manager.flashRefusal(both))
+
+        // the engine refuses on its own, whoever calls it
+        val started = launcher.launched.size
+        val direct = engine.flash(both.copy(port = "socket:none", wireless = true)) {}
+        assertRefused(direct, "bootloader")
+        assertEquals("a flasher was started", started, launcher.launched.size)
+    }
+
+    @Test
+    fun aWifiAddressOtherThanTheConnectedOneIsRefused() {
+        pm5()
+        connect(overWifi = true)
+        val elsewhere = request(pm5Image("fullimage")).copy(port = "tcp:192.0.2.1:18888")
+
+        assertRefused(engine.flash(elsewhere) {}, "Connect to the reader")
+    }
+
+    @Test
+    fun aSlowLinkAfterTheProxmark5FlashIsWaitedFor() {
+        val reader = pm5()
+        var back = 0L
+        val result = flash(request(pm5Image("fullimage"))) { _ ->
+            // the restarted reader needs a USB permission, given after 15 s
+            val restarted = reader.named("reboot").any { it.optString("into") == "os" }
+            if (restarted && back == 0L) back = System.nanoTime() + 15_000_000_000L
+            if (restarted && System.nanoTime() < back) null else reader.open()
+        }
 
         assertTrue(text(), result.ok)
-        assertTrue(reader.named("write").isNotEmpty())
-        assertTrue(reader.named("fpga_start").isEmpty() && reader.named("ota_begin").isEmpty())
+        assertTrue(reader.named("fpga_finish").isNotEmpty())
+        assertTrue(reader.named("ota_end").isNotEmpty())
     }
 
     private fun iCopyXImage(name: String) = File(firmware, "icopyx/$name.elf")

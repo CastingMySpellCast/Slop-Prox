@@ -357,7 +357,7 @@ class EngineReviewTest {
         val output = StringBuffer()
         var result: Pm3Result? = null
         val run = thread {
-            result = engine.flash("tcp:reader:1", listOf("a.elf"), false, false) { output.append(it) }
+            result = engine.flash("socket:reader", listOf("a.elf"), false, false) { output.append(it) }
         }
         flasher.emit("[=] Press ENTER to continue or CTRL-C to")
         flasher.emit(" cancel...\n")
