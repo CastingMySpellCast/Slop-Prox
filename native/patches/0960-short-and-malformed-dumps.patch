@@ -1,0 +1,167 @@
+Card replies and dump files of the wrong size are refused, not read or written past
+
+- an NFC file block or page line without a colon, or with a negative or huge number
+- em4x05, 14b, mfu and iCLASS views of a file shorter than what they decode
+- a Cipurse secure channel reply longer than its buffers, or too short for its MIC
+
+diff --git a/client/src/cipurse/cipursecrypto.c b/client/src/cipurse/cipursecrypto.c
+index ed823d9..1e5ac44 100644
+--- a/client/src/cipurse/cipursecrypto.c
++++ b/client/src/cipurse/cipursecrypto.c
+@@ -456,6 +456,12 @@ void CipurseCAPDURespDecode(CipurseContext_t *ctx, uint8_t *srcdata, size_t srcd
+         return;
+     }
+ 
++    // the reply's length is the card's, and the buffers here hold 260 bytes
++    if (ctx->ResponseSecurity != CPSNone && srcdatalen > sizeof(buf) - 2) {
++        PrintAndLogEx(ERR, "APDU response is too long for the secure channel, %zu bytes", srcdatalen);
++        return;
++    }
++
+     switch (ctx->ResponseSecurity) {
+         case CPSNone:
+             break;
+@@ -491,7 +497,8 @@ void CipurseCAPDURespDecode(CipurseContext_t *ctx, uint8_t *srcdata, size_t srcd
+             CipurseCChannelDecrypt(ctx, srcdata, srcdatalen, buf, &buflen);
+             //PrintAndLogEx(INFO, "data plain[%d]: %s", buflen, sprint_hex(buf, buflen));
+ 
+-            if (buflen == 0) {
++            // it has to hold the status word and the MIC at least
++            if (buflen < 2 + CIPURSE_MIC_LENGTH) {
+                 PrintAndLogEx(ERR, "APDU can't decode crypto stream");
+                 break;
+             }
+diff --git a/client/src/cmdhf14b.c b/client/src/cmdhf14b.c
+index 2246536..53a261a 100644
+--- a/client/src/cmdhf14b.c
++++ b/client/src/cmdhf14b.c
+@@ -3360,6 +3360,13 @@ static int CmdHF14BView(const char *Cmd) {
+         return res;
+     }
+ 
++    // the smallest of these tags has 16 blocks; less than 16 bytes is no dump
++    if (bytes_read < 16) {
++        PrintAndLogEx(FAILED, "Dump file is too small, %zu bytes", bytes_read);
++        free(dump);
++        return PM3_EFILE;
++    }
++
+     uint16_t block_cnt = bytes_read / ST25TB_SR_BLOCK_SIZE;
+ 
+     if (verbose) {
+diff --git a/client/src/cmdhficlass.c b/client/src/cmdhficlass.c
+index adeff77..abecb48 100644
+--- a/client/src/cmdhficlass.c
++++ b/client/src/cmdhficlass.c
+@@ -5693,6 +5693,18 @@ static int CmdHFiClassView(const char *Cmd) {
+         return PM3_EFILE;
+     }
+ 
++    // the decoders read application blocks a short dump does not have
++    if (bytes_read < 2048) {
++        uint8_t *padded = calloc(2048, 1);
++        if (padded == NULL) {
++            free(dump);
++            return PM3_EMALLOC;
++        }
++        memcpy(padded, dump, bytes_read);
++        free(dump);
++        dump = padded;
++    }
++
+     if (verbose) {
+         PrintAndLogEx(INFO, "File size %zu bytes, file blocks %d (0x%x)", bytes_read, (uint16_t)(bytes_read >> 3), (uint16_t)(bytes_read >> 3));
+         PrintAndLogEx(INFO, "Printing blocks from: " _YELLOW_("%02d") " to: " _YELLOW_("%02d"), (startblock == 0) ? 6 : startblock, endblock);
+diff --git a/client/src/cmdlfem4x05.c b/client/src/cmdlfem4x05.c
+index 14541f4..53c5ac9 100644
+--- a/client/src/cmdlfem4x05.c
++++ b/client/src/cmdlfem4x05.c
+@@ -2708,6 +2708,13 @@ static int CmdEM4x05View(const char *Cmd) {
+         return res;
+     }
+ 
++    // the words up to the config word are read below
++    if (bytes_read < (EM_CONFIG_BLOCK + 1) * EM4X05_BLOCK_SIZE) {
++        PrintAndLogEx(FAILED, "Dump file is too small, %zu bytes", bytes_read);
++        free(dump);
++        return PM3_EFILE;
++    }
++
+     uint32_t block0 = bytes_to_num(dump, EM4X05_BLOCK_SIZE);
+     em_tech_type_t cardtype = em_get_card_type(block0);
+     em4x05_print_type(cardtype);
+diff --git a/client/src/fileutils.c b/client/src/fileutils.c
+index a972df0..cfa7369 100644
+--- a/client/src/fileutils.c
++++ b/client/src/fileutils.c
+@@ -2865,12 +2865,16 @@ int loadFileNFC_safe(const char *preferredName, void *data, size_t maxdatalen, s
+                 continue;
+             }
+ 
+-            if (((pageno * MFU_BLOCK_SIZE) + MFU_BLOCK_SIZE) > maxdatalen) {
++            // the number is the file's: it may be negative or far past the buffer
++            if (pageno < 0 || (size_t)pageno >= (maxdatalen - MFU_DUMP_PREFIX_LENGTH) / MFU_BLOCK_SIZE) {
+                 continue;
+             }
+ 
+-            char *p = line;
+-            while (*p++ != ':') {};
++            // a line without a colon, or cut short, has no data
++            char *p = strchr(line, ':');
++            if (p == NULL) {
++                continue;
++            }
+             p++;
+ 
+             if (ft == NFC_DF_MFU) {
+@@ -2891,12 +2895,16 @@ int loadFileNFC_safe(const char *preferredName, void *data, size_t maxdatalen, s
+                 continue;
+             }
+ 
+-            if (((blockno * MFBLOCK_SIZE) + MFBLOCK_SIZE) > maxdatalen) {
++            // the number is the file's: it may be negative or far past the buffer
++            if (blockno < 0 || (size_t)blockno >= (maxdatalen) / MFBLOCK_SIZE) {
+                 continue;
+             }
+ 
+-            char *p = line;
+-            while (*p++ != ':') {};
++            // a line without a colon, or cut short, has no data
++            char *p = strchr(line, ':');
++            if (p == NULL) {
++                continue;
++            }
+             p++;
+ 
+             if (ft == NFC_DF_MFC) {
+@@ -2916,9 +2924,9 @@ int loadFileNFC_safe(const char *preferredName, void *data, size_t maxdatalen, s
+ 
+     // add header length
+     if (ft == NFC_DF_MFC || ft == NFC_DF_PICOPASS) {
+-        *datalen = counter;
++        *datalen = MIN((size_t)counter, maxdatalen);
+     } else if (ft == NFC_DF_MFU) {
+-        *datalen += MFU_DUMP_PREFIX_LENGTH;
++        *datalen = MIN(*datalen + MFU_DUMP_PREFIX_LENGTH, maxdatalen);
+     } else if (ft == NFC_DF_15) {
+ 
+         if ((udata.iso15->pagesCount == 0) || (udata.iso15->bytesPerPage == 0)) {
+@@ -4760,6 +4768,18 @@ int convert_mfu_dump_format(uint8_t **dump, size_t *dumplen, bool verbose) {
+         return PM3_EINVARG;
+     }
+ 
++    // the detection looks past the first pages, which a short file does not have
++    size_t needed = MFU_DUMP_PREFIX_LENGTH + 4 * MFU_BLOCK_SIZE;
++    if (*dumplen < needed) {
++        uint8_t *padded = calloc(needed, 1);
++        if (padded == NULL) {
++            return PM3_EMALLOC;
++        }
++        memcpy(padded, *dump, *dumplen);
++        free(*dump);
++        *dump = padded;
++    }
++
+     mfu_df_e res = detect_mfu_dump_format(dump, verbose);
+ 
+     switch (res) {

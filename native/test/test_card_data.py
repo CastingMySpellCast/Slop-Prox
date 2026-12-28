@@ -603,6 +603,31 @@ class Ndef(Base):
         self.assertIn("BEGIN:VCARD", output)
 
 
+class Files(Base):
+    """Dumps that are cut short or written wrong."""
+
+    def view(self, command, name, content):
+        (self.home / name).write_bytes(content)
+        code, output, _ = self.client("-c", f"{command} -f {name}")
+        self.assertSurvived(code, output)
+        return output
+
+    def test_views_of_a_file_too_short_to_decode(self):
+        for command in ["lf em 4x05 view", "hf 14b view"]:
+            for size in (1, 3):
+                self.assertIn("too small", self.view(command, "d.bin", bytes(size)), (command, size))
+        for size in (48, 63):
+            self.view("hf mfu view", "d.bin", bytes(size))
+        self.view("hf iclass view", "d.bin", b"\xff" * 48)
+
+    def test_nfc_file_lines_that_are_cut_short_or_out_of_range(self):
+        head = b"Filetype: Flipper NFC device\nVersion: 4\n"
+        for kind, word in [(b"Mifare Classic", b"Block"), (b"NTAG/Ultralight", b"Page")]:
+            lines = [word + b" 0", word + b" -100000: " + b"11 " * 16, word + b" 2000000000: 11"]
+            self.view("hf mf view" if word == b"Block" else "hf mfu view", "d.nfc",
+                      head + b"Device type: " + kind + b"\n" + b"\n".join(lines) + b"\n")
+
+
 class Fixes(Base):
     """Card bytes and option values the client used to mishandle."""
 
