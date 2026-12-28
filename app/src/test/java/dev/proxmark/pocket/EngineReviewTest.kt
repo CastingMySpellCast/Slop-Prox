@@ -441,6 +441,57 @@ class EngineReviewTest {
     }
 
     @Test
+    fun aLostLinkIsNoticedThroughItsColorsAndAcrossReads() {
+        lateinit var observer: Pm3Observer
+        val engine = object : StubEngine() {
+            override fun observe(o: Pm3Observer?) {
+                observer = o!!
+            }
+        }
+        val controller = SessionController(RuntimeEnvironment.getApplication(), manager(engine))
+        try {
+            eventually("startup") { controller.resourcesReady }
+            controller.connectTcp("reader", 18888)
+            eventually("the connection") { controller.hardwareConnected && !controller.busy }
+            engine.online = false
+            // as the client prints it, the last word colored; here cut inside the escape code
+            observer.onIdleOutput("[!] \nCommunicating with Proxmark3 device \u001B[3")
+            observer.onIdleOutput("1mfailed\u001B[0m\n")
+            eventually("the disconnect") { !controller.hardwareConnected }
+        } finally {
+            controller.shutdown()
+        }
+    }
+
+    @Test
+    fun goingOfflineAlsoEndsTheClientsOwnReconnect() {
+        val launcher = FakeLauncher()
+        val engine = ProcessPm3Engine(launcher)
+        var result: Pm3Result? = null
+        // not connected: after a lost link the client keeps trying until it is told to stop
+        val open = thread { result = engine.open(null) {} }
+        assertEquals("hw disconnect\n", launcher.client.written.poll(5, TimeUnit.SECONDS))
+        launcher.client.prompt(0)
+        open.join(5000)
+        assertEquals(0, result?.status)
+        launcher.client.finish()
+    }
+
+    @Test
+    fun aFailureReportedWithAMinusIsTheReasonShown() {
+        val launcher = FakeLauncher()
+        val engine = ProcessPm3Engine(launcher)
+        var result: Pm3Result? = null
+        val open = thread { result = engine.open("tcp:reader:18888") {} }
+        assertEquals("hw connect -p tcp:reader:18888\n", launcher.client.written.poll(5, TimeUnit.SECONDS))
+        launcher.client.emit("[=] Session log\n[-] \u001B[31mCould not reach the reader\u001B[0m\n")
+        launcher.client.prompt(-1)
+        open.join(5000)
+        assertEquals("Could not reach the reader", result?.error)
+        launcher.client.finish()
+    }
+
+    @Test
     fun theLastOutputOfACrashedClientIsKept() {
         val release = CountDownLatch(1)
         lateinit var observer: Pm3Observer

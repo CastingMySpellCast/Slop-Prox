@@ -153,6 +153,17 @@ class SessionController(
     private val tuneCarry = StringBuilder()
     private val hudCarry = StringBuilder()
 
+    // the end of the idle output, for a message that arrives in pieces
+    private var idleTail = ""
+
+    // the client colors part of the message, so the escape codes have to go first
+    private fun reportsLostLink(text: String): Boolean {
+        val tail = ANSI.replace(idleTail + text, "")
+        val lost = LINK_LOST in tail
+        idleTail = if (lost) "" else tail.takeLast(LINK_LOST.length)
+        return lost
+    }
+
     private val clientObserver = object : Pm3Observer {
         override fun onEvent(event: Pm3Event) {
             scope.launch { handleClientEvent(event) }
@@ -161,7 +172,7 @@ class SessionController(
         override fun onIdleOutput(text: String) {
             scope.launch {
                 appendOutput(text)
-                if (LINK_LOST in text) syncClientConnection()
+                if (reportsLostLink(text)) syncClientConnection()
             }
         }
 
@@ -1300,6 +1311,7 @@ class SessionController(
         private const val REBOOT_SETTLE_MS = 2_500L
         private const val UNPLUG_OTHERS = "More than one Proxmark is plugged in. Unplug the others to flash."
         private const val LINK_LOST = "Communicating with Proxmark3 device failed"
+        private val ANSI = Regex("\u001B\\[[0-9;]*[A-Za-z]")
 
         /**
          * Splits semicolon-chained Proxmark CLI commands (e.g. `hf mf eload -f dump.bin; hf mf sim --1k`)

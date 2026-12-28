@@ -83,7 +83,10 @@ class ProcessPm3Engine(
             client.ensureStarted(sink)
             if (client.isBusy) stopRunningCommand()
             if (port == null) {
-                if (client.connected) client.execute("hw disconnect", sink, CONNECT_TIMEOUT_MS)
+                // also when already offline: after a lost link the client keeps reconnecting
+                val quiet: (ByteArray) -> Unit = {}
+                val run = client.execute("hw disconnect", if (client.connected) sink else quiet, DISCONNECT_TIMEOUT_MS)
+                if (run.timedOut) client.kill()
                 Pm3Result(0, collector.finish())
             } else {
                 val run = client.execute("hw connect -p $port", sink, CONNECT_TIMEOUT_MS)
@@ -358,13 +361,13 @@ class ProcessPm3Engine(
         }
     }
 
-    private fun lastProblem(output: String): String? = output.lineSequence()
-        .map { ANSI.replace(it, "").trim() }
-        .filter { it.startsWith("[!!]") || it.startsWith("[!]") }
-        .lastOrNull()
-        ?.substringAfter(']')
-        ?.trim()
-        ?.takeIf { it.isNotEmpty() }
+    // errors and warnings first; many failures are only reported with [-]
+    private fun lastProblem(output: String): String? {
+        val lines = output.lineSequence().map { ANSI.replace(it, "").trim() }.toList()
+        fun last(vararg marks: String) = lines
+            .lastOrNull { line -> marks.any(line::startsWith) && line.substringAfter(']').isNotBlank() }
+        return (last("[!!]", "[!]") ?: last("[-]"))?.substringAfter(']')?.trim()
+    }
 
     private companion object {
         const val CONNECT_TIMEOUT_MS = 60_000L
