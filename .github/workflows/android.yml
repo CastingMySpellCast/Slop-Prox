@@ -42,15 +42,15 @@ jobs:
           distribution: temurin
           java-version: '17'
       # The 3D viewer, early because it is quick. The committed viewer.js must be what its sources
-      # build, and the browser tests run on it and on the standalone page. playwright 1.57.0 brings
-      # Chromium 143, the version of the release audit.
+      # build, and the browser tests run on it and on the standalone page. The playwright pin also
+      # fixes the Chromium build; it has to be one that supports the runner's Ubuntu.
       - uses: actions/setup-node@v4
         with:
           node-version: '22.22.0'
       - name: Test the 3D viewer in Chromium
         run: |
           python3 -m venv "$RUNNER_TEMP/viewer-venv"
-          "$RUNNER_TEMP/viewer-venv/bin/pip" install playwright==1.57.0
+          "$RUNNER_TEMP/viewer-venv/bin/pip" install playwright==1.63.0
           "$RUNNER_TEMP/viewer-venv/bin/playwright" install --with-deps chromium
           cd art/viewer
           npm ci
