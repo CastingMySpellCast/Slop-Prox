@@ -297,7 +297,12 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     val telemetry get() = controller.telemetry
 
     // Active native Android Phone NFC task modal (works from Device, Field Mode, Tools, or Vault Editor)
-    var activePhoneNfcTask by mutableStateOf<dev.proxmark.pocket.nfc.PhoneNfcTask?>(null)
+    /** The open Phone NFC sheet. Its state is kept here, so that it survives a recreated activity. */
+    internal var phoneNfcSheet by mutableStateOf<dev.proxmark.pocket.nfc.PhoneNfcSheetState?>(null)
+        private set
+    var activePhoneNfcTask: dev.proxmark.pocket.nfc.PhoneNfcTask?
+        get() = phoneNfcSheet?.request
+        set(task) { phoneNfcSheet = task?.let { dev.proxmark.pocket.nfc.PhoneNfcSheetState(it) } }
 
     // Terminal UI preferences & history
     var terminalWordWrap by mutableStateOf(true)

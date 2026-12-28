@@ -43,6 +43,13 @@ object PocketHceEngine {
         private set
     var payloadLabel by mutableStateOf("https://proxmark.org")
         private set
+    /** What [configureAndStart] was last given, so that the settings sheet opens on it. */
+    var kind by mutableStateOf(NdefDraftKind.URL)
+        private set
+    var primary by mutableStateOf("https://proxmark.org")
+        private set
+    var secondary by mutableStateOf("")
+        private set
     var apduHits by mutableIntStateOf(0)
         private set
     var lastApduSummary by mutableStateOf("")
@@ -51,6 +58,9 @@ object PocketHceEngine {
     fun configureAndStart(kind: NdefDraftKind, primary: String, secondary: String = "") {
         val msg = PhoneNfcProtocol.buildNdefMessageBytes(kind, primary, secondary)
         ndefFileBytes = buildNdefFile(msg)
+        this.kind = kind
+        this.primary = primary
+        this.secondary = secondary
         payloadLabel = if (kind == NdefDraftKind.WIFI) "Wi-Fi: $primary" else primary.trim()
         selectedFile = SelectedFile.NONE
         apduHits = 0

@@ -91,6 +91,10 @@ object PhoneNfcProtocol {
         }
     }
 
+    /** The lines, numbered from 1, that are neither blank nor hex. */
+    fun badHexLines(lines: List<String>): List<Int> =
+        lines.indices.filter { lines[it].isNotBlank() && hexToBytes(lines[it]) == null }.map { it + 1 }
+
     fun bytesToSpacedHex(bytes: ByteArray, offset: Int = 0, len: Int = bytes.size - offset): String {
         if (len <= 0) return ""
         val end = (offset + len).coerceAtMost(bytes.size)

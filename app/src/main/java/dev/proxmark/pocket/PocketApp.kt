@@ -68,9 +68,9 @@ fun PocketApp(app: AppScope) {
         }
     } else Shell(app, pageStates, back)
     PlotWindows(model)
-    model.activePhoneNfcTask?.let { task ->
+    model.phoneNfcSheet?.let { sheet ->
         dev.proxmark.pocket.nfc.PhoneNfcTaskSheet(
-            task = task,
+            sheet = sheet,
             model = model,
             onDismiss = { model.activePhoneNfcTask = null },
             onOpenSavedFile = { saved -> model.openVaultFile(saved) }

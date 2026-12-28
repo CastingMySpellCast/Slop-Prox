@@ -19,6 +19,7 @@ import dev.proxmark.pocket.PhoneNfcScanner
 import dev.proxmark.pocket.tools.DumpInterop
 import dev.proxmark.pocket.tools.KeyDictionaryStore
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class PhoneNfcCapabilities(
     val hasNfcRadio: Boolean,
@@ -149,14 +150,14 @@ object PhoneNfcOperations {
         activity: Activity,
         task: PhoneNfcTask,
         pm3Dir: File,
+        /** Taken by the first tag, so that one attempt runs one operation however often the reader is armed. */
+        handled: AtomicBoolean,
         onProgress: (String) -> Unit,
         onComplete: (PhoneNfcOpResult) -> Unit
     ): () -> Unit {
         val adapter = runCatching { NfcAdapter.getDefaultAdapter(activity) }.getOrNull() ?: return {}
         if (!adapter.isEnabled) return {}
         val flags = readerFlags(task)
-
-        val handled = java.util.concurrent.atomic.AtomicBoolean(false)
         runCatching {
             adapter.enableReaderMode(
                 activity,
@@ -306,6 +307,7 @@ object PhoneNfcOperations {
         if (resume != null) {
             sb.appendLine("[=] Resuming Phone NFC MIFARE Classic Dump: UID ${scan.uidHex} (${resume.completedCount}/$sectorCount already read)")
         } else {
+            task.resumeState?.let { sb.appendLine("[!] This is not the card being resumed (UID ${it.uidCompact}).") }
             sb.appendLine("[=] Phone NFC MIFARE Classic Dump: UID ${scan.uidHex}, $sectorCount sectors ($totalBytes B)")
         }
         sb.appendLine(
@@ -357,10 +359,22 @@ object PhoneNfcOperations {
             savedDumpFile = saved.dump,
             savedKeyFile = saved.keys,
             syncedKeyCount = synced,
-            partialMfcState = result.resumeState(scan.uidCompact).takeUnless { it.isComplete },
+            partialMfcState = resumeAfter(task.resumeState.takeIf { resume == null }, scan.uidCompact, result),
             tagLost = goneAt != null
         )
     }
+
+    /**
+     * What Resume continues from after a read. [other] is the progress on a different card than the one just
+     * read; a card that gave up nothing does not replace it.
+     */
+    internal fun resumeAfter(
+        other: PartialMfcDumpState?,
+        uidCompact: String,
+        result: ClassicDumpResult
+    ): PartialMfcDumpState? =
+        if (other != null && !result.anythingRead) other
+        else result.resumeState(uidCompact).takeUnless { it.isComplete }
 
     private fun runWriteMifareClassic(
         tag: Tag,
@@ -779,33 +793,60 @@ object PhoneNfcOperations {
                 logText = "[-] Raw APDU requires an IsoDep (ISO 14443-4) tag.\n",
                 scan = scan
             )
+        return iso.use { card ->
+            card.connect()
+            card.timeout = 2000
+            runApdus(apduLines, scan, onProgress, card::transceive)
+        }
+    }
+
+    /** Sends each line of hex in turn. Nothing is sent unless every line that is not blank is hex. */
+    internal fun runApdus(
+        apduLines: List<String>,
+        scan: PhoneNfcScanResult,
+        onProgress: (String) -> Unit,
+        transceive: (ByteArray) -> ByteArray
+    ): PhoneNfcOpResult {
+        val bad = PhoneNfcProtocol.badHexLines(apduLines)
+        if (bad.isNotEmpty()) {
+            return PhoneNfcOpResult(
+                ok = false,
+                headline = "Nothing sent: line ${bad.joinToString()} is not hex",
+                logText = "[-] Nothing was sent. Correct line ${bad.joinToString()} and tap again.\n",
+                scan = scan
+            )
+        }
         val sb = StringBuilder()
         sb.appendLine("[=] ISO-DEP APDU Session · UID ${scan.uidHex}")
         var executed = 0
-        iso.use { card ->
-            card.connect()
-            card.timeout = 2000
-            for (line in apduLines) {
-                val cmd = PhoneNfcProtocol.hexToBytes(line) ?: continue
-                executed++
-                onProgress("Sending APDU #$executed…")
-                sb.appendLine("==> ${PhoneNfcProtocol.bytesToSpacedHex(cmd)}")
-                val resp = card.transceive(cmd)
-                if (resp.size >= 2) {
-                    val sw1 = resp[resp.size - 2].toInt() and 0xFF
-                    val sw2 = resp[resp.size - 1].toInt() and 0xFF
-                    val dataHex = if (resp.size > 2) PhoneNfcProtocol.bytesToSpacedHex(resp, 0, resp.size - 2) else "(no data)"
-                    sb.appendLine("<== $dataHex  [${PhoneNfcProtocol.describeStatusWord(sw1, sw2)}]")
-                } else {
-                    sb.appendLine("<== ${PhoneNfcProtocol.bytesToSpacedHex(resp)}")
-                }
+        var failure: Exception? = null
+        for (cmd in apduLines.mapNotNull(PhoneNfcProtocol::hexToBytes)) {
+            onProgress("Sending APDU #${executed + 1}…")
+            sb.appendLine("==> ${PhoneNfcProtocol.bytesToSpacedHex(cmd)}")
+            val resp = try {
+                transceive(cmd)
+            } catch (e: Exception) {
+                failure = e
+                break
+            }
+            executed++
+            if (resp.size >= 2) {
+                val sw1 = resp[resp.size - 2].toInt() and 0xFF
+                val sw2 = resp[resp.size - 1].toInt() and 0xFF
+                val dataHex = if (resp.size > 2) PhoneNfcProtocol.bytesToSpacedHex(resp, 0, resp.size - 2) else "(no data)"
+                sb.appendLine("<== $dataHex  [${PhoneNfcProtocol.describeStatusWord(sw1, sw2)}]")
+            } else {
+                sb.appendLine("<== ${PhoneNfcProtocol.bytesToSpacedHex(resp)}")
             }
         }
+        failure?.let { sb.appendLine("[-] No answer: ${it.message ?: it::class.java.simpleName}") }
         return PhoneNfcOpResult(
-            ok = executed > 0,
-            headline = "Executed $executed APDU(s) on ${scan.uidHex}",
+            ok = failure == null && executed > 0,
+            headline = if (failure == null) "Executed $executed APDU(s) on ${scan.uidHex}"
+            else "The card stopped answering after $executed APDU(s)",
             logText = sb.toString(),
-            scan = scan
+            scan = scan,
+            tagLost = failure != null
         )
     }
 }

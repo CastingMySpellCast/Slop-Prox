@@ -1,16 +1,20 @@
 package dev.proxmark.pocket
 
 import android.nfc.NfcAdapter
+import dev.proxmark.pocket.nfc.ClassicDumper
+import dev.proxmark.pocket.nfc.FakeClassicCard
 import dev.proxmark.pocket.nfc.NdefDraftKind
 import dev.proxmark.pocket.nfc.PhoneNfcOperations
 import dev.proxmark.pocket.nfc.PhoneNfcProtocol
 import dev.proxmark.pocket.nfc.PhoneNfcTask
 import dev.proxmark.pocket.nfc.PocketHceEngine
 import dev.proxmark.pocket.tools.TagWorkflowEngine
+import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -71,6 +75,40 @@ class PhoneNfcAndTelemetryTest {
         assertFalse(parsed, "0F0368568B" in parsed)
         assertEquals("04112233445566", TagWorkflowEngine.parseTag(parsed)!!.uidOrId)
         assertEquals("[+] NDEF: two lines", PhoneNfcScanner.ndefLine("two\r\nlines"))
+    }
+
+    @Test
+    fun aBadLineSendsNoApduAndAFailedOneKeepsTheEarlierReplies() {
+        val scan = PhoneNfcScanResult("01", "01", null, null, listOf("IsoDep"), "card", null)
+        var sent = 0
+        val refused = PhoneNfcOperations.runApdus(listOf("00A4040000", "00 B0 0", "", "9060"), scan, {}) {
+            sent++
+            byteArrayOf(0x90.toByte(), 0x00)
+        }
+        assertEquals(0, sent)
+        assertFalse(refused.ok)
+        assertTrue(refused.headline, "line 2" in refused.headline)
+
+        val cut = PhoneNfcOperations.runApdus(listOf("00A4040000", "", "00B0000000"), scan, {}) {
+            if (++sent > 1) throw IOException("Tag was lost.")
+            byteArrayOf(0x6F, 0x00, 0x90.toByte(), 0x00)
+        }
+        assertFalse(cut.ok)
+        assertTrue(cut.tagLost)
+        assertTrue(cut.logText, "<== 6F 00" in cut.logText && "Tag was lost." in cut.logText)
+    }
+
+    @Test
+    fun aCardThatGaveNothingDoesNotReplaceTheProgressOnAnother() {
+        val factory = listOf(FakeClassicCard.hex("FFFFFFFFFFFF"))
+        val earlier = ClassicDumper.dump(FakeClassicCard().also { it.leaveAfter = 20 }, factory, false)
+            .resumeState("AAAAAAAA")
+        val locked = FakeClassicCard().also {
+            for (sector in 0 until 16) it.setTrailer(sector, "123456123456", FakeClassicCard.TRANSPORT, "654321654321")
+        }
+        val nothing = ClassicDumper.dump(locked, factory, false)
+        assertSame(earlier, PhoneNfcOperations.resumeAfter(earlier, "BBBBBBBB", nothing))
+        assertEquals("BBBBBBBB", PhoneNfcOperations.resumeAfter(null, "BBBBBBBB", nothing)!!.uidCompact)
     }
 
     @Test

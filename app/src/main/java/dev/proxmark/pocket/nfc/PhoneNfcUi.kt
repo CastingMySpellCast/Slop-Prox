@@ -37,6 +37,7 @@ import dev.proxmark.pocket.tools.WriteSource
 import dev.proxmark.pocket.tools.DumpKind
 import dev.proxmark.pocket.tools.CardVault
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Full standalone native Android NFC suite (`Tools → Phone NFC`), sharing the exact same
@@ -393,13 +394,35 @@ private fun NfcActionGroup(items: List<NfcToolRow>) {
 }
 
 /**
+ * What an open Phone NFC sheet holds. [PocketModel] keeps it, so that a rotated or recreated activity shows
+ * the same attempt instead of arming the reader again for the task as it was first asked for.
+ */
+internal class PhoneNfcSheetState(val request: PhoneNfcTask) {
+    /** [request] with the options chosen on the sheet. */
+    var task by mutableStateOf(request)
+    var progress by mutableStateOf<String?>(null)
+    var result by mutableStateOf<PhoneNfcOpResult?>(null)
+    /** Taken by the first tag of an attempt. */
+    var claim by mutableStateOf(AtomicBoolean(false))
+        private set
+
+    /** Another attempt, which only the person asks for. */
+    fun restart(next: PhoneNfcTask) {
+        task = next
+        progress = null
+        result = null
+        claim = AtomicBoolean(false)
+    }
+}
+
+/**
  * Reusable modal bottom sheet executing any [PhoneNfcTask] using Android's `enableReaderMode`,
  * showing live sector/page progress and letting users inspect saved Vault dumps immediately.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PhoneNfcTaskSheet(
-    task: PhoneNfcTask,
+    sheet: PhoneNfcSheetState,
     model: PocketModel,
     onDismiss: () -> Unit,
     onOpenSavedFile: (File) -> Unit = {}
@@ -410,10 +433,10 @@ internal fun PhoneNfcTaskSheet(
     val caps = remember(context) { PhoneNfcOperations.capabilities(context) }
     val pm3Dir = remember(context) { Pm3Resources.pm3Dir(context) }
 
-    var activeTask by remember(task) { mutableStateOf(task) }
-    var progress by remember(task) { mutableStateOf<String?>(null) }
-    var result by remember(task) { mutableStateOf<PhoneNfcOpResult?>(null) }
-    var attemptNonce by remember(task) { mutableIntStateOf(0) }
+    val activeTask = sheet.task
+    val progress = sheet.progress
+    val result = sheet.result
+    val claim = sheet.claim
 
     val dumpIntel by produceState<dev.proxmark.pocket.tools.DumpIntelReport?>(
         initialValue = null,
@@ -427,16 +450,17 @@ internal fun PhoneNfcTaskSheet(
         } else null
     }
 
-    DisposableEffect(activity, caps.hasNfcRadio, caps.nfcEnabled, activeTask, attemptNonce) {
-        val disable = if (activity != null && caps.hasNfcRadio && caps.nfcEnabled && result == null) {
+    DisposableEffect(activity, caps.hasNfcRadio, caps.nfcEnabled, activeTask, claim) {
+        val disable = if (activity != null && caps.hasNfcRadio && caps.nfcEnabled && sheet.result == null) {
             PhoneNfcOperations.startReaderTask(
                 activity = activity,
                 task = activeTask,
                 pm3Dir = pm3Dir,
-                onProgress = { msg -> progress = msg },
+                handled = claim,
+                onProgress = { msg -> sheet.progress = msg },
                 onComplete = { res ->
-                    progress = null
-                    result = res
+                    sheet.progress = null
+                    sheet.result = res
                     model.ingestPhoneNfcOpResult(res)
                 }
             )
@@ -522,8 +546,9 @@ internal fun PhoneNfcTaskSheet(
                                 }
                                 Switch(
                                     checked = cur.exhaustiveKeyB,
+                                    enabled = progress == null,
                                     onCheckedChange = { checked ->
-                                        activeTask = cur.copy(exhaustiveKeyB = checked)
+                                        sheet.task = cur.copy(exhaustiveKeyB = checked)
                                     }
                                 )
                             }
@@ -543,8 +568,9 @@ internal fun PhoneNfcTaskSheet(
                                 }
                                 Switch(
                                     checked = cur.writeBlock0Cuid,
+                                    enabled = progress == null,
                                     onCheckedChange = { checked ->
-                                        activeTask = cur.copy(writeBlock0Cuid = checked)
+                                        sheet.task = cur.copy(writeBlock0Cuid = checked)
                                     }
                                 )
                             }
@@ -562,8 +588,9 @@ internal fun PhoneNfcTaskSheet(
                                 }
                                 Switch(
                                     checked = cur.writeTrailers,
+                                    enabled = progress == null,
                                     onCheckedChange = { checked ->
-                                        activeTask = cur.copy(writeTrailers = checked)
+                                        sheet.task = cur.copy(writeTrailers = checked)
                                     }
                                 )
                             }
@@ -574,7 +601,7 @@ internal fun PhoneNfcTaskSheet(
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
                 else -> {
-                    val res = result!!
+                    val res = result
                     Surface(
                         Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
@@ -614,16 +641,12 @@ internal fun PhoneNfcTaskSheet(
                             )
                         }
                     }
-                    val partial = res.partialMfcState
                     val currentDumpTask = activeTask as? PhoneNfcTask.DumpMifareClassic
+                    // An attempt that failed before reading (another tag, no connection) keeps what was saved.
+                    val partial = res.partialMfcState ?: currentDumpTask?.resumeState?.takeIf { !res.ok }
                     if (partial != null && !partial.isComplete && currentDumpTask != null) {
                         Button(
-                            onClick = {
-                                activeTask = currentDumpTask.copy(resumeState = partial)
-                                result = null
-                                progress = null
-                                attemptNonce++
-                            },
+                            onClick = { sheet.restart(currentDumpTask.copy(resumeState = partial)) },
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("Resume from Sector ${partial.nextRemainingSector + 1} (${partial.completedCount}/${partial.sectorCount} saved)")
@@ -644,14 +667,7 @@ internal fun PhoneNfcTaskSheet(
                             ) { Text("Inspect Dump") }
                         }
                         OutlinedButton(
-                            onClick = {
-                                if (currentDumpTask != null) {
-                                    activeTask = currentDumpTask.copy(resumeState = null)
-                                }
-                                result = null
-                                progress = null
-                                attemptNonce++
-                            },
+                            onClick = { sheet.restart(currentDumpTask?.copy(resumeState = null) ?: activeTask) },
                             modifier = Modifier.weight(1f)
                         ) { Text("Scan Again") }
                     }
@@ -945,7 +961,7 @@ private fun NdefWriterConfigSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ApduConsoleSheet(
+internal fun ApduConsoleSheet(
     onDismiss: () -> Unit,
     onStart: (List<String>) -> Unit
 ) {
@@ -971,21 +987,23 @@ private fun ApduConsoleSheet(
                     AssistChip(onClick = { apduText = hex }, label = { Text(label, fontSize = 11.sp) })
                 }
             }
+            val bad = PhoneNfcProtocol.badHexLines(apduText.lines())
             OutlinedTextField(
                 value = apduText,
                 onValueChange = { apduText = it },
                 label = { Text("Hex APDUs (one per line)") },
                 textStyle = typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                isError = bad.isNotEmpty(),
                 minLines = 3,
                 maxLines = 6,
                 modifier = Modifier.fillMaxWidth()
             )
+            if (bad.isNotEmpty()) {
+                Text("Not hex: line ${bad.joinToString()}", style = typography.bodySmall, color = colorScheme.error)
+            }
             Button(
-                onClick = {
-                    val lines = apduText.lines().map { it.trim() }.filter { it.isNotEmpty() }
-                    if (lines.isNotEmpty()) onStart(lines)
-                },
-                enabled = apduText.isNotBlank(),
+                onClick = { onStart(apduText.lines()) },
+                enabled = apduText.isNotBlank() && bad.isEmpty(),
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Tap Smartcard to Send APDUs") }
         }
@@ -994,10 +1012,10 @@ private fun ApduConsoleSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HceConfigSheet(onDismiss: () -> Unit) {
-    var kind by remember { mutableStateOf(NdefDraftKind.URL) }
-    var primary by remember { mutableStateOf(PocketHceEngine.payloadLabel.ifBlank { "https://proxmark.org" }) }
-    var secondary by remember { mutableStateOf("") }
+internal fun HceConfigSheet(onDismiss: () -> Unit) {
+    var kind by remember { mutableStateOf(PocketHceEngine.kind) }
+    var primary by remember { mutableStateOf(PocketHceEngine.primary) }
+    var secondary by remember { mutableStateOf(PocketHceEngine.secondary) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
@@ -1014,7 +1032,19 @@ private fun HceConfigSheet(onDismiss: () -> Unit) {
                 NdefDraftKind.entries.forEach { opt ->
                     FilterChip(
                         selected = kind == opt,
-                        onClick = { kind = opt },
+                        onClick = {
+                            if (kind != opt) {
+                                // What is stored for this kind, or a blank start as in the NDEF writer.
+                                val stored = opt == PocketHceEngine.kind
+                                kind = opt
+                                primary = when {
+                                    stored -> PocketHceEngine.primary
+                                    opt == NdefDraftKind.URL -> "https://"
+                                    else -> ""
+                                }
+                                secondary = if (stored) PocketHceEngine.secondary else ""
+                            }
+                        },
                         label = { Text(opt.label, fontSize = 12.sp) }
                     )
                 }
