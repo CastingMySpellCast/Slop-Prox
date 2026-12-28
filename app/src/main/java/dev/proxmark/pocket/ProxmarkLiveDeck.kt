@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
@@ -229,7 +230,7 @@ internal fun ProxmarkLiveDeck(
             onClick = {
                 model.navigate(Page.HOME)
             },
-            Modifier.fillMaxWidth(),
+            Modifier.fillMaxWidth().alpha(if (model.canOpen(Page.HOME)) 1f else .5f),
             enabled = model.canOpen(Page.HOME),
             shape = RoundedCornerShape(16.dp),
             color = colorScheme.secondaryContainer,

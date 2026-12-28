@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -161,10 +162,12 @@ private fun ConnectionChip(app: AppScope, cramped: Boolean) {
     }
     // Nothing can be connected while an offline command runs.
     val usable = model.connected || !model.busy
-    if (cramped) IconButton(onClick = connect, enabled = usable) {
+    val dimmed = Modifier.alpha(if (usable) 1f else .5f)
+    if (cramped) IconButton(onClick = connect, modifier = dimmed, enabled = usable) {
         Symbol(if (model.connected) model.transport.icon else R.drawable.ic_link,
             label, tint = if (model.connected) colorScheme.tertiary else colorScheme.onSurfaceVariant)
-    } else Surface(onClick = connect, enabled = usable, shape = Corner.chip, color = colorScheme.surfaceContainer) {
+    } else Surface(onClick = connect, modifier = dimmed, enabled = usable, shape = Corner.chip,
+        color = colorScheme.surfaceContainer) {
         Status(model.signal, label, Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
     }
 }
