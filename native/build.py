@@ -46,6 +46,7 @@ ROOT = NATIVE.parent
 SUBMODULE = ROOT / "third_party" / "proxmark3"
 
 NDK_VERSION = "28.2.13676358"
+CMAKE_VERSION = "3.31.6"
 API = 26
 PYTHON_TAG = "3.11"
 
@@ -417,13 +418,14 @@ class Builder:
         raise SystemExit("Android SDK not found, set ANDROID_HOME or pass --sdk")
 
     def _find_cmake(self):
-        versions = sorted(self.sdk.glob("cmake/*/bin/cmake"),
-                          key=lambda p: [int(x) for x in re.findall(r"\d+", p.parts[-3])])
+        # the version the build is tested with wins over newer ones the SDK happens to have
+        versions = sorted(self.sdk.glob("cmake/*/bin/cmake"), key=lambda p: (
+            p.parts[-3] == CMAKE_VERSION, [int(x) for x in re.findall(r"\d+", p.parts[-3])]))
         if versions:
             return str(versions[-1]), str(versions[-1].with_name("ninja"))
         cmake, ninja = shutil.which("cmake"), shutil.which("ninja")
         if not cmake or not ninja:
-            raise SystemExit("cmake and ninja are needed (sdkmanager 'cmake;3.31.6')")
+            raise SystemExit(f"cmake and ninja are needed (sdkmanager 'cmake;{CMAKE_VERSION}')")
         return cmake, ninja
 
     def run(self, cmd, name, cwd=None, env=None, quiet_failure=False, inherit=True):
