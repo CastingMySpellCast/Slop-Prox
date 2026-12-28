@@ -1,0 +1,94 @@
+hw connect: version block when run by the app, and --wait
+
+diff --git a/client/src/cmdhw.c b/client/src/cmdhw.c
+index 992fe9e..31d3aec 100644
+--- a/client/src/cmdhw.c
++++ b/client/src/cmdhw.c
+@@ -1705,13 +1705,15 @@ static int CmdConnect(const char *Cmd) {
+                   "Connects to a Proxmark3 device via specified serial port.\n"
+                   "Baudrate here is only for physical UART or UART-BT, NOT for USB-CDC or blue shark add-on",
+                   "hw connect -p " SERIAL_PORT_EXAMPLE_H "\n"
+-                  "hw connect -p "SERIAL_PORT_EXAMPLE_H" -b 115200"
++                  "hw connect -p "SERIAL_PORT_EXAMPLE_H" -b 115200\n"
++                  "hw connect -p tcp:0.0.0.0:18888 --wait    -> listen until the device connects, <Enter> gives up"
+                  );
+ 
+     void *argtable[] = {
+         arg_param_begin,
+         arg_str0("p", "port", "<str>", "Serial port to connect to, else retry the last used one"),
+         arg_u64_0("b", "baud", "<dec>", "Baudrate"),
++        arg_lit0("w", "wait", "Wait for the port to appear; with a tcp: port, listen for an incoming connection"),
+         arg_param_end
+     };
+     CLIExecWithReturn(ctx, Cmd, argtable, true);
+@@ -1720,6 +1722,7 @@ static int CmdConnect(const char *Cmd) {
+     int p_len = sizeof(port) - 1; // CLIGetStrWithReturn does not guarantee string to be null-terminated;
+     CLIGetStrWithReturn(ctx, 1, (uint8_t *)port, &p_len);
+     uint32_t baudrate = arg_get_u32_def(ctx, 2, USART_BAUD_RATE);
++    bool wait = arg_get_lit(ctx, 3);
+     CLIParserFree(ctx);
+ 
+     if (baudrate == 0) {
+@@ -1742,14 +1745,22 @@ static int CmdConnect(const char *Cmd) {
+         CloseProxmark(g_session.current_device);
+     }
+ 
+-    // 10 second timeout
+-    OpenProxmark(&g_session.current_device, port, false, 10, false, baudrate);
++    // as `-w` on the command line; accept() itself waits, so no retries then
++    g_conn.listen_for_incoming = wait && (strncmp(port, "tcp:", 4) == 0);
++
++    // 10 second timeout, 20 with --wait
++    OpenProxmark(&g_session.current_device, port, wait && !g_conn.listen_for_incoming, wait ? 20 : 10, false, baudrate);
+ 
+     if (g_session.pm3_present && (TestProxmark(g_session.current_device) != PM3_SUCCESS)) {
+         PrintAndLogEx(ERR, _RED_("ERROR:") " cannot communicate with the Proxmark3\n");
+         CloseProxmark(g_session.current_device);
+         return PM3_ENOTTY;
+     }
++    // the app connects with this command instead of a port on the command line:
++    // show what starting the client with a port shows
++    if (g_session.pm3_present && getenv("PM3_APP_MARKERS") != NULL) {
++        pm3_version_short();
++    }
+     return PM3_SUCCESS;
+ }
+ 
+diff --git a/client/src/uart/uart_posix.c b/client/src/uart/uart_posix.c
+index 50cecc6..8ef1645 100644
+--- a/client/src/uart/uart_posix.c
++++ b/client/src/uart/uart_posix.c
+@@ -36,6 +36,7 @@
+ #include <netdb.h>
+ #include <sys/socket.h>
+ #include <sys/un.h>
++#include <poll.h>
+ #include <errno.h>
+ #include <pthread.h>
+ 
+@@ -50,6 +51,7 @@
+ 
+ #include "comms.h"
+ #include "ui.h"
++#include "util.h"       // kbd_enter_pressed
+ #include "util_posix.h" // msleep
+ 
+ // Taken from https://github.com/unbit/uwsgi/commit/b608eb1772641d525bfde268fe9d6d8d0d5efde7
+@@ -313,7 +315,16 @@ serial_port uart_open(const char *pcPortName, uint32_t speed, bool slient) {
+                 return INVALID_SERIAL_PORT;
+             }
+ 
+-            // blocking accept; interruptible with Ctrl-C
++            // wait for the client; <Enter> or Ctrl-C gives up
++            struct pollfd pfd = {lfd, POLLIN, 0};
++            while (poll(&pfd, 1, 200) == 0) {
++                if (kbd_enter_pressed()) {
++                    PrintAndLogEx(WARNING, "aborted");
++                    close(lfd);
++                    free(sp);
++                    return INVALID_SERIAL_PORT;
++                }
++            }
+             int cfd = accept(lfd, NULL, NULL);
+             close(lfd);
+             if (cfd == -1) {

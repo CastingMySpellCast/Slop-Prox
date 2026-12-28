@@ -1,0 +1,45 @@
+hf tune / lf tune readings reach console_stream() callbacks
+
+diff --git a/client/src/ui.c b/client/src/ui.c
+index bf7f8b3..18f8d26 100644
+--- a/client/src/ui.c
++++ b/client/src/ui.c
+@@ -922,21 +922,34 @@ void print_progress(uint64_t count, uint64_t max, barMode_t style) {
+ 
+     const char *prefix = (g_session.supports_colors) ? "[" _YELLOW_("=") "]" : "[=]";
+ 
++    char line[MAX_PRINT_BUFFER] = {0};
+     switch (style) {
+         case STYLE_BAR: {
+-            printf("\b%c[2K\r%s %s", 27, prefix, cbar);
++            snprintf(line, sizeof(line), "%s %s", prefix, cbar);
+             break;
+         }
+         case STYLE_MIXED: {
+-            printf("\b%c[2K\r%s %s [ %"PRIu64" mV / %2u V / %2u Vmax ]", 27, prefix, cbar, count, (uint32_t)(count / 1000), (uint32_t)(max / 1000));
++            snprintf(line, sizeof(line), "%s %s [ %"PRIu64" mV / %2u V / %2u Vmax ]", prefix, cbar, count, (uint32_t)(count / 1000), (uint32_t)(max / 1000));
+             break;
+         }
+         case STYLE_VALUE: {
+-            printf("%s %"PRIu64" mV / %2u V / %2u Vmax   \r", prefix, count, (uint32_t)(count / 1000), (uint32_t)(max / 1000));
++            snprintf(line, sizeof(line), "%s %"PRIu64" mV / %2u V / %2u Vmax", prefix, count, (uint32_t)(count / 1000), (uint32_t)(max / 1000));
+             break;
+         }
+     }
+-    fflush(stdout);
++
++    // console_stream() callbacks get every reading, a quiet call prints none
++    pthread_mutex_lock(&g_print_lock);
++    output_cb_emit(line, false, true);
++    if ((g_printAndLog & PRINTANDLOG_PRINT) == PRINTANDLOG_PRINT) {
++        if (style == STYLE_VALUE) {
++            printf("%s   \r", line);
++        } else {
++            printf("\b%c[2K\r%s", 27, line);
++        }
++        fflush(stdout);
++    }
++    pthread_mutex_unlock(&g_print_lock);
+     free(bar);
+     free(cbar);
+ }
