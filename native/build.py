@@ -236,12 +236,20 @@ _SMALL = ["PLATFORM_SIZE=256", "PLATFORM_EXTRAS=", "STANDALONE=", "SKIP_HITAG=1"
           "SKIP_DESFIRE_SIM=1"]
 # upstream warns that such a board without the chip may not start
 _NEEDS_FLASH_CHIP = "Only for boards that have the SPI flash chip. Flash the main firmware on its own first."
-# upstream's README: compatible only with the open source firmware of the device itself
-_ICOPYX_WARNING = ("Only for an iCopy-X that runs the open-source iCopy-X firmware (github.com/lab-401/icopy-x). "
-                   "The factory software cannot drive this firmware, so its menus stop working, and there is no "
+# upstream builds one image for both.  The iCopy-X's own software runs its own copy of the client,
+# which refuses firmware of another version
+_ICOPYX_WARNING = ("For a Proxmark3 Max or an iCopy-X. On an iCopy-X the device's own menus are expected to stop "
+                   "working: the factory software is incompatible, and the open-source iCopy-X firmware "
+                   "(github.com/lab-401/icopy-x) needs the Proxmark firmware that matches its client. There is no "
                    "factory image here to go back to. Flashing the bootloader also replaces the factory one.")
+# upstream's README
+_ULTIMATE_WARNING = ("Upstream calls Proxmark3 Ultimate support experimental (unknown hardware). "
+                     "Use it at your own risk.")
 # upstream's Getting_Started_With_PM5.md
 _PM5_PORT = "Connect by the USB-C port next to the button, not the one on the side."
+# upstream clocks the card and counts the radio with the same timer (TMR2), so the SAM loses its clock
+_PM5_SAM = ("Reading cards through a SAM in the smart card slot (hf iclass, seos, mf or mfdes sam) is not "
+            "expected to work with this firmware.")
 
 
 def _platform(name, args, flash_kb=None, warning=None):
@@ -277,7 +285,8 @@ def _pm5():
             name += f" with {', '.join(names[:-1])}{' and ' if len(names) > 1 else ''}{names[-1]}"
             name += " modules" if len(names) > 1 else " module"
         args = ["PLATFORM=PM5", *([f"PLATFORM_EXTRAS={' '.join(extras)}"] if extras else [])]
-        platforms["-".join(["pm5", *(token.lower() for token in extras)])] = _platform(name, args, warning=_PM5_PORT)
+        warning = f"{_PM5_PORT} {_PM5_SAM}" if "SMARTCARD" in extras else _PM5_PORT
+        platforms["-".join(["pm5", *(token.lower() for token in extras)])] = _platform(name, args, warning=warning)
     return platforms
 
 
@@ -292,7 +301,7 @@ PLATFORMS = {
     "easy-256": _platform("Proxmark3 Easy with 256K flash", [*_EASY, *_SMALL], flash_kb=256),
     "icopyx": _platform("iCopy-X / Proxmark3 Max", ["PLATFORM=PM3ICOPYX", "PLATFORM_EXTRAS=FLASH"],
                         warning=_ICOPYX_WARNING),
-    "ultimate": _platform("Proxmark3 Ultimate", ["PLATFORM=PM3ULTIMATE"]),
+    "ultimate": _platform("Proxmark3 Ultimate", ["PLATFORM=PM3ULTIMATE"], warning=_ULTIMATE_WARNING),
     **_pm5(),
 }
 
@@ -1111,7 +1120,7 @@ class Builder:
         # an edit of the code that builds or checks the images rebuilds them, as does another
         # compiler, linker or C library
         code = [inspect.getsource(f) for f in [
-            check_image, firmware_input, Builder.standalone_modes, Builder.arm_env, Builder.firmware_env,
+            check_image, firmware_input, Builder.run, Builder.standalone_modes, Builder.arm_env, Builder.firmware_env,
             Builder.firmware_tree, Builder.platform_defines, Builder.mode_requirements, Builder.build_base,
             Builder.build_modes, Builder.source_checksum, Builder.firmware]]
         toolchain = [subprocess.check_output([f"arm-none-eabi-{tool}", "--version"], text=True).splitlines()[0]
@@ -1120,7 +1129,8 @@ class Builder:
                                           "-x", "c", os.devnull], text=True)
         toolchain.append(re.search(r'_NEWLIB_VERSION "([^"]+)"', macros)[1])
         return digest([tree, code, toolchain, self.commit, self.version_env, self.firmware_mode, NOT_FIRMWARE,
-                       PLATFORMS, MODE_REQUIREMENTS, PM5_REASONS, CHIP_MODES, MODE_WARNINGS, FIRMWARE_FORMAT])
+                       list(PLATFORMS.items()), MODE_REQUIREMENTS, PM5_REASONS, CHIP_MODES, MODE_WARNINGS,
+                       FIRMWARE_FORMAT])
 
     def firmware(self, key):
         destination = self.out / "assets/pm3/firmware"
