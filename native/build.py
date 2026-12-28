@@ -350,6 +350,9 @@ class Builder:
                 raise SystemExit(f"Android NDK not found at {self.ndk} (sdkmanager 'ndk;{NDK_VERSION}')")
             self.tc = next(self.ndk.glob("toolchains/llvm/prebuilt/*/bin"))
             self.cmake, self.ninja = self._find_cmake()
+        # how things are built: a change to it has to rebuild them like a change to what is built
+        ndk = [str(self.ndk), (self.ndk / "source.properties").read_text()] if self.abis else []
+        self.recipe = digest([sha256_file(__file__), *ndk])
         self.src = self.work / "src"
         for directory in (self.work, self.cache, self.logs):
             directory.mkdir(parents=True, exist_ok=True)
@@ -397,9 +400,10 @@ class Builder:
         return True
 
     def step(self, name, inputs, outputs, action):
-        """Runs action unless it already ran with the same inputs."""
+        """Runs action unless it already ran with the same inputs and recipe."""
         stamp = self.work / "stamps" / name
-        key = digest([name, inputs])
+        # not for the source, which the patches alone decide, nor the firmware, whose options are inputs
+        key = digest([name, inputs] if name in ("source", "firmware") else [name, inputs, self.recipe])
         if stamp.is_file() and stamp.read_text() == key and all(Path(o).exists() for o in outputs):
             return key
         log(name)
@@ -536,6 +540,8 @@ class Builder:
                   "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
                   "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
                   f"-DCMAKE_INSTALL_PREFIX={self.prefix(abi)}", "-DCMAKE_INSTALL_LIBDIR=lib",
+                  # asserts hold __FILE__; the toolchain puts its own flags before these
+                  *[f'-DCMAKE_{language}_FLAGS="-ffile-prefix-map={self.work}=pm3"' for language in ("C", "CXX")],
                   *args], f"{abi}-{name}")
         self.run([self.cmake, "--build", build, "--parallel", str(self.jobs)], f"{abi}-{name}")
         self.run([self.cmake, "--install", build], f"{abi}-{name}")
@@ -557,12 +563,14 @@ class Builder:
 
         def images():
             png = self.unpack("libpng", sources / f"libpng-{abi}")
+            # libpng leaves NEON off on 32-bit ARM, the rest of the build takes it for granted
+            neon = ["-DPNG_ARM_NEON=on"] if abi == "armeabi-v7a" else []
             self.cmake_install(abi, "png", png, ["-DPNG_SHARED=OFF", "-DPNG_STATIC=ON", "-DPNG_TESTS=OFF",
-                                                 "-DPNG_TOOLS=OFF"])
+                                                 "-DPNG_TOOLS=OFF", *neon])
             jpeg = self.unpack("jpeg", sources / f"jpeg-{abi}")
-            simd = [] if abi != "x86_64" or shutil.which("nasm") else ["-DWITH_SIMD=OFF"]
+            # x86_64 is assembled by the NDK's yasm; without SIMD the build fails, not just slows down
             self.cmake_install(abi, "jpeg", jpeg, ["-DENABLE_SHARED=OFF", "-DENABLE_STATIC=ON",
-                                                   "-DWITH_TURBOJPEG=OFF", *simd])
+                                                   "-DWITH_TURBOJPEG=OFF", "-DREQUIRE_SIMD=ON"])
             gd = self.unpack("gd", sources / f"gd-{abi}")
             self.cmake_install(abi, "gd", gd, [
                 "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_STATIC_LIBS=ON", "-DENABLE_CPP=OFF", "-DBUILD_TEST=OFF",
@@ -791,7 +799,8 @@ class Builder:
     def extension(self, abi, sources, output, includes=(), defines=(), flags=(), libraries=()):
         python = self.work / abi / "python"
         output.parent.mkdir(parents=True, exist_ok=True)
-        self.run([self.cc(abi), "-shared", "-fPIC", "-O3", f"-I{python}/include/python{PYTHON_TAG}",
+        self.run([self.cc(abi), "-shared", "-fPIC", "-O3", "-DNDEBUG", f"-ffile-prefix-map={self.work}=pm3",
+                  f"-I{python}/include/python{PYTHON_TAG}",
                   *[f"-I{i}" for i in includes], *[f"-D{d}" for d in defines], *flags, *sources,
                   "-Wl,-z,max-page-size=16384", f"-L{python}/jniLibs/{abi}", f"-lpython{PYTHON_TAG}",
                   *libraries, "-o", output], f"{abi}-modules")
@@ -827,7 +836,11 @@ class Builder:
             "OPENSSL_INCLUDE_DIR": f"{python}/include",
             "OPENSSL_LIBS": "ssl_python:crypto_python",
             f"CARGO_TARGET_{upper}_LINKER": str(self.cc(abi)),
-            f"CARGO_TARGET_{upper}_RUSTFLAGS": "-C link-arg=-Wl,-z,max-page-size=16384",
+            # separated by 0x1f, so that paths may hold spaces; keeps the build machine's paths out
+            "CARGO_ENCODED_RUSTFLAGS": "\x1f".join([
+                "-Clink-arg=-Wl,-z,max-page-size=16384",
+                f"--remap-path-prefix={Path(os.environ.get('CARGO_HOME') or Path.home() / '.cargo')}=cargo",
+                f"--remap-path-prefix={self.work}=pm3"]),
             f"CC_{rust.replace('-', '_')}": str(self.cc(abi)),
             f"AR_{rust.replace('-', '_')}": str(self.tc / "llvm-ar"),
         }
@@ -884,9 +897,18 @@ class Builder:
 
             shutil.copy2(NATIVE / "python/pyaudio.py", site / "pyaudio.py")
 
+            if abi == "x86_64":
+                for name in ["Cipher/_raw_aesni", "Hash/_ghash_clmul"]:
+                    if not (site / "Cryptodome" / f"{name}.abi3.so").is_file():
+                        raise SystemExit(f"pycryptodome was built without {name}")
+            # the symbol tables are most of the Rust module's size
+            for module in site.rglob("*.so"):
+                self.run([self.tc / "llvm-strip", "--strip-unneeded", module], f"{abi}-modules")
+
+        rustc = subprocess.run(["rustc", "-V"], capture_output=True, text=True).stdout if shutil.which("rustc") else ""
         inputs = [deps_key, [p[1] for p in PINS.values()], [p[1] for p in WHEELS.values()],
                   sha256_file(NATIVE / "python/pyaudio.py"),
-                  sha256_file(NATIVE / "python/sslcrypto_discovery.py")]
+                  sha256_file(NATIVE / "python/sslcrypto_discovery.py"), rustc]
         return self.step(f"{abi}-modules", inputs,
                          [site / "cryptography/hazmat/bindings/_rust.abi3.so",
                           site / "Cryptodome/Cipher/_raw_aes.abi3.so", site / "pyaudio.py"], build_modules)
@@ -897,6 +919,8 @@ class Builder:
                   "captured = {}\n"
                   "setuptools.setup = lambda **kw: captured.update(kw)\n"
                   "os.chdir(sys.argv[1]); sys.path.insert(0, '.'); sys.argv = ['setup.py', 'build_ext']\n"
+                  # setup.py drops modules whose probes fail with this machine's compiler
+                  "import compiler_opt; compiler_opt.set_compiler_options = lambda *a: None\n"
                   "runpy.run_path('setup.py', run_name='__main__')\n"
                   "print(json.dumps([[e.name, e.sources, e.include_dirs] for e in captured['ext_modules']]))\n")
         venv = self.work / "hostvenv/bin/python"
