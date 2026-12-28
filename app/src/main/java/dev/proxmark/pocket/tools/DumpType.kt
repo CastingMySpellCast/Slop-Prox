@@ -220,7 +220,7 @@ object DumpType {
     }
 
     /** `hf-mf-<UID>-key.bin`, `-key-001.bin`, and the `-key-<suffix>.bin` of `autopwn --suffix`. */
-    private fun isKeyFileName(lower: String): Boolean {
+    fun isKeyFileName(lower: String): Boolean {
         val stem = lower.substringBeforeLast('.')
         return "dump" !in stem && Regex("""(^|[-_])keys?([-_][a-z0-9]+)?$""").containsMatchIn(stem)
     }

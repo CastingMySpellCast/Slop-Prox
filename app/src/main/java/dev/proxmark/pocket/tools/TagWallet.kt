@@ -31,7 +31,10 @@ data class SavedTag(
     val demo: Boolean = false,
     val readCommand: String? = null,
     val infoCommand: String? = null,
-    val cloneTarget: String = "T5577"
+    val cloneTarget: String = "T5577",
+    val magicType: MagicCardType? = null,
+    val passwordLocked: Boolean = false,
+    val t55xxPassword: String? = null
 ) {
     fun toDetectedTag(): DetectedTag = DetectedTag(
         family = family,
@@ -47,7 +50,10 @@ data class SavedTag(
         rawHex = rawHex,
         readCommand = readCommand,
         infoCommand = infoCommand,
-        cloneTarget = cloneTarget
+        cloneTarget = cloneTarget,
+        magicType = magicType,
+        passwordLocked = passwordLocked,
+        t55xxPassword = t55xxPassword
     )
 
     fun toWorkflowContext(currentCapabilities: DeviceCapabilities): WorkflowContext {
@@ -57,6 +63,10 @@ data class SavedTag(
             lastCloneableLfTag = if (detected.cloneCommand != null && detected.frequency != TagFrequency.HF_13_56) detected else null,
             lastDumpFile = dumpFile,
             lastKeyFile = keyFile,
+            // a blank scanned next is offered this card's dump
+            lastHfDump = dumpFile?.takeIf {
+                family == TagFamily.MIFARE_CLASSIC || family == TagFamily.NTAG_ULTRALIGHT
+            }?.let { HfDumpArtifact(family, title, uidOrId, it, keyFile, mifareSizeFlag) },
             capabilities = currentCapabilities
         )
     }
@@ -89,7 +99,10 @@ data class SavedTag(
                 demo = demo,
                 readCommand = tag.readCommand,
                 infoCommand = tag.infoCommand,
-                cloneTarget = tag.cloneTarget
+                cloneTarget = tag.cloneTarget,
+                magicType = tag.magicType,
+                passwordLocked = tag.passwordLocked,
+                t55xxPassword = tag.t55xxPassword
             )
         }
     }
@@ -140,6 +153,9 @@ class TagWalletStore(private val prefs: SharedPreferences) {
                 tag.readCommand?.let { put("readCommand", it) }
                 tag.infoCommand?.let { put("infoCommand", it) }
                 put("cloneTarget", tag.cloneTarget)
+                tag.magicType?.let { put("magicType", it.name) }
+                put("passwordLocked", tag.passwordLocked)
+                tag.t55xxPassword?.let { put("t55xxPassword", it) }
             })
         }
         if (previous != null) {
@@ -182,7 +198,10 @@ class TagWalletStore(private val prefs: SharedPreferences) {
             demo = false,
             readCommand = obj.optString("readCommand").takeIf { it.isNotEmpty() },
             infoCommand = obj.optString("infoCommand").takeIf { it.isNotEmpty() },
-            cloneTarget = obj.optString("cloneTarget").ifEmpty { "T5577" }
+            cloneTarget = obj.optString("cloneTarget").ifEmpty { "T5577" },
+            magicType = MagicCardType.entries.firstOrNull { it.name == obj.optString("magicType") },
+            passwordLocked = obj.optBoolean("passwordLocked"),
+            t55xxPassword = obj.optString("t55xxPassword").takeIf { it.isNotEmpty() }
         )
     }.getOrNull()
 

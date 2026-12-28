@@ -219,7 +219,8 @@ class CardVault(root: File) {
 
     companion object {
         private val DUMP_EXTENSIONS = setOf("bin", "eml", "mfd", "dump", "json", "nfc", "mct")
-        private val NOT_CARD_MEMORY = setOf(
+        /** Kinds of file that are never a card's dump. */
+        internal val NOT_CARD_MEMORY = setOf(
             DumpKind.MIFARE_KEY_FILE, DumpKind.KEY_DICTIONARY, DumpKind.NONCES, DumpKind.SETTINGS,
             DumpKind.DESFIRE_KEYS, DumpKind.MIFARE_PLUS_KEYS, DumpKind.HID_CREDENTIAL
         )

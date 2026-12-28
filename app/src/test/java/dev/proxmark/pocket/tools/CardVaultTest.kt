@@ -177,6 +177,34 @@ class CardVaultTest {
         assertEquals("not json", prefs.getString("saved_tag_wallet_unreadable", null))
     }
 
+    @Test
+    fun theWalletKeepsWhatIsKnownAboutTheCard() {
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("wallet-flags", Context.MODE_PRIVATE)
+        val card = SavedTag(
+            id = "t55", label = "Fob", family = TagFamily.T55XX, frequency = TagFrequency.LF_125,
+            title = "T55xx", summaryBadge = "", uidOrId = "000880E0",
+            magicType = MagicCardType.GEN2_CUID, passwordLocked = true, t55xxPassword = "51243648"
+        )
+        TagWalletStore(prefs).save(listOf(card))
+        val loaded = TagWalletStore(prefs).load().single().toDetectedTag()
+        assertEquals(MagicCardType.GEN2_CUID, loaded.magicType)
+        assertTrue(loaded.passwordLocked)
+        assertEquals("51243648", loaded.t55xxPassword)
+    }
+
+    @Test
+    fun keyFilesOfOtherFamiliesAreNotOfferedAsTheCardsDump() {
+        val folder = Files.createTempDirectory("vault-lookup").toFile()
+        try {
+            File(folder, "hf-mfp-04AABBCCDDEEFF-key.json").writeText("""{"FileType":"mfpkeys"}""")
+            File(folder, "hf-mfdes-04AABBCCDDEEFF-key.json").writeText("""{"FileType":"mfdes"}""")
+            File(folder, "hf-iclass-04AABBCCDDEEFF-key.bin").writeBytes(ByteArray(8))
+            assertNull(SmartKeyring.findExistingVaultCard(folder, "04AABBCCDDEEFF"))
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
     // Saving
 
     @Test

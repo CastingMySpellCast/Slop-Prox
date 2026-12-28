@@ -640,4 +640,16 @@ class TagWorkflowEngineTest {
         val after = ingest(scanned(), "hf mf dump -k ${dump.absolutePath}", "[+] Loaded binary key file `${dump.absolutePath}`")
         assertNull(after.lastKeyFile)
     }
+
+    @Test fun aCardLoadedFromTheWalletStillHasItsDumpToWrite() {
+        val saved = SavedTag(
+            label = "Badge", family = TagFamily.MIFARE_CLASSIC, frequency = TagFrequency.HF_13_56,
+            title = "MIFARE Classic 1K", summaryBadge = "UID DEADBEEF", uidOrId = "DEADBEEF",
+            mifareSizeFlag = "--1k", dumpFile = "/d/hf-mf-DEADBEEF-dump.bin", keyFile = "/d/hf-mf-DEADBEEF-key.bin"
+        )
+        val loaded = saved.toWorkflowContext(DeviceCapabilities(detected = true))
+        val blank = ingest(loaded, "hf mf info", fixture("hf/mf-info-gen1a"))
+        val write = blank.nextSteps().first { it.id == "mf_write_pending_gen1a" }
+        assertEquals("hf mf cload -f /d/hf-mf-DEADBEEF-dump.bin", write.command)
+    }
 }

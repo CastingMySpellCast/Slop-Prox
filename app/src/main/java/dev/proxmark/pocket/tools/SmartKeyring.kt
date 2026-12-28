@@ -246,9 +246,10 @@ object SmartKeyring {
             .filter { f ->
                 // every candidate already matched cleanUid at the listFiles() filter above; classify
                 // by real content (DumpType.identify), not by a filename pattern that a renamed or
-                // oddly-named key file could dodge.
+                // oddly-named key file could dodge. A key file of no known kind still has its name.
                 f.extension.lowercase(Locale.US) in setOf("bin", "mfd", "eml", "json", "nfc", "mct") &&
-                    kinds[f] !in setOf(DumpKind.MIFARE_KEY_FILE, DumpKind.NONCES)
+                    kinds[f] !in CardVault.NOT_CARD_MEMORY &&
+                    !(kinds[f] == DumpKind.UNKNOWN && DumpType.isKeyFileName(f.name.lowercase(Locale.US)))
             }
             // A complete dump before a partial one, then the client's binary form, then the newest.
             .sortedWith(
