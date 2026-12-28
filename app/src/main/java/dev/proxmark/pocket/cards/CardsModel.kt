@@ -32,6 +32,9 @@ import kotlinx.coroutines.withContext
 class CardsModel(application: Application) : AndroidViewModel(application) {
     private val vault = CardVault(Pm3Resources.pm3Dir(application))
 
+    /** The file last asked for: a slower earlier open must not replace it. */
+    private var opening: File? = null
+
     /** The folder shown, relative to the vault; empty for its top. */
     var folder by mutableStateOf("")
         private set
@@ -68,6 +71,7 @@ class CardsModel(application: Application) : AndroidViewModel(application) {
     fun open(file: File): Job = task("Could not open ${file.name}") { show(file) }
 
     fun close() {
+        opening = null
         detail = null
         comparison = null
         comparisonCandidates = emptyList()
@@ -76,6 +80,7 @@ class CardsModel(application: Application) : AndroidViewModel(application) {
     fun compareWith(other: File): Job = task("Could not compare with ${other.name}") {
         val current = detail?.file ?: return@task
         val result = io { vault.compare(current, other) }
+        if (detail?.file != current) return@task
         comparison = result
         if (result == null) message = "Both files must be card dumps the app can read."
     }
@@ -152,7 +157,9 @@ class CardsModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun show(file: File) {
+        opening = file
         val (opened, candidates) = io { vault.open(file) to vault.comparisonCandidates(file) }
+        if (opening != file) return
         detail = opened
         comparisonCandidates = candidates
         comparison = null
