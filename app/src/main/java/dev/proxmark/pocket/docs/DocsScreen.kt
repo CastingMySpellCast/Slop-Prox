@@ -24,7 +24,6 @@ import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,14 +62,6 @@ private fun bundledDocs(context: Context): DocLibrary {
     return DocLibrary(runtime.shareDir)
 }
 
-/** An opened document and where it was last scrolled to. */
-private data class Visit(val path: String, val block: Int, val offset: Int)
-
-private val VisitSaver = listSaver<List<Visit>, Any>(
-    save = { visits -> visits.flatMap { listOf(it.path, it.block, it.offset) } },
-    restore = { values -> values.chunked(3).map { Visit(it[0] as String, it[1] as Int, it[2] as Int) } }
-)
-
 /** The documentation of the bundled client, offline: index, search and reader. */
 @Composable
 fun DocsScreen(onClose: () -> Unit) {
@@ -102,7 +93,7 @@ fun DocsScreen(onClose: () -> Unit) {
 
 @Composable
 internal fun DocsBrowser(library: DocLibrary, onClose: () -> Unit) {
-    var visits by rememberSaveable(stateSaver = VisitSaver) { mutableStateOf(emptyList()) }
+    val history = rememberSaveable(saver = DocsHistory.Saver) { DocsHistory() }
     var query by rememberSaveable { mutableStateOf("") }
     var missing by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -112,8 +103,8 @@ internal fun DocsBrowser(library: DocLibrary, onClose: () -> Unit) {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
     }
 
-    val current = visits.lastOrNull()
-    val back = { if (visits.isEmpty()) onClose() else visits = visits.dropLast(1) }
+    val current = history.current
+    val back = { if (!history.back()) onClose() }
     BackHandler { back() }
 
     if (current == null) {
@@ -138,7 +129,7 @@ internal fun DocsBrowser(library: DocLibrary, onClose: () -> Unit) {
                     for ((section, entries) in library.sections) {
                         item(key = "section $section") { SectionLabel(section) }
                         items(entries, key = { it.path }) { entry ->
-                            DocRow(entry.title, entry.path) { visits = listOf(Visit(entry.path, 0, 0)) }
+                            DocRow(entry.title, entry.path) { history.start(entry.path) }
                         }
                     }
                 } else {
@@ -147,7 +138,7 @@ internal fun DocsBrowser(library: DocLibrary, onClose: () -> Unit) {
                         item { Text("Nothing found.", Modifier.padding(8.dp), color = colorScheme.onSurfaceVariant) }
                     }
                     items(found.orEmpty()) { hit ->
-                        DocRow(hit.entry.title, hit.snippet) { visits = listOf(Visit(hit.entry.path, hit.block, 0)) }
+                        DocRow(hit.entry.title, hit.snippet) { history.start(hit.entry.path, hit.block) }
                     }
                 }
             }
@@ -155,39 +146,20 @@ internal fun DocsBrowser(library: DocLibrary, onClose: () -> Unit) {
     } else {
         val document = remember(current.path, library) { library.document(current.path) }
         val title = remember(current.path) { library.entries.firstOrNull { it.path == current.path }?.title ?: current.path.substringAfterLast('/') }
-        key(visits.size, current.path) {
-            val state = remember { LazyListState(current.block, current.offset) }
-            var jump by remember { mutableStateOf<Int?>(null) }
-            LaunchedEffect(jump) {
-                jump?.let {
-                    state.scrollToItem(it)
-                    jump = null
-                }
-            }
+        key(history.depth, current.path) {
             val open: (String) -> Unit = { link ->
-                when (val target = library.resolve(current.path, link)) {
+                when (val target = history.follow(library, link)) {
                     is DocTarget.Web -> browse(target.url)
                     is DocTarget.Upstream -> missing = target.path
                     DocTarget.Nothing -> {}
-                    is DocTarget.Document -> {
-                        val found = library.block(target)
-                        if (found == null) Toast.makeText(context, sectionMissing(target), Toast.LENGTH_SHORT).show()
-                        val there = found ?: 0
-                        if (target.path == current.path && found == null) {
-                            // stays where the reader is
-                        } else if (target.path == current.path) {
-                            jump = there
-                        } else {
-                            val here = Visit(current.path, state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset)
-                            visits = visits.dropLast(1) + here + Visit(target.path, there, 0)
-                        }
-                    }
+                    is DocTarget.Document ->
+                        if (library.block(target) == null) Toast.makeText(context, sectionMissing(target), Toast.LENGTH_SHORT).show()
                 }
             }
-            Page(title, back, onIndex = { visits = emptyList() }) {
+            Page(title, back, onIndex = history::index) {
                 SelectionContainer {
                     LazyColumn(
-                        Modifier.fillMaxSize().testTag("docs_page"), state,
+                        Modifier.fillMaxSize().testTag("docs_page"), history.list,
                         PaddingValues(16.dp, 4.dp, 16.dp, 32.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
