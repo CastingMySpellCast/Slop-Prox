@@ -33,6 +33,8 @@ class Pm3Client(
     data class Exec(val status: Int, val exited: Boolean, val timedOut: Boolean = false)
 
     private class Run(val line: String, val sink: (ByteArray) -> Unit) {
+        // the command runs a script that reads lines, which Enter would answer
+        var readsLines = false
         var status = 0
         // a prompt only ends the command once its status came: a stray Enter
         // (a late cancel) makes the client print a prompt without one
@@ -129,6 +131,7 @@ class Pm3Client(
         try {
             ensureStarted(sink)
             val run = Run(line, sink)
+            run.readsLines = InputPrompts.readsTypedLines(line, launcher.userDir, launcher.shareDir)
             lock.withLock {
                 while (state != State.IDLE && state != State.STOPPED) changed.await()
                 if (state == State.STOPPED) return Exec(EXITED, exited = true)
@@ -209,7 +212,8 @@ class Pm3Client(
     }
 
     // lock is held
-    private fun answers(run: Run): Boolean = !run.done && (run.answered || asked(run) != null)
+    private fun answers(run: Run): Boolean =
+        !run.done && (!run.draining && run.readsLines || run.answered || asked(run) != null)
 
     // lock is held
     private fun readsLines(run: Run): Boolean =

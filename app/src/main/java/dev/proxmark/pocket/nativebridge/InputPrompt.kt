@@ -1,5 +1,7 @@
 package dev.proxmark.pocket.nativebridge
 
+import java.io.File
+
 /** A key a running command reads by itself, rather than a line of text. */
 enum class Pm3Key(val bytes: String) {
     ENTER("\n"),
@@ -29,7 +31,25 @@ object InputPrompts {
     fun readsArrowKeys(command: String): Boolean = command.trim().lowercase().startsWith("hf iclass tagsim")
 
     /** Scripts read typed lines; the client's own commands only do where they ask. */
-    fun isScript(command: String): Boolean = command.trim().lowercase().startsWith("script run ")
+    fun isScript(command: String): Boolean = scriptName(command) != null
+
+    // the client takes unambiguous abbreviations
+    private fun scriptName(command: String): String? =
+        scriptRun.find(command.trim())?.groupValues?.get(1)
+
+    /**
+     * Whether [command] runs a Lua or Python script whose source reads lines, such as
+     * "press Enter to program the card". An Enter meant to stop it could answer instead.
+     */
+    fun readsTypedLines(command: String, userDir: File, shareDir: File): Boolean {
+        val name = scriptName(command) ?: return false
+        return listOf(Triple("luascripts", ".lua", luaRead), Triple("pyscripts", ".py", pythonRead)).any { (dir, suffix, read) ->
+            val file = if (name.endsWith(suffix, ignoreCase = true)) name else name + suffix
+            listOf(File(userDir, file), File(userDir, "$dir/$file"), File(shareDir, "$dir/$file"))
+                .plus(listOfNotNull(File(file).takeIf { it.isAbsolute }))
+                .any { it.isFile && it.length() < MAX_SCRIPT && read.containsMatchIn(it.readText()) }
+        }
+    }
 
     /**
      * [tail] is the output [command] printed last, escape codes and all. Null while the
@@ -46,8 +66,8 @@ object InputPrompts {
         val before = lines.dropLast(1).map { it.trimEnd('\r').substringAfterLast('\r').trim() }
             .filter { it.isNotEmpty() }
         val focus = open.ifEmpty { before.lastOrNull() ?: return null }
-        // utils.input asks on the line above its " > "
-        val question = if (focus == ">") before.lastOrNull() ?: focus else focus
+        // utils.input asks on the line above its " > ", other scripts above " --> "
+        val question = if (focus == ">" || focus == "-->") before.lastOrNull() ?: focus else focus
         val asked = question.lowercase()
         val waiting = open.isNotEmpty()
 
@@ -75,6 +95,11 @@ object InputPrompts {
         }
     }
 
+    private const val MAX_SCRIPT = 1_000_000L
+    private val scriptRun = Regex("""^sc(?:r(?:i(?:pt?)?)?)?\s+r(?:un?)?\s+(\S+)""")
+    // utils.confirm wants a y or n, so only the script's own reads count
+    private val luaRead = Regex("""\bio\.read\s*\(""")
+    private val pythonRead = Regex("""(?<![\w.])input\s*\(""")
     private val escapes = Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]|\u001B\\][^\u0007\u001B]*(?:\u0007|\u001B\\\\)")
     private val yesNo = Regex("""\[y/n]|\(y/n\)|\(y or n\)|y\(es\)/n\(o\)""")
     private val pressEnter = Regex("""\benter>?\s+to\s+(continue|program|write|create|retry)\b|\bpress\s+<?enter>?\s*(\.{2,}|$)""")

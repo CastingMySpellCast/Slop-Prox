@@ -93,6 +93,20 @@ class ConsoleInputTest {
         assertNull(answers("", "script run x"))
     }
 
+    @Test
+    fun stopKnowsWhichScriptsReadLines() {
+        val share = launcher.shareDir
+        fun reads(command: String) = InputPrompts.readsTypedLines(command, launcher.userDir, share)
+        assertTrue(reads("script run lf_hid_bulkclone -x 1"))
+        assertTrue(reads("scr r lf_t55xx_fix.lua"))
+        assertTrue(reads("script run paxton_net"))
+        // these are stopped with Enter, as their own text says
+        assertFalse(reads("script run hf_mf_keycheck"))
+        assertFalse(reads("script run hf_14a_simapdu"))
+        assertFalse(reads("script run nothing_here"))
+        assertFalse(reads("hf 14a sim -t 1"))
+    }
+
     private fun script(name: String, text: String) {
         File(launcher.userDir, "luascripts").mkdirs()
         File(launcher.userDir, "luascripts/$name.lua").writeText(text)
@@ -144,6 +158,17 @@ class ConsoleInputTest {
         assertFalse(running.finish(), "programmed" in running.output)
         assertTrue("The client is ended instead", exits.isNotEmpty())
         assertTrue(engine.execute("wiegand list").output.contains("H10301"))
+    }
+
+    @Test
+    fun stopNeverAnswersAQuestionWordedItsOwnWay() {
+        script("own", "print('Put the card down, then carry on')\nio.read()\nprint('programmed')\n")
+        val running = Running("script run own").await("carry on")
+        assertNull("The text alone does not say it asks", engine.inputPrompt)
+        assertTrue(engine.enterAnswers)
+        engine.cancel()
+        assertFalse(running.finish(), "programmed" in running.output)
+        assertTrue(exits.isNotEmpty())
     }
 
     @Test
