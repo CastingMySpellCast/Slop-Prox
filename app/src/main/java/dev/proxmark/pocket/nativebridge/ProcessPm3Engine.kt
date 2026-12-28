@@ -20,8 +20,6 @@ class ProcessPm3Engine(
     @Volatile private var flashing = false
     // the flasher asks before it writes anything with an outdated bootloader
     @Volatile private var awaitingConfirmation = false
-    // the client keeps reopening a lost link until `hw disconnect`
-    @Volatile private var hadLink = false
     @Volatile private var observer: Pm3Observer? = null
 
     override val isNativeAvailable: Boolean get() = launcher.unavailableReason == null
@@ -63,7 +61,6 @@ class ProcessPm3Engine(
                 val run = client.execute("hw connect -p $port", sink, CONNECT_TIMEOUT_MS)
                 val output = collector.finish()
                 if (client.connected) {
-                    hadLink = true
                     Pm3Result(0, output)
                 } else {
                     if (run.timedOut) client.kill()
@@ -90,10 +87,7 @@ class ProcessPm3Engine(
             val run = client.execute("hw connect --wait -p $port", sink)
             val output = collector.finish()
             when {
-                client.connected -> {
-                    hadLink = true
-                    Pm3Result(0, output)
-                }
+                client.connected -> Pm3Result(0, output)
                 "invalid option \"--wait\"" in ANSI.replace(output, "") -> Pm3Result(
                     -1,
                     output,
@@ -114,9 +108,7 @@ class ProcessPm3Engine(
     override fun close() {
         if (!client.isRunning) return
         if (client.isBusy && !stopRunningCommand()) return
-        // also when already offline, to stop the client looking for a link it lost
-        if (!client.connected && !hadLink) return
-        hadLink = false
+        // also when already offline: it ends the client's background reconnect
         runCatching {
             if (client.execute("hw disconnect", {}, DISCONNECT_TIMEOUT_MS).timedOut) client.kill()
         }
@@ -144,8 +136,6 @@ class ProcessPm3Engine(
         return try {
             val run = client.execute(command, { collector.onOutputBytes(it, it.size) })
             val output = collector.finish()
-            // a typed `hw connect` opens a link too
-            if (client.connected) hadLink = true
             val error = when {
                 run.exited -> "The client stopped. It restarts with the next command."
                 run.status != 0 -> lastProblem(output)
