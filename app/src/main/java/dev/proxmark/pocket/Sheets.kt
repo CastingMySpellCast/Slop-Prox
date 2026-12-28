@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import dev.proxmark.pocket.transport.UsbAdapters
 import dev.proxmark.pocket.transport.UsbReaderDevice
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -144,7 +145,8 @@ private fun ColumnScope.UsbPickerBody(
 ) {
     Text("USB OTG Serial Readers", style = typography.titleMedium, fontWeight = FontWeight.SemiBold)
     Text(
-        "Connect a Proxmark3 RDV4, PM3 Easy, Generic, or Proxmark5 with a USB-C / OTG cable. Works without root.",
+        "Connect a Proxmark3 RDV4, PM3 Easy, Generic, or Proxmark5 with a USB-C / OTG cable, or reach its UART " +
+            "through a CP210x, FTDI, CH34x or PL2303 serial adapter. Works without root.",
         Modifier.padding(top = 6.dp, bottom = 16.dp),
         style = typography.bodyMedium,
         color = colorScheme.onSurfaceVariant
@@ -157,7 +159,7 @@ private fun ColumnScope.UsbPickerBody(
             color = colorScheme.surfaceContainerLowest
         ) {
             Text(
-                "No USB serial reader detected. Plug in your Proxmark and tap Refresh.",
+                "No USB serial device detected. Plug in your Proxmark or a serial adapter and tap Refresh.",
                 Modifier.padding(16.dp),
                 style = typography.bodyMedium,
                 color = colorScheme.onSurfaceVariant
@@ -175,7 +177,7 @@ private fun ColumnScope.UsbPickerBody(
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(reader.name, style = typography.titleMedium)
                         Text(
-                            "USB ${reader.vidPid}" + if (reader.isKnownProxmark) "  ·  Proxmark" else "  ·  CDC-ACM",
+                            "USB ${reader.vidPid}  ·  ${reader.description}",
                             style = typography.bodySmall,
                             color = colorScheme.onSurfaceVariant
                         )
@@ -184,6 +186,19 @@ private fun ColumnScope.UsbPickerBody(
                 }
             }
             Spacer(Modifier.height(3.dp))
+        }
+    }
+    if (devices.any { it.adapter != null }) {
+        Text("Serial adapter baud rate", Modifier.padding(top = 12.dp), style = typography.titleSmall)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+            UsbAdapters.BAUD_RATES.forEach { rate ->
+                FilterChip(
+                    selected = model.adapterBaud == rate,
+                    onClick = { model.selectAdapterBaud(rate) },
+                    label = { Text(rate.toString()) },
+                    modifier = Modifier.padding(end = 8.dp)
+                )
+            }
         }
     }
     Spacer(Modifier.height(10.dp))
