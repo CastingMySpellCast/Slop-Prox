@@ -345,23 +345,24 @@ fun Commands(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = if (interactiveStdin) colorScheme.tertiaryContainer else colorScheme.primaryContainer,
-                    modifier = Modifier.weight(1f, fill = false)
-                ) {
-                    Text(
-                        if (interactiveStdin) "stdin>" else "[${model.promptTag}] pm3>",
-                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = if (interactiveStdin) colorScheme.onTertiaryContainer else colorScheme.onPrimaryContainer
-                    )
+                // the prompt gets all the room the buttons leave
+                Box(Modifier.weight(1f)) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (interactiveStdin) colorScheme.tertiaryContainer else colorScheme.primaryContainer
+                    ) {
+                        Text(
+                            if (interactiveStdin) "stdin>" else "[${model.promptTag}] pm3>",
+                            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = if (interactiveStdin) colorScheme.onTertiaryContainer else colorScheme.onPrimaryContainer
+                        )
+                    }
                 }
-                Spacer(Modifier.weight(1f))
                 TextButton(
                     onClick = { model.showCommandBrowser = true },
                     contentPadding = PaddingValues(horizontal = 6.dp)
