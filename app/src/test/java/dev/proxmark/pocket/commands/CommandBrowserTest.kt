@@ -190,6 +190,7 @@ class CommandBrowserTest {
                 "hf mf rdbl --blk 0 -k FFFFFFFFFFFF   -> read block 0",
                 "hf iclass sim -t 2                  --> execute loclass attack online part",
                 "data qrcode -f <filename>",
+                "lf em 4x70 calc --rnd 45F54ADA252AAC (pm3 test key)",
                 "Card must be on the antenna",
                 "",
                 "clear the buffer first"
@@ -199,7 +200,8 @@ class CommandBrowserTest {
         assertEquals(CommandNote("hf mf rdbl --blk 0 -k FFFFFFFFFFFF", "read block 0", true, true), notes[0])
         assertEquals(CommandNote("hf iclass sim -t 2", "execute loclass attack online part", true, true), notes[1])
         assertEquals(CommandNote("data qrcode -f <filename>", isExample = true), notes[2])
-        assertEquals(listOf(false, false), notes.drop(3).map { it.isExample })
+        assertEquals(CommandNote("lf em 4x70 calc --rnd 45F54ADA252AAC", "pm3 test key", true, true), notes[3])
+        assertEquals(listOf(false, false), notes.drop(4).map { it.isExample })
         val all = catalog.commands.values.flatMap { CommandNotes.parse(it.notes, catalog.commands.keys) }
         assertTrue(all.count { it.runnable } > 2000)
         assertTrue(all.none { it.runnable && '<' in it.text })

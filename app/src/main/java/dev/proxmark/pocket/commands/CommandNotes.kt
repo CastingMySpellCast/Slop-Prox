@@ -13,17 +13,22 @@ data class CommandNote(
 
 object CommandNotes {
     private val arrow = Regex("""\s+(?:-+>|<-+)\s*""")
-    // <hex>, [tci], "04AABB..." and ".bin|.eml" stand for something to type
-    private val placeholder = Regex("""<[^>]*>|\[|\.\.\.|\|""")
+    // some remarks follow in brackets: "--rnd 45F5 (pm3 test key)"
+    private val bracketed = Regex("""\s+\(([^()]*)\)$""")
+    // <hex>, [tci], "04AABB...", ".bin|.eml" and "(on/off)" stand for something to type
+    private val placeholder = Regex("""<[^>]*>|\[|\.\.\.|\||\([^()]*/[^()]*\)""")
 
     /** [notes] with the examples told apart: lines that start with a command of [commands]. */
     fun parse(notes: List<String>, commands: Set<String>): List<CommandNote> = notes.filter { it.isNotBlank() }.map { note ->
         val found = arrow.find(note)
-        val line = (if (found == null) note else note.substring(0, found.range.first)).trim()
+        var line = (if (found == null) note else note.substring(0, found.range.first)).trim()
         if (!isCommand(line, commands)) return@map CommandNote(note.trim())
+        val remark = bracketed.find(line)
+        if (remark != null) line = line.substring(0, remark.range.first)
         CommandNote(
             text = line,
-            comment = found?.let { note.substring(it.range.last + 1).trim() }.orEmpty(),
+            comment = listOfNotNull(remark?.groupValues?.get(1), found?.let { note.substring(it.range.last + 1).trim() })
+                .filter { it.isNotEmpty() }.joinToString(", "),
             isExample = true,
             runnable = !placeholder.containsMatchIn(line) && line.count { it == '"' } % 2 == 0 &&
                 line.count { it == '\'' } % 2 == 0

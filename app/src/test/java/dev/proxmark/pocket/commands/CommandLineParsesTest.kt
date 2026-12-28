@@ -126,6 +126,30 @@ class CommandLineParsesTest {
         assertTrue("Only $lines lines", lines > 100)
     }
 
+    @Test
+    fun examplesOfferedAsRunnableAreAcceptedByTheClient() {
+        val catalog = CommandCatalog.parse(launcher.commandsFile.readText())
+        val dump = CommandDump.parse(run(CommandDump.COMMAND))
+        var lines = 0
+        val problems = mutableListOf<String>()
+        for (doc in catalog.commands.values) {
+            for (note in CommandNotes.parse(doc.notes, catalog.commands.keys).filter { it.runnable }) {
+                // only the first command of a chain could be probed, the rest would run
+                if (';' in note.text) continue
+                val words = note.text.split(' ').filter { it.isNotEmpty() }
+                val name = (minOf(words.size, 5) downTo 1).map { words.take(it).joinToString(" ") }
+                    .first { it in catalog.commands }
+                if (name == "script run" || dump.available[name] == false) continue
+                lines++
+                val line = (listOf(name) + words.drop(name.split(' ').size)).joinToString(" ")
+                if (name !in wrongExamples) refusal(line, name)?.let { problems += "${note.text}\n$it" }
+            }
+        }
+        println("Checked $lines examples")
+        assertEquals(problems.joinToString("\n"), 0, problems.size)
+        assertTrue("Only $lines examples", lines > 2000)
+    }
+
     /** Every option at once, only the required ones, and each option alone after those. */
     private fun variants(form: CommandForm): List<Pair<CommandForm, Map<String, List<String>>>> {
         val settable = form.options.filter { it.kind != OptionKind.NOTE }
@@ -162,6 +186,11 @@ class CommandLineParsesTest {
 
     private companion object {
         const val UNKNOWN = "--pm3parsecheck"
+        // the client's own help has an example its parser refuses
+        val wrongExamples = setOf(
+            "data setgraphmarkers", "hf 14a apdu", "hf 15 slixprotectpage", "hf epa sim", "hf felica auth2",
+            "hf fmcos tidcreatedf", "hf fudan rdbl", "hf mfdes mad", "hf secc sniff"
+        )
         val rdv4Lacks = setOf("data gensignal", "data test_ss8", "data test_ss32", "data test_ss32s", "hf seos sim", "hw lcd", "hw lcdreset")
         // what argtable and the client say about arguments they cannot take
         val problem = Regex(
