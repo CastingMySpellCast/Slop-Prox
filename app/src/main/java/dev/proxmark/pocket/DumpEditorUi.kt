@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nativebridge.WorkspaceEntry
+import dev.proxmark.pocket.tools.CardVault
 import dev.proxmark.pocket.tools.AccessBitsPreset
 import dev.proxmark.pocket.tools.DumpDiff
 import dev.proxmark.pocket.tools.DumpDiffResult
@@ -30,7 +31,6 @@ import dev.proxmark.pocket.tools.DumpType
 import dev.proxmark.pocket.tools.MifareAccess
 import dev.proxmark.pocket.tools.MifareDumpSummary
 import dev.proxmark.pocket.tools.StructuredDump
-import dev.proxmark.pocket.tools.VaultActions
 import dev.proxmark.pocket.tools.VaultFile
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -67,7 +67,11 @@ internal fun WorkspaceInspectorSheet(
 
     // Identification and the lossless form of the dump are read off the main thread.
     val loaded by produceState<Pair<VaultFile, DumpDocument?>?>(null, entry.file.absolutePath, entry.sizeBytes) {
-        value = withContext(Dispatchers.IO) { loadVaultFile(context, entry.file) }
+        value = withContext(Dispatchers.IO) {
+            runCatching { CardVault(Pm3Resources.pm3Dir(context)).open(entry.file) }
+                .map { it.vaultFile to it.document }
+                .getOrNull()
+        }
     }
     var editedDocument by remember(entry.file.absolutePath) { mutableStateOf<DumpDocument?>(null) }
     var dirty by remember(entry.file.absolutePath) { mutableStateOf(false) }
@@ -497,21 +501,6 @@ internal fun WorkspaceInspectorSheet(
             onMessage = { statusMessage = it }
         )
     }
-}
-
-/** Reads what the actions bar and the editor need; candidate key files come from the dump's folder and the root. */
-private fun loadVaultFile(context: android.content.Context, file: File): Pair<VaultFile, DumpDocument?> {
-    val identity = DumpType.identify(file)
-    val document = DumpDocument.load(file, identity)
-    val folders = listOfNotNull(file.absoluteFile.parentFile, Pm3Resources.pm3Dir(context)).distinctBy { it.absolutePath }
-    val vault = VaultFile(
-        file = file,
-        identity = identity,
-        cardBytes = document?.bytes ?: DumpInspector.readDumpBytes(file),
-        unknown = document?.unknown.orEmpty(),
-        keyFiles = if (identity.kind == DumpKind.MIFARE_CLASSIC) VaultActions.findKeyFiles(folders) else emptyList()
-    )
-    return vault to document
 }
 
 @Composable
