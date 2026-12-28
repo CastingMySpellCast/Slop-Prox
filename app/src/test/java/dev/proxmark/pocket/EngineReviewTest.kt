@@ -36,6 +36,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.LockSupport
 import kotlin.concurrent.thread
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -583,6 +585,42 @@ class EngineReviewTest {
             assertEquals("HF", controller.liveTune?.band)
             assertEquals(20_000, controller.liveTune?.peakMv)
             assertEquals(listOf(20_000), controller.liveTune?.historyMv)
+        } finally {
+            controller.shutdown()
+        }
+    }
+
+    @Test
+    fun outputIsParsedOffTheMainThreadWithoutUndoingChangesMadeMeanwhile() {
+        val parsing = LinkedBlockingQueue<Runnable>()
+        val held = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                parsing.add(block)
+            }
+        }
+        val engine = object : StubEngine() {
+            override fun execute(command: String, onChunk: (String) -> Unit): Pm3Result {
+                super.execute(command, onChunk)
+                return Pm3Result(0, "[+]  UID: 04 A1 B2 C3 D4 E5 F6\n[=] OS......... test-os\n")
+            }
+        }
+        val controller = SessionController(RuntimeEnvironment.getApplication(), manager(engine), parsers = held)
+        try {
+            eventually("startup") { controller.resourcesReady }
+            controller.executeCommand("hf 14a info")
+            eventually("the telemetry parser") { parsing.isNotEmpty() }
+            assertNull(controller.telemetry.osVersion)
+            parsing.take().run()
+            eventually("the workflow parser") { parsing.isNotEmpty() }
+            assertEquals("test-os", controller.telemetry.osVersion)
+            // changed while the output is still being parsed
+            controller.workflow = controller.workflow.copy(lastTraceProtocol = "14a")
+            eventually("the command") {
+                parsing.poll()?.run()
+                !controller.busy
+            }
+            assertEquals("04A1B2C3D4E5F6", controller.workflow.detectedTag?.uidOrId)
+            assertEquals("14a", controller.workflow.lastTraceProtocol)
         } finally {
             controller.shutdown()
         }

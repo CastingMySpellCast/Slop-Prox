@@ -69,6 +69,7 @@ import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -102,7 +103,9 @@ class SessionController(
     private val appContext: Context,
     internal val session: Pm3SessionManager = Pm3SessionManager(appContext),
     // where the session's client writes pictures
-    guiDir: File = Pm3Runtime(appContext).guiDir
+    guiDir: File = Pm3Runtime(appContext).guiDir,
+    // where command output is parsed: unusual output can keep a parser busy for seconds
+    private val parsers: CoroutineDispatcher = Dispatchers.Default
 ) {
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal val radio = Radio(appContext)
@@ -763,15 +766,37 @@ class SessionController(
     fun plainOutputText(): String = lineBuffer.plainText()
 
     /** Feeds any hardware command output (`hw version`, `hw status`, `hw tune`, Diagnostics checks) into live telemetry & capabilities. */
-    fun ingestHardwareOutput(command: String, rawOutput: String) {
+    suspend fun ingestHardwareOutput(command: String, rawOutput: String) {
         if (rawOutput.isBlank()) return
         if (command.trim().startsWith("hw ver")) hwVersionText = rawOutput
-        telemetry = HardwareTelemetryParser.ingest(telemetry, rawOutput, command)
-        workflow = TagWorkflowEngine.ingest(workflow, command, rawOutput)
         if (command.startsWith("hw ")) noteFirmware(rawOutput)
+        val gen = execGeneration
+        parseOffMain(gen, { telemetry }, { telemetry = it }) { HardwareTelemetryParser.ingest(it, rawOutput, command) }
+        parseOffMain(gen, { workflow }, { workflow = it }) { TagWorkflowEngine.ingest(it, command, rawOutput) }
     }
 
-    private fun syncConnectedCapabilities(fromNative: Boolean = session.hasNativeEngine, handshakeOutput: String = "") {
+    // [write]s what [parse], run off the main thread, makes of the state [read] gives: only while
+    // [gen] is current, and parsed again if the state changed meanwhile, so no change is lost
+    private suspend fun <T> parseOffMain(gen: Long, read: () -> T, write: (T) -> Unit, parse: (T) -> T) {
+        while (execGeneration == gen) {
+            val before = read()
+            val after = withContext(parsers) { parse(before) }
+            if (execGeneration == gen && read() == before) {
+                write(after)
+                return
+            }
+        }
+    }
+
+    // the handshake text says more than the capabilities do
+    private suspend fun ingestHandshake(output: String) {
+        if (output.isBlank()) return
+        parseOffMain(execGeneration, { telemetry }, { telemetry = it }) {
+            HardwareTelemetryParser.ingest(it, output, "connect")
+        }
+    }
+
+    private fun syncConnectedCapabilities(fromNative: Boolean = session.hasNativeEngine) {
         val nativeFlash = fromNative && session.hasFlash()
         val nativeSmart = fromNative && session.hasSmartcard()
         val nativeRdv4Fw = fromNative && session.isRdv4Fw()
@@ -784,7 +809,7 @@ class SessionController(
                 detected = true
             )
         )
-        var nextTel = telemetry.copy(
+        telemetry = telemetry.copy(
             boardLabel = when {
                 isPm5 -> "Proxmark5"
                 nativeRdv4Fw || nativeFlash || nativeSmart -> "Proxmark3 RDV4"
@@ -796,10 +821,6 @@ class SessionController(
             hasBtAddon = transport == TransportKind.BLUETOOTH_CLASSIC || telemetry.hasBtAddon,
             isPm5 = isPm5
         )
-        if (handshakeOutput.isNotBlank()) {
-            nextTel = HardwareTelemetryParser.ingest(nextTel, handshakeOutput, "connect")
-        }
-        telemetry = nextTel
     }
 
     /**
@@ -904,7 +925,8 @@ class SessionController(
                 clientVersion = session.clientVersion()
                 ensureVocabularyLoaded()
                 legacyRadioConnected = false
-                syncConnectedCapabilities(fromNative = true, handshakeOutput = openRes.output)
+                syncConnectedCapabilities(fromNative = true)
+                ingestHandshake(openRes.output)
                 noteFirmware(openRes.output)
             } else {
                 latency = radio.connect(device)
@@ -952,7 +974,8 @@ class SessionController(
                 isPm5 = session.isPm5()
                 clientVersion = session.clientVersion()
                 ensureVocabularyLoaded()
-                syncConnectedCapabilities(fromNative = true, handshakeOutput = openRes.output)
+                syncConnectedCapabilities(fromNative = true)
+                ingestHandshake(openRes.output)
                 noteFirmware(openRes.output)
             } else {
                 link.close()
@@ -991,7 +1014,8 @@ class SessionController(
                 isPm5 = session.isPm5()
                 clientVersion = session.clientVersion()
                 ensureVocabularyLoaded()
-                syncConnectedCapabilities(fromNative = true, handshakeOutput = openRes.output)
+                syncConnectedCapabilities(fromNative = true)
+                ingestHandshake(openRes.output)
                 noteFirmware(openRes.output)
             } else {
                 link.close()
@@ -1029,7 +1053,8 @@ class SessionController(
                 isPm5 = session.isPm5()
                 clientVersion = session.clientVersion()
                 ensureVocabularyLoaded()
-                syncConnectedCapabilities(fromNative = true, handshakeOutput = openRes.output)
+                syncConnectedCapabilities(fromNative = true)
+                ingestHandshake(openRes.output)
                 noteFirmware(openRes.output)
             } else {
                 throw IOException("Network connections require the native Proxmark3 engine.")
@@ -1070,7 +1095,8 @@ class SessionController(
             isPm5 = session.isPm5()
             clientVersion = session.clientVersion()
             ensureVocabularyLoaded()
-            syncConnectedCapabilities(fromNative = true, handshakeOutput = openRes.output)
+            syncConnectedCapabilities(fromNative = true)
+            ingestHandshake(openRes.output)
             noteFirmware(openRes.output)
             onLastConnectionSaved?.invoke(TransportKind.WIFI_TCP, "Listening on port $port", "$LISTEN_PREFIX$port", port)
             connecting = false
@@ -1563,17 +1589,18 @@ class SessionController(
                             if (connects) firmwareWarning = null
                             noteFirmware(res.output, if (connects) NetworkEndpoint.fromPortSpec(typedPort(sub)) else null)
                         }
-                        telemetry = HardwareTelemetryParser.ingest(telemetry, res.output, sub)
-                        workflow = TagWorkflowEngine.ingest(workflow, sub, res.output, res.status)
-                            .let { updated ->
-                                updated.copy(
-                                    capabilities = updated.capabilities.copy(
-                                        isPm5 = isPm5 || updated.capabilities.isPm5,
-                                        hasRdv4Flash = session.hasFlash() || updated.capabilities.hasRdv4Flash,
-                                        hasRdv4Smartcard = session.hasSmartcard() || updated.capabilities.hasRdv4Smartcard
-                                    )
+                        parseOffMain(gen, { telemetry }, { telemetry = it }) {
+                            HardwareTelemetryParser.ingest(it, res.output, sub)
+                        }
+                        parseOffMain(gen, { workflow }, { updated ->
+                            workflow = updated.copy(
+                                capabilities = updated.capabilities.copy(
+                                    isPm5 = isPm5 || updated.capabilities.isPm5,
+                                    hasRdv4Flash = session.hasFlash() || updated.capabilities.hasRdv4Flash,
+                                    hasRdv4Smartcard = session.hasSmartcard() || updated.capabilities.hasRdv4Smartcard
                                 )
-                            }
+                            )
+                        }) { TagWorkflowEngine.ingest(it, sub, res.output, res.status) }
                     }
                     if (!res.ok) break
                 }
