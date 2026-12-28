@@ -59,6 +59,8 @@ class Pm3Client(
     private var startup: Run? = null
     private val promptBytes = ByteArrayOutputStream()
     private var cancelRequested: Run? = null
+    // counts cancel() and kill(), which also drop the commands still waiting their turn
+    private var cancels = 0L
 
     val isRunning: Boolean get() = lock.withLock { state != State.STOPPED }
     val isBusy: Boolean get() = lock.withLock { current != null && current?.done == false }
@@ -95,12 +97,16 @@ class Pm3Client(
         val line = sanitize(command)
         // the client runs nothing and reports no status for an empty line
         if (line.all { it == ';' || it.isWhitespace() }) return Exec(0, exited = false)
+        if (hasQuotedSeparator(line)) return Exec(REFUSED, exited = false)
+        val asked = lock.withLock { cancels }
         commands.lock()
         try {
+            if (lock.withLock { cancels != asked }) return Exec(ABORTED, exited = false)
             ensureStarted(sink)
             val run = Run(sink)
             lock.withLock {
                 while (state != State.IDLE && state != State.STOPPED) changed.await()
+                if (cancels != asked) return Exec(ABORTED, exited = false)
                 if (state == State.STOPPED) return Exec(EXITED, exited = true)
                 current = run
                 cancelRequested = null
@@ -128,6 +134,7 @@ class Pm3Client(
     /** The first call presses Enter like on the desktop; a second one for the same command kills the client. */
     fun cancel() {
         val force = lock.withLock {
+            cancels++
             val run = current
             when {
                 run == null || run.done -> return
@@ -158,6 +165,7 @@ class Pm3Client(
     fun kill() {
         // forget it at once, so a command sent right now starts a fresh client
         val running = lock.withLock {
+            cancels++
             val alive = process ?: return
             stopped(EXITED)
             alive
@@ -244,10 +252,16 @@ class Pm3Client(
         lock.withLock {
             if (state == State.PROMPT) {
                 promptBytes.write(data, start, length)
-                val text = promptBytes.toString("UTF-8")
-                val clean = ANSI.replace(text, "")
-                val end = clean.indexOf(" --> ")
-                if (end >= 0) promptReady(clean.substring(0, end).trim())
+                val raw = promptBytes.toByteArray()
+                // one char per byte, so that match positions are byte positions
+                val end = PROMPT_END.find(String(raw, Charsets.ISO_8859_1)) ?: return@withLock
+                val head = String(raw, 0, end.range.first, Charsets.UTF_8)
+                promptReady(ANSI.replace(head, "").trim())
+                // other threads print around the prompt, such as a lost link
+                val before = head.substring(0, head.lastIndexOf('\n') + 1)
+                val after = raw.copyOfRange(end.range.last + 1, raw.size)
+                val other = before.toByteArray(Charsets.UTF_8) + after
+                if (other.any { it > ' '.code }) bytes = other
             } else {
                 bytes = data.copyOfRange(start, start + length)
                 sink = (current ?: startup)?.sink
@@ -303,6 +317,23 @@ class Pm3Client(
         /** Status of a command whose client process ended. */
         const val EXITED = -1000
         private val ANSI = Regex("\u001B\\[[0-9;]*[A-Za-z]|\r")
+        private val PROMPT_END = Regex(" (?:\u001B\\[[0-9;]*m)*-->(?:\u001B\\[[0-9;]*m)* ")
+
+        /** Status of a command dropped by cancel() before it was sent (PM3_EOPABORTED). */
+        const val ABORTED = -5
+
+        /** Status of a line the client would have read as more commands than were meant. */
+        const val REFUSED = -1001
+
+        // the client splits a line at every ';', inside quotes too
+        private fun hasQuotedSeparator(line: String): Boolean {
+            var quoted = false
+            for (c in line) {
+                if (c == '"') quoted = !quoted
+                if (c == ';' && quoted) return true
+            }
+            return false
+        }
 
         // control characters would act on the terminal: ^C, ^Z, ^\
         fun sanitize(command: String): String = buildString(command.length) {
