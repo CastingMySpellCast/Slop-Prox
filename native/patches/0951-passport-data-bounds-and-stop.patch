@@ -1,4 +1,4 @@
-Passport and card data stay inside their buffers: lengths, element copies and hash slots claimed by a chip are checked, hex strings fit, JPEG2000 pictures are sized before the library sees them, and a read can be stopped from the keyboard
+Passport and card data stay inside their buffers: lengths, element copies and hash slots claimed by a chip are checked, hex strings fit, JPEG2000 pictures are sized before the library sees them, a read can be stopped from the keyboard, and a password the chip rejects is not tried again with another algorithm
 
 diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
 --- a/client/src/cmdhfemrtd.c
@@ -171,7 +171,58 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
  
      char *filepath = calloc(strlen(path) + 100, sizeof(char));
      if (filepath == NULL) {
-@@ -1597,6 +1657,7 @@
+@@ -1014,6 +1074,10 @@
+     return true;
+ }
+ 
++// set when the chip turns the password down. It counts those attempts, so the same
++// password is not offered again with another algorithm
++static bool s_emrtd_password_rejected = false;
++
+ // MSE:Set AT, ICAO 9303-11 4.4.4.1
+ static bool emrtd_mse_set_at(const emrtd_paceinfo_t *info, uint8_t password_ref) {
+     uint8_t data[32] = { 0x00 };
+@@ -1046,6 +1110,7 @@
+ 
+     if ((sw & 0xFFF0) == 0x63C0) {
+         PrintAndLogEx(ERR, "PACE: wrong password, " _RED_("%i") " attempt(s) left before the password is blocked", sw & 0x000F);
++        s_emrtd_password_rejected = true;
+     } else if (sw == 0x6A80) {
+         PrintAndLogEx(ERR, "PACE: the document rejected the algorithm we selected (6A80)");
+     } else if (sw != 0) {
+@@ -1122,10 +1187,13 @@
+     if (emrtd_exchange_commands_sw((sAPDU_t) {cla, EMRTD_INS_GENERAL_AUTHENTICATE, 0x00, 0x00, datalen, data}, true, 0, response, sizeof(response), &resplen, &sw) == false) {
+         if ((sw & 0xFFF0) == 0x63C0) {
+             PrintAndLogEx(ERR, "PACE: wrong password, " _RED_("%i") " attempt(s) left before the password is blocked", sw & 0x000F);
++            s_emrtd_password_rejected = true;
+         } else if (sw == 0x6300) {
+             // no counter given, but at the mutual authentication step this can
+             // only mean our token did not match, i.e. the password is wrong
+             PrintAndLogEx(ERR, "PACE: %s failed (6300), the document rejected it", step);
++            // 85 is our token, the mutual authentication step
++            s_emrtd_password_rejected = (inner_tag == 0x85);
+         } else if (sw != 0) {
+             PrintAndLogEx(ERR, "PACE: %s failed (%04X - %s)", step, sw, GetAPDUCodeDescription(sw >> 8, sw & 0xFF));
+         } else {
+@@ -1496,6 +1564,7 @@
+ 
+             // strongest first, and drop down a rung if the document does not
+             // actually honour what it advertised
++            s_emrtd_password_rejected = false;
+             for (size_t i = 0; i < candidates; i++) {
+ 
+                 const emrtd_paceinfo_t *info = &ca->infos[order[i]];
+@@ -1512,6 +1581,9 @@
+ 
+                 if (emrtd_do_pace(info, k, klen, password_ref, ssn) != PM3_SUCCESS) {
+                     emrtd_sm_clear(ssn);
++                    if (s_emrtd_password_rejected) {
++                        break;
++                    }
+                     continue;
+                 }
+ 
+@@ -1597,6 +1669,7 @@
  }
  
  int dumpHF_EMRTD(const emrtd_auth_t *auth, const char *path) {
@@ -179,7 +230,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
      uint8_t response[EMRTD_MAX_FILE_SIZE] = { 0x00 };
      size_t resplen = 0;
      emrtd_session_t ssn;
-@@ -1660,7 +1721,7 @@
+@@ -1660,7 +1733,7 @@
      uint8_t filelist[50];
      size_t filelistlen = 0;
  
@@ -188,7 +239,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
          PrintAndLogEx(ERR, "Failed to read file list from EF_COM");
          DropField();
          return PM3_ESOFT;
-@@ -1671,6 +1732,9 @@
+@@ -1671,6 +1744,9 @@
      filelist[filelistlen++] = 0x77;
      // Dump all files in the file list
      for (int i = 0; i < filelistlen; i++) {
@@ -198,7 +249,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
          emrtd_dg_t *dg = emrtd_tag_to_dg(filelist[i]);
          if (dg == NULL) {
              PrintAndLogEx(INFO, "File tag not found, skipping... %02X", filelist[i]);
-@@ -1780,6 +1844,10 @@
+@@ -1780,6 +1856,10 @@
  
  static void emrtd_print_name(char *mrz, int offset, int max_length, bool localized) {
      char final_name[100] = { 0x00 };
@@ -209,7 +260,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
      int namelen = emrtd_mrz_determine_length(mrz, offset, max_length);
      if (namelen == 0) {
          return;
-@@ -1917,7 +1985,7 @@
+@@ -1917,7 +1997,7 @@
  static int emrtd_print_ef_com_info(uint8_t *data, size_t datalen) {
      uint8_t filelist[50];
      size_t filelistlen = 0;
@@ -218,7 +269,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
      if (res == false) {
          PrintAndLogEx(ERR, "Failed to read file list from EF_COM.");
          return PM3_ESOFT;
-@@ -1927,6 +1995,9 @@
+@@ -1927,6 +2007,9 @@
      PrintAndLogEx(NORMAL, "");
      PrintAndLogEx(INFO, "------------------------ " _CYAN_("EF_COM") " ------------------------");
      for (int i = 0; i < filelistlen; i++) {
@@ -228,7 +279,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
          emrtd_dg_t *dg = emrtd_tag_to_dg(filelist[i]);
          if (dg == NULL) {
              PrintAndLogEx(INFO, "File tag not found, skipping: %02X", filelist[i]);
-@@ -1947,10 +2018,10 @@
+@@ -1947,10 +2030,10 @@
  
      // MRZ on TD1 is 90 characters, 30 on each row.
      // MRZ on TD3 is 88 characters, 44 on each row.
@@ -241,7 +292,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
          PrintAndLogEx(ERR, "Failed to read MRZ from EF_DG1.");
          return PM3_ESOFT;
      }
-@@ -2091,19 +2162,26 @@
+@@ -2091,19 +2174,26 @@
  static int emrtd_print_ef_dg11_info(uint8_t *data, size_t datalen) {
      uint8_t taglist[100] = { 0x00 };
      size_t taglistlen = 0;
@@ -271,7 +322,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
          (void)res;
          // Don't bother with empty tags
          if (tagdatalen == 0) {
-@@ -2165,25 +2243,33 @@
+@@ -2165,25 +2255,33 @@
              PrintAndLogEx(SUCCESS, "Unknown Field %02X......... %s", taglist[i], sprint_hex_inrow(tagdata, tagdatalen));
          }
      }
@@ -308,7 +359,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
          (void)res;
          // Don't bother with empty tags
          if (tagdatalen == 0) {
-@@ -2232,6 +2318,7 @@
+@@ -2232,6 +2330,7 @@
              PrintAndLogEx(SUCCESS, "Unknown Field %02X......... %s", taglist[i], sprint_hex_inrow(tagdata, tagdatalen));
          }
      }
@@ -316,7 +367,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
      return PM3_SUCCESS;
  }
  
-@@ -2249,7 +2336,7 @@
+@@ -2249,7 +2348,7 @@
      uint8_t *emrtdsigtext = emrtdsig + EMRTD_MAX_FILE_SIZE;
      size_t toplen, signeddatalen, emrtdsigcontainerlen, emrtdsiglen, emrtdsigtextlen = 0;
  
@@ -325,7 +376,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
          PrintAndLogEx(ERR, "Failed to read top from EF_SOD.");
          free(buffers);
          return false;
-@@ -2257,7 +2344,7 @@
+@@ -2257,7 +2356,7 @@
  
      PrintAndLogEx(DEBUG, "top: %s.", sprint_hex_inrow(top, toplen));
  
@@ -334,7 +385,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
          PrintAndLogEx(ERR, "Failed to read signedData from EF_SOD.");
          free(buffers);
          return false;
-@@ -2266,7 +2353,7 @@
+@@ -2266,7 +2365,7 @@
      PrintAndLogEx(DEBUG, "signeddata: %s.", sprint_hex_inrow(signeddata, signeddatalen));
  
      // Do true on reading into the tag as it's a "sequence"
@@ -343,7 +394,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
          PrintAndLogEx(ERR, "Failed to read eMRTDSignature container from EF_SOD.");
          free(buffers);
          return false;
-@@ -2274,7 +2361,7 @@
+@@ -2274,7 +2373,7 @@
  
      PrintAndLogEx(DEBUG, "emrtdsigcontainer: %s.", sprint_hex_inrow(emrtdsigcontainer, emrtdsigcontainerlen));
  
@@ -352,7 +403,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
          PrintAndLogEx(ERR, "Failed to read eMRTDSignature from EF_SOD.");
          free(buffers);
          return false;
-@@ -2283,7 +2370,7 @@
+@@ -2283,7 +2382,7 @@
      PrintAndLogEx(DEBUG, "emrtdsig: %s.", sprint_hex_inrow(emrtdsig, emrtdsiglen));
  
      // TODO: Not doing memcpy here, it didn't work, fix it somehow
@@ -361,7 +412,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
          PrintAndLogEx(ERR, "Failed to read eMRTDSignature (text) from EF_SOD.");
          free(buffers);
          return false;
-@@ -2301,7 +2388,7 @@
+@@ -2301,7 +2400,7 @@
      // We'll return hash algo -1 if we can't find anything
      *hashalgo = -1;
  
@@ -370,7 +421,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
          PrintAndLogEx(ERR, "Failed to read hash algo set from EF_SOD.");
          return false;
      }
-@@ -2310,7 +2397,7 @@
+@@ -2310,7 +2409,7 @@
  
      // If last two bytes are 05 00, ignore them.
      // https://wf.lavatech.top/ave-but-random/emrtd-data-quirks#EF_SOD
@@ -379,7 +430,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
          hashalgosetlen -= 2;
      }
  
-@@ -2360,7 +2447,7 @@
+@@ -2360,7 +2459,7 @@
  
      emrtd_parse_ef_sod_hash_algo(emrtdsig, emrtdsiglen, hashalgo);
  
@@ -388,7 +439,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
          PrintAndLogEx(ERR, "Failed to read hash list from EF_SOD");
          free(buffers);
          return false;
-@@ -2375,17 +2462,20 @@
+@@ -2375,17 +2474,20 @@
          // Get the length of the element's length
          int e_fieldlen = emrtd_get_asn1_field_length(hashlist + offset, hashlistlen - offset, 1);
  
@@ -416,7 +467,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
                  }
                  break;
              }
-@@ -2552,6 +2642,7 @@
+@@ -2552,6 +2654,7 @@
  }
  
  int infoHF_EMRTD(const emrtd_auth_t *auth, bool only_fast) {
@@ -424,7 +475,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
      uint8_t response[EMRTD_MAX_FILE_SIZE] = { 0x00 };
      size_t resplen = 0;
      emrtd_session_t ssn;
-@@ -2627,7 +2718,7 @@
+@@ -2627,7 +2730,7 @@
      uint8_t filelist[50];
      size_t filelistlen = 0;
  
@@ -433,7 +484,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
          PrintAndLogEx(ERR, "Failed to read file list from EF_COM.");
          DropField();
          return PM3_ESOFT;
-@@ -2654,6 +2745,9 @@
+@@ -2654,6 +2757,9 @@
  
      // Dump all files in the file list
      for (int i = 0; i < filelistlen; i++) {
@@ -443,7 +494,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
  
          emrtd_dg_t *dg = emrtd_tag_to_dg(filelist[i]);
          if (dg == NULL) {
-@@ -2713,7 +2807,7 @@
+@@ -2713,7 +2819,7 @@
  
      uint8_t filelist[50];
      size_t filelistlen = 0;
@@ -452,7 +503,7 @@ diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
      if (res == false) {
          PrintAndLogEx(ERR, "Failed to read file list from EF_COM");
          free(data);
-@@ -2767,6 +2861,9 @@
+@@ -2767,6 +2873,9 @@
  
      // Read files in the file list
      for (int i = 0; i < filelistlen; i++) {
