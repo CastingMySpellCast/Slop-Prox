@@ -4,6 +4,7 @@
     python3 native/host.py --out app/build/pm3-host
 
     OUT/proxmark3        client with the app's patches (no Python, no Qt)
+    OUT/proxmark3-icopyx the same client built for the iCopy-X
     OUT/pm3pty           terminal launcher
     OUT/share/           scripts and dictionaries, as the client expects them
     OUT/commands.json
@@ -47,6 +48,7 @@ def prepare_source(out, log):
         return src, commit
     shutil.rmtree(src, ignore_errors=True)
     shutil.rmtree(out / "build", ignore_errors=True)
+    shutil.rmtree(out / "build-icopyx", ignore_errors=True)
     src.mkdir(parents=True)
     archive = out / "src.tar"
     run(["git", "-C", SUBMODULE, "archive", "--format=tar", "-o", archive, "HEAD"], log)
@@ -83,14 +85,16 @@ def main():
     log.unlink(missing_ok=True)
 
     src, commit = prepare_source(out, log)
-    build = out / "build"
     env = dict(os.environ, PM3_VERSION_STRING=f"Iceman/pocket/{commit[:8]}")
-    if not (build / "CMakeCache.txt").is_file():
-        run(["cmake", "-S", src / "client", "-B", build, "-DCMAKE_BUILD_TYPE=Release",
-             "-DSKIPQT=1", "-DSKIPBT=1", "-DSKIPREADLINE=1", "-DSKIPLINENOISE=1", "-DSKIPPYTHON=1",
-             "-DPM3_APP_GUI=1"], log, env=env)
-    run(["cmake", "--build", build, "-j", str(args.jobs)], log, env=env)
-    shutil.copy2(build / "proxmark3", out / "proxmark3")
+    for build, binary, platform in [("build", "proxmark3", []),
+                                    ("build-icopyx", "proxmark3-icopyx", ["-DPLATFORM=PM3ICOPYX"])]:
+        build = out / build
+        if not (build / "CMakeCache.txt").is_file():
+            run(["cmake", "-S", src / "client", "-B", build, "-DCMAKE_BUILD_TYPE=Release",
+                 "-DSKIPQT=1", "-DSKIPBT=1", "-DSKIPREADLINE=1", "-DSKIPLINENOISE=1", "-DSKIPPYTHON=1",
+                 "-DPM3_APP_GUI=1", *platform], log, env=env)
+        run(["cmake", "--build", build, "-j", str(args.jobs)], log, env=env)
+        shutil.copy2(build / "proxmark3", out / binary)
     run([os.environ.get("CC", "cc"), "-O2", "-Wall", "-o", out / "pm3pty", NATIVE / "src/pm3pty.c"], log)
 
     share = out / "share"

@@ -57,6 +57,24 @@ class Pm3SessionManager(
     private val engine: Pm3Engine
         get() = if (usingDemo) demoEngine else nativeEngine
 
+    /** Whether the reader is taken to be an iCopy-X, see [setICopyX]. */
+    val iCopyX: Boolean get() = nativeEngine.iCopyX
+
+    /**
+     * Says whether the reader is an iCopy-X, which it cannot report itself. Kept across
+     * restarts. A change closes the link, and the next connect or command starts the client
+     * built for that reader.
+     */
+    suspend fun setICopyX(enabled: Boolean) = withContext(Dispatchers.IO) {
+        checkNotFlashing()
+        linkLock.withLock {
+            if (nativeEngine.iCopyX != enabled) {
+                if (!usingDemo) closeLocked()
+                nativeEngine.iCopyX = enabled
+            }
+        }
+    }
+
     /** Prompts, device capabilities, plot and picture requests and unsolicited output. */
     fun observe(observer: Pm3Observer?) = nativeEngine.observe(observer)
 

@@ -52,6 +52,7 @@ class FlashPathTest {
     private val fullimage = File(firmware, "rdv4/fullimage.elf")
 
     private lateinit var root: File
+    private lateinit var launcher: HostPm3Launcher
     private lateinit var engine: ProcessPm3Engine
     private lateinit var manager: Pm3SessionManager
     private var reader: FlashableReader? = null
@@ -62,7 +63,7 @@ class FlashPathTest {
     fun setUp() {
         assumeTrue("No firmware in $firmware", fullimage.isFile)
         root = Files.createTempDirectory("pm3-flash-path-").toFile()
-        val launcher = HostPm3Launcher(root)
+        launcher = HostPm3Launcher(root)
         launcher.prepare()
         engine = ProcessPm3Engine(launcher)
         manager = Pm3SessionManager(
@@ -300,6 +301,85 @@ class FlashPathTest {
         assertTrue(text(), result.ok)
         assertTrue(reader.named("write").isNotEmpty())
         assertTrue(reader.named("fpga_start").isEmpty() && reader.named("ota_begin").isEmpty())
+    }
+
+    private fun iCopyXImage(name: String) = File(firmware, "icopyx/$name.elf")
+
+    @Test
+    fun bundledICopyXImagesAreWrittenByTheICopyXClient() {
+        val reader = reader("icopyx" to true)
+        val images = arrayOf(iCopyXImage("bootrom"), iCopyXImage("fullimage"))
+        val result = flash(request(*images, unlock = true).copy(platform = "icopyx"))
+
+        assertTrue(text(), result.ok)
+        val flash = reader.flash()
+        images.forEach { assertFlashed(flash, it) }
+        assertTrue(reader.named("write_ignored").isEmpty())
+        assertEquals("proxmark3-icopyx", launcher.launched.last())
+    }
+
+    @Test
+    fun ownFilesForAnICopyXNeedTheSetting() {
+        val reader = reader("icopyx" to true)
+        val own = request(iCopyXImage("fullimage"))
+
+        val without = flash(own)
+        assertFalse(text(), without.ok)
+        assertTrue(text(), "Verify failed" in text())
+        assertTrue(reader.named("write_ignored").isNotEmpty())
+
+        runBlocking { manager.setICopyX(true) }
+        output.setLength(0)
+        val with = flash(own)
+        assertTrue(text(), with.ok)
+        assertFlashed(reader.flash(), iCopyXImage("fullimage"))
+    }
+
+    /** With the setting left on for a second reader, or the wrong firmware picked for an iCopy-X. */
+    @Test
+    fun theSettingDoesNotOverrideTheImagesPlatform() {
+        val reader = reader("icopyx" to true)
+        runBlocking { manager.setICopyX(true) }
+        val result = flash(request(fullimage).copy(platform = "rdv4"))
+
+        assertFalse(text(), result.ok)
+        assertEquals("proxmark3", launcher.launched.last())
+        assertTrue(reader.named("write_ignored").isNotEmpty())
+    }
+
+    @Test
+    fun theSettingPicksTheClientOfTheSession() {
+        fun lastStarted(): String {
+            runBlocking { assertTrue(manager.execute("msleep -t 1") {}.ok) }
+            return launcher.launched.last()
+        }
+
+        assertEquals("proxmark3", lastStarted())
+        runBlocking { manager.setICopyX(true) }
+        assertTrue(manager.iCopyX)
+        assertFalse("the other build still runs", engine.client.isRunning)
+        assertEquals("proxmark3-icopyx", lastStarted())
+        val starts = launcher.launched.size
+        runBlocking { manager.setICopyX(true) }
+        assertEquals("proxmark3-icopyx", lastStarted())
+        assertEquals("an unchanged setting restarted the client", starts, launcher.launched.size)
+        runBlocking { manager.setICopyX(false) }
+        assertEquals("proxmark3", lastStarted())
+    }
+
+    @Test
+    fun theSettingCannotChangeDuringAWrite() {
+        reader("write_ms" to 3)
+        var result: Pm3Result? = null
+        val flashing = thread { result = flash(request(fullimage)) }
+        while (percents.none { it >= 5 } && flashing.isAlive) Thread.sleep(20)
+
+        val refused = runCatching { runBlocking { manager.setICopyX(true) } }.exceptionOrNull()
+        assertTrue("$refused", refused is IOException)
+
+        flashing.join(120_000)
+        assertTrue(text(), result!!.ok)
+        assertFalse(manager.iCopyX)
     }
 
     /** The prompt may reach the app in pieces; Stop has to work all the same. */

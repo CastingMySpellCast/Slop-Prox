@@ -53,11 +53,11 @@ def version_of(path):
 
 
 class Client:
-    def __init__(self, test, args, env):
+    def __init__(self, test, args, env, program="proxmark3"):
         home = test.home
         environment = dict(os.environ, HOME=home, PM3_SHARE_DIR=str(HOST / "share"), PM3_USER_DIR=home,
                            PM3_APP_MARKERS="1", TERM="xterm-256color", **env)
-        command = [str(HOST / "pm3pty"), "-n", "-c", "100", "--", str(HOST / "proxmark3"),
+        command = [str(HOST / "pm3pty"), "-n", "-c", "100", "--", str(HOST / program),
                    "-p", "socket:" + test.name, *args]
         self.process = subprocess.Popen(command, cwd=home, env=environment, stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE)
@@ -115,12 +115,13 @@ class FlashTest(unittest.TestCase):
         self.pristine = bytes(self.reader.flash)
         return self.reader
 
-    def run_client(self, *args, env=None, timeout=120):
-        client = Client(self, args, env or {})
+    def run_client(self, *args, env=None, timeout=120, program="proxmark3"):
+        client = Client(self, args, env or {}, program)
         code = client.wait(timeout)
         return code, client
 
     def flash(self, *images, options=(), **kwargs):
+        # kwargs: env, timeout, program
         args = ["--flash", *options]
         for path in images:
             args += ["--image", path]
@@ -356,6 +357,46 @@ class Proxmark3(FlashTest):
                 self.assertEqual(mode, self.reader.mode)
 
 
+class ICopyX(FlashTest):
+    """The iCopy-X bootloader only writes what the client built for it sends."""
+
+    OWN = "proxmark3-icopyx"
+
+    def both(self, **kwargs):
+        return self.flash(image("icopyx", "bootrom"), image("icopyx", "fullimage"),
+                          options=["--unlock-bootloader"], **kwargs)
+
+    def test_own_client(self):
+        self.start(icopyx=True)
+        code, client = self.both(program=self.OWN)
+        self.assertOk(code, client)
+        self.assertFlashed(image("icopyx", "bootrom"))
+        self.assertFlashed(image("icopyx", "fullimage"))
+        self.assertEqual([], self.reader.named("write_ignored"))
+
+    def test_standard_client_writes_nothing(self):
+        self.start(icopyx=True)
+        code, client = self.both()
+        self.assertStayedInBootloader(code, client)
+        self.assertIn("Verify failed", client.output)
+        self.assertTrue(self.reader.named("write_ignored"))
+        self.assertEqual(self.pristine, bytes(self.reader.flash))
+
+    def test_standard_client_cannot_tell_without_verification(self):
+        # every packet is acknowledged, so only reading back shows that nothing arrived
+        self.start(icopyx=True, can_verify=False)
+        code, client = self.flash(image("icopyx", "fullimage"))
+        self.assertOk(code, client)
+        self.assertIn("Not verified", client.output)
+        self.assertEqual(self.pristine, bytes(self.reader.flash))
+
+    def test_own_client_on_another_reader(self):
+        self.start()
+        code, client = self.flash(image("rdv4", "fullimage"), program=self.OWN)
+        self.assertOk(code, client)
+        self.assertFlashed(image("rdv4", "fullimage"))
+
+
 class Wireless(FlashTest):
     ENV = {"PM3_WIRELESS_LINK": "1"}
 
@@ -449,7 +490,8 @@ class Proxmark5(FlashTest):
 
 
 if __name__ == "__main__":
-    for needed in (HOST / "proxmark3", FIRMWARE / "rdv4/fullimage.elf"):
+    for needed in (HOST / "proxmark3", HOST / "proxmark3-icopyx", FIRMWARE / "rdv4/fullimage.elf",
+                   FIRMWARE / "icopyx/fullimage.elf"):
         if not needed.is_file():
             raise SystemExit(f"{needed} is missing, see the top of {__file__}")
     unittest.main()

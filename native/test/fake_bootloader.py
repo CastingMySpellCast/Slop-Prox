@@ -90,6 +90,8 @@ class Profile:
         self.start_mode = "os"      # os or boot
         self.blank_os = False       # no OS image: the bootloader stays
         self.old_bootloader = False  # no CMD_BL_VERSION / CHIP_TYPE / CRC: prompts "Press ENTER"
+        self.can_verify = True      # CMD_FLASH_CRC or CMD_READ_MEM_DOWNLOAD
+        self.icopyx = False         # a bootloader built for the iCopy-X
         self.bl_version = bl_version(1)
         self.pipeline = True        # DEVICE_INFO_FLAG_UNDERSTANDS_WRITE_PIPELINE
         self.bwm_bootrom = False    # bootloader can flash over a wireless link
@@ -408,12 +410,16 @@ class Reader:
     # ------------------------------------------------------------------ bootloader
 
     def _flags(self):
-        flags = FLAG_BOOTROM_PRESENT | FLAG_MODE_BOOTROM | FLAG_START_FLASH | FLAG_CHIP_INFO | FLAG_READ_MEM
+        flags = FLAG_BOOTROM_PRESENT | FLAG_MODE_BOOTROM | FLAG_START_FLASH | FLAG_CHIP_INFO
         if self._os_present():
             flags |= FLAG_OSIMAGE_PRESENT
+        if self.profile.can_verify:
+            flags |= FLAG_READ_MEM
         if self.profile.old_bootloader:
             return flags
-        flags |= FLAG_VERSION | FLAG_CHIP_TYPE | FLAG_FLASH_CRC
+        flags |= FLAG_VERSION | FLAG_CHIP_TYPE
+        if self.profile.can_verify:
+            flags |= FLAG_FLASH_CRC
         if self.profile.pipeline:
             flags |= FLAG_WRITE_PIPELINE
             if self.profile.chip == "at91":
@@ -437,7 +443,7 @@ class Reader:
         elif cmd == CMD_START_FLASH:
             self._start_flash(conn, a0, a1, a2)
         elif cmd == CMD_FINISH_WRITE:
-            self._finish_write(conn, a0, a1, data)
+            self._finish_write(conn, a0, a1, a2, data)
         elif cmd == CMD_HARDWARE_RESET:
             self.event("reset")
             self._reboot(to_bootloader=False)
@@ -483,7 +489,7 @@ class Reader:
         self._faulted.add(name)
         return True
 
-    def _finish_write(self, conn, address, magic, data):
+    def _finish_write(self, conn, address, magic, offset_arg, data):
         p = self.profile
         self.writes += 1
         n = self.writes
@@ -497,6 +503,12 @@ class Reader:
             self.unit_buffer = bytearray()
             self._send_old(conn, CMD_NACK, self.write_error)
             self.write_error = 0
+            return
+        # bootrom.c built for ICOPYX: without its client's two constants it leaves the
+        # switch with ack still set, so the packet is acknowledged and not written
+        if p.icopyx and (magic, offset_arg) != (0xFF, 0x1FD):
+            self.event("write_ignored", write=n, address=address)
+            self._send_old(conn, CMD_ACK, address)
             return
         device_magic = MAGIC_PM5V if p.chip == "at32" else MAGIC_PM3V
         if magic in (MAGIC_PM3V, MAGIC_PM5V) and magic != device_magic:
