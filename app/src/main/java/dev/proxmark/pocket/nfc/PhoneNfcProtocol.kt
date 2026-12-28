@@ -482,6 +482,54 @@ object PhoneNfcProtocol {
         )
     }
 
+    /** Fills the gaps in [blocks] that this key may read. A refused read ends the authentication on the card. */
+    fun readBlocks(blocks: Array<ByteArray?>, authenticate: () -> Boolean, read: (Int) -> ByteArray?) {
+        var authed = false
+        for (i in blocks.indices) {
+            if (blocks[i] != null) continue
+            if (!authed && !authenticate()) return
+            blocks[i] = read(i)?.takeIf { it.size == 16 }
+            authed = blocks[i] != null
+        }
+    }
+
+    /**
+     * Writes with key type [first] (0 = A, 1 = B) or, when the card refuses that, with the other. A blank card
+     * lets Key B authenticate and then refuses its writes. Returns the key type that worked, or null.
+     */
+    fun writeWithEitherKey(first: Int, authenticate: (Int) -> Boolean, write: () -> Boolean): Int? =
+        intArrayOf(first, 1 - first).firstOrNull { authenticate(it) && write() }
+
+    /** A card with a 4-byte UID stops answering if block 0 is written with a wrong check byte. */
+    fun isSafeBlock0(block: ByteArray, uidLength: Int): Boolean =
+        block.size == 16 && (uidLength != 4 ||
+            block[4].toInt() == (block[0].toInt() xor block[1].toInt() xor block[2].toInt() xor block[3].toInt()))
+
+    /** The last page a restore may write. Without GET_VERSION only the plain memory of the old cards is safe. */
+    fun ntagLastWritePage(dumpPages: Int, version: NtagVersionInfo?, includeConfig: Boolean, ultralightC: Boolean): Int {
+        val last = when {
+            version == null -> if (ultralightC) 39 else 15
+            includeConfig -> version.totalPages - 1
+            else -> version.lastUserPage
+        }
+        return minOf(dumpPages - 1, last)
+    }
+
+    /** Writes each `<stem>.bin`, or `<stem>-001.bin` and so on, so that a new read never replaces an earlier one. */
+    fun saveWithoutReplacing(dir: File, files: List<Pair<String, ByteArray>>): List<File> {
+        dir.mkdirs()
+        var n = 0
+        while (true) {
+            val suffix = if (n == 0) "" else "-%03d".format(n)
+            val targets = files.map { File(dir, "${it.first}$suffix.bin") }
+            if (targets.indices.all { !targets[it].exists() || targets[it].readBytes().contentEquals(files[it].second) }) {
+                targets.forEachIndexed { i, file -> file.writeBytes(files[i].second) }
+                return targets
+            }
+            n++
+        }
+    }
+
     fun isSafeMifareTrailer(block16: ByteArray): Boolean {
         if (block16.size != 16) return false
         return DumpInspector.isAccessBitsValid(

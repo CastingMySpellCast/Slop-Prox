@@ -1,9 +1,12 @@
 package dev.proxmark.pocket
 
 import dev.proxmark.pocket.nativebridge.Pm3Resources
+import dev.proxmark.pocket.nfc.NtagVersionInfo
+import dev.proxmark.pocket.nfc.PhoneNfcProtocol
 import dev.proxmark.pocket.tools.KeyDictionaryStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -33,5 +36,49 @@ class DataSafetyTest {
         assertTrue("bundled scripts not found", lua.size > 50)
         val without = lua.filterNot { Pm3Resources.scriptHasHelp(it.name, it.readText()) }.map { it.name }
         assertTrue("$without", "ntag_clean.lua" in without && without.size < 6)
+    }
+
+    @Test fun aRestoreNeverWritesPagesThatMayLockTheCard() {
+        val ntag215 = NtagVersionInfo("NTAG215", 135, 4, 129, "")
+        // Ultralight C does not answer GET_VERSION: page 40 up holds its lock bits, settings and keys
+        assertEquals(39, PhoneNfcProtocol.ntagLastWritePage(48, null, true, true))
+        assertEquals(15, PhoneNfcProtocol.ntagLastWritePage(48, null, true, false))
+        assertEquals(129, PhoneNfcProtocol.ntagLastWritePage(135, ntag215, false, false))
+        assertEquals(134, PhoneNfcProtocol.ntagLastWritePage(135, ntag215, true, false))
+    }
+
+    @Test fun aWrongBlockZeroIsRefused() {
+        val block = ByteArray(16).also { byteArrayOf(0x11, 0x22, 0x33, 0x44, 0x44).copyInto(it) }
+        assertTrue(PhoneNfcProtocol.isSafeBlock0(block, 4))
+        assertFalse(PhoneNfcProtocol.isSafeBlock0(block.copyOf().also { it[4] = 0 }, 4))
+        assertFalse(PhoneNfcProtocol.isSafeBlock0(ByteArray(8), 4))
+    }
+
+    @Test fun aWriteTheFirstKeyMayNotDoUsesTheOther() {
+        var key = -1
+        val authenticate = { type: Int -> key = type; true }
+        assertEquals(0, PhoneNfcProtocol.writeWithEitherKey(0, authenticate) { key == 0 })
+        assertEquals(1, PhoneNfcProtocol.writeWithEitherKey(0, authenticate) { key == 1 })
+        assertNull(PhoneNfcProtocol.writeWithEitherKey(0, authenticate) { false })
+    }
+
+    @Test fun aRefusedReadDoesNotLoseTheBlocksAfterIt() {
+        val blocks = arrayOfNulls<ByteArray>(4)
+        var alive = false
+        PhoneNfcProtocol.readBlocks(blocks, { alive = true; true }) { i ->
+            if (!alive || i == 1) null.also { alive = false } else ByteArray(16)
+        }
+        assertEquals(listOf(true, false, true, true), blocks.map { it != null })
+    }
+
+    @Test fun aNewDumpNeverReplacesAnEarlierOne() {
+        val dir = tmp.newFolder("vault")
+        fun save(dump: Byte) = PhoneNfcProtocol.saveWithoutReplacing(
+            dir, listOf("card-dump" to byteArrayOf(dump), "card-key" to byteArrayOf(9))
+        )
+        val complete = save(1)
+        assertEquals(complete, save(1))
+        assertEquals(listOf("card-dump-001.bin", "card-key-001.bin"), save(0).map { it.name })
+        assertEquals(1.toByte(), complete[0].readBytes().single())
     }
 }

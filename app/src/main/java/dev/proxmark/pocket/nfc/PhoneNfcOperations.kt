@@ -148,11 +148,13 @@ object PhoneNfcOperations {
     ): () -> Unit {
         val adapter = runCatching { NfcAdapter.getDefaultAdapter(activity) }.getOrNull() ?: return {}
         if (!adapter.isEnabled) return {}
+        // The NDEF check is what gives a tag its Ndef or NdefFormatable technology, so writing NDEF needs it.
+        val skipNdef = if (task is PhoneNfcTask.WriteNdef) 0 else NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK
         val flags = NfcAdapter.FLAG_READER_NFC_A or
             NfcAdapter.FLAG_READER_NFC_B or
             NfcAdapter.FLAG_READER_NFC_F or
             NfcAdapter.FLAG_READER_NFC_V or
-            NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK
+            skipNdef
 
         val handled = java.util.concurrent.atomic.AtomicBoolean(false)
         runCatching {
@@ -380,38 +382,22 @@ object PhoneNfcOperations {
                     // Phase 2: Immediately read blocks while authenticated, and grab trailer bytes 10..15 for Key B shortcut.
                     val firstBlock = card.sectorToBlock(sec)
                     val blkCount = card.getBlockCountInSector(sec)
-                    var trailerBlock: ByteArray? = null
-                    var okSector = false
-
-                    val authKey = keyA ?: keyB
-                    if (authKey != null) {
-                        val authed = if (keyA != null) {
-                            tryAuthKeyA(card, sec, keyA)
-                        } else {
-                            tryAuthKeyB(card, sec, keyB!!)
-                        }
-                        if (authed) {
-                            okSector = true
-                            for (b in 0 until blkCount) {
-                                val blkIdx = firstBlock + b
-                                val blockData = try {
-                                    card.readBlock(blkIdx)
-                                } catch (e: TagLostException) {
-                                    throw e
-                                } catch (_: Throwable) {
-                                    null
-                                }
-                                if (blockData != null && blockData.size == 16) {
-                                    if (b == blkCount - 1) {
-                                        trailerBlock = blockData.copyOf()
-                                    }
-                                    System.arraycopy(blockData, 0, dump, blkIdx * 16, 16)
-                                } else {
-                                    okSector = false
-                                }
+                    val blocks = arrayOfNulls<ByteArray>(blkCount)
+                    fun readWith(key: ByteArray, isB: Boolean) = PhoneNfcProtocol.readBlocks(
+                        blocks,
+                        authenticate = { if (isB) tryAuthKeyB(card, sec, key) else tryAuthKeyA(card, sec, key) },
+                        read = { b ->
+                            try {
+                                card.readBlock(firstBlock + b)
+                            } catch (e: TagLostException) {
+                                throw e
+                            } catch (_: Throwable) {
+                                null
                             }
                         }
-                    }
+                    )
+                    keyA?.let { readWith(it, false) } ?: keyB?.let { readWith(it, true) }
+                    val trailerBlock = blocks[blkCount - 1]
 
                     // Phase 3: Fast Key B recovery (or exhaustive if user toggled it):
                     // If Key A unlocked the sector, test bytes 10..15 of the trailer first (~10 ms 1-shot verify!)
@@ -452,13 +438,20 @@ object PhoneNfcOperations {
                         }
                     }
 
+                    // A block the first key may not read is often readable with the other one.
+                    keyA?.let { readWith(it, false) }
+                    keyB?.let { readWith(it, true) }
+                    blocks.forEachIndexed { b, data -> data?.copyInto(dump, (firstBlock + b) * 16) }
+
                     // Inject recovered Key A and Key B back into the saved sector trailer.
-                    val trailerAbs = firstBlock + blkCount - 1
-                    val trailerOff = trailerAbs * 16
-                    if (okSector && trailerOff + 16 <= dump.size) {
+                    val trailerOff = (firstBlock + blkCount - 1) * 16
+                    if (blocks.all { it != null }) {
                         keyA?.copyInto(dump, trailerOff)
                         keyB?.copyInto(dump, trailerOff + 10)
                         completedSectors[sec] = true
+                    } else {
+                        // Without a valid trailer a restore leaves the sector alone instead of writing zeros.
+                        dump.fill(0, trailerOff, trailerOff + 16)
                     }
 
                     keyA?.copyInto(keyBin, sec * 6)
@@ -483,10 +476,12 @@ object PhoneNfcOperations {
         var synced = 0
 
         if (sectorsRead > 0) {
-            pm3Dir.mkdirs()
             val uidTag = scan.uidCompact.ifBlank { "unknown" }
-            dumpFile = File(pm3Dir, "hf-mf-$uidTag-phone-dump.bin").apply { writeBytes(dump) }
-            keyFile = File(pm3Dir, "hf-mf-$uidTag-phone-key.bin").apply { writeBytes(keyBin) }
+            val saved = PhoneNfcProtocol.saveWithoutReplacing(
+                pm3Dir, listOf("hf-mf-$uidTag-phone-dump" to dump, "hf-mf-$uidTag-phone-key" to keyBin)
+            )
+            dumpFile = saved[0]
+            keyFile = saved[1]
             if (discoveredUnique.isNotEmpty()) {
                 val customDic = File(dictDir, "custom_keys.dic")
                 if (!customDic.exists()) KeyDictionaryStore.createDictionary(dictDir, "custom_keys")
@@ -581,16 +576,30 @@ object PhoneNfcOperations {
                 card.timeout = 800
                 for (sec in 0 until card.sectorCount) {
                     onProgress("Writing sector ${sec + 1}/${card.sectorCount}…")
-                    val authed = keys.any { k ->
-                        tryAuthKeyB(card, sec, k) || tryAuthKeyA(card, sec, k)
-                    }
-                    if (!authed) {
-                        sb.appendLine("[-] Sector $sec: authentication failed with available keys")
-                        failedBlocks += card.getBlockCountInSector(sec)
-                        continue
-                    }
                     val firstBlock = card.sectorToBlock(sec)
                     val blkCount = card.getBlockCountInSector(sec)
+                    val trailer = task.dumpBytes.copyOfRange((firstBlock + blkCount - 1) * 16, (firstBlock + blkCount) * 16)
+                    if (!PhoneNfcProtocol.isSafeMifareTrailer(trailer)) {
+                        sb.appendLine("[!] Sector $sec: left untouched, the dump has no valid trailer for it (never fully read)")
+                        failedBlocks += blkCount
+                        continue
+                    }
+                    val found = arrayOfNulls<ByteArray>(2)
+                    val searched = BooleanArray(2)
+                    fun authenticate(type: Int): Boolean {
+                        val auth = { k: ByteArray -> if (type == 1) tryAuthKeyB(card, sec, k) else tryAuthKeyA(card, sec, k) }
+                        found[type]?.let { return auth(it) }
+                        if (searched[type]) return false
+                        searched[type] = true
+                        found[type] = keys.firstOrNull(auth)
+                        return found[type] != null
+                    }
+                    if (!authenticate(0) && !authenticate(1)) {
+                        sb.appendLine("[-] Sector $sec: authentication failed with available keys")
+                        failedBlocks += blkCount
+                        continue
+                    }
+                    var keyType = 0
                     for (b in 0 until blkCount) {
                         val blkIdx = firstBlock + b
                         val isBlock0 = blkIdx == 0
@@ -599,20 +608,24 @@ object PhoneNfcOperations {
                         if (isTrailer && !task.writeTrailers) continue
 
                         val payload = task.dumpBytes.copyOfRange(blkIdx * 16, (blkIdx + 1) * 16)
-                        if (isTrailer && !PhoneNfcProtocol.isSafeMifareTrailer(payload)) {
-                            sb.appendLine("[!] Skipped trailer block $blkIdx (invalid access-bit complements — prevented bricking!)")
+                        if (isBlock0 && !PhoneNfcProtocol.isSafeBlock0(payload, tag.id.size)) {
+                            sb.appendLine("[!] Block 0 not written: its UID check byte is wrong and would disable the card")
+                            block0Status = "refused"
                             failedBlocks++
                             continue
                         }
-                        val ok = try {
-                            card.writeBlock(blkIdx, payload)
-                            true
-                        } catch (e: TagLostException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            false
+                        val used = PhoneNfcProtocol.writeWithEitherKey(keyType, ::authenticate) {
+                            try {
+                                card.writeBlock(blkIdx, payload)
+                                true
+                            } catch (e: TagLostException) {
+                                throw e
+                            } catch (_: Throwable) {
+                                false
+                            }
                         }
-                        if (ok) {
+                        if (used != null) {
+                            keyType = used
                             writtenBlocks++
                             if (isBlock0) block0Status = "OK (Gen2/CUID UID written!)"
                         } else {
@@ -629,7 +642,7 @@ object PhoneNfcOperations {
 
         sb.appendLine("[+] Blocks written: $writtenBlocks · Failed/skipped: $failedBlocks · Block 0: $block0Status")
         return PhoneNfcOpResult(
-            ok = writtenBlocks > 0 && !lostTag,
+            ok = writtenBlocks > 0 && failedBlocks == 0 && !lostTag,
             headline = if (lostTag) "Card moved mid-write ($writtenBlocks blocks written) — retry" else "Wrote $writtenBlocks blocks ($failedBlocks failed)",
             logText = sb.toString(),
             scan = scan,
@@ -722,9 +735,8 @@ object PhoneNfcOperations {
                 tagLost = lostTag
             )
         }
-        pm3Dir.mkdirs()
         val uidTag = scan.uidCompact.ifBlank { "unknown" }
-        val dumpFile = File(pm3Dir, "hf-mfu-$uidTag-phone-dump.bin").apply { writeBytes(raw) }
+        val dumpFile = PhoneNfcProtocol.saveWithoutReplacing(pm3Dir, listOf("hf-mfu-$uidTag-phone-dump" to raw)).single()
         sb.appendLine("[+] Read ${raw.size / 4} pages (${raw.size} bytes)")
         sb.appendLine("[+] Saved dump to `${dumpFile.name}`")
         return PhoneNfcOpResult(
@@ -767,10 +779,19 @@ object PhoneNfcOperations {
             }
         }.getOrNull()
 
-        val lastSafePage = if (task.includeConfigPages) {
-            (totalDumpPages - 1).coerceAtMost((detectedVersion?.totalPages ?: totalDumpPages) - 1)
-        } else {
-            minOf(totalDumpPages - 1, detectedVersion?.lastUserPage ?: (totalDumpPages - 6).coerceAtLeast(4))
+        // Ultralight C answers the first step of its 3DES authentication, the older cards do not.
+        val ultralightC = detectedVersion == null && runCatching {
+            nfcA?.use { a ->
+                a.connect()
+                a.timeout = 600
+                a.transceive(byteArrayOf(0x1A, 0x00)).let { it.size == 9 && it[0] == 0xAF.toByte() }
+            }
+        }.getOrNull() == true
+        val lastSafePage = PhoneNfcProtocol.ntagLastWritePage(
+            totalDumpPages, detectedVersion, task.includeConfigPages, ultralightC
+        )
+        if (detectedVersion == null) {
+            sb.appendLine("[!] The card does not report its type: no page above $lastSafePage is written (no lock, key or config pages)")
         }
 
         sb.appendLine("[=] Writing `${task.sourceName}` pages 4..$lastSafePage → UID ${scan.uidHex}")
@@ -1018,7 +1039,7 @@ object PhoneNfcOperations {
         val bytes = out.toByteArray()
         pm3Dir.mkdirs()
         val uidTag = scan.uidCompact.ifBlank { "unknown" }
-        val file = File(pm3Dir, "hf-15-$uidTag-phone-dump.bin").apply { writeBytes(bytes) }
+        val file = PhoneNfcProtocol.saveWithoutReplacing(pm3Dir, listOf("hf-15-$uidTag-phone-dump" to bytes)).single()
         sb.appendLine("[+] Saved ${bytes.size} bytes → `${file.name}`")
         return PhoneNfcOpResult(
             ok = bytes.isNotEmpty(),
