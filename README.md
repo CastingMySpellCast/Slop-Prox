@@ -74,6 +74,8 @@ python3 test_viewer.py ../../../pocket-viewer.html
 
 On Android 13 and newer, Pocket asks Android to hide the app preview in Recents. You can still take screenshots while using the app. File sharing is limited to the app’s workspace, the photo the camera writes while scanning a passport’s MRZ, and copies of pictures you share. Other temporary files stay private.
 
+The app’s data is left out of Android’s cloud backup and phone-to-phone transfer. HTML and SVG files opened from the workspace, which also holds imported files, can’t run scripts or load anything from the network.
+
 ## Building and testing
 
 Clone with submodules so upstream `RfidResearchGroup/proxmark3` is checked out at `third_party/proxmark3`:
