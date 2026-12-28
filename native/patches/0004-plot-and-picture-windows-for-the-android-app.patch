@@ -1,10 +1,10 @@
 plot and picture windows for the Android app
 
 diff --git a/client/CMakeLists.txt b/client/CMakeLists.txt
-index 6e0acb9..0074d7b 100644
+index 48e569b..7625c01 100644
 --- a/client/CMakeLists.txt
 +++ b/client/CMakeLists.txt
-@@ -751,9 +751,19 @@ if ((NOT SKIPQT EQUAL 1) AND (Qt5_FOUND OR Qt6_FOUND))
+@@ -752,9 +752,19 @@ if ((NOT SKIPQT EQUAL 1) AND (Qt5_FOUND OR Qt6_FOUND))
          endif (Qt5_FOUND)
      endif (Qt6_FOUND)
  else ((NOT SKIPQT EQUAL 1) AND (Qt5_FOUND OR Qt6_FOUND))
@@ -584,7 +584,7 @@ index 0000000..16738da
 +
 +#endif
 diff --git a/client/src/proxmark3.c b/client/src/proxmark3.c
-index 9b3ba84..f7e6b3f 100644
+index c3f3dbe..e8ece1a 100644
 --- a/client/src/proxmark3.c
 +++ b/client/src/proxmark3.c
 @@ -27,6 +27,9 @@
@@ -597,9 +597,9 @@ index 9b3ba84..f7e6b3f 100644
  #include "cmdmain.h"
  #include "ui.h"
  #include "cmdhw.h"
-@@ -665,6 +668,9 @@ check_script:
-                 // process cmd
+@@ -667,6 +670,9 @@ check_script:
                  g_pendingPrompt = false;
+                 uint64_t t1 = msclock();
                  mainret = CommandReceived(cmd);
 +#ifdef HAVE_APP_GUI
 +                gui_export_flush();

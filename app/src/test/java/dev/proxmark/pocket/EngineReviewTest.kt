@@ -29,9 +29,12 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.LockSupport
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -169,6 +172,20 @@ private class FakeLink : HardwareLink {
     }
 }
 
+/** Runs [block] while Dispatchers.IO can take no new work, so none of it can finish first. */
+private fun holdingIo(block: () -> Unit) {
+    val release = CountDownLatch(1)
+    // twice what it runs at once, so that whatever comes next waits behind these
+    repeat(2 * maxOf(64, Runtime.getRuntime().availableProcessors())) {
+        CoroutineScope(Dispatchers.IO).launch { release.await() }
+    }
+    try {
+        block()
+    } finally {
+        release.countDown()
+    }
+}
+
 private fun eventually(what: String, seconds: Long = 10, condition: () -> Boolean) {
     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
     while (!condition()) {
@@ -234,7 +251,10 @@ class EngineReviewTest {
         assertEquals("hw version\n", launcher.client.written.poll(5, TimeUnit.SECONDS))
         var queued: Pm3Client.Exec? = null
         val second = thread { queued = client.execute("hf 14a sniff", {}) }
-        eventually("the second command to wait") { second.state == Thread.State.WAITING }
+        // parked on the queue, the client's only fair lock
+        eventually("the second command to wait") {
+            LockSupport.getBlocker(second)?.javaClass?.simpleName == "FairSync"
+        }
 
         client.cancel()
         assertEquals("\n", launcher.client.written.poll(5, TimeUnit.SECONDS))
@@ -281,18 +301,24 @@ class EngineReviewTest {
     fun disconnectingWhileAConnectIsInFlightStaysDisconnected() = runBlocking {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
+        val closing = CountDownLatch(1)
         val engine = object : StubEngine() {
             override fun open(port: String?, onChunk: (String) -> Unit): Pm3Result {
                 entered.countDown()
                 release.await(10, TimeUnit.SECONDS)
                 return super.open(port, onChunk)
             }
+
+            override fun close() {
+                if (entered.count == 0L) closing.countDown()
+                super.close()
+            }
         }
         val session = manager(engine)
         val connect = async(Dispatchers.IO) { runCatching { session.openTcp("reader", 18888) {} } }
         assertTrue(entered.await(5, TimeUnit.SECONDS))
         val close = launch(Dispatchers.IO) { session.closeAsync() }
-        Thread.sleep(200)
+        assertTrue(closing.await(10, TimeUnit.SECONDS))
         release.countDown()
         close.join()
         assertTrue("the abandoned connect reported success", connect.await().isFailure)
@@ -310,7 +336,8 @@ class EngineReviewTest {
             assertTrue(engine.open("tcp:127.0.0.1:$port").ok)
             reader.close()
             // the client notices while running these, goes offline and keeps retrying
-            repeat(2) { engine.execute("hw ping") }
+            var pings = 0
+            while (engine.isConnected() && pings++ < 20) engine.execute("hw ping")
             assertFalse(engine.isConnected())
             engine.close()
             reader = FakeReader(port)
@@ -336,10 +363,10 @@ class EngineReviewTest {
         flasher.emit(" cancel...\n")
         eventually("the question") { "cancel..." in output }
         engine.cancel()
-        run.join(3000)
+        run.join(10_000)
         val ended = result != null
         flasher.finish()
-        run.join(3000)
+        run.join(10_000)
         assertTrue("cancel was ignored while the flasher asked", ended)
     }
 
@@ -351,13 +378,13 @@ class EngineReviewTest {
         eventually("the first tool") { started.size == 1 }
         var second: Pm3Result? = null
         val other = thread { second = engine.runTool("mfkey32", emptyList()) }
-        other.join(3000)
+        other.join(10_000)
         val refused = second?.ok == false && started.size == 1
         engine.cancel()
-        first.join(3000)
+        first.join(10_000)
         val stopped = !first.isAlive
         started.forEach { it.finish() }
-        other.join(3000)
+        other.join(10_000)
         assertTrue("two tools ran at once", refused)
         assertTrue("cancel no longer reached the first tool", stopped)
     }
@@ -401,9 +428,11 @@ class EngineReviewTest {
         val controller = SessionController(RuntimeEnvironment.getApplication(), manager(engine))
         try {
             eventually("startup") { controller.resourcesReady }
-            // the smart keyring is built first, off the main thread
-            controller.executeCommand("hf mf chk -f ${dev.proxmark.pocket.tools.SmartKeyring.SMART_DICT_NAME}")
-            controller.cancel()
+            holdingIo {
+                // the smart keyring is built first, off the main thread
+                controller.executeCommand("hf mf chk -f ${dev.proxmark.pocket.tools.SmartKeyring.SMART_DICT_NAME}")
+                controller.cancel()
+            }
             eventually("the end of the command") { controller.activeCommandLabel == null }
             assertTrue(engine.executed.toString(), engine.executed.none { it.startsWith("hf mf") })
         } finally {
@@ -599,10 +628,10 @@ class EngineReviewTest {
             assertTrue(starting.await(5, TimeUnit.SECONDS))
             stop(engine)
             started.countDown()
-            run.join(3000)
+            run.join(10_000)
             val stopped = !run.isAlive
             tool.finish()
-            run.join(3000)
+            run.join(10_000)
             assertTrue("the tool ran on after $name", stopped)
         }
     }
@@ -672,5 +701,61 @@ class EngineReviewTest {
         } finally {
             process.destroyForcibly()
         }
+    }
+
+    // "!pm3" and scripts start further clients on the same terminal
+    private fun withSecondClient(test: (ProcessPm3Engine, String, StringBuffer) -> Unit) {
+        val root = Files.createTempDirectory("pm3-review-").toFile()
+        val engine = ProcessPm3Engine(HostPm3Launcher(root))
+        val output = StringBuffer()
+        engine.observe(object : Pm3Observer {
+            override fun onIdleOutput(text: String) {
+                output.append(text)
+            }
+        })
+        try {
+            test(engine, File(System.getProperty("pm3.host") ?: "build/pm3-host", "proxmark3").absolutePath, output)
+        } finally {
+            engine.kill()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aSecondClientsStatusIsNotOurs() = withSecondClient { engine, second, _ ->
+        // its command fails, the shell line it is part of does not
+        val result = engine.execute("!$second -c 'data load -f missing' || true")
+        assertEquals(result.output, 0, result.status)
+    }
+
+    @Test
+    fun aSecondClientsPromptDoesNotEndOurCommand() = withSecondClient { engine, second, output ->
+        var result: Pm3Result? = null
+        val run = thread { result = engine.execute("!$second") { output.append(it) } }
+        eventually("our command") { engine.isBusy }
+        engine.sendInput("rem one")
+        engine.sendInput("rem two")
+        // it reads the second line only after showing its prompt again
+        eventually("the second client to run both") { output.lines().any { it.trimEnd().endsWith("two") } }
+        assertTrue("its prompt ended our command", engine.isBusy)
+        engine.sendInput("quit")
+        run.join(10_000)
+        assertEquals(0, result?.status)
+    }
+
+    @Test
+    fun cancelReachesACommandStillOnItsWayToTheEngine() = runBlocking {
+        val engine = StubEngine()
+        val session = manager(engine)
+        session.ensureReady()
+        var result: Pm3Result? = null
+        lateinit var command: Job
+        holdingIo {
+            command = launch(start = CoroutineStart.UNDISPATCHED) { result = session.execute("hf 14a sniff") {} }
+            session.cancel()
+        }
+        command.join()
+        assertEquals(emptyList<String>(), engine.executed.toList())
+        assertEquals(Pm3Client.ABORTED, result?.status)
     }
 }

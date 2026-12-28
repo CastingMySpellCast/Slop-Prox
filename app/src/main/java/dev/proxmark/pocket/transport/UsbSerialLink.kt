@@ -216,6 +216,42 @@ internal class UsbBulkInputStream(
     }
 }
 
+/**
+ * Hands every write to USB in one transfer where Android allows it. A released Proxmark3 bootloader
+ * does not put a command back together: split one and a pause of a few milliseconds makes it
+ * program a truncated block.
+ */
+internal class UsbBulkOutputStream(
+    private val closed: AtomicBoolean,
+    private val transfer: (buf: ByteArray, len: Int) -> Int
+) : OutputStream() {
+    override fun write(b: Int) {
+        write(byteArrayOf(b.toByte()), 0, 1)
+    }
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        if (closed.get()) throw IOException("USB serial closed")
+        var written = 0
+        while (written < len) {
+            if (closed.get()) throw IOException("USB serial closed")
+            val chunkSize = minOf(len - written, MAX_TRANSFER)
+            val slice = if (off + written == 0 && chunkSize == b.size) b
+            else b.copyOfRange(off + written, off + written + chunkSize)
+            val sent = transfer(slice, slice.size)
+            if (sent < 0) throw IOException("USB bulk write failed ($sent)")
+            if (sent == 0) throw IOException("USB bulk write timed out")
+            written += sent
+        }
+    }
+
+    companion object {
+        /** The most `bulkTransfer` takes before Android 9. */
+        const val MAX_TRANSFER = 16 * 1024
+    }
+}
+
+private const val WRITE_TIMEOUT_MS = 2000
+
 class UsbSerialLink(
     override val label: String,
     private val connection: UsbDeviceConnection,
@@ -233,27 +269,8 @@ class UsbSerialLink(
         readBulk = { buf, len, timeout -> connection.bulkTransfer(inEndpoint, buf, len, timeout) }
     )
 
-    override val output: OutputStream = object : OutputStream() {
-        private val maxPacket = maxOf(outEndpoint.maxPacketSize, 64)
-
-        override fun write(b: Int) {
-            write(byteArrayOf(b.toByte()), 0, 1)
-        }
-
-        override fun write(b: ByteArray, off: Int, len: Int) {
-            if (closed.get()) throw IOException("USB serial closed")
-            var written = 0
-            while (written < len) {
-                if (closed.get()) throw IOException("USB serial closed")
-                val chunkSize = minOf(len - written, maxPacket * 8)
-                val slice = if (off + written == 0 && chunkSize == b.size) b
-                else b.copyOfRange(off + written, off + written + chunkSize)
-                val sent = connection.bulkTransfer(outEndpoint, slice, slice.size, 2000)
-                if (sent < 0) throw IOException("USB bulk write failed ($sent)")
-                if (sent == 0) throw IOException("USB bulk write timed out")
-                written += sent
-            }
-        }
+    override val output: OutputStream = UsbBulkOutputStream(closed) { buf, len ->
+        connection.bulkTransfer(outEndpoint, buf, len, WRITE_TIMEOUT_MS)
     }
 
     override fun close() {

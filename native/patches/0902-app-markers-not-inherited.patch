@@ -1,0 +1,134 @@
+Keep the app markers to the client the app started, not one started from it
+
+diff --git a/client/src/frame_progress.c b/client/src/frame_progress.c
+index 37e1b44..ad7586a 100644
+--- a/client/src/frame_progress.c
++++ b/client/src/frame_progress.c
+@@ -430,7 +430,7 @@ static void *anim_thread(void *arg) {
+ static bool g_app_progress = false;
+ 
+ void hadouken_start(double fps, int glyph_mode, int wave_mode) {
+-    g_app_progress = (getenv("PM3_APP_MARKERS") != NULL);
++    g_app_progress = app_markers();
+     if (g_app_progress) {
+         g_progress = 0;
+         app_marker("flash;0");
+diff --git a/client/src/pm3line.c b/client/src/pm3line.c
+index cbc0bc2..30e80c9 100644
+--- a/client/src/pm3line.c
++++ b/client/src/pm3line.c
+@@ -389,7 +389,7 @@ char *pm3line_read(const char *s) {
+     return line;
+ #else
+     // the app watches for this to know when it may send the next command
+-    if (getenv("PM3_APP_MARKERS") != NULL && strstr(s, " --> ") != NULL) {
++    if (strstr(s, " --> ") != NULL) {
+         app_marker("prompt");
+     }
+     printf("%s", s);
+diff --git a/client/src/proxmark3.c b/client/src/proxmark3.c
+index c501ebf..9e21f6f 100644
+--- a/client/src/proxmark3.c
++++ b/client/src/proxmark3.c
+@@ -1382,6 +1382,8 @@ void pm3_init(void) {
+ 
+ #ifndef LIBPM3
+ int main(int argc, char *argv[]) {
++    // before anything can start a process or a thread
++    app_markers_init();
+ #if defined(__ANDROID__)
+     // the app closes its end of the link on unplug, write() then has to fail instead
+     signal(SIGPIPE, SIG_IGN);
+@@ -1450,7 +1452,7 @@ int main(int argc, char *argv[]) {
+     if (g_session.stdinOnTTY && g_session.stdoutOnTTY) {
+ #if defined(__linux__) || defined(__APPLE__)
+         g_session.supports_colors = true;
+-        g_session.emoji_mode = getenv("PM3_APP_MARKERS") ? EMO_ALTTEXT : EMO_EMOJI;
++        g_session.emoji_mode = app_markers() ? EMO_ALTTEXT : EMO_EMOJI;
+ #elif defined(_WIN32)
+         g_session.supports_colors = DetectWindowsAnsiSupport();
+         g_session.emoji_mode = EMO_ALTTEXT;
+diff --git a/client/src/ui.c b/client/src/ui.c
+index 762b1ae..7bc4051 100644
+--- a/client/src/ui.c
++++ b/client/src/ui.c
+@@ -448,12 +448,30 @@ void PrintAndLogEx(logLevel_t level, const char *fmt, ...) {
+     }
+ }
+ 
+-void app_marker(const char *fmt, ...) {
+-    static int enabled = -1;
+-    if (enabled < 0) {
+-        enabled = (getenv("PM3_APP_MARKERS") != NULL);
++// The app's events are for this client alone. One started from here, by "!pm3" or a
++// script, writes to the same terminal, where its prompt or status would pass for
++// ours: the variables are read once and taken out of the environment.
++static bool s_app_markers = false;
++static char s_app_secret[64] = {0};
++
++void app_markers_init(void) {
++    s_app_markers = (getenv("PM3_APP_MARKERS") != NULL);
++    const char *secret = getenv("PM3_APP_SECRET");
++    if (secret != NULL) {
++        snprintf(s_app_secret, sizeof(s_app_secret), "%s", secret);
+     }
+-    if (enabled == 0) {
++#ifndef _WIN32
++    unsetenv("PM3_APP_MARKERS");
++    unsetenv("PM3_APP_SECRET");
++#endif
++}
++
++bool app_markers(void) {
++    return s_app_markers;
++}
++
++void app_marker(const char *fmt, ...) {
++    if (s_app_markers == false) {
+         return;
+     }
+     char event[256] = {0};
+@@ -461,11 +479,10 @@ void app_marker(const char *fmt, ...) {
+     va_start(args, fmt);
+     vsnprintf(event, sizeof(event), fmt, args);
+     va_end(args);
++    pthread_mutex_lock(&g_print_lock);
+     // the app ignores events without the secret it gave this launch, so that
+     // text printed from a tag or a file cannot pose as one
+-    const char *secret = getenv("PM3_APP_SECRET");
+-    pthread_mutex_lock(&g_print_lock);
+-    fprintf(stdout, "\x1b]5113;%s%s%s\x07", secret ? secret : "", secret ? ";" : "", event);
++    fprintf(stdout, "\x1b]5113;%s%s%s\x07", s_app_secret, s_app_secret[0] ? ";" : "", event);
+     fflush(stdout);
+     pthread_mutex_unlock(&g_print_lock);
+ }
+diff --git a/client/src/ui.h b/client/src/ui.h
+index 596f860..57badeb 100644
+--- a/client/src/ui.h
++++ b/client/src/ui.h
+@@ -87,7 +87,11 @@ extern session_arg_t g_session;
+ #define PROMPT_CLEARLINE PrintAndLogEx(INPLACE, "                                          \r")
+ void PrintAndLogOptions(const char *str[][2], size_t size, size_t space);
+ void PrintAndLogEx(logLevel_t level, const char *fmt, ...) __attribute__((format(PM3_PRINTF_FORMAT, 2, 3)));
+-// Writes an event for the Android app (ESC ] 5113 ; event BEL) when PM3_APP_MARKERS is set
++// Takes PM3_APP_MARKERS and PM3_APP_SECRET out of the environment, first thing in main()
++void app_markers_init(void);
++// Whether the Android app draws this client's events
++bool app_markers(void);
++// Writes an event for the Android app (ESC ] 5113 ; event BEL) when PM3_APP_MARKERS was set
+ void app_marker(const char *fmt, ...) __attribute__((format(PM3_PRINTF_FORMAT, 1, 2)));
+ void PrintAndLogInfoHeaderWithWidth(const char *title, size_t width);
+ void PrintAndLogInfoHeader(const char *title);
+diff --git a/client/src/cmdhw.c b/client/src/cmdhw.c
+index 31d3aec..e3ae075 100644
+--- a/client/src/cmdhw.c
++++ b/client/src/cmdhw.c
+@@ -1758,7 +1758,7 @@ static int CmdConnect(const char *Cmd) {
+     }
+     // the app connects with this command instead of a port on the command line:
+     // show what starting the client with a port shows
+-    if (g_session.pm3_present && getenv("PM3_APP_MARKERS") != NULL) {
++    if (g_session.pm3_present && app_markers()) {
+         pm3_version_short();
+     }
+     return PM3_SUCCESS;
