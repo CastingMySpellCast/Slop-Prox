@@ -60,10 +60,12 @@ data class FlashJob(
         NextStep.UNLOCK_BOOTLOADER -> copy(options = options.copy(unlockBootloader = true))
         NextStep.SKIP_UPGRADES -> copy(options = options.copy(skipFpga = true, skipBwm = true))
         NextStep.USE_USB -> copy(target = FirmwareTarget.Current)
+        // over Bluetooth or the network the bootrom that needs replacing cannot be written
         NextStep.FLASH_BOOTROM -> platform?.let {
             copy(
                 source = FlashSource.Bundled(it, FlashParts.BOOTROM),
-                options = options.copy(unlockBootloader = true, force = false)
+                options = options.copy(unlockBootloader = true, force = false),
+                target = if (target is FirmwareTarget.Usb) target else FirmwareTarget.Current
             )
         }
         else -> null

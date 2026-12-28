@@ -1431,7 +1431,7 @@ class SessionController(
                 // stopped on request: not a fault of the reader or the cable
                 if (firmwareStopped && !outcome.ok) {
                     outcome = if (oneShot) {
-                        FirmwareStatus.Outcome(false, "Stopped. Nothing was saved or changed.", next = listOf(NextStep.RETRY))
+                        FirmwareStatus.Outcome(false, "Stopped before it finished.", next = listOf(NextStep.RETRY))
                     } else {
                         FirmwareStatus.Outcome(
                             false, "Stopped before anything was written. The reader waits in its bootloader: flash it, or replug it.",

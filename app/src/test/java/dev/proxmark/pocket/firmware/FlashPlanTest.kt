@@ -131,6 +131,8 @@ class FlashPlanTest {
         val bootrom = job.after(NextStep.FLASH_BOOTROM)!!
         assertEquals(FlashSource.Bundled("rdv4", FlashParts.BOOTROM), bootrom.source)
         assertTrue(bootrom.options.unlockBootloader)
+        // the job went over the network, the bootrom goes over USB
+        assertEquals(FirmwareTarget.Current, bootrom.target)
         // nothing to derive a bootrom from, and other steps are not flashes
         assertNull(FlashJob(files(FULLIMAGE_ELF)).after(NextStep.FLASH_BOOTROM))
         assertNull(job.after(NextStep.CONNECT))
