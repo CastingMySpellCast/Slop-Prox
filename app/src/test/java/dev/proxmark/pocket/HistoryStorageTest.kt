@@ -51,6 +51,13 @@ class HistoryStorageTest {
         assertEquals(listOf(.5f, 1f, .25f), pingBars(listOf(2, 4, 1)))
     }
 
+    @Test fun theClearWarningCountsReportsAndSaysWhatIsKept() {
+        assertEquals("This permanently removes 1 diagnostic report.", clearHistoryWarning(1, 0))
+        assertEquals("This permanently removes 2 diagnostic reports. 1 stored entry that can’t be read is kept.",
+            clearHistoryWarning(2, 1))
+        assertTrue(clearHistoryWarning(3, 2).endsWith(" 2 stored entries that can’t be read are kept."))
+    }
+
     @Test fun anUnknownKindHidesOnlyItself() {
         mixed { put("kind", "FROM_THE_FUTURE") }
         assertEquals(listOf(report(3), report(1)), History(prefs).load())

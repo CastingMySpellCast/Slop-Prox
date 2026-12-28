@@ -179,15 +179,10 @@ private fun Sweep(samples: List<Int>) {
     }
 }
 
-private enum class HistoryTab(val label: String) {
-    REPORTS("Diagnostics"),
-    WALLET("Saved Wallet")
-}
-
 @Composable
 fun HistoryScreen(model: PocketModel) {
     val wallet = model.visibleSavedTags
-    var tab by remember { mutableStateOf(HistoryTab.REPORTS) }
+    val tab = model.historyTab
 
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
         HistoryTab.entries.forEachIndexed { idx, option ->
@@ -197,7 +192,7 @@ fun HistoryScreen(model: PocketModel) {
             }
             SegmentedButton(
                 selected = tab == option,
-                onClick = { tab = option },
+                onClick = { model.historyTab = option },
                 shape = SegmentedButtonDefaults.itemShape(idx, HistoryTab.entries.size),
                 icon = {}
             ) {

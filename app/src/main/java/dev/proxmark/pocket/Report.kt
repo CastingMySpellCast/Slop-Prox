@@ -87,6 +87,16 @@ fun pingBars(samples: List<Int>): List<Float> {
     return samples.map { it.toFloat() / max }
 }
 
+/** What the confirmation says before [History] is cleared. */
+fun clearHistoryWarning(count: Int, unreadable: Int): String {
+    val removed = "This permanently removes $count diagnostic ${if (count == 1) "report" else "reports"}."
+    return when (unreadable) {
+        0 -> removed
+        1 -> "$removed 1 stored entry that can’t be read is kept."
+        else -> "$removed $unreadable stored entries that can’t be read are kept."
+    }
+}
+
 /**
  * A small private history. Never store Bluetooth addresses or demo readings here.
  *
