@@ -1,5 +1,5 @@
 {
- "upstream": "4f1fe428ce8e7b0cd95748534cfc7d3c35e41287",
+ "upstream": "477efb2ce2ed1e62b98a320afd5bafb87ee04dbc",
  "upstreamUrl": "https://github.com/RfidResearchGroup/proxmark3",
  "appUrl": "https://github.com/castingmyspellcast/slop-prox",
  "components": [
@@ -25,7 +25,7 @@
   {
    "id": "proxmark3",
    "name": "Proxmark3 (Iceman fork): client, host tools, scripts, firmware",
-   "version": "4f1fe428",
+   "version": "477efb2c",
    "license": "GPL-3.0-or-later",
    "part": "client, tools, scripts, firmware",
    "texts": [
@@ -38,7 +38,7 @@
      "file": "texts/1e230cc6dfce54f6.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc",
    "note": "Modified for Android by the patches in native/patches. Some files are GPL-2.0-or-later or carry the notices listed separately here."
   },
   {
@@ -53,7 +53,7 @@
      "file": "texts/b66c57df1c7de7a6.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/liblua",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/deps/liblua",
    "paths": [
     "client/deps/liblua"
    ]
@@ -70,7 +70,7 @@
      "file": "texts/8c1d7582211d3608.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/jansson",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/deps/jansson",
    "note": "Permission notice: the MIT License, as reproduced for tinycbor below; the vendored copy carries only the copyright header.",
    "paths": [
     "client/deps/jansson"
@@ -88,7 +88,7 @@
      "file": "texts/f5e749a8b3c6f313.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/tinycbor",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/deps/tinycbor",
    "paths": [
     "client/deps/tinycbor"
    ]
@@ -105,7 +105,7 @@
      "file": "texts/30158c74b0678d82.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/cliparser",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/deps/cliparser",
    "paths": [
     "client/deps/cliparser"
    ]
@@ -122,7 +122,7 @@
      "file": "texts/212b1a67ff684b2a.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/cliparser",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/deps/cliparser",
    "paths": [
     "client/deps/cliparser"
    ]
@@ -139,7 +139,7 @@
      "file": "texts/834c3a6b552170b5.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/whereami",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/deps/whereami",
    "paths": [
     "client/deps/whereami"
    ]
@@ -156,7 +156,7 @@
      "file": "texts/c9c55a4c14867328.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/vec",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/deps/vec",
    "paths": [
     "client/deps/vec"
    ]
@@ -173,7 +173,7 @@
      "file": "texts/cbe37055767cf19a.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/mqtt",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/deps/mqtt",
    "paths": [
     "client/deps/mqtt"
    ]
@@ -190,7 +190,7 @@
      "file": "texts/7a81d5bbd4008c63.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/openjpeg",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/deps/openjpeg",
    "paths": [
     "client/deps/openjpeg"
    ]
@@ -207,7 +207,7 @@
      "file": "texts/6176b3c703cd3877.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/amiitool",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/deps/amiitool",
    "paths": [
     "client/deps/amiitool"
    ]
@@ -224,7 +224,7 @@
      "file": "texts/e2d3d740d84eb021.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/id48",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/deps/id48",
    "paths": [
     "client/deps/id48"
    ]
@@ -241,7 +241,7 @@
      "file": "texts/62951486fddf0235.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/hardnested",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/deps/hardnested",
    "paths": [
     "client/deps/hardnested"
    ]
@@ -258,7 +258,7 @@
      "file": "texts/f729c8b719cd2dbc.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/deps/reveng",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/deps/reveng",
    "paths": [
     "client/deps/reveng"
    ]
@@ -279,7 +279,7 @@
      "file": "texts/c1b9df1275e769f3.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/common/mbedtls",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/common/mbedtls",
    "paths": [
     "common/mbedtls"
    ]
@@ -296,7 +296,7 @@
      "file": "texts/0d6bb02fd4f238a8.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/common/lz4",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/common/lz4",
    "paths": [
     "common/lz4"
    ]
@@ -313,7 +313,7 @@
      "file": "texts/3307e2658e85be3b.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/src/qrcode",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/src/qrcode",
    "paths": [
     "client/src/qrcode"
    ]
@@ -330,7 +330,7 @@
      "file": "texts/af3ae244492d90fe.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/tools/mfd_aes_brute/detectaes.h",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/tools/mfd_aes_brute/detectaes.h",
    "paths": [
     "tools/mfd_aes_brute/detectaes.h"
    ]
@@ -347,7 +347,7 @@
      "file": "texts/c4fe4ece68d8d400.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/lualibs/dkjson.lua",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/lualibs/dkjson.lua",
    "paths": [
     "client/lualibs/dkjson.lua"
    ]
@@ -364,7 +364,7 @@
      "file": "texts/e0f9662615b8570a.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/lualibs/getopt.lua",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/lualibs/getopt.lua",
    "paths": [
     "client/lualibs/getopt.lua"
    ]
@@ -381,7 +381,7 @@
      "file": "texts/577a2c0ec239af83.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/lualibs/md5.lua",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/lualibs/md5.lua",
    "paths": [
     "client/lualibs/md5.lua"
    ]
@@ -398,7 +398,7 @@
      "file": "texts/a644315c84be1554.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/pyscripts/niimbot_tag_patcher.py",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/pyscripts/niimbot_tag_patcher.py",
    "paths": [
     "client/pyscripts/niimbot_tag_patcher.py"
    ]
@@ -415,7 +415,7 @@
      "file": "texts/f7543d2a10c90499.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/pyscripts/fm11rf08s_full.py",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/pyscripts/fm11rf08s_full.py",
    "paths": [
     "client/pyscripts/fm11rf08s_full.py"
    ]
@@ -436,7 +436,7 @@
      "file": "texts/c1b9df1275e769f3.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/resources/stations",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/resources/stations",
    "paths": [
     "client/resources/stations"
    ]
@@ -453,7 +453,7 @@
      "file": "texts/f42f2ec3d5f548d9.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/include/at91sam7s512.h",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/include/at91sam7s512.h",
    "paths": [
     "include/at91sam7s512.h"
    ]
@@ -470,7 +470,7 @@
      "file": "texts/f74b2a4b6e88762a.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/armsrc/printf.c",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/armsrc/printf.c",
    "paths": [
     "armsrc/printf.c"
    ]
@@ -487,7 +487,7 @@
      "file": "texts/0df5c35d459bf97a.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/common_arm/fpga/fpga_gw_jtag.c",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/common_arm/fpga/fpga_gw_jtag.c",
    "paths": [
     "common_arm/fpga/fpga_gw_jtag.c"
    ]
@@ -508,7 +508,7 @@
      "file": "texts/c1b9df1275e769f3.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/armlib/at32_sys/cmsis",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/armlib/at32_sys/cmsis",
    "paths": [
     "armlib/at32_sys/cmsis"
    ]
@@ -525,7 +525,7 @@
      "file": "texts/af0706921ba445f3.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/armlib",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/armlib",
    "note": "Upstream links this into the Proxmark5 firmware. Its terms limit use to Artery microcontrollers; compatibility with the GPL has not been established.",
    "paths": [
     "armlib"
@@ -552,7 +552,7 @@
   {
    "id": "fpga-pm5",
    "name": "Proxmark5 FPGA image (prebuilt)",
-   "version": "4f1fe428",
+   "version": "477efb2c",
    "license": "GPL-2.0-or-later",
    "part": "client resources",
    "texts": [
@@ -561,7 +561,7 @@
      "file": "texts/8ceb4b9ee5adedde.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/fpga",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/fpga",
    "files": [
     "client/resources/fpga_pm5.bin"
    ]
@@ -575,10 +575,10 @@
    "texts": [
     {
      "title": "Status",
-     "file": "texts/a4e3f561e3bb31e2.txt"
+     "file": "texts/f1fda9d74a2502d3.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/resources",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/resources",
    "note": "Upstream ships this file without a license or source for it. Redistribution terms have not been established.",
    "files": [
     "client/resources/sim024.bin"
@@ -593,10 +593,10 @@
    "texts": [
     {
      "title": "Status",
-     "file": "texts/a4e3f561e3bb31e2.txt"
+     "file": "texts/f1fda9d74a2502d3.txt"
     }
    ],
-   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/4f1fe428ce8e7b0cd95748534cfc7d3c35e41287/client/resources",
+   "source": "https://github.com/RfidResearchGroup/proxmark3/tree/477efb2ce2ed1e62b98a320afd5bafb87ee04dbc/client/resources",
    "note": "Upstream ships this file without a license or source for it. Redistribution terms have not been established.",
    "files": [
     "client/resources/key_retail.bin"
@@ -731,6 +731,70 @@
      "file": "libffi-3.4.6.tar.gz",
      "sha256": "b0dea9df23c863a7a50e825440f3ebffabd65df1497108e5d437747843895a4e",
      "url": "https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz"
+    }
+   }
+  },
+  {
+   "id": "tesseract",
+   "name": "Tesseract OCR",
+   "version": "5.5.0",
+   "license": "Apache-2.0",
+   "part": "tools",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/c71d239df91726fc.txt"
+    }
+   ],
+   "source": "https://codeload.github.com/tesseract-ocr/tesseract/tar.gz/refs/tags/5.5.0",
+   "pins": {
+    "tesseract": {
+     "file": "tesseract-5.5.0.tar.gz",
+     "sha256": "f2fb34ca035b6d087a42875a35a7a5c4155fa9979c6132365b1e5a28ebc3fc11",
+     "url": "https://codeload.github.com/tesseract-ocr/tesseract/tar.gz/refs/tags/5.5.0"
+    }
+   }
+  },
+  {
+   "id": "leptonica",
+   "name": "Leptonica",
+   "version": "1.85.0",
+   "license": "BSD-2-Clause",
+   "part": "tools",
+   "texts": [
+    {
+     "title": "leptonica-license.txt",
+     "file": "texts/4d3065116f182e29.txt"
+    }
+   ],
+   "source": "https://github.com/DanBloomberg/leptonica/releases/download/1.85.0/leptonica-1.85.0.tar.gz",
+   "pins": {
+    "leptonica": {
+     "file": "leptonica-1.85.0.tar.gz",
+     "sha256": "3745ae3bf271a6801a2292eead83ac926e3a9bc1bf622e9cd4dd0f3786e17205",
+     "url": "https://github.com/DanBloomberg/leptonica/releases/download/1.85.0/leptonica-1.85.0.tar.gz"
+    }
+   }
+  },
+  {
+   "id": "tessdata-eng",
+   "name": "Tesseract English model (tessdata_fast)",
+   "version": "4.1.0",
+   "license": "Apache-2.0",
+   "part": "data",
+   "texts": [
+    {
+     "title": "LICENSE.APACHE",
+     "file": "texts/c1b9df1275e769f3.txt"
+    }
+   ],
+   "source": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata",
+   "note": "The model file comes without a license file; its repository is under the Apache License 2.0.",
+   "pins": {
+    "tessdata-eng": {
+     "file": "eng.traineddata",
+     "sha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+     "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata"
     }
    }
   },
@@ -1121,6 +1185,69 @@
    }
   },
   {
+   "id": "bitstring",
+   "name": "bitstring",
+   "version": "4.1.2",
+   "license": "MIT",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/3705eed5a923f35d.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/59/bc/bbc41ad3546f23855a2c21dc6afcd8b148ccec2e51a5af145199abfa4b9e/bitstring-4.1.2-py3-none-any.whl",
+   "pins": {
+    "bitstring": {
+     "file": "bitstring-4.1.2-py3-none-any.whl",
+     "sha256": "bc0dbdb282099d5c6fbf995cd7261449ddeb7bbf042996e503471a35eb2efaa3",
+     "url": "https://files.pythonhosted.org/packages/59/bc/bbc41ad3546f23855a2c21dc6afcd8b148ccec2e51a5af145199abfa4b9e/bitstring-4.1.2-py3-none-any.whl"
+    }
+   }
+  },
+  {
+   "id": "pexpect",
+   "name": "pexpect",
+   "version": "4.8.0",
+   "license": "ISC",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/6ae094fcf3841f7d.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/39/7b/88dbb785881c28a102619d46423cb853b46dbccc70d3ac362d99773a78ce/pexpect-4.8.0-py2.py3-none-any.whl",
+   "pins": {
+    "pexpect": {
+     "file": "pexpect-4.8.0-py2.py3-none-any.whl",
+     "sha256": "0b48a55dcb3c05f3329815901ea4fc1537514d6ba867a152b581d69ae3710937",
+     "url": "https://files.pythonhosted.org/packages/39/7b/88dbb785881c28a102619d46423cb853b46dbccc70d3ac362d99773a78ce/pexpect-4.8.0-py2.py3-none-any.whl"
+    }
+   }
+  },
+  {
+   "id": "ptyprocess",
+   "name": "ptyprocess",
+   "version": "0.7.0",
+   "license": "ISC",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/e40665c32826eeff.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/22/a6/858897256d0deac81a172289110f31629fc4cee19b6f01283303e18c8db3/ptyprocess-0.7.0-py2.py3-none-any.whl",
+   "pins": {
+    "ptyprocess": {
+     "file": "ptyprocess-0.7.0-py2.py3-none-any.whl",
+     "sha256": "4b41f3967fce3af57cc7e94b888626c18bf37a083e3651ca8feeb66d492fef35",
+     "url": "https://files.pythonhosted.org/packages/22/a6/858897256d0deac81a172289110f31629fc4cee19b6f01283303e18c8db3/ptyprocess-0.7.0-py2.py3-none-any.whl"
+    }
+   }
+  },
+  {
    "id": "ansicolors",
    "name": "ansicolors",
    "version": "1.1.8",
@@ -1147,6 +1274,78 @@
    }
   },
   {
+   "id": "base58",
+   "name": "base58",
+   "version": "1.0.3",
+   "license": "MIT",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "METADATA",
+     "file": "texts/ec40a6bc6a63c093.txt"
+    },
+    {
+     "title": "base58.py",
+     "file": "texts/e1ea21dfebd90e46.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/09/b2/21ac9591f055acc145afead895edeb73bbd69d95cf366fc5c2233f2434cb/base58-1.0.3-py3-none-any.whl",
+   "note": "The wheel has no license file; these are its metadata and source.",
+   "pins": {
+    "base58": {
+     "file": "base58-1.0.3-py3-none-any.whl",
+     "sha256": "6aa0553e477478993588303c54659d15e3c17ae062508c854a8b752d07c716bd",
+     "url": "https://files.pythonhosted.org/packages/09/b2/21ac9591f055acc145afead895edeb73bbd69d95cf366fc5c2233f2434cb/base58-1.0.3-py3-none-any.whl"
+    }
+   }
+  },
+  {
+   "id": "sslcrypto",
+   "name": "sslcrypto",
+   "version": "5.3",
+   "license": "MIT AND BSD-2-Clause",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE",
+     "file": "texts/96aade7afdb35a25.txt"
+    },
+    {
+     "title": "sslcrypto/_ripemd.py",
+     "file": "texts/c2f8bf754e6b9735.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/1a/16/eceaf52870133a95e20948bf37fada551d7b1f555b96362d63bb826796bc/sslcrypto-5.3-py3-none-any.whl",
+   "pins": {
+    "sslcrypto": {
+     "file": "sslcrypto-5.3-py3-none-any.whl",
+     "sha256": "c26787052d361d89fb5f6362624e068f86692c41218624d601939b8a42a19f05",
+     "url": "https://files.pythonhosted.org/packages/1a/16/eceaf52870133a95e20948bf37fada551d7b1f555b96362d63bb826796bc/sslcrypto-5.3-py3-none-any.whl"
+    }
+   }
+  },
+  {
+   "id": "pyaes",
+   "name": "pyaes",
+   "version": "1.6.1",
+   "license": "MIT",
+   "part": "Python",
+   "texts": [
+    {
+     "title": "LICENSE.txt",
+     "file": "texts/7e1891b544f054e2.txt"
+    }
+   ],
+   "source": "https://files.pythonhosted.org/packages/44/66/2c17bae31c906613795711fc78045c285048168919ace2220daa372c7d72/pyaes-1.6.1.tar.gz",
+   "pins": {
+    "pyaes": {
+     "file": "pyaes-1.6.1.tar.gz",
+     "sha256": "02c1b1405c38d3c370b085fb952dd8bea3fadcee6411ad99f312cc129c536d8f",
+     "url": "https://files.pythonhosted.org/packages/44/66/2c17bae31c906613795711fc78045c285048168919ace2220daa372c7d72/pyaes-1.6.1.tar.gz"
+    }
+   }
+  },
+  {
    "id": "llvm-runtime",
    "name": "libc++, compiler-rt and libatomic (Android NDK)",
    "version": "28.2.13676358",
@@ -1160,6 +1359,21 @@
    ],
    "source": "https://android.googlesource.com/toolchain/llvm-project",
    "ndk": "28.2.13676358"
+  },
+  {
+   "id": "ndk-cpufeatures",
+   "name": "cpufeatures (Android NDK)",
+   "version": "28.2.13676358",
+   "license": "BSD-2-Clause",
+   "part": "tools",
+   "texts": [
+    {
+     "title": "cpu-features.c",
+     "file": "texts/4102cd5ae35cbdeb.txt"
+    }
+   ],
+   "source": "https://android.googlesource.com/platform/ndk",
+   "note": "Linked into Tesseract."
   },
   {
    "id": "libgcc",

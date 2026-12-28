@@ -1,0 +1,52 @@
+Run @private commands without logging them or their output
+
+diff --git a/client/src/proxmark3.c b/client/src/proxmark3.c
+index 4a73686..db40873 100644
+--- a/client/src/proxmark3.c
++++ b/client/src/proxmark3.c
+@@ -650,8 +650,19 @@ check_script:
+ 
+             cmd[strlen(cmd) - off] = '\0';
+ 
++            // the Android app marks commands that carry personal data, such as a
++            // passport's MRZ, to keep them and their output out of the logs
++            const bool is_private = (strncmp(cmd, "@private ", 9) == 0);
++            if (is_private) {
++                memmove(cmd, cmd + 9, strlen(cmd + 9) + 1);
++            }
++
+             if (cmd[0] != '\0') {
+                 uint8_t old_printAndLog = g_printAndLog;
++                if (is_private) {
++                    g_printAndLog &= ~PRINTANDLOG_LOG;
++                }
++                uint8_t shown_printAndLog = g_printAndLog;
+                 if (!printprompt) {
+                     g_printAndLog &= ~PRINTANDLOG_PRINT;
+                 }
+@@ -660,17 +671,22 @@ check_script:
+                 // always filter RL magic separators if not using readline
+                 char prompt_filtered[PROXPROMPT_MAX_SIZE] = {0};
+                 memcpy_filter_rlmarkers(prompt_filtered, prompt, sizeof(prompt_filtered));
+-                PrintAndLogEx(NORMAL, "%s%s", prompt_filtered, cmd);
+-                g_printAndLog = old_printAndLog;
++                if (!is_private) {
++                    PrintAndLogEx(NORMAL, "%s%s", prompt_filtered, cmd);
++                }
++                g_printAndLog = shown_printAndLog;
+ 
+                 // add to history if not from a script
+-                if (!current_cmdscriptfile()) {
++                if (!is_private && !current_cmdscriptfile()) {
+                     pm3line_add_history(cmd);
+                 }
+                 // process cmd
+                 g_pendingPrompt = false;
+                 uint64_t t1 = msclock();
+                 mainret = CommandReceived(cmd);
++                if (is_private) {
++                    g_printAndLog = old_printAndLog;
++                }
+ #ifdef HAVE_APP_GUI
+                 gui_export_flush();
+ #endif

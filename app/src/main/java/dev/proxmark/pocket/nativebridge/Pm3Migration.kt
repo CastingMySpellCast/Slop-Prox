@@ -2,6 +2,8 @@ package dev.proxmark.pocket.nativebridge
 
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 /**
@@ -61,13 +63,27 @@ internal object Pm3Migration {
             // the hash of what was copied last tells an untouched copy from an edited one
             val untouched = mine.isFile && copied.optString(bundled.name) == hash(mine)
             if (!mine.exists() || untouched) {
-                if (!mine.exists() || !sameContent(bundled, mine)) bundled.copyTo(mine, overwrite = true)
+                if (!mine.exists() || !sameContent(bundled, mine)) {
+                    replace(mine) { bundled.copyTo(it, overwrite = true) }
+                }
                 copied.put(bundled.name, hash(mine))
             } else if (sameContent(bundled, mine)) {
                 copied.put(bundled.name, hash(mine))
             }
         }
-        record.writeText(copied.toString())
+        replace(record) { it.writeText(copied.toString()) }
+    }
+
+    // All of the new file or all of the old one, also when the app dies half way:
+    // a partial dictionary would pass for the user's own edit and never be updated.
+    private fun replace(target: File, write: (File) -> Unit) {
+        val next = File(target.parentFile, ".${target.name}.new")
+        try {
+            write(next)
+            Files.move(next.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        } finally {
+            next.delete()
+        }
     }
 
     private fun sameContent(a: File, b: File): Boolean =
@@ -89,7 +105,7 @@ internal object Pm3Migration {
                     changed = true
                 }
             }
-            if (changed) file.writeText(json.toString(2))
+            if (changed) replace(file) { it.writeText(json.toString(2)) }
         }
     }
 

@@ -1,6 +1,7 @@
 package dev.proxmark.pocket.nativebridge
 
 import java.io.ByteArrayOutputStream
+import java.security.SecureRandom
 
 /** Something the client tells the app besides terminal text, see native/patches. */
 sealed interface Pm3Event {
@@ -59,11 +60,22 @@ internal fun parsePm3Event(text: String): Pm3Event? {
     }
 }
 
+/** Environment variable with the secret that the app events of one process carry. */
+internal const val PM3_APP_SECRET = "PM3_APP_SECRET"
+
+private val random = SecureRandom()
+
+internal fun newMarkerSecret(): String =
+    ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
+
 /**
  * Splits the client's output into terminal bytes and app events, which arrive as
- * `ESC ] 5113 ; event BEL`. Sequences may be cut anywhere between reads.
+ * `ESC ] 5113 ; secret ; event BEL`. Sequences may be cut anywhere between reads.
+ * One without the launch's [secret] is ordinary output: tags and files hold what
+ * they like, and the client prints it.
  */
 internal class Pm3OutputParser(
+    private val secret: String,
     private val onBytes: (ByteArray, Int, Int) -> Unit,
     private val onEvent: (Pm3Event) -> Unit
 ) {
@@ -80,10 +92,17 @@ internal class Pm3OutputParser(
                 when {
                     b == BEL -> {
                         inEvent = false
-                        parsePm3Event(event.toString("UTF-8"))?.let(onEvent)
+                        val text = event.toString("UTF-8")
+                        if (text.startsWith("$secret;")) {
+                            parsePm3Event(text.substring(secret.length + 1))?.let(onEvent)
+                        } else {
+                            val held = PREFIX + event.toByteArray() + BEL
+                            onBytes(held, 0, held.size)
+                        }
                         textStart = i + 1
                     }
-                    event.size() >= MAX_EVENT -> {
+                    // events hold no ESC: the earlier start was not one of ours
+                    b == ESC || event.size() >= MAX_EVENT -> {
                         // not one of ours after all, let it through
                         inEvent = false
                         val held = PREFIX + event.toByteArray()
@@ -125,6 +144,7 @@ internal class Pm3OutputParser(
     private companion object {
         val PREFIX = byteArrayOf(0x1b) + "]5113;".toByteArray(Charsets.US_ASCII)
         const val BEL: Byte = 0x07
+        const val ESC: Byte = 0x1b
         const val MAX_EVENT = 1024
     }
 }

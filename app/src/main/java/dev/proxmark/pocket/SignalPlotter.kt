@@ -56,7 +56,7 @@ data class LiveTuneState(
  */
 object TuneStreamParser {
     private val progressMvRe = Regex("""(\d+)\s*mV\s*/\s*\d+\s*V\s*/\s*(\d+)\s*Vmax""", RegexOption.IGNORE_CASE)
-    private val hwTuneVoltRe = Regex("""(?:125\.00\s*kHz|134\.00\s*kHz|optimal|13\.56\s*MHz)[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
+    private val hwTuneVoltRe = Regex("""(?:125\.00\s*kHz|134\.\d+\s*kHz|optimal|13\.56\s*MHz)[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
 
     fun extractReadings(chunk: String): List<TuneReading> {
         val out = mutableListOf<TuneReading>()

@@ -1,0 +1,16 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> 
+[[32m+[0m] [36mFDX-B / ISO 11784/5 Animal[0m
+[[32m+[0m] Animal code......... [32m999 000000112233[0m
+[[32m+[0m] National ID code.... [32m000000112233[0m ( 0x000001B669 )
+[[32m+[0m] Country code........ [32m999[0m - Test range
+[[32m+[0m] Starting digit...... 0 ( 0x00 )
+[[32m+[0m] Reserved field...... 0 ( 0x00 )
+[[32m+[0m] Animal bit.......... False
+[[32m+[0m] Data block flag..... False
+[[32m+[0m] Trailer............. 0x000000
+[[32m+[0m] RUDI-bit............ False
+[[32m+[0m] User information.... 00 ( 0x00 )
+[[32m+[0m] Retagging counter... 0 ( 0x00 )
+[[32m+[0m] CRC-16.............. 0x5840 ( [32mok[0m )
+[[32m+[0m] Raw................. [32m96 6D 80 00 03 9F 00 00 02 1A 00 00 00 [0m
+

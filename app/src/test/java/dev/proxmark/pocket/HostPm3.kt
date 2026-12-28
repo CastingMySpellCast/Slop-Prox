@@ -4,6 +4,7 @@ import dev.proxmark.pocket.nativebridge.Pm3Launcher
 import java.io.File
 import java.io.IOException
 import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -15,7 +16,12 @@ import kotlin.concurrent.thread
 class HostPm3Launcher(root: File) : Pm3Launcher {
     private val host = File(System.getProperty("pm3.host") ?: "build/pm3-host").absoluteFile
     private val client = File(host, "proxmark3")
+    private val iCopyXClient = File(host, "proxmark3-icopyx")
     private val pty = File(host, "pm3pty")
+
+    override var iCopyX = false
+    /** File names of the client builds started, newest last. */
+    val launched = CopyOnWriteArrayList<String>()
 
     override val unavailableReason: String?
         get() = if (client.isFile && pty.isFile) null else "No host client in $host, run `:app:buildPm3Host`."
@@ -31,18 +37,26 @@ class HostPm3Launcher(root: File) : Pm3Launcher {
         guiDir.mkdirs()
     }
 
-    override fun start(columns: Int): Process = launch(emptyList(), columns, emptyMap())
+    override fun start(columns: Int, extra: Map<String, String>): Process =
+        launch(selected(), emptyList(), columns, extra)
 
     override fun startTool(name: String, args: List<String>, columns: Int, extra: Map<String, String>): Process {
-        if (name != "proxmark3") throw IOException("No bundled tool named $name.")
-        return launch(args, columns, extra)
+        val program = when (name) {
+            "proxmark3" -> client
+            Pm3Launcher.ICOPYX_CLIENT -> iCopyXClient
+            else -> throw IOException("No bundled tool named $name.")
+        }
+        return launch(program, args, columns, extra)
     }
 
     override fun toolNames(): List<String> = emptyList()
 
-    private fun launch(args: List<String>, columns: Int, extra: Map<String, String>): Process {
+    private fun selected() = if (iCopyX) iCopyXClient else client
+
+    private fun launch(program: File, args: List<String>, columns: Int, extra: Map<String, String>): Process {
         prepare()
-        val command = listOf(pty.path, "-n", "-c", columns.toString(), "--", client.path) + args
+        launched.add(program.name)
+        val command = listOf(pty.path, "-n", "-c", columns.toString(), "--", program.path) + args
         return ProcessBuilder(command)
             .directory(userDir)
             .redirectErrorStream(true)
@@ -52,7 +66,7 @@ class HostPm3Launcher(root: File) : Pm3Launcher {
                 environment()["PM3_USER_DIR"] = userDir.path
                 environment()["PM3_GUI_DIR"] = guiDir.path
                 environment()["PM3_APP_MARKERS"] = "1"
-                environment()["PM3_CLIENT"] = client.path
+                environment()["PM3_CLIENT"] = selected().path
                 environment()["TERM"] = "xterm-256color"
                 environment().putAll(extra)
             }
@@ -61,8 +75,7 @@ class HostPm3Launcher(root: File) : Pm3Launcher {
 }
 
 /** native/test/fake_pm3.py, a reader that answers over TCP. */
-class FakeReader : AutoCloseable {
-    val port: Int = ServerSocket(0).use { it.localPort }
+class FakeReader(val port: Int = ServerSocket(0).use { it.localPort }) : AutoCloseable {
     private val process: Process
     private val log = StringBuffer()
 

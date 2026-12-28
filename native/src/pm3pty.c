@@ -119,7 +119,7 @@ static void configure_terminal(int slave, int cols, int rows, int echo) {
 }
 
 // "pm3 -c ..." from a script or "!pm3": run the client on the port the app
-// is bridging, PM3_PORT, unless a port is named
+// is bridging, PM3_PORT, unless a port is named or -o asks for none
 static int client_shortcut(int argc, char **argv) {
     char client[PATH_MAX];
     const char *configured = getenv("PM3_CLIENT");
@@ -138,9 +138,12 @@ static int client_shortcut(int argc, char **argv) {
     }
 
     int has_port = 0;
+    int offline = 0;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-p") == 0 || strcmp(argv[i], "--port") == 0) {
             has_port = 1;
+        } else if (strcmp(argv[i], "-o") == 0 || strcmp(argv[i], "--offline") == 0) {
+            offline = 1;
         }
     }
 
@@ -151,12 +154,15 @@ static int client_shortcut(int argc, char **argv) {
     }
     int n = 0;
     args[n++] = client;
-    if (!has_port && port != NULL && port[0] != '\0') {
+    if (!has_port && !offline && port != NULL && port[0] != '\0') {
         args[n++] = "-p";
         args[n++] = (char *)port;
     }
     for (int i = 1; i < argc; i++) {
-        args[n++] = argv[i];
+        // the desktop wrapper's option, the client does not know it
+        if (strcmp(argv[i], "-o") != 0 && strcmp(argv[i], "--offline") != 0) {
+            args[n++] = argv[i];
+        }
     }
     execv(client, args);
     fprintf(stderr, "pm3: cannot run %s: %s\n", client, strerror(errno));
@@ -255,12 +261,22 @@ int main(int argc, char **argv) {
         {STDIN_FILENO, POLLIN, 0},
         {master, POLLIN, 0},
     };
+    // input waits here while the terminal is full, so that output keeps flowing:
+    // a blocking write would stall a program that prints and does not read
+    fcntl(master, F_SETFL, fcntl(master, F_GETFL) | O_NONBLOCK);
+    char input[8192];
+    size_t pending = 0, sent = 0;
+    int full = 0;
+
     char buf[8192];
     int status = 0;
     int exited = 0;
 
     for (;;) {
-        int n = poll(fds, 2, exited ? 100 : 500);
+        fds[0].events = pending ? 0 : POLLIN;
+        fds[1].events = (pending && !full) ? POLLIN | POLLOUT : POLLIN;
+        int n = poll(fds, 2, exited ? 100 : (full ? 20 : 500));
+        full = 0;
         if (n < 0 && errno != EINTR) {
             break;
         }
@@ -276,14 +292,33 @@ int main(int argc, char **argv) {
                 break; // every writer of the terminal has closed it
             }
         }
-        if (n > 0 && fds[0].fd >= 0 && (fds[0].revents & (POLLIN | POLLHUP | POLLERR))) {
-            ssize_t got = read(STDIN_FILENO, buf, sizeof(buf));
+        // the app closed its end while the program was not taking input: poll would
+        // report that over and over, and the session is over anyway
+        if (n > 0 && pending && (fds[0].revents & (POLLHUP | POLLERR))) {
+            pending = 0;
+            fds[0].fd = -1;
+            kill(-child, SIGHUP);
+        }
+        if (n > 0 && !pending && fds[0].fd >= 0 && (fds[0].revents & (POLLIN | POLLHUP | POLLERR))) {
+            ssize_t got = read(STDIN_FILENO, input, sizeof(input));
             if (got > 0) {
-                write_all(master, buf, (size_t)got);
+                pending = (size_t)got;
+                sent = 0;
             } else if (got == 0 || (errno != EINTR && errno != EAGAIN)) {
                 // the app closed our input: end the session
                 fds[0].fd = -1;
                 kill(-child, SIGHUP);
+            }
+        }
+        if (pending) {
+            ssize_t put = write(master, input + sent, pending);
+            if (put > 0) {
+                sent += (size_t)put;
+                pending -= (size_t)put;
+            } else if (put < 0 && errno != EINTR && errno != EAGAIN) {
+                pending = 0;
+            } else {
+                full = 1;
             }
         }
         if (relayed) {

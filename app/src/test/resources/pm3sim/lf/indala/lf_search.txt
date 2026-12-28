@@ -1,0 +1,19 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> 
+[[33m=[0m] Note: False Positives [33mARE[0m possible
+[[33m=[0m] 
+[[33m=[0m] [36mChecking for known tags...[0m
+[[33m=[0m] 
+[[32m+[0m] Indala (len 64)  Raw: [32ma0000000c2c436c1[0m
+[[32m+[0m] Fmt [32m26[0m FC: [32m132[0m Card: [32m20827[0m Parity: [32m01[0m
+[[33m=[0m] 
+[[32m+[0m] Possible de-scramble patterns
+[[32m+[0m]   Printed....... __0701__  ( 0x2BD )
+[[32m+[0m]   Internal ID... 1120155329
+[[32m+[0m]   Heden-2L...... 54022
+[[32m+[0m]   Keyscan 40010. FC: 36 CN: 14978
+
+
+[[32m+[0m] Valid [32mIndala ID[0m found!
+
+[[33m=[0m] Searching for auth LF and special cases...
+[[33m=[0m] Couldn't identify a chipset

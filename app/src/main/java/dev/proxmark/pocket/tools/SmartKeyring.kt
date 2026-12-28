@@ -49,10 +49,21 @@ object SmartKeyring {
 
     // Matches upstream `hf mf chk` / `fchk` / `autopwn` / `nested` / `hardnested` recovered key lines:
     // - `[+] found valid key [ A0A1A2A3A4A5 ]`
-    // - `| 000 |  A0A1A2A3A4A5  |  1  |  FFFFFFFFFFFF  |  1  |`
+    // - `[+]  000 | 003 | FFFFFFFFFFFF | 1 | FFFFFFFFFFFF | 1 `              (hf mf chk; sector | block)
+    // - `[+]  000 | 003 | FFFFFFFFFFFF | D | FFFFFFFFFFFF | D `             (autopwn, mixed strategies)
     // - `[+] Key A: A0A1A2A3A4A5` / `Key B: FFFFFFFFFFFF`
+    //
+    // print_key_table's row format (cmdhfmf.c) is `" %03d | %03d | %s | %s | %s | %s"`
+    // (sector, block, keyA, resA, keyB, resB): no leading `|`, and a block column
+    // between the sector and the keys. Its result column is a plain digit only when
+    // every key in the run came from a dictionary/fast check; once any key came
+    // from another strategy it switches the whole table to single-letter codes
+    // (D/S/U/R/N/H/C/A/P...). Either way a missing key always prints "0" with a
+    // dashed key, so any non-zero result marks a found key.
     private val bracketKeyRe = Regex("""found\s+(?:valid\s+)?key[^0-9A-Fa-f]{1,8}([0-9A-Fa-f]{12})\b""", RegexOption.IGNORE_CASE)
-    private val tableRowRe = Regex("""\|\s*\d{1,3}\s*\|\s*([0-9A-Fa-f]{12}|-{12})\s*\|\s*([01])\s*\|\s*([0-9A-Fa-f]{12}|-{12})\s*\|\s*([01])\s*\|""")
+    private val tableRowRe = Regex(
+        """\d{1,3}\s*\|\s*\d{1,3}\s*\|\s*([0-9A-Fa-f]{12}|-{12})\s*\|\s*([0-9A-Za-z])\s*\|\s*([0-9A-Fa-f]{12}|-{12})\s*\|\s*([0-9A-Za-z])\b"""
+    )
     private val labeledKeyRe = Regex("""\bKey\s*[AB]\s*[:=]\s*([0-9A-Fa-f]{12})\b""", RegexOption.IGNORE_CASE)
     private val validHex12 = Regex("""^[0-9A-F]{12}$""")
 
@@ -150,9 +161,9 @@ object SmartKeyring {
         }
         for (m in tableRowRe.findAll(clean)) {
             val kA = m.groupValues[1].uppercase(Locale.US)
-            val okA = m.groupValues[2] == "1"
+            val okA = m.groupValues[2] != "0"
             val kB = m.groupValues[3].uppercase(Locale.US)
-            val okB = m.groupValues[4] == "1"
+            val okB = m.groupValues[4] != "0"
             if (okA && validHex12.matches(kA)) found.add(kA)
             if (okB && validHex12.matches(kB)) found.add(kB)
         }

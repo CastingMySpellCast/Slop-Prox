@@ -59,7 +59,8 @@ data class DetectedTag(
     val passwordLocked: Boolean = false,
     val cloneCommand: String? = null,
     val simCommand: String? = null,
-    val rawHex: String? = null
+    val rawHex: String? = null,
+    val t55xxPassword: String? = null // 8 hex chars, once `lf t55xx chk` has found it
 )
 
 data class HfDumpArtifact(

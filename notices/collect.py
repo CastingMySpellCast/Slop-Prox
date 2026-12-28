@@ -276,6 +276,14 @@ class Notices:
         add("libffi", "libffi", version("ffi"), "MIT", "Python", self.pin("ffi", "LICENSE"), ["ffi"],
             note="Also linked into Chaquopy's _ctypes module, at a version the binary does not state.")
 
+        add("tesseract", "Tesseract OCR", version("tesseract"), "Apache-2.0", "tools",
+            self.pin("tesseract", "LICENSE"), ["tesseract"])
+        add("leptonica", "Leptonica", version("leptonica"), "BSD-2-Clause", "tools",
+            self.pin("leptonica", "leptonica-license.txt"), ["leptonica"])
+        add("tessdata-eng", "Tesseract English model (tessdata_fast)", "4.1.0", "Apache-2.0", "data",
+            self.pin("cryptography", "LICENSE.APACHE"), ["tessdata-eng"],
+            note="The model file comes without a license file; its repository is under the Apache License 2.0.")
+
         chaquopy = ["py-arm64-v8a", "py-armeabi-v7a", "py-x86_64", "py-stdlib"]
         add("cpython", "CPython (Android build by Chaquopy)", "3.11.17", "PSF-2.0", "Python",
             self.pin("cpython", "LICENSE", ("Doc/license.rst", r"[^/]+/Doc/license\.rst")), chaquopy + ["cpython"],
@@ -314,6 +322,9 @@ class Notices:
             ("idna", "BSD-3-Clause", ["LICENSE.md"]),
             ("charset-normalizer", "MIT", ["LICENSE"]),
             ("certifi", "MPL-2.0", ["LICENSE"]),
+            ("bitstring", "MIT", ["LICENSE"]),
+            ("pexpect", "ISC", ["LICENSE"]),
+            ("ptyprocess", "ISC", ["LICENSE"]),
         ]:
             texts = self.pin(name, *[(m, dist + re.escape(m)) for m in members])
             if name == "certifi":
@@ -323,6 +334,15 @@ class Notices:
         add("ansicolors", "ansicolors", version("ansicolors"), "ISC", "Python",
             self.pin("ansicolors", ("METADATA", dist + "METADATA"), ("colors/colors.py", r"colors/colors\.py")),
             ["ansicolors"], note="The wheel has no license file; these are its metadata and source.")
+        add("base58", "base58", version("base58"), "MIT", "Python",
+            self.pin("base58", ("METADATA", dist + "METADATA"), ("base58.py", r"base58\.py")),
+            ["base58"], note="The wheel has no license file; these are its metadata and source.")
+        ripemd = self.cache.member("sslcrypto", r"sslcrypto/_ripemd\.py")
+        add("sslcrypto", "sslcrypto", version("sslcrypto"), "MIT AND BSD-2-Clause", "Python",
+            self.pin("sslcrypto", ("LICENSE", dist + "LICENSE"))
+            + [("sslcrypto/_ripemd.py", head(ripemd, r"SUCH DAMAGE\."))], ["sslcrypto"])
+        add("pyaes", "pyaes", version("pyaes"), "MIT", "Python",
+            self.pin("pyaes", ("LICENSE.txt", r"[^/]+/LICENSE\.txt")), ["pyaes"])
 
     def ndk(self):
         ndk = self.sdk / "ndk" / build.NDK_VERSION
@@ -331,6 +351,11 @@ class Notices:
         self.add("llvm-runtime", "libc++, compiler-rt and libatomic (Android NDK)", build.NDK_VERSION,
                  "Apache-2.0 WITH LLVM-exception", "client, tools, Python", [("LLVM license", llvm)],
                  source="https://android.googlesource.com/toolchain/llvm-project", ndk=build.NDK_VERSION)
+
+        features = (ndk / "sources/android/cpufeatures/cpu-features.c").read_text()
+        self.add("ndk-cpufeatures", "cpufeatures (Android NDK)", build.NDK_VERSION, "BSD-2-Clause", "tools",
+                 [("cpu-features.c", head(features, r"\*/"))],
+                 source="https://android.googlesource.com/platform/ndk", note="Linked into Tesseract.")
 
     def toolchains(self):
         copyright = Path("/usr/share/doc/gcc-13-base/copyright").read_text()
