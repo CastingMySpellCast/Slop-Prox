@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -243,6 +244,24 @@ def check_client(runtime, args):
     wanted = ["Python script support..... present", "Lua script support........ present",
               "Python SWIG support....... present", "Lua SWIG support.......... present"]
     report(all(w in output for w in wanted), "client hw version", output, started)
+
+    code, output = execute(runtime, "pm3icopyx", ["-c", "hw version"], args.timeout)
+    report(all(w in output for w in wanted), "iCopy-X client hw version", f"exit code {code}\n{output}")
+
+    # The launcher execs its program without the emulator, so it is given qemu itself. Its
+    # input stays open until the client has left, closing it ends the session, as in the app.
+    command = runtime.command("libpm3pty.so", ["-n", "--", *runtime.command("libpm3.so", [])])
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          cwd=runtime.home) as process:
+        watchdog = threading.Timer(args.timeout, process.kill)
+        watchdog.start()
+        process.stdin.write(b"rem pty-works\nquit\n")
+        process.stdin.flush()
+        output = process.stdout.read().decode(errors="replace")
+        code = process.wait()
+        watchdog.cancel()
+    report(code == 0 and "remark: pty-works" in plain(output), "client on the terminal launcher",
+           f"exit code {code}\n{output}")
 
 
 def check_scripts(runtime, args):
