@@ -36,6 +36,9 @@ object InputPrompts {
     /** Scripts read typed lines; the client's own commands only do where they ask. */
     fun isScript(command: String): Boolean = scriptName(command) != null
 
+    /** A shell line, "!pm3" among them, runs programs that read what is typed. */
+    fun isShell(command: String): Boolean = command.trimStart().startsWith("!")
+
     // the client takes unambiguous abbreviations
     private fun scriptName(command: String): String? =
         scriptRun.find(command.trim())?.groupValues?.get(1)

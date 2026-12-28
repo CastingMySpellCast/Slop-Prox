@@ -237,7 +237,8 @@ class Pm3Client(
     // lock is held
     private fun readsLines(run: Run): Boolean =
         !run.done && !run.markPending &&
-            (!run.draining && InputPrompts.isScript(run.line) || asked(run) != null)
+            (!run.draining && (InputPrompts.isScript(run.line) || InputPrompts.isShell(run.line)) ||
+                asked(run) != null)
 
     // lock is held
     private fun asked(run: Run): InputPrompt? =
