@@ -1,0 +1,46 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> 
+[[33m=[0m] --- [36mTag Information[0m -------------------------------------
+[[32m+[0m]     CSN: [32m4A 67 8E 15 FE FF 12 E0 [0m uid
+[[32m+[0m]  Config: 12 FF FF FF 7F 1F FF 3C  card configuration
+[[32m+[0m] E-purse: FE FF FF FF FF FF FF FF  card challenge, CC
+[[32m+[0m]      Kd: [33mFF FF FF FF FF FF FF FF [0m debit key
+[[32m+[0m]      Kc: [33mFF FF FF FF FF FF FF FF [0m credit key
+[[32m+[0m]     AIA: FF FF FF FF FF FF FF FF  application issuer area
+[[33m=[0m] ------------------- [36mCard configuration[0m ------------------
+[[33m=[0m]     Raw: [33m12 FF FF FF 7F 1F FF 3C [0m
+[[33m=[0m]          [33m12[0m (  18 ).............  app limit
+[[33m=[0m]             [33mFFFF[0m ( 65535 )......  OTP
+[[33m=[0m]                   [33mFF[0m............  block write lock
+[[33m=[0m]                      [33m7F[0m.........  chip
+[[33m=[0m]                         [33m1F[0m......  mem
+[[33m=[0m]                            [33mFF[0m...  EAS
+[[33m=[0m]                               [33m3C[0m  fuses
+[[33m=[0m]   Fuses:
+[[32m+[0m]     mode......... [33mApplication (locked)[0m
+[[32m+[0m]     coding....... [33mISO 14443-2 B / 15693[0m
+[[32m+[0m]     crypt........ Secured page, [32mkeys not locked[0m
+[[33m=[0m]     RA........... Read access not enabled
+[[33m=[0m]     PROD0/1...... Default production fuses
+[[33m=[0m] ------------------------ [36mMemory[0m -------------------------
+[[33m=[0m]  2 KBits/2 App Areas ( [33m256[0m bytes )
+[[33m=[0m]     1 books / 1 pages
+[[33m=[0m]  First book / first page configuration
+[[33m=[0m]     Config | 0 - 5 ( 0x00 - 0x05 ) - 6 blocks 
+[[33m=[0m]     AA1    | 6 - 18 ( 0x06 - 0x12 ) - 13 blocks
+[[33m=[0m]     AA2    | 19 - 31 ( 0x13 - 0x1F ) - 18 blocks
+[[33m=[0m] ----------------------- [36mKeyAccess[0m -----------------------
+[[33m=[0m]  * Kd, Debit key, AA1    Kc, Credit key, AA2 *
+[[33m=[0m]     Read AA1..... debit
+[[33m=[0m]     Write AA1.... debit
+[[33m=[0m]     Read AA2..... credit
+[[33m=[0m]     Write AA2.... credit
+[[33m=[0m]     Debit........ debit or credit
+[[33m=[0m]     Credit....... credit
+[[33m=[0m] ----------------------- [36mFingerprint[0m ---------------------
+[[32m+[0m]     CSN.......... [33mHID range[0m
+[[32m+[0m]     Credential... [32miCLASS legacy[0m
+[[32m+[0m]     Card type.... [32mPicoPass 2K[0m
+[[32m+[0m]     Card chip.... [33mNew silicon (No 14b support)[0m
+[[32m+[0m]     AA1 Key...... [32mAEA684A6DAB23278[0m
+[[32m+[0m]     AA2 Key...... [32mFDCB5A52EA8F3090[0m
+[[33m=[0m] 

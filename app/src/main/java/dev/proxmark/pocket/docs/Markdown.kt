@@ -1,0 +1,473 @@
+package dev.proxmark.pocket.docs
+
+/*
+ * The subset of GitHub flavoured Markdown the Proxmark3 documentation uses.
+ * Parsing is plain Kotlin; DocsScreen draws the result.
+ */
+
+internal sealed interface MdBlock {
+    /** The text a search looks through, without markup. */
+    val plain: String
+
+    data class Heading(val level: Int, val text: String, val anchor: String) : MdBlock {
+        override val plain get() = plainInline(text)
+    }
+
+    data class Paragraph(val text: String) : MdBlock {
+        override val plain get() = plainInline(text)
+    }
+
+    data class Code(val text: String) : MdBlock {
+        override val plain get() = text
+    }
+
+    /** [marker] is "•", a number with its dot, or a task box. */
+    data class Item(val depth: Int, val marker: String, val text: String) : MdBlock {
+        override val plain get() = plainInline(text)
+    }
+
+    data class Quote(val blocks: List<MdBlock>) : MdBlock {
+        override val plain get() = blocks.joinToString("\n") { it.plain }
+    }
+
+    data class Table(val header: List<String>, val rows: List<List<String>>) : MdBlock {
+        override val plain get() = (listOf(header) + rows).joinToString("\n") { row -> row.joinToString(" | ") { plainInline(it) } }
+    }
+
+    data class Image(val source: String, val alt: String) : MdBlock {
+        override val plain get() = alt
+    }
+
+    data object Rule : MdBlock {
+        override val plain get() = ""
+    }
+}
+
+internal class MdDocument(val blocks: List<MdBlock>, anchors: Map<String, Int>) {
+    /** Heading slugs and HTML anchors to the index of the block they precede. */
+    val anchors: Map<String, Int> = anchors
+
+    val title: String? get() = blocks.filterIsInstance<MdBlock.Heading>().firstOrNull()?.plain?.takeIf { it.isNotBlank() }
+
+    fun anchorIndex(anchor: String): Int? = anchors[anchor] ?: anchors[anchor.lowercase()]
+        // hand written tables of contents are not always exact about punctuation
+        ?: anchors.entries.firstOrNull { it.key.replace("-", "") == anchor.lowercase().replace("-", "") }?.value
+        // a heading that grew since the link was written
+        ?: anchors.entries.filter { it.key.startsWith("${anchor.lowercase()}-") }.minByOrNull { it.value }?.value
+        // GitHub gives every page this one
+        ?: 0.takeIf { anchor.equals("top", ignoreCase = true) }
+}
+
+private val FENCE = Regex("^(\\s*)(`{3,}|~{3,})\\s*([^`]*)$")
+private val HEADING = Regex("^ {0,3}(#{1,6})(?:\\s+(.*?))?\\s*$")
+private val ITEM = Regex("^(\\s*)([-*+]|\\d{1,3}[.)])(?:\\s+(.*))?$")
+private val RULE = Regex("^ {0,3}([-*_])(\\s*\\1){2,}\\s*$")
+private val TABLE_DIVIDER = Regex("^\\s*\\|?\\s*:?-+:?\\s*(\\|\\s*:?-+:?\\s*)*\\|?\\s*$")
+private val REFERENCE = Regex("^ {0,3}\\[([^\\]]+)]:\\s*<?([^\\s>]+)>?.*$")
+private val COMMENT = Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL)
+private val ANCHOR_TAG = Regex("<a\\s+(?:name|id)\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>(\\s*</a>)?", RegexOption.IGNORE_CASE)
+private val IMG_TAG = Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE)
+private val MD_IMAGE = Regex("!\\[([^\\]]*)]\\(\\s*<?([^)\\s>]+)>?(?:\\s+\"[^\"]*\")?\\s*\\)")
+private val LINKED_IMAGE = Regex("\\[(!\\[[^\\]]*]\\([^)]*\\))]\\([^)]*\\)")
+private val HTML_TAG = Regex("</?(a|b|i|u|p|br|hr|div|span|sub|sup|em|strong|code|kbd|center|details|summary|table|thead|tbody|tr|td|th|ul|ol|li|h[1-6]|font|pre|blockquote)\\b[^>]*>", RegexOption.IGNORE_CASE)
+
+private fun attribute(tag: String, name: String): String? =
+    Regex("\\b$name\\s*=\\s*[\"']([^\"']*)[\"']", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.get(1)
+
+/** GitHub's anchor for a heading. */
+internal fun slug(heading: String): String = buildString {
+    for (c in heading.trim().lowercase()) {
+        when {
+            c.isLetterOrDigit() || c == '-' || c == '_' -> append(c)
+            c == ' ' -> append('-')
+        }
+    }
+}
+
+internal fun parseMarkdown(source: String): MdDocument {
+    var text = source.replace("\r\n", "\n").replace('\t', ' ')
+    text = text.removePrefix("\uFEFF")
+    val references = HashMap<String, String>()
+    var fenced = false
+    val lines = ArrayList<String>()
+    // comments and link definitions are removed outside code only
+    var comment = false
+    for (raw in text.split('\n')) {
+        if (!comment && FENCE.matches(raw)) fenced = !fenced
+        if (fenced || FENCE.matches(raw)) {
+            lines.add(raw)
+            continue
+        }
+        var line = COMMENT.replace(raw, "")
+        if (comment) {
+            val end = line.indexOf("-->")
+            if (end < 0) continue
+            line = line.substring(end + 3)
+            comment = false
+        }
+        val start = line.indexOf("<!--")
+        if (start >= 0 && '`' !in line.substring(0, start)) {
+            line = line.substring(0, start)
+            comment = true
+        }
+        val reference = REFERENCE.matchEntire(line)
+        if (reference != null) {
+            references[reference.groupValues[1].lowercase()] = reference.groupValues[2]
+        } else {
+            lines.add(line)
+        }
+    }
+    val parser = MdParser(references)
+    parser.parse(lines)
+    return MdDocument(parser.blocks, parser.anchors)
+}
+
+private class MdParser(private val references: Map<String, String>) {
+    val blocks = ArrayList<MdBlock>()
+    val anchors = HashMap<String, Int>()
+    private val used = HashMap<String, Int>()
+    private val paragraph = StringBuilder()
+
+    private fun heading(level: Int, raw: String) {
+        val text = clean(raw.trimEnd().replace(Regex("\\s+#+$"), ""))
+        val base = slug(plainInline(text))
+        val count = used.merge(base, 1, Int::plus)!! - 1
+        val anchor = if (count == 0) base else "$base-$count"
+        anchors.putIfAbsent(anchor, blocks.size)
+        blocks.add(MdBlock.Heading(level, text, anchor))
+    }
+
+    /** Takes anchors out, turns HTML images into Markdown and drops other tags. */
+    private fun clean(line: String): String {
+        if ('<' !in line) return expandReferences(line)
+        val code = Regex("`[^`]*`").findAll(line).map { it.range }.toList()
+        fun inCode(at: Int) = code.any { at in it }
+        var out = ANCHOR_TAG.replace(line) {
+            if (inCode(it.range.first)) it.value else {
+                anchors.putIfAbsent(it.groupValues[1], blocks.size)
+                ""
+            }
+        }
+        out = IMG_TAG.replace(out) {
+            val src = attribute(it.value, "src")
+            if (src == null) "" else "![${attribute(it.value, "alt").orEmpty()}]($src)"
+        }
+        out = HTML_TAG.replace(out) {
+            when {
+                '`' in line && inCode(line.indexOf(it.value)) -> it.value
+                it.groupValues[1].equals("br", ignoreCase = true) -> "\n"
+                else -> ""
+            }
+        }
+        return expandReferences(out)
+    }
+
+    private fun expandReferences(line: String): String {
+        if (references.isEmpty() || '[' !in line) return line
+        return Regex("\\[([^\\]\\[]+)](?:\\[([^\\]]*)])?(?![(:])").replace(line) {
+            val label = it.groupValues[1]
+            val key = it.groupValues[2].ifEmpty { label }.lowercase()
+            references[key]?.let { url -> "[$label]($url)" } ?: it.value
+        }
+    }
+
+    private fun flush() {
+        if (paragraph.isEmpty()) return
+        var text = paragraph.toString().trim()
+        paragraph.clear()
+        // a linked picture is shown as the picture
+        text = LINKED_IMAGE.replace(text) { it.groupValues[1] }
+        var from = 0
+        for (match in MD_IMAGE.findAll(text)) {
+            val before = text.substring(from, match.range.first).trim()
+            if (before.isNotEmpty()) blocks.add(MdBlock.Paragraph(before))
+            blocks.add(MdBlock.Image(match.groupValues[2], match.groupValues[1]))
+            from = match.range.last + 1
+        }
+        val rest = text.substring(from).trim()
+        if (rest.isNotEmpty()) blocks.add(MdBlock.Paragraph(rest))
+    }
+
+    fun parse(lines: List<String>) {
+        var i = 0
+        var inList = false
+        while (i < lines.size) {
+            val line = lines[i]
+            val fence = FENCE.matchEntire(line)
+            if (fence != null) {
+                flush()
+                val indent = fence.groupValues[1].length
+                val marker = fence.groupValues[2]
+                val body = ArrayList<String>()
+                i++
+                while (i < lines.size) {
+                    val closing = lines[i].trim()
+                    if (closing.startsWith(marker) && closing.all { it == marker[0] }) break
+                    body.add(lines[i].drop(minOf(indent, lines[i].takeWhile { it == ' ' }.length)))
+                    i++
+                }
+                blocks.add(MdBlock.Code(body.joinToString("\n")))
+                i++
+                continue
+            }
+            if (line.isBlank()) {
+                flush()
+                i++
+                continue
+            }
+            if (!inList && paragraph.isEmpty() && line.startsWith("    ")) {
+                val body = ArrayList<String>()
+                while (i < lines.size && (lines[i].startsWith("    ") || lines[i].isBlank())) {
+                    body.add(lines[i].drop(4))
+                    i++
+                }
+                blocks.add(MdBlock.Code(body.joinToString("\n").trimEnd()))
+                continue
+            }
+            val heading = HEADING.matchEntire(line)
+            if (heading != null) {
+                flush()
+                inList = false
+                heading(heading.groupValues[1].length, heading.groupValues[2])
+                i++
+                continue
+            }
+            val trimmed = line.trim()
+            if (paragraph.isNotEmpty() && (trimmed.all { it == '=' } || trimmed.length >= 2 && trimmed.all { it == '-' })) {
+                val text = paragraph.toString().trim()
+                paragraph.clear()
+                heading(if (trimmed[0] == '=') 1 else 2, text)
+                i++
+                continue
+            }
+            if (RULE.matches(line)) {
+                flush()
+                inList = false
+                blocks.add(MdBlock.Rule)
+                i++
+                continue
+            }
+            if ('|' in line && i + 1 < lines.size && '|' in lines[i + 1] && TABLE_DIVIDER.matches(lines[i + 1])) {
+                flush()
+                val header = cells(line)
+                val rows = ArrayList<List<String>>()
+                i += 2
+                while (i < lines.size && '|' in lines[i] && lines[i].isNotBlank()) {
+                    val row = cells(lines[i])
+                    rows.add(List(header.size) { row.getOrElse(it) { "" } })
+                    i++
+                }
+                blocks.add(MdBlock.Table(header, rows))
+                continue
+            }
+            if (trimmed.startsWith(">")) {
+                flush()
+                val quoted = ArrayList<String>()
+                while (i < lines.size && lines[i].trim().startsWith(">")) {
+                    quoted.add(lines[i].trim().removePrefix(">").removePrefix(" "))
+                    i++
+                }
+                val inner = MdParser(references).apply { parse(quoted) }
+                blocks.add(MdBlock.Quote(inner.blocks))
+                continue
+            }
+            val item = ITEM.matchEntire(line)
+            if (item != null) {
+                flush()
+                inList = true
+                var body = item.groupValues[3]
+                val bullet = item.groupValues[2]
+                var marker = if (bullet.length == 1) "•" else bullet
+                if (body.startsWith("[ ] ")) {
+                    marker = "☐"
+                    body = body.drop(4)
+                } else if (body.startsWith("[x] ", ignoreCase = true)) {
+                    marker = "☑"
+                    body = body.drop(4)
+                }
+                i++
+                // wrapped lines of the same item
+                while (i < lines.size && lines[i].isNotBlank() && lines[i].startsWith(" ") &&
+                    !ITEM.matches(lines[i]) && !FENCE.matches(lines[i]) && !lines[i].trim().startsWith(">") &&
+                    !lines[i].trim().startsWith("|")
+                ) {
+                    body += " " + lines[i].trim()
+                    i++
+                }
+                val depth = (item.groupValues[1].length / 2).coerceAtMost(4)
+                blocks.add(MdBlock.Item(depth, marker, clean(body)))
+                continue
+            }
+            if (!line.startsWith(" ")) inList = false
+            val cleaned = clean(trimmed)
+            if (cleaned.isNotBlank()) {
+                if (paragraph.isNotEmpty() && !paragraph.endsWith("\n")) paragraph.append(' ')
+                paragraph.append(cleaned)
+                if (line.endsWith("  ") || line.endsWith("\\")) {
+                    if (line.endsWith("\\")) paragraph.setLength(paragraph.length - 1)
+                    paragraph.append('\n')
+                }
+            }
+            i++
+        }
+        flush()
+    }
+
+    private fun cells(line: String): List<String> {
+        val body = line.trim().removePrefix("|").let { if (it.endsWith("|") && !it.endsWith("\\|")) it.dropLast(1) else it }
+        val out = ArrayList<String>()
+        val cell = StringBuilder()
+        var code = false
+        var i = 0
+        while (i < body.length) {
+            val c = body[i]
+            when {
+                c == '\\' && i + 1 < body.length && body[i + 1] == '|' -> {
+                    cell.append('|')
+                    i++
+                }
+                c == '`' -> {
+                    code = !code
+                    cell.append(c)
+                }
+                c == '|' && !code -> {
+                    out.add(clean(cell.toString().trim()))
+                    cell.clear()
+                }
+                else -> cell.append(c)
+            }
+            i++
+        }
+        out.add(clean(cell.toString().trim()))
+        return out
+    }
+}
+
+/** A run of text of one style. [link] is the unresolved target. */
+internal data class MdSpan(
+    val text: String,
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val code: Boolean = false,
+    val strike: Boolean = false,
+    val link: String? = null
+)
+
+private val URL = Regex("^https?://[^\\s<>()\\[\\]`\"']+(\\([^\\s()]*\\))?[^\\s<>()\\[\\]`\"'.,;:!?*]*")
+
+internal fun parseInline(text: String): List<MdSpan> {
+    val out = ArrayList<MdSpan>()
+    inline(text, MdSpan(""), out)
+    return out
+}
+
+internal fun plainInline(text: String): String = parseInline(text).joinToString("") { it.text }
+
+private fun inline(text: String, style: MdSpan, out: MutableList<MdSpan>) {
+    val run = StringBuilder()
+    fun flush() {
+        if (run.isNotEmpty()) out.add(style.copy(text = run.toString()))
+        run.clear()
+    }
+    var i = 0
+    while (i < text.length) {
+        val c = text[i]
+        if (c == '\\' && i + 1 < text.length && !text[i + 1].isLetterOrDigit() && !text[i + 1].isWhitespace()) {
+            run.append(text[i + 1])
+            i += 2
+            continue
+        }
+        if (c == '`') {
+            var ticks = 1
+            while (i + ticks < text.length && text[i + ticks] == '`') ticks++
+            val end = text.indexOf("`".repeat(ticks), i + ticks)
+            if (end > 0) {
+                flush()
+                val body = text.substring(i + ticks, end)
+                out.add(style.copy(text = if (body.startsWith(" ") && body.endsWith(" ") && body.isNotBlank()) body.substring(1, body.length - 1) else body, code = true))
+                i = end + ticks
+                continue
+            }
+        }
+        if (c == '[' || (c == '!' && text.getOrNull(i + 1) == '[')) {
+            val image = c == '!'
+            val open = if (image) i + 1 else i
+            val close = matching(text, open, '[', ']')
+            if (close > 0 && text.getOrNull(close + 1) == '(') {
+                val end = matching(text, close + 1, '(', ')')
+                if (end > 0) {
+                    flush()
+                    val label = text.substring(open + 1, close)
+                    val target = text.substring(close + 2, end).trim()
+                        .substringBefore(" \"").trim().removeSurrounding("<", ">")
+                    inline(label.ifEmpty { target }, style.copy(link = target), out)
+                    i = end + 1
+                    continue
+                }
+            }
+        }
+        if (c == '<') {
+            val end = text.indexOf('>', i)
+            val inner = if (end > 0) text.substring(i + 1, end) else ""
+            if (inner.startsWith("http://") || inner.startsWith("https://")) {
+                flush()
+                out.add(style.copy(text = inner, link = inner))
+                i = end + 1
+                continue
+            }
+        }
+        if (c == 'h' && style.link == null && (i == 0 || !text[i - 1].isLetterOrDigit())) {
+            val url = URL.find(text.substring(i))?.value
+            if (url != null) {
+                flush()
+                out.add(style.copy(text = url, link = url))
+                i += url.length
+                continue
+            }
+        }
+        if (c == '*' || c == '_' || c == '~') {
+            val double = text.getOrNull(i + 1) == c
+            val marker = if (double) "$c$c" else "$c"
+            // an underscore inside a word, as in file_names, is just text
+            val opens = (c != '~' || double) &&
+                text.getOrNull(i + marker.length)?.isWhitespace() == false &&
+                !(c == '_' && i > 0 && text[i - 1].isLetterOrDigit())
+            if (opens) {
+                var end = text.indexOf(marker, i + marker.length + 1)
+                while (end > 0 && (text[end - 1].isWhitespace() ||
+                        (c == '_' && text.getOrNull(end + marker.length)?.isLetterOrDigit() == true))
+                ) {
+                    end = text.indexOf(marker, end + 1)
+                }
+                if (end > 0) {
+                    flush()
+                    val styled = when {
+                        c == '~' -> style.copy(strike = true)
+                        double -> style.copy(bold = true)
+                        else -> style.copy(italic = true)
+                    }
+                    inline(text.substring(i + marker.length, end), styled, out)
+                    i = end + marker.length
+                    continue
+                }
+            }
+        }
+        run.append(c)
+        i++
+    }
+    flush()
+}
+
+private fun matching(text: String, open: Int, left: Char, right: Char): Int {
+    var depth = 0
+    var i = open
+    while (i < text.length) {
+        when (text[i]) {
+            '\\' -> i++
+            left -> depth++
+            right -> if (--depth == 0) return i
+        }
+        i++
+    }
+    return -1
+}

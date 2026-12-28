@@ -28,6 +28,38 @@ tasks.register('buildPm3Host', Exec) {
     commandLine 'python3', 'native/host.py', '--out', pm3HostOut.asFile.absolutePath
 }
 
+// licenses, build.py, the patches and the commits built, as assets/notices (see notices/collect.py)
+def noticesOut = layout.buildDirectory.dir('generated/notices')
+def gitOutput = { File directory, String... args ->
+    def call = providers.exec {
+        commandLine(['git', '-C', directory.path] + args.toList())
+        ignoreExitValue = true
+    }
+    call.result.get().exitValue == 0 ? call.standardOutput.asText.get().trim() : ''
+}
+
+tasks.register('collectNotices', Sync) {
+    def appCommit = gitOutput(rootProject.projectDir, 'rev-parse', 'HEAD') ?: 'unknown'
+    def appModified = gitOutput(rootProject.projectDir, 'status', '--porcelain') != ''
+    def upstreamCommit = gitOutput(rootProject.file('third_party/proxmark3'), 'rev-parse', 'HEAD') ?: 'unknown'
+    def info = groovy.json.JsonOutput.toJson(
+        [appCommit: appCommit, appModified: appModified, upstreamCommit: upstreamCommit])
+    inputs.property 'build', info
+    into noticesOut
+    from(rootProject.file('notices')) {
+        include 'components.json', 'texts/**'
+        into 'notices'
+    }
+    from(rootProject.file('native')) {
+        include 'build.py', 'patches/*.patch'
+        into 'notices/source'
+    }
+    doLast {
+        new File(noticesOut.get().asFile, 'notices/build.json').text = info
+    }
+}
+tasks.named('preBuild') { dependsOn 'collectNotices' }
+
 android {
     namespace 'dev.proxmark.pocket'
     compileSdk 35
@@ -104,6 +136,7 @@ android {
         main {
             jniLibs.srcDirs += pm3Out.dir('jniLibs').asFile
             assets.srcDirs += pm3Out.dir('assets').asFile
+            assets.srcDirs += noticesOut.get().asFile
         }
     }
 

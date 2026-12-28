@@ -1,0 +1,11 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> 
+[[33m=[0m] Note: False Positives [33mARE[0m possible
+[[33m=[0m] 
+[[33m=[0m] [36mChecking for known tags...[0m
+[[33m=[0m] 
+[[32m+[0m] Paradox - ID: [32m004209dea[0m FC: [32m96[0m Card: [32m40426[0m, Checksum: b2 ( [32mok[0m ), Raw: 0f55555695596a6a9999a59a
+
+[[32m+[0m] Valid [32mParadox ID[0m found!
+
+[[33m=[0m] Searching for auth LF and special cases...
+[[33m=[0m] Couldn't identify a chipset

@@ -1,0 +1,8 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[34m#[0m] LF Sampling config
+[[34m#[0m]   [q] divisor............. 95 ( 125.00 kHz )
+[[34m#[0m]   [b] bits per sample..... 8
+[[34m#[0m]   [d] decimation.......... 1
+[[34m#[0m]   [a] averaging........... yes
+[[34m#[0m]   [t] trigger threshold... 0
+[[34m#[0m]   [s] samples to skip..... 0 
+[[34m#[0m] 

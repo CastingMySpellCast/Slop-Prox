@@ -34,9 +34,9 @@ interface Pm3Launcher {
     @Throws(IOException::class)
     fun prepare(onProgress: ((Int) -> Unit)? = null)
 
-    /** Starts the interactive client on a pseudo terminal. */
+    /** Starts the interactive client on a pseudo terminal, with [extra] environment variables. */
     @Throws(IOException::class)
-    fun start(columns: Int): Process
+    fun start(columns: Int, extra: Map<String, String> = emptyMap()): Process
 
     /** Starts the client, or one of the bundled host tools, with arguments of its own. */
     @Throws(IOException::class)
@@ -105,8 +105,10 @@ class Pm3Runtime(
             else -> Build.SUPPORTED_ABIS.first()
         }
 
-    @Synchronized
-    override fun prepare(onProgress: ((Int) -> Unit)?) {
+    // the documentation and passport screens have runtimes of their own, one unpacks at a time
+    override fun prepare(onProgress: ((Int) -> Unit)?) = synchronized(Pm3Runtime::class.java) { unpack(onProgress) }
+
+    private fun unpack(onProgress: ((Int) -> Unit)?) {
         unavailableReason?.let { throw IOException(it) }
         val text = manifestText ?: throw IOException("This build does not include the Proxmark3 client.")
         // the library directory moves with every app update, links must follow it
@@ -167,7 +169,7 @@ class Pm3Runtime(
         "TERM" to "xterm-256color"
     )
 
-    override fun start(columns: Int): Process = launch(client, listOf(), columns, emptyMap())
+    override fun start(columns: Int, extra: Map<String, String>): Process = launch(client, listOf(), columns, extra)
 
     override fun startTool(name: String, args: List<String>, columns: Int, extra: Map<String, String>): Process {
         val program = when (name) {

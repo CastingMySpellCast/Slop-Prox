@@ -1,0 +1,1 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[32m+[0m] Saved [33m249[0m bytes to binary file `[33m/tmp/pm3sim-x0guv13s/capture_14a.trace[0m`

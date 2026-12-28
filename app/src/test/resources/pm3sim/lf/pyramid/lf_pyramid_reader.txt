@@ -1,0 +1,1 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [[32m+[0m] Pyramid - len: [32m26[0m, FC: [32m123[0m Card: [32m11223[0m - Wiegand: [32m2f657ae[0m, Raw: 00010101010101010101016eb35e5da4

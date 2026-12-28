@@ -1,0 +1,7 @@
+[[1;32musb[0m|[1;32mtcp[0m] pm3 --> [33m[\][0m                                           [33m[|][0m Searching for ThinFilm tag...[33m[/][0m                                           [33m[-][0m Searching for Topaz tag...[33m[\][0m                                           [33m[|][0m Searching for LTO-CM tag...[33m[/][0m                                           [33m[-][0m Searching for ISO14443-A tag...[33m[\][0m                                           [33m[|][0m Searching for LEGIC tag...[33m[/][0m                                           [33m[-][0m Searching for TEXKOM tag...[33m[\][0m                                           [33m[|][0m Searching for Fuji/Xerox tag...[33m[/][0m                                           [33m[-][0m Searching for ISO14443-B tag...[33m[\][0m                                           [33m[|][0m Searching for ISO15693 tag...[33m[/][0m                                           [33m[-][0m Searching for iCLASS / PicoPass tag...
+[[32m+[0m] iCLASS / Picopass CSN: [32m4A 67 8E 15 FE FF 12 E0 [0m
+
+[[32m+[0m] Valid [32miCLASS tag / PicoPass tag[0m found
+
+[33m[\][0m                                           [33m[|][0m Searching for FeliCa tag...[33m[/][0m                                           [[33m?[0m] Hint: Try `[33mhf iclass[0m` commands
+

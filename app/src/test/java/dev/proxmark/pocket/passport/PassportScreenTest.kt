@@ -1,0 +1,157 @@
+package dev.proxmark.pocket.passport
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.core.view.drawToBitmap
+import dev.proxmark.pocket.ComposeHost
+import dev.proxmark.pocket.HostPm3Launcher
+import dev.proxmark.pocket.PocketTheme
+import dev.proxmark.pocket.nativebridge.Pm3Result
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class PassportScreenTest {
+    @get:Rule(order = 0) val host = ComposeHost()
+    @get:Rule(order = 1) val ui = createAndroidComposeRule<ComponentActivity>()
+
+    private val root: File = Files.createTempDirectory("passport-ui-").toFile()
+    private val launcher = HostPm3Launcher(root)
+
+    @After fun tearDown() {
+        root.deleteRecursively()
+    }
+
+    private fun screen(name: String) {
+        val path = System.getProperty("pocket.screens") ?: return
+        ui.waitForIdle()
+        val image = ui.runOnIdle { ui.activity.window.decorView.drawToBitmap() }
+        File(path, "$name.png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+    }
+
+    private fun show(night: Boolean = false, unavailable: String? = null): PassportController {
+        assumeTrue(launcher.unavailableReason, launcher.unavailableReason == null)
+        launcher.prepare()
+        val controller = PassportController(
+            launcher, File(root, "scratch"), object : PassportReaderLink {
+                override fun unavailable() = unavailable
+                override suspend fun execute(command: String, onChunk: (String) -> Unit): Pm3Result {
+                    SyntheticPassport.write(File(command.substringAfter("--dir ")))
+                    return Pm3Result(0, "[+] Basic Access Control successful\n")
+                }
+                override fun cancel() {}
+            }, Dispatchers.Unconfined
+        )
+        ui.setContent { PocketTheme(night) { PassportContent(controller) {} } }
+        return controller
+    }
+
+    @Test fun enterTheMrzReadAndBrowseTheDocument() {
+        val controller = show()
+        ui.onNodeWithText("Read passport").assertIsNotEnabled()
+        ui.onNodeWithTag("passport_number").performTextInput("l898902c3")
+        ui.onNodeWithTag("passport_birth").performTextInput("740812")
+        ui.onNodeWithTag("passport_expiry").performTextInput("120415")
+        screen("passport-entry")
+        ui.onNodeWithText("Read passport").performScrollTo().assertIsEnabled().performClick()
+        ui.waitForIdle()
+        assertEquals(null, controller.error?.title)
+        ui.onNodeWithText("ERIKSSON").assertExists()
+        screen("passport-data")
+        for (tab in listOf("Personal", "Issuer", "Security", "Files", "Log")) {
+            ui.onNodeWithText(tab).performClick()
+            screen("passport-${tab.lowercase()}")
+            if (tab == "Files") {
+                ui.onNodeWithText("EF_DG2").performClick()
+                screen("passport-file")
+            }
+        }
+        val dir = requireNotNull(controller.record).directory
+        ui.onNodeWithContentDescription("Delete dump").performClick()
+        ui.onNodeWithText("Delete").performClick()
+        ui.waitForIdle()
+        assertFalse(dir.exists())
+        ui.onNodeWithTag("passport_entry").assertExists()
+    }
+
+    @Test fun withoutAReaderSavedDumpsStillOpen() {
+        assumeTrue(launcher.unavailableReason, launcher.unavailableReason == null)
+        SyntheticPassport.write(File(launcher.userDir, "passports/20260101T000000Z"))
+        show(night = true, unavailable = "Connect a Proxmark3 to read a passport.")
+        ui.onNodeWithText("Connect a Proxmark3 to read a passport.").assertExists()
+        ui.onNodeWithText("20260101T000000Z").performScrollTo()
+        screen("passport-saved-dark")
+        ui.onNodeWithText("20260101T000000Z").performClick()
+        ui.onNodeWithText("ERIKSSON").assertExists()
+        screen("passport-data-dark")
+    }
+
+    /** A drawing of a data page: what the camera would see of the MRZ, in a plain monospace face. */
+    private fun photo(file: File) {
+        val bitmap = Bitmap.createBitmap(1600, 1100, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(Color.rgb(232, 228, 218))
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(30, 30, 35) }
+        paint.textSize = 44f
+        canvas.drawText("UTOPIA  PASSPORT  SPECIMEN", 80f, 120f, paint)
+        canvas.drawText("ERIKSSON", 560f, 300f, paint)
+        paint.typeface = Typeface.MONOSPACE
+        paint.textSize = 56f
+        paint.textScaleX = 1500f / paint.measureText(SyntheticPassport.LINE1)
+        canvas.drawText(SyntheticPassport.LINE1, 50f, 930f, paint)
+        canvas.drawText(SyntheticPassport.LINE2, 50f, 1020f, paint)
+        file.parentFile?.mkdirs()
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun aPhotoOfTheMrzFillsTheFormAndIsDeleted() {
+        val version = runCatching { ProcessBuilder("tesseract", "--version").start().waitFor(10, TimeUnit.SECONDS) }
+        assumeTrue("tesseract is not installed here", version.getOrDefault(false))
+        val controller = show()
+        val image = File(root, "scratch/photo.jpg")
+        photo(image)
+        controller.scan {
+            recognisePhoto(image, File(root, "scratch")) { strip ->
+                val base = File(root, "scratch/ocr")
+                ProcessBuilder(
+                    "tesseract", strip.path, base.path, "--psm", "6", "-c",
+                    "tessedit_char_whitelist=0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ<"
+                ).redirectErrorStream(true).start().also { it.inputStream.readBytes() }.waitFor()
+                File(base.path + ".txt").readText()
+            }
+        }
+        ui.waitForIdle()
+        assertEquals(controller.scanNote, "L898902C3", controller.key.documentNumber)
+        assertEquals("740812" to "120415", controller.key.dateOfBirth to controller.key.dateOfExpiry)
+        assertFalse(image.exists())
+        assertEquals(null, controller.record)
+        screen("passport-scanned")
+    }
+}
