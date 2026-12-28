@@ -130,13 +130,17 @@ private fun Reading(report: Report) {
 
 @Composable
 private fun Pings(samples: List<Int>) {
-    val max = samples.max().coerceAtLeast(1)
+    val bars = pingBars(samples)
+    if (bars.isEmpty()) {
+        Text("No samples", Modifier.padding(top = 18.dp), color = colorScheme.onSurfaceVariant)
+        return
+    }
     Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Bottom) {
         samples.forEachIndexed { index, value ->
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("$value", style = typography.labelMedium)
-                Box(Modifier.padding(vertical = 5.dp).fillMaxWidth(.6f).height((60f * value / max).coerceAtLeast(1f).dp)
+                Box(Modifier.padding(vertical = 5.dp).fillMaxWidth(.6f).height((60f * bars[index]).coerceAtLeast(1f).dp)
                     .background(colorScheme.primary, RoundedCornerShape(6.dp)))
                 Text("#${index + 1}", style = typography.labelSmall, color = colorScheme.onSurfaceVariant)
             }
@@ -175,15 +179,10 @@ private fun Sweep(samples: List<Int>) {
     }
 }
 
-private enum class HistoryTab(val label: String) {
-    REPORTS("Diagnostics"),
-    WALLET("Saved Wallet")
-}
-
 @Composable
 fun HistoryScreen(model: PocketModel) {
     val wallet = model.visibleSavedTags
-    var tab by remember { mutableStateOf(HistoryTab.REPORTS) }
+    val tab = model.historyTab
 
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
         HistoryTab.entries.forEachIndexed { idx, option ->
@@ -193,7 +192,7 @@ fun HistoryScreen(model: PocketModel) {
             }
             SegmentedButton(
                 selected = tab == option,
-                onClick = { tab = option },
+                onClick = { model.historyTab = option },
                 shape = SegmentedButtonDefaults.itemShape(idx, HistoryTab.entries.size),
                 icon = {}
             ) {

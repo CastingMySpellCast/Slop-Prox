@@ -69,6 +69,11 @@ function parts() {
 
 async function init() {
   restore();
+  const view = document.querySelector('.view');
+  // viewer.css lets the panel scroll with the page when it is too tall to stay in place.
+  const fit = () => view.parentElement.classList.toggle('short', view.offsetHeight + 10 > innerHeight);
+  new ResizeObserver(fit).observe(view);
+  addEventListener('resize', fit);
   const canvas = $('model');
   let scene;
   try {
@@ -109,8 +114,9 @@ async function init() {
     state.zoom = 1;
   }
   function updateCamera(afterGesture = false) {
-    $('smaller').disabled = state.zoom <= .65;
-    $('bigger').disabled = state.zoom >= 2.6;
+    // Not `disabled`, which would drop keyboard focus on reaching a limit.
+    $('smaller').setAttribute('aria-disabled', String(state.zoom <= .65));
+    $('bigger').setAttribute('aria-disabled', String(state.zoom >= 2.6));
     requestDraw();
     if (afterGesture) saveAfterGesture();
     else save();
@@ -186,7 +192,7 @@ async function init() {
   boards.forEach((board,i)=>{
     const button = document.createElement('button');
     button.innerHTML = thumbnail(board) + board.label;
-    button.setAttribute('aria-label',board.name);
+    button.setAttribute('aria-label',`${board.label}, ${board.name}`);
     button.onclick = () => {
       state.board = i;
       if (state.mode === 'closed') state.mode = 'open';

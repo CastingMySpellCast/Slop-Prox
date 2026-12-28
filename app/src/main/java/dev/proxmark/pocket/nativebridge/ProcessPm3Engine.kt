@@ -265,7 +265,8 @@ class ProcessPm3Engine(
 
     // other builds would leave the reader without the link it was flashed over
     private fun isWirelessBuild(image: File): Boolean = runCatching {
-        String(image.readBytes(), Charsets.ISO_8859_1).contains(WIRELESS_BUILD_MARK)
+        val bytes = String(image.readBytes(), Charsets.ISO_8859_1)
+        WIRELESS_BUILD_MARKS.any { it in bytes }
     }.getOrDefault(false)
 
     override fun flash(request: Pm3FlashRequest, onChunk: (String) -> Unit): Pm3Result {
@@ -371,8 +372,10 @@ class ProcessPm3Engine(
         const val INTERRUPT_TIMEOUT_MS = 3_000L
         const val TAIL = 256
         const val ICOPYX_PLATFORM = "icopyx"
-        // a log tag of armsrc/bwm_wifi.c, which only the wireless module's builds contain
-        const val WIRELESS_BUILD_MARK = "[bwm-wifi]"
+        // text of armsrc/bwm_wifi.c, which only the wireless module's builds contain. The first
+        // is an ordinary string. Log text such as the tag is stored compressed
+        // (common/logtext.h) and only some builds happen to keep it readable.
+        val WIRELESS_BUILD_MARKS = listOf("BWM is 2.4 GHz only", "[bwm-wifi]")
         const val NEEDS_WIRELESS_MODULE =
             "Only a Proxmark5 with the wireless module can be flashed without a cable. " +
                 "Connect that reader first, or use USB."

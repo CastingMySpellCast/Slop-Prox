@@ -11,6 +11,76 @@ MIME = {"index.html": "text/html", "reader.glb": "model/gltf-binary",
         "viewer.css": "text/css", "viewer.js": "text/javascript"}
 
 
+def moved(page, before):
+    """The camera is saved a moment after a gesture, later still on a busy machine."""
+    page.wait_for_function("before => location.href !== before", arg=before)
+
+
+def keyboard_labels_and_zoom(page):
+    """The visible wording starts each name, and the keyboard never loses its place."""
+    unnamed = page.evaluate("""() => [...document.querySelectorAll('button[aria-label]')]
+        .map(el => [el.innerText.trim().split('\\n')[0], el.getAttribute('aria-label')])
+        .filter(([seen, name]) => !name.startsWith(seen))""")
+    assert not unnamed, unnamed
+    for button in ["bigger", "smaller"]:
+        page.locator("#" + button).focus()
+        for _ in range(12):
+            page.keyboard.press("Enter")
+        assert page.evaluate("document.activeElement.id") == button, button + " lost focus at its limit"
+        assert page.locator("#" + button).get_attribute("aria-disabled") == "true", button
+    page.locator("#resetView").click()
+    assert page.locator("#bigger").get_attribute("aria-disabled") == "false"
+    page.locator("#model").focus()
+    page.wait_for_timeout(200)
+    before = page.url
+    for modifier in ["ctrlKey", "altKey", "metaKey"]:
+        for key in ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "+", "=", "-", "Home"]:
+            left_to_browser = page.evaluate("""([key, modifier]) => document.activeElement.dispatchEvent(
+                new KeyboardEvent('keydown', {key, [modifier]: true, bubbles: true, cancelable: true}))""",
+                                            [key, modifier])
+            assert left_to_browser, (modifier, key)
+    page.wait_for_timeout(200)
+    assert page.url == before
+
+
+def keyboard_stays_visible(page):
+    """Tab through everything on short screens: the focused control must be on screen."""
+    for width, height, font in [(640, 240, 16), (700, 230, 32), (640, 240, 32), (800, 390, 16)]:
+        page.set_viewport_size({"width": width, "height": height})
+        page.evaluate("n => document.documentElement.style.fontSize = n + 'px'", font)
+        page.locator("#defaults").click()
+        page.locator("[data-id=cell]").click()  # shows the deselect button too
+        expected = page.evaluate("""() => [...document.querySelectorAll('button, canvas')]
+            .filter(el => el.offsetWidth && !el.disabled).length""")
+        for key in ["Tab", "Shift+Tab"]:
+            page.evaluate("() => { document.activeElement.blur(); scrollTo(0, 0); }")
+            # start the walk from the end it begins at
+            page.locator("#smaller" if key == "Tab" else "#parts button:last-child").focus()
+            visited = set()
+            for _ in range(expected * 2):
+                page.keyboard.press(key)
+                page.wait_for_timeout(30)
+                found = page.evaluate("""() => {
+                    const el = document.activeElement;
+                    if (el === document.body) return null;
+                    const r = el.getBoundingClientRect();
+                    return [el.id || el.dataset.id || el.dataset.mode || el.getAttribute('aria-label'),
+                            Math.round(r.top), Math.round(r.bottom), innerHeight];
+                }""")
+                if not found:
+                    continue
+                name, top, bottom, screen = found
+                visited.add(name)
+                assert top >= 0 and bottom <= screen, (width, height, font, key, found)
+            assert len(visited) == expected, (width, height, font, key, expected, sorted(visited))
+    page.evaluate("document.documentElement.style.fontSize = ''")
+    page.set_viewport_size({"width": 1060, "height": 740})
+    page.wait_for_timeout(100)
+    # where the whole panel fits, the model still follows the reader down the page
+    assert page.locator(".view").evaluate("el => getComputedStyle(el).position") == "sticky"
+    page.set_viewport_size({"width": 390, "height": 810})
+
+
 def verify(browser, standalone=None, failure=None):
     page = browser.new_page(viewport={"width": 390, "height": 810}, is_mobile=True,
                             has_touch=True, reduced_motion="reduce")
@@ -85,8 +155,7 @@ def verify(browser, standalone=None, failure=None):
         page.mouse.down()
         page.mouse.move(190, 200, steps=3)
         page.mouse.up()
-        page.wait_for_timeout(250)
-        assert page.url != start
+        moved(page, start)
         click("#resetView")
         assert page.url == start
         click("#spin")
@@ -99,8 +168,7 @@ def verify(browser, standalone=None, failure=None):
         for kind, xs in [("touchStart", [145, 225]), ("touchMove", [120, 250]), ("touchEnd", [])]:
             session.send("Input.dispatchTouchEvent", {"type": kind,
                          "touchPoints": [{"x": x, "y": 170, "id": i} for i, x in enumerate(xs)]})
-        page.wait_for_timeout(230)
-        assert float(page.url.split("#")[1].split(",")[5]) > 1
+        page.wait_for_function("() => Number(location.hash.split(',')[5]) > 1")
         assert node("#selection").is_hidden()
         click("#resetView")
         print("Tap, drag, spin, pinch and reset passed", flush=True)
@@ -122,7 +190,7 @@ def verify(browser, standalone=None, failure=None):
             choice.click()
             assert choice.get_attribute("aria-pressed") == "true"
             assert node("[data-mode=closed]").is_disabled() == (i > 2)
-            assert node("#antenna-name").inner_text() == choice.get_attribute("aria-label")
+            assert node("#antenna-name").inner_text() in choice.get_attribute("aria-label")
         print("Parts, cover and antennas passed", flush=True)
 
     click("#choices button:nth-child(4)")
@@ -141,11 +209,9 @@ def verify(browser, standalone=None, failure=None):
         for key in ["ArrowLeft", "ArrowUp", "+", "-"]:
             before = page.url
             page.keyboard.press(key)
-            page.wait_for_timeout(200)
-            assert page.url != before, key
+            moved(page, before)
         page.keyboard.press("Home")
-        page.wait_for_timeout(200)
-        assert page.url.split("#")[1].split(",")[3:6] == ["0.2400", "0.7700", "1.000"]
+        page.wait_for_function("() => location.hash.split(',').slice(3, 6).join() === '0.2400,0.7700,1.000'")
     node("[data-id=cell]").focus()
     page.keyboard.press("Enter")
     assert node("[data-id=cell]:focus").count()
@@ -193,6 +259,11 @@ def verify(browser, standalone=None, failure=None):
             return !gl.isContextLost() && gl.getError() === gl.NO_ERROR;
         }""")
         print("Keyboard focus, large text, narrow layouts and WebGL recovery passed", flush=True)
+    click("#defaults")
+    keyboard_labels_and_zoom(page)
+    print("Labels, zoom limits and browser shortcuts passed", flush=True)
+    keyboard_stays_visible(page)
+    print("Focused controls stay on short screens", flush=True)
     click("#defaults")
     assert node("#shark").get_attribute("aria-checked") == "true"
     assert node("#antenna-name").inner_text() == "Standard · LF + HF"

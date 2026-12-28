@@ -81,22 +81,38 @@ data class Report(
     }
 }
 
-/** A small private history. Never store Bluetooth addresses or demo readings here. */
+/** Bar heights for the ping chart, as fractions of the tallest one. Empty when there are no samples. */
+fun pingBars(samples: List<Int>): List<Float> {
+    val max = samples.maxOrNull()?.coerceAtLeast(1) ?: return emptyList()
+    return samples.map { it.toFloat() / max }
+}
+
+/** What the confirmation says before [History] is cleared. */
+fun clearHistoryWarning(count: Int, unreadable: Int): String {
+    val removed = "This permanently removes $count diagnostic ${if (count == 1) "report" else "reports"}."
+    return when (unreadable) {
+        0 -> removed
+        1 -> "$removed 1 stored entry that can’t be read is kept."
+        else -> "$removed $unreadable stored entries that can’t be read are kept."
+    }
+}
+
+/**
+ * A small private history. Never store Bluetooth addresses or demo readings here.
+ *
+ * Every entry is read on its own. One that cannot be read (damaged, or written by another version)
+ * is hidden, and every save writes it back untouched: clearing and the limit only apply to reports
+ * the app can show. A stored value that cannot be kept that way is copied to a recovery key before
+ * it is replaced.
+ */
 class History(private val prefs: SharedPreferences) {
-    fun load(): List<Report> = runCatching {
-        val array = JSONArray(prefs.getString("reports", "[]"))
-        List(array.length()) { index ->
-            val entry = array.getJSONObject(index)
-            val lines = entry.getJSONArray("lines")
-            val samples = entry.getJSONArray("samples")
-            Report(TestKind.valueOf(entry.getString("kind")), entry.getString("device"),
-                entry.getString("summary"),
-                List(lines.length()) { lines.getJSONArray(it).run { getString(0) to getString(1) } },
-                List(samples.length()) { samples.getInt(it) }, entry.getLong("time"))
-        }
-    }.getOrDefault(emptyList())
+    fun load(): List<Report> = read().reports
+
+    /** How many stored entries [load] leaves out. */
+    fun unreadableCount(): Int = read().unreadable.size
 
     fun save(reports: List<Report>) {
+        val stored = read()
         val data = JSONArray()
         reports.filterNot { it.demo }.take(LIMIT).forEach { report ->
             data.put(JSONObject().apply {
@@ -108,8 +124,56 @@ class History(private val prefs: SharedPreferences) {
                 put("samples", JSONArray(report.samples))
             })
         }
-        prefs.edit().putString("reports", data.toString()).apply()
+        stored.unreadable.forEach { data.put(it) }
+        val edit = prefs.edit()
+        stored.damaged?.let { original ->
+            var slot = 0
+            while (prefs.contains(RECOVERY + slot) && prefs.getString(RECOVERY + slot, null) != original) slot++
+            edit.putString(RECOVERY + slot, original)
+        }
+        edit.putString(KEY, data.toString()).apply()
     }
 
-    companion object { const val LIMIT = 40 }
+    private class Stored(
+        val reports: List<Report> = emptyList(),
+        val unreadable: List<Any> = emptyList(),
+        /** The whole stored value, when saving could not carry all of it over. */
+        val damaged: String? = null
+    )
+
+    private fun read(): Stored {
+        val value = prefs.all[KEY] ?: return Stored()
+        val original = value.toString()
+        val array = (value as? String)?.let { runCatching { JSONArray(it) }.getOrNull() }
+            ?: return Stored(damaged = original)
+        val reports = mutableListOf<Report>()
+        val unreadable = mutableListOf<Any>()
+        var damaged: String? = null
+        for (index in 0 until array.length()) {
+            val entry = array.get(index)
+            val report = runCatching { parse(entry as JSONObject) }.getOrNull()
+            when {
+                report != null -> reports += report
+                // org.json reads a number such as 1e999 but cannot write it, and would write nothing at all
+                JSONArray().put(entry).toString() as String? == null -> damaged = original
+                else -> unreadable += entry
+            }
+        }
+        return Stored(reports, unreadable, damaged)
+    }
+
+    private fun parse(entry: JSONObject): Report {
+        val lines = entry.getJSONArray("lines")
+        val samples = entry.getJSONArray("samples")
+        return Report(TestKind.valueOf(entry.getString("kind")), entry.getString("device"),
+            entry.getString("summary"),
+            List(lines.length()) { lines.getJSONArray(it).run { getString(0) to getString(1) } },
+            List(samples.length()) { samples.getInt(it) }, entry.getLong("time"))
+    }
+
+    companion object {
+        const val LIMIT = 40
+        private const val KEY = "reports"
+        private const val RECOVERY = "reports_recovery_"
+    }
 }
