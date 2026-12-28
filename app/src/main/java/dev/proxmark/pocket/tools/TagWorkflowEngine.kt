@@ -174,7 +174,7 @@ object TagWorkflowEngine {
                 stepBadge = "Identify",
                 title = "Search Captured Buffer",
                 subtitle = "Run LF protocol detectors across the captured samples.",
-                command = "lf search -u"
+                command = "lf search -1"
             )
         }
 
@@ -511,7 +511,7 @@ object TagWorkflowEngine {
             }
 
             TagFamily.T55XX -> {
-                if (tag.passwordLocked) {
+                if (tag.passwordLocked && tag.t55xxPassword == null) {
                     steps += NextStepAction(
                         id = "t55_chk_pwd",
                         stepBadge = "Step 1 · Unlock",
@@ -525,9 +525,22 @@ object TagWorkflowEngine {
                         id = "t55_wipe_locked",
                         stepBadge = "Reset",
                         title = "Wipe / Reset T5577",
-                        subtitle = "Attempt factory reset of block 0 and memory blocks.",
+                        subtitle = "Attempt factory reset of block 0 and memory blocks. The password is unknown, so this may not work.",
                         command = "lf t55xx wipe",
                         placementPrompt = "Keep the T5577 tag on the LF (coil) antenna.",
+                        isDestructive = true
+                    )
+                } else if (tag.passwordLocked) {
+                    // The password from a prior `lf t55xx chk` is known: a wipe without it
+                    // cannot authenticate to the tag and leaves it exactly as locked.
+                    steps += NextStepAction(
+                        id = "t55_wipe_with_password",
+                        stepBadge = "Step 2 · Unlock",
+                        title = "Wipe / Reset T5577 with Found Password",
+                        subtitle = "Uses the recovered password ${tag.t55xxPassword} to authenticate and factory-reset the tag.",
+                        command = "lf t55xx wipe -p ${tag.t55xxPassword}",
+                        placementPrompt = "Keep the T5577 tag on the LF (coil) antenna.",
+                        isPrimary = !ctx.lastWriteSucceeded,
                         isDestructive = true
                     )
                 } else {

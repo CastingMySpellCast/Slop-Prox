@@ -59,11 +59,14 @@ class SmartBrainAndRecoveryTest {
             val res2 = SmartKeyring.buildSmartDictionary(tmpDir)
             assertEquals(res1.totalKeys, res2.totalKeys)
 
-            // 3. Auto-harvest keys from live Iceman output (bracket + table + labeled formats)
+            // 3. Auto-harvest keys from live Iceman output (bracket + table + labeled formats).
+            // The table row is `print_key_table`'s real layout (cmdhfmf.c): sector, block,
+            // keyA, resA, keyB, resB, with no leading `|` -- confirmed against the actual
+            // host client in app/src/test/resources/pm3sim/mifare/mfc1k/hf_mf_chk_*.txt.
             val consoleOut = """
                 [+] found valid key [ 998877665544 ]
-                | 000 |  AABB1122CCDD  |  1  |  1234567890AB  |  1  |
-                | 001 |  ------------  |  0  |  FEDCBA098765  |  1  |
+                 000 | 003 |  AABB1122CCDD  |  1  |  1234567890AB  |  1
+                 001 | 007 |  ------------  |  0  |  FEDCBA098765  |  1
                 [+] Key A: 010203040506
             """.trimIndent()
             val extracted = SmartKeyring.extractKeysFromOutput(consoleOut)
