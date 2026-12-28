@@ -130,6 +130,14 @@ jobs:
           python3 native/test/test_flash.py
           python3 native/test/test_client.py
       - uses: gradle/actions/setup-gradle@v4
+      # the unit tests' Android jars: Robolectric otherwise downloads them from Maven Central in
+      # every run, and Central rate-limits the runners' shared addresses
+      - name: Cache Robolectric's Android jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('app/build.gradle') }}
+          restore-keys: robolectric-
       # only release tags are signed with the private key: any other run would publish an APK
       # carrying it, built from code nobody has released
       - name: Configure optional private release keystore
