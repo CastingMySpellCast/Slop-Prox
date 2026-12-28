@@ -1,0 +1,98 @@
+uart: a connect timeout, and waits for a network port bounded by elapsed time
+
+diff --git a/client/src/comms.c b/client/src/comms.c
+index aa98693..8714782 100644
+--- a/client/src/comms.c
++++ b/client/src/comms.c
+@@ -1097,6 +1097,7 @@ bool OpenProxmark(pm3_device_t **dev, const char *port, bool wait_for_port, int
+         const int polls_per_step = (flash_mode && (net == false)) ? 5 : 1;
+         int openCount = 0;
+         int polls = 0;
++        const uint64_t t_start = msclock();
+         PrintAndLogEx(INPLACE, "% 3i", timeout);
+         do {
+             sp = uart_open(port, speed, false);
+@@ -1105,9 +1106,14 @@ bool OpenProxmark(pm3_device_t **dev, const char *port, bool wait_for_port, int
+                 msleep(500 / polls_per_step);
+             }
+             if ((++polls % polls_per_step) == 0) {
+-                PrintAndLogEx(INPLACE, "% 3i", timeout - openCount - 1);
++                PrintAndLogEx(INPLACE, "% 3i", MAX(timeout - openCount - 1, 0));
+                 openCount++;
+             }
++            // a network port that does not answer takes seconds per attempt: the
++            // countdown then follows the clock, not the number of attempts
++            if (net) {
++                openCount = MAX(openCount, (int)((msclock() - t_start) / 500));
++            }
+ 
+         } while (openCount < timeout && (sp == INVALID_SERIAL_PORT || sp == CLAIMED_SERIAL_PORT));
+     }
+diff --git a/client/src/proxmark3.c b/client/src/proxmark3.c
+index c9bbf94..69c912e 100644
+--- a/client/src/proxmark3.c
++++ b/client/src/proxmark3.c
+@@ -1075,7 +1075,9 @@ static bool flash_reconnect(const char *serial_port_name, uint32_t settle_ms) {
+     int attempts = wireless ? 30 : 5;
+ 
+     msleep(settle_ms);
+-    for (int attempt = 0; attempt < attempts; attempt++) {
++    // an address that does not answer takes seconds per attempt, so the time counts too
++    const uint64_t deadline = msclock() + (uint64_t)attempts * 2000;
++    for (int attempt = 0; attempt < attempts && (wireless == false || msclock() < deadline); attempt++) {
+ 
+         // probe quietly, every refused connect would print an error
+         if (tcp) {
+diff --git a/client/src/uart/uart_posix.c b/client/src/uart/uart_posix.c
+index d7f8e9b..42074cb 100644
+--- a/client/src/uart/uart_posix.c
++++ b/client/src/uart/uart_posix.c
+@@ -141,6 +141,39 @@ static bool uart_is_bdaddr(const char *s) {
+ }
+ #endif // HAVE_BLUEZ
+ 
++// A host that drops the SYNs keeps a blocking connect() for over two minutes
++#define UART_CONNECT_TIMEOUT_MS 5000
++
++static bool uart_connect(int fd, const struct sockaddr *addr, socklen_t len) {
++    int flags = fcntl(fd, F_GETFL);
++    if (flags == -1 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) == -1) {
++        return false;
++    }
++    if (connect(fd, addr, len) == -1) {
++        if (errno != EINPROGRESS) {
++            return false;
++        }
++        const uint64_t deadline = msclock() + UART_CONNECT_TIMEOUT_MS;
++        struct pollfd pfd = {fd, POLLOUT, 0};
++        int res;
++        do {
++            const uint64_t now = msclock();
++            res = poll(&pfd, 1, now < deadline ? (int)(deadline - now) : 0);
++        } while (res == -1 && errno == EINTR);
++
++        int error = ETIMEDOUT;
++        socklen_t error_len = sizeof(error);
++        if (res == 1 && getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &error_len) == -1) {
++            return false;
++        }
++        if (res != 1 || error != 0) {
++            errno = error;
++            return false;
++        }
++    }
++    return fcntl(fd, F_SETFL, flags) != -1;
++}
++
+ serial_port uart_open(const char *pcPortName, uint32_t speed, bool slient) {
+     serial_port_unix_t_t *sp = calloc(sizeof(serial_port_unix_t_t), sizeof(uint8_t));
+ 
+@@ -366,7 +399,7 @@ serial_port uart_open(const char *pcPortName, uint32_t speed, bool slient) {
+                 return INVALID_SERIAL_PORT;
+             }
+ 
+-            if (connect(sfd, rp->ai_addr, rp->ai_addrlen) != -1) {
++            if (uart_connect(sfd, rp->ai_addr, rp->ai_addrlen)) {
+                 break;
+             }
+ 
