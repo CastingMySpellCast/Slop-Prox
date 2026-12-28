@@ -1,0 +1,27 @@
+usb-serial-for-android 3.12.0, MIT license (LICENSE.txt)
+https://github.com/mik3y/usb-serial-for-android
+
+Tag:             3.12.0 (commit 4cb9e82cdcfa095eb2fe0b0bea9605f50bd8e2f2)
+Source archive:  https://codeload.github.com/mik3y/usb-serial-for-android/tar.gz/refs/tags/3.12.0
+Archive SHA-256: 20506e7cda7f183132e4142fd226af07884cf8951dcfa9cca43f15bcc7a866aa
+
+The drivers for CP210x, FTDI, CH34x and PL2303 adapters and the classes they need,
+copied unmodified from usbSerialForAndroid/src/main/java/com/hoho/android/usbserial/.
+LICENSE.txt is the file from the root of the archive. Not copied: the CDC-ACM,
+Chrome CCD and GSM drivers and the prober (Proxmarks use the app's own CDC-ACM
+link), util classes these drivers do not use, tests and examples.
+BuildConfig.java is written for this app.
+
+SHA-256 of the copied files:
+6f467d3d79c5d31734881fb83e082e84512bde05d3f7893e0e8373fd0d2b5d2c  LICENSE.txt
+27bcf0b9ce39a481a3bb10e6de2e5f868f56d2c3c47298e8a99f8c51532d7632  driver/Ch34xSerialDriver.java
+fc6d5491eb21adff034ee04be16b7d0b27d180c487755dce35d07518198a9637  driver/CommonUsbSerialPort.java
+a092b92e118f4a8110ae7db0563d9b09df32a9c37d1a0ac5f0bc676b3ecf99fe  driver/Cp21xxSerialDriver.java
+b23d21f835f01d27121715154489f59bce061bc4ba0f91ff5a64e17f69bcd438  driver/FtdiSerialDriver.java
+8d039d69f7fdbe96f152150424a6e2fb8ff5da4462a4de9dc6fecbaa78ea1820  driver/ProlificSerialDriver.java
+0934207aae9dc4aee7f20d91b44c9387fc364995a746cb33f9e2f52f57dd3f9c  driver/SerialTimeoutException.java
+9aedcd07cae0bb1ea521a653e19731e2763913eee7661bb6ab0b445f2ab22360  driver/UsbId.java
+ee606636a29cd4c682b4325eec27dffbba66f07eda93b8c3fd9716520dbac8f1  driver/UsbSerialDriver.java
+9729208dadbbec93b45a35132fcb1baea40257f4a7ed88d50c915475c4f4534a  driver/UsbSerialPort.java
+73e29449754cff976e0ab1c3ec4f890f11f6630cee1e3e164df5e3092cea2e12  util/MonotonicClock.java
+b366665e94d7e4f5da6c0492e31fd63c67dcfb77ab25698dfe1bea4105d3e26f  util/UsbUtils.java
