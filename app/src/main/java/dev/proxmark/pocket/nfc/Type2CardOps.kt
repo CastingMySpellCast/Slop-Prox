@@ -302,7 +302,10 @@ object Type2Ops {
             pages = buffer.copyOf(read * PAGE)
 
             if (!gone) readExtras(card, auth, identity, header)
-            if (complete && pack != null && layout != null && layout.role(layout.pages - 1) == "PACK") {
+            // A 41-page file without a version is copied as user data up to page 39, which is where PWD goes here.
+            if (complete && pack != null && layout != null && layout.role(layout.pages - 1) == "PACK" &&
+                (identity.version != null || layout.pages != 41)
+            ) {
                 // As the client does: the password and PACK read back as zeros.
                 password?.copyInto(pages, (layout.pages - 2) * PAGE)
                 pack.copyInto(pages, (layout.pages - 1) * PAGE, 0, 2)

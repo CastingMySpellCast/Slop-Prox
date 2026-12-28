@@ -480,6 +480,22 @@ class PhoneCardOpsTest {
     }
 
     @Test
+    fun aPasswordIsNotSavedWhereACopyWouldTakeItForUserData() {
+        // An NTAG212 that loses both version replies reads like any 41-page tag without a version.
+        val tag = FakeType2Card(41, "0004040101000E03").also { it.password = hex("A1B2C3D4") }
+        var unanswered = 2
+        val flaky = object : RawCard by tag {
+            override fun transceive(command: ByteArray): ByteArray? =
+                if (command[0] == 0x60.toByte() && command.size == 1 && unanswered-- > 0) null else tag.transceive(command)
+        }
+        val dump = Type2Ops.dump(flaky, hex("A1B2C3D4"))
+        assertTrue(dump.complete)
+        val target = FakeType2Card()
+        Type2Ops.write(target, Type2WritePlan(dump.pages, version = dump.header.copyOf(8)))
+        assertArrayEquals(ByteArray(4), target.page(39))
+    }
+
+    @Test
     fun aLostVersionReplyDoesNotPutUserDataOnAConfigurationPage() {
         for (lost in 1..2) {
             // An NTAG212: user pages end at 35, and configuration starts right after.
