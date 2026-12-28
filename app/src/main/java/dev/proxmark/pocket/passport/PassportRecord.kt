@@ -75,8 +75,12 @@ internal fun recordFiles(directory: File, log: Boolean = false): List<File> {
 
 internal const val READ_LOG = "pm3.log"
 
-/** True for a folder that holds at least one file of a dump. */
-internal fun holdsDump(directory: File): Boolean = DUMP_FILES.any { dumpFile(directory, it.first) != null }
+/** What a chip shows anyone, before it has accepted a key. */
+private val OPEN_FILES = setOf("EF_CardAccess", "EF_CardSecurity")
+
+/** True for a folder that holds something of the document itself. */
+internal fun holdsDump(directory: File): Boolean =
+    DUMP_FILES.any { (name, _) -> name !in OPEN_FILES && dumpFile(directory, name) != null }
 
 internal const val NOT_ON_CHIP = "not on chip"
 

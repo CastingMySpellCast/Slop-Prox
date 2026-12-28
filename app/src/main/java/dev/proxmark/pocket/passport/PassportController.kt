@@ -111,7 +111,8 @@ internal class PassportController(
                 if (withContext(io) { holdsDump(dir) }) {
                     withContext(io) { File(dir, READ_LOG).writeText(text) }
                     load(dir)
-                    error = if (cancelled) PassportErrors.CANCELLED else failure
+                    error = if (cancelled) PassportErrors.CANCELLED
+                    else failure ?: result.error?.let { ReadError("The read did not finish", it) }
                 } else {
                     withContext(io) { store.discardIfEmpty(dir) }
                     error = if (cancelled) PassportErrors.CANCELLED

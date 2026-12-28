@@ -328,6 +328,39 @@ class PassportTest {
         assertNull(PassportKey(line2 = SyntheticPassport.LINE2).problem())
     }
 
+    /** The folder a `hf emrtd dump` command writes to. */
+    private fun target(command: String) = File(command.substringAfter("--dir ").trim('"'))
+
+    @Test fun aRejectedPasswordLeavesNoDumpBehind() {
+        client()
+        val passport = controller { command ->
+            // a chip hands EF_CardAccess to anyone, then turns the password down
+            File(target(command), "EF_CardAccess.bin").writeBytes(byteArrayOf(0x31, 0x00))
+            Pm3Result(
+                1, "[=] Read EF_CardAccess, len 20\n[!!] PACE: wrong password, 2 attempt(s) left before the password is blocked\n" +
+                    "[!!] PACE was forced, not falling back to BAC.\n"
+            )
+        }
+        passport.key = PassportKey(can = "123456")
+        passport.read()
+        assertEquals("Wrong CAN", passport.error?.title)
+        assertNull(passport.record)
+        assertTrue(passport.store.root.listFiles().orEmpty().isEmpty())
+        assertTrue(passport.log, "wrong password" in passport.log)
+    }
+
+    @Test fun aDumpThatStoppedShortSaysWhy() {
+        client()
+        val passport = controller { command ->
+            SyntheticPassport.write(target(command))
+            Pm3Result(-1, "[=] Read EF_COM, len 24\n", "The client stopped. It restarts with the next command.")
+        }
+        passport.key = PassportKey(can = "123456")
+        passport.read()
+        assertEquals("The read did not finish", passport.error?.title)
+        assertNotNull(passport.record)
+    }
+
     @Test fun aFailedReadExplainsItselfAndLeavesNoFolder() {
         client()
         val passport = controller { Pm3Result(1, "[-] Can't select card\n") }
