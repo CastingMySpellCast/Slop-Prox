@@ -946,7 +946,7 @@ private fun FieldThumbDock(
                     AssistChip(onClick = { model.runTerminalCommand("lf tune", switchToTerminal = false) }, enabled = !model.busy, label = { Text("LF Live", fontSize = 11.sp) })
                     AssistChip(onClick = { model.runTerminalCommand("hf 14a sniff", switchToTerminal = false) }, enabled = !model.busy, label = { Text("Sniff 14A", fontSize = 11.sp) })
                     AssistChip(onClick = { model.runTerminalCommand("lf read", switchToTerminal = false) }, enabled = !model.busy, label = { Text("Scope", fontSize = 11.sp) })
-                    AssistChip(onClick = onOpenVault, label = { Text("Vault", fontSize = 11.sp) })
+                    AssistChip(onClick = onOpenVault, label = { Text(Page.VAULT.title, fontSize = 11.sp) })
                     AssistChip(onClick = onOpenTerminal, label = { Text("CLI", fontSize = 11.sp) })
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -999,7 +999,7 @@ private fun FieldThumbDock(
                     AssistChip(onClick = { model.activePhoneNfcTask = PhoneNfcTask.ProbeDesfireEmv }, label = { Text("DESFire/EMV", fontSize = 11.sp) })
                     AssistChip(onClick = { model.activePhoneNfcTask = PhoneNfcTask.DumpIso15693 }, label = { Text("ISO 15693", fontSize = 11.sp) })
                     AssistChip(onClick = onOpenPhoneNfcSuite, label = { Text("Write / HCE", fontSize = 11.sp) })
-                    AssistChip(onClick = onOpenVault, label = { Text("Vault", fontSize = 11.sp) })
+                    AssistChip(onClick = onOpenVault, label = { Text(Page.VAULT.title, fontSize = 11.sp) })
                     AssistChip(onClick = onOpenTerminal, label = { Text("CLI", fontSize = 11.sp) })
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

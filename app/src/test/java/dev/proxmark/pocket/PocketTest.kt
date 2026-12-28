@@ -691,6 +691,14 @@ class PocketTest {
         assertEquals("hf mf autopwn", model.activeCommandLabel)
     }
 
+    @Test fun fieldModeOpensSavedFilesUnderTheNameOfTheirPage() {
+        ui.runOnIdle { model.setFieldMode(true) }
+        open(Page.VAULT.title)
+        assertEquals(Page.VAULT, model.page)
+        assertFalse(model.fieldMode)
+        ui.onAllNodesWithText(Page.VAULT.heading)[0].assertIsDisplayed()
+    }
+
     @Test fun disconnectedPhoneNfcScanSurfacesExecutableStepsAndToolsSearchWorks() {
         // Simulate a phone NFC tap while disconnected
         ui.runOnIdle {
