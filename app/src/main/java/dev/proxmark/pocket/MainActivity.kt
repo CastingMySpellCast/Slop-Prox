@@ -433,6 +433,12 @@ class MainActivity : ComponentActivity() {
         model.resumePendingUsb { UsbSerialFinder.hasPermission(this, it) }
     }
 
+    override fun onStop() {
+        // a rotation stops the activity too, and a scan goes on through that
+        if (!isChangingConfigurations) model.onAppBackgrounded()
+        super.onStop()
+    }
+
     override fun onDestroy() {
         model.setUsbBootloaderPermissionHandler(null)
         unregisterReceiver(hardwareReceiver)

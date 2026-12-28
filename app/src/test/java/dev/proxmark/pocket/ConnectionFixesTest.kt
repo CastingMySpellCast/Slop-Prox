@@ -101,6 +101,31 @@ class ConnectionFixesTest {
     }
 
     @Test
+    fun theBleScanStopsWhileTheAppIsAwayAndGoesOnAfter() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN)
+        val adapter = app.getSystemService(BluetoothManager::class.java).adapter
+        shadowOf(adapter).setEnabled(true)
+        val scanner = shadowOf(adapter.bluetoothLeScanner)
+        val model = PocketModel(app)
+
+        model.showDevices(PickerTab.BLE)
+        assertTrue(model.bleScanning)
+        model.onAppBackgrounded()
+        assertFalse(model.bleScanning)
+        assertTrue(scanner.scanCallbacks.isEmpty())
+        model.onAppForegrounded()
+        assertTrue(model.bleScanning)
+        assertEquals(1, scanner.scanCallbacks.size)
+
+        // a picker closed meanwhile does not scan again
+        model.onAppBackgrounded()
+        model.dismissPicker()
+        model.onAppForegrounded()
+        assertFalse(model.bleScanning)
+    }
+
+    @Test
     fun aUsbPermissionThatArrivedDuringARotationStillConnects() {
         val model = PocketModel(RuntimeEnvironment.getApplication())
         val reader = UsbReaderDevice(Shadow.newInstanceOf(UsbDevice::class.java), "Proxmark3", "9AC4:4B8F", true)

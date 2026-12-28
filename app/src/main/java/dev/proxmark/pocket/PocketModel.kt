@@ -1163,7 +1163,17 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         networkProtocol = protocol
     }
 
+    /** Whether leaving the app stopped a scan for readers, which then goes on when the picker is back. */
+    private var scanLeft = false
+
+    fun onAppBackgrounded() {
+        scanLeft = bleScanning
+        if (scanLeft) stopBleScanning()
+    }
+
     fun onAppForegrounded() {
+        if (scanLeft && picker != Picker.NONE && pickerTab == PickerTab.BLE) startBleScanning()
+        scanLeft = false
         Pm3ForegroundService.onAppForegrounded()
         controller.syncForegroundService()
     }
