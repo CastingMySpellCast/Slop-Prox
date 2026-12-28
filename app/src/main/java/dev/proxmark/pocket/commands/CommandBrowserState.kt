@@ -87,15 +87,16 @@ class CommandBrowserState {
         try {
             val file = session.commandsFile()
             if (file == null || !file.isFile) {
-                loadError = "The command list is part of the Iceman client, which this build does not include."
+                loadError = "The command list is part of the Iceman client, which this build does not include. " +
+                    "Install a release build of the app to browse commands."
                 return
             }
             val parsed = withContext(Dispatchers.IO) { CommandCatalog.parse(file.readText()) }
             catalog = dump?.let { parsed.plus(it.missingFrom(parsed), it.categories) } ?: parsed
         } catch (e: IOException) {
-            loadError = "The command list could not be read: ${e.message}"
+            loadError = "The command list could not be read: ${e.message}. $REINSTALL"
         } catch (e: JSONException) {
-            loadError = "The command list is damaged: ${e.message}"
+            loadError = "The command list is damaged: ${e.message}. $REINSTALL"
         }
     }
 
@@ -136,6 +137,11 @@ class CommandBrowserState {
         val output = run(session, "$name -h") ?: return
         val read = CommandFormParser.parseHelp(name, output) ?: return
         help[name] = CommandFormParser.merge(catalog?.commands?.get(name), read)
+    }
+
+    private companion object {
+        // an install over the app extracts the client's files again and keeps the person's own
+        const val REINSTALL = "Install the app again over this one to restore it; your files stay."
     }
 
     // silent: nothing of this shows in the terminal

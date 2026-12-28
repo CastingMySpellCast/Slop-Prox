@@ -575,7 +575,9 @@ object ToolCatalog {
         ProxTool(
             "hw_standalone", "Run Standalone Mode", "hw standalone",
             "Start the compiled standalone mode on the Proxmark hardware. Its button ends it",
-            ToolCategory.HARDWARE, "Device Diagnostics"
+            ToolCategory.HARDWARE, "Device Diagnostics",
+            destructive = true,
+            placementHint = "Some standalone modes write tags on their own. Keep tags you care about away."
         ),
         ProxTool(
             "pm5_bwm_info", "Proxmark5 BWM Status", "pm5 bwm info",

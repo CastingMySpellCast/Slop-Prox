@@ -64,6 +64,11 @@ class ToolCatalogCommandsTest {
         assertTrue("trace list has no hitag", "hitag" !in tool("trace_list").params.first().choices)
     }
 
+    @Test fun aToolTheBrowserWouldConfirmAsksFirstToo() {
+        val unasked = ToolCatalog.tools.filter { CommandRisk.needsConfirmation(it.name, it.command) && !it.destructive }
+        assertEquals(emptyList<String>(), unasked.map { it.id })
+    }
+
     @Test fun noValueCanEndTheLineOrStartACommand() {
         val hostile = listOf("a;hw reset", "a\nhw reset", "a\r\nb", "x\u001b[A", "x\u0003y", "a \"b;\"", "a b'c")
         for (tool in ToolCatalog.tools) {

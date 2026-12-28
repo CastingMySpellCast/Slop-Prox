@@ -127,6 +127,8 @@ object CommandFormParser {
     private val sizeFlags = setOf("--mini", "--1k", "--2k", "--4k", "--ul")
     private val downlinkFlags = setOf("--r0", "--r1", "--r2", "--r3")
     private val demodFlags = setOf("--ab", "--am", "--ar", "--fs", "--nr", "--p1", "--p2")
+    // the usage shows a card size as optional, but these have no default
+    private val sizeRequired = setOf("hf mf sim", "hf mf staticnested")
 
     private class Entry(
         val kind: OptionKind,
@@ -353,7 +355,7 @@ object CommandFormParser {
         fun flagsIn(set: Set<String>) = options.filter { it.kind == OptionKind.FLAG && it.flags.any { flag -> flag in set } }
             .map { it.key }
         val groups = mutableListOf<OptionGroup>()
-        flagsIn(sizeFlags).takeIf { it.size > 1 }?.let { groups += OptionGroup("Card size", it) }
+        flagsIn(sizeFlags).takeIf { it.size > 1 }?.let { groups += OptionGroup("Card size", it, command in sizeRequired) }
         flagsIn(downlinkFlags).takeIf { it.size > 1 }?.let { groups += OptionGroup("Downlink mode", it) }
         if (command == "data rawdemod") {
             groups += OptionGroup("Modulation", flagsIn(demodFlags), required = true)

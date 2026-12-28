@@ -98,6 +98,10 @@ class CommandBrowserTest {
         assertFalse(line("data rawdemod").runnable)
         assertFalse(line("data rawdemod", "--fs" to "on", "--ab" to "on").runnable)
         assertFalse(line("hf mf cload", "--1k" to "on", "--4k" to "on").runnable)
+        // the client has no default size for these two, unlike for the others
+        assertEquals(listOf("Pick a card size"), line("hf mf sim").errors)
+        assertFalse(line("hf mf staticnested", "-k" to "FFFFFFFFFFFF").runnable)
+        assertTrue(line("hf mf dump").runnable)
 
         val typed = line("hf mf autopwn", "-k" to "FFF", "-s" to "x")
         assertTrue(typed.runnable)
