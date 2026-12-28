@@ -31,11 +31,18 @@ internal sealed interface MdBlock {
     }
 
     data class Table(val header: List<String>, val rows: List<List<String>>) : MdBlock {
+        /** The rows as lines of Markdown, for where no grid can be drawn. */
+        val asText get() = (listOf(header) + rows).joinToString("\n") { it.joinToString(" | ") }
+
         override val plain get() = (listOf(header) + rows).joinToString("\n") { row -> row.joinToString(" | ") { plainInline(it) } }
     }
 
-    data class Image(val source: String, val alt: String) : MdBlock {
+    /** [link] is where a linked picture leads. */
+    data class Image(val source: String, val alt: String, val link: String? = null) : MdBlock {
         override val plain get() = alt
+
+        /** Stands for the picture where it is not drawn, and keeps what it leads to. */
+        val asText get() = "[${alt.ifEmpty { "picture" }}](${link ?: source})"
     }
 
     data object Rule : MdBlock {
@@ -43,20 +50,42 @@ internal sealed interface MdBlock {
     }
 }
 
+/** The text of a block as a search reads it, made once. */
+internal class Searchable(val plain: String, val heading: Boolean) {
+    val lower = plain.lowercase()
+}
+
 internal class MdDocument(val blocks: List<MdBlock>, anchors: Map<String, Int>) {
+    val searchable: List<Searchable> by lazy { blocks.map { Searchable(it.plain, it is MdBlock.Heading) } }
+
     /** Heading slugs and HTML anchors to the index of the block they precede. */
     val anchors: Map<String, Int> = anchors
 
     val title: String? get() = blocks.filterIsInstance<MdBlock.Heading>().firstOrNull()?.plain?.takeIf { it.isNotBlank() }
 
-    fun anchorIndex(anchor: String): Int? = anchors[anchor] ?: anchors[anchor.lowercase()]
-        // hand written tables of contents are not always exact about punctuation
-        ?: anchors.entries.firstOrNull { it.key.replace("-", "") == anchor.lowercase().replace("-", "") }?.value
-        // a heading that grew since the link was written
-        ?: anchors.entries.filter { it.key.startsWith("${anchor.lowercase()}-") }.minByOrNull { it.value }?.value
-        // GitHub gives every page this one
-        ?: 0.takeIf { anchor.equals("top", ignoreCase = true) }
+    /** The block [anchor], already percent decoded, leads to; null when the document has no such place. */
+    fun anchorIndex(anchor: String): Int? {
+        val wanted = composed(anchor)
+        val lower = wanted.lowercase()
+        val letters = bare(lower)
+        return anchors[anchor] ?: anchors[wanted] ?: anchors[lower]
+            // hand written tables of contents are not always exact about punctuation
+            ?: anchors.entries.firstOrNull { letters.isNotEmpty() && bare(it.key) == letters }?.value
+            // a heading that grew since the link was written
+            ?: anchors.entries.filter { it.key.startsWith("$lower-") }.minByOrNull { it.value }?.value
+            // GitHub gives every page this one
+            ?: 0.takeIf { lower == "top" }
+    }
+
+    private fun bare(anchor: String) = anchor.lowercase().filter { it.isLetterOrDigit() || it == '_' }
 }
+
+/** One spelling for an accented letter, however a file or a link wrote it. */
+private fun composed(text: String) = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFC)
+
+private val MARKS = setOf(
+    CharCategory.NON_SPACING_MARK, CharCategory.COMBINING_SPACING_MARK, CharCategory.ENCLOSING_MARK
+)
 
 private val FENCE = Regex("^(\\s*)(`{3,}|~{3,})\\s*([^`]*)$")
 private val HEADING = Regex("^ {0,3}(#{1,6})(?:\\s+(.*?))?\\s*$")
@@ -65,20 +94,85 @@ private val RULE = Regex("^ {0,3}([-*_])(\\s*\\1){2,}\\s*$")
 private val TABLE_DIVIDER = Regex("^\\s*\\|?\\s*:?-+:?\\s*(\\|\\s*:?-+:?\\s*)*\\|?\\s*$")
 private val REFERENCE = Regex("^ {0,3}\\[([^\\]]+)]:\\s*<?([^\\s>]+)>?.*$")
 private val COMMENT = Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL)
+private val OPEN_COMMENT = Regex("<!--.*")
+private val SHORT_REFERENCE = Regex("\\[((?:!\\[[^\\]\\[]*]\\([^()]*\\)|[^\\]\\[])+)](?:\\[([^\\]]*)])?(?![(:])")
+private val HTML_LINK = Regex("<a\\s[^>]*?\\bhref\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", RegexOption.IGNORE_CASE)
 private val ANCHOR_TAG = Regex("<a\\s+(?:name|id)\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>(\\s*</a>)?", RegexOption.IGNORE_CASE)
 private val IMG_TAG = Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE)
-private val MD_IMAGE = Regex("!\\[([^\\]]*)]\\(\\s*<?([^)\\s>]+)>?(?:\\s+\"[^\"]*\")?\\s*\\)")
-private val LINKED_IMAGE = Regex("\\[(!\\[[^\\]]*]\\([^)]*\\))]\\([^)]*\\)")
 private val HTML_TAG = Regex("</?(a|b|i|u|p|br|hr|div|span|sub|sup|em|strong|code|kbd|center|details|summary|table|thead|tbody|tr|td|th|ul|ol|li|h[1-6]|font|pre|blockquote)\\b[^>]*>", RegexOption.IGNORE_CASE)
 
 private fun attribute(tag: String, name: String): String? =
     Regex("\\b$name\\s*=\\s*[\"']([^\"']*)[\"']", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.get(1)
 
+/** The end of the code span opening at [at], or -1 when its backticks stay unmatched. */
+private fun codeSpanEnd(text: String, at: Int): Int {
+    val ticks = ticksAt(text, at)
+    var i = at + ticks
+    while (i < text.length) {
+        if (text[i] != '`') {
+            i++
+            continue
+        }
+        val closing = ticksAt(text, i)
+        if (closing == ticks) return i + closing
+        i += closing
+    }
+    return -1
+}
+
+private fun ticksAt(text: String, at: Int): Int {
+    var end = at
+    while (end < text.length && text[end] == '`') end++
+    return end - at
+}
+
+/** Where scanning goes on after [at], stepping over an escape or a whole code span. */
+private fun next(text: String, at: Int): Int = when (text[at]) {
+    '\\' -> at + 2
+    '`' -> codeSpanEnd(text, at).takeIf { it > 0 } ?: (at + ticksAt(text, at))
+    else -> at + 1
+}
+
+/** Replaces the matches of [regex] that do not start inside a code span. */
+private fun replaceOutsideCode(text: String, regex: Regex, transform: (MatchResult) -> String): String {
+    var match = regex.find(text) ?: return text
+    val out = StringBuilder()
+    var copied = 0
+    var i = 0
+    while (i < text.length) {
+        if (match.range.first < i) match = regex.find(text, i) ?: break
+        if (match.range.first == i) {
+            out.append(text, copied, i).append(transform(match))
+            copied = match.range.last + 1
+            i = maxOf(copied, i + 1)
+        } else {
+            i = next(text, i)
+        }
+    }
+    return out.append(text.substring(copied)).toString()
+}
+
+/** `[label](destination)` or, when [image], `![label](destination)`; [end] is past the closing parenthesis. */
+private class Link(val image: Boolean, val label: String, val destination: String, val end: Int)
+
+private fun linkAt(text: String, at: Int): Link? {
+    val image = text[at] == '!'
+    val open = if (image) at + 1 else at
+    if (text.getOrNull(open) != '[') return null
+    val close = matching(text, open, '[', ']')
+    if (close < 0 || text.getOrNull(close + 1) != '(') return null
+    val end = matching(text, close + 1, '(', ')')
+    if (end < 0) return null
+    val destination = text.substring(close + 2, end).trim()
+        .substringBefore(" \"").trim().removeSurrounding("<", ">")
+    return Link(image, text.substring(open + 1, close), destination, end + 1)
+}
+
 /** GitHub's anchor for a heading. */
 internal fun slug(heading: String): String = buildString {
-    for (c in heading.trim().lowercase()) {
+    for (c in composed(heading).trim().lowercase()) {
         when {
-            c.isLetterOrDigit() || c == '-' || c == '_' -> append(c)
+            c.isLetterOrDigit() || c == '-' || c == '_' || c.category in MARKS -> append(c)
             c == ' ' -> append('-')
         }
     }
@@ -94,21 +188,21 @@ internal fun parseMarkdown(source: String): MdDocument {
     var comment = false
     for (raw in text.split('\n')) {
         if (!comment && FENCE.matches(raw)) fenced = !fenced
-        if (fenced || FENCE.matches(raw)) {
+        if (fenced || !comment && FENCE.matches(raw)) {
             lines.add(raw)
             continue
         }
-        var line = COMMENT.replace(raw, "")
+        var line = raw
         if (comment) {
             val end = line.indexOf("-->")
             if (end < 0) continue
             line = line.substring(end + 3)
             comment = false
         }
-        val start = line.indexOf("<!--")
-        if (start >= 0 && '`' !in line.substring(0, start)) {
-            line = line.substring(0, start)
+        line = replaceOutsideCode(line, COMMENT) { "" }
+        line = replaceOutsideCode(line, OPEN_COMMENT) {
             comment = true
+            ""
         }
         val reference = REFERENCE.matchEntire(line)
         if (reference != null) {
@@ -137,55 +231,70 @@ private class MdParser(private val references: Map<String, String>) {
         blocks.add(MdBlock.Heading(level, text, anchor))
     }
 
-    /** Takes anchors out, turns HTML images into Markdown and drops other tags. */
+    /** Outside code: takes anchors out, turns HTML pictures and links into Markdown and drops other tags. */
     private fun clean(line: String): String {
         if ('<' !in line) return expandReferences(line)
-        val code = Regex("`[^`]*`").findAll(line).map { it.range }.toList()
-        fun inCode(at: Int) = code.any { at in it }
-        var out = ANCHOR_TAG.replace(line) {
-            if (inCode(it.range.first)) it.value else {
-                anchors.putIfAbsent(it.groupValues[1], blocks.size)
-                ""
-            }
+        var out = replaceOutsideCode(line, ANCHOR_TAG) {
+            anchors.putIfAbsent(it.groupValues[1], blocks.size)
+            ""
         }
-        out = IMG_TAG.replace(out) {
+        out = replaceOutsideCode(out, IMG_TAG) {
             val src = attribute(it.value, "src")
             if (src == null) "" else "![${attribute(it.value, "alt").orEmpty()}]($src)"
         }
-        out = HTML_TAG.replace(out) {
-            when {
-                '`' in line && inCode(line.indexOf(it.value)) -> it.value
-                it.groupValues[1].equals("br", ignoreCase = true) -> "\n"
-                else -> ""
-            }
+        out = replaceOutsideCode(out, HTML_LINK) {
+            val (href, label) = it.destructured
+            if (label.isBlank()) "" else "[${label.trim()}]($href)"
+        }
+        out = replaceOutsideCode(out, HTML_TAG) {
+            if (it.groupValues[1].equals("br", ignoreCase = true)) "\n" else ""
         }
         return expandReferences(out)
     }
 
     private fun expandReferences(line: String): String {
         if (references.isEmpty() || '[' !in line) return line
-        return Regex("\\[([^\\]\\[]+)](?:\\[([^\\]]*)])?(?![(:])").replace(line) {
+        return replaceOutsideCode(line, SHORT_REFERENCE) {
             val label = it.groupValues[1]
             val key = it.groupValues[2].ifEmpty { label }.lowercase()
             references[key]?.let { url -> "[$label]($url)" } ?: it.value
         }
     }
 
+    /** The paragraph read so far, with the pictures in it as blocks of their own. */
     private fun flush() {
         if (paragraph.isEmpty()) return
-        var text = paragraph.toString().trim()
+        val text = paragraph.toString().trim()
         paragraph.clear()
-        // a linked picture is shown as the picture
-        text = LINKED_IMAGE.replace(text) { it.groupValues[1] }
         var from = 0
-        for (match in MD_IMAGE.findAll(text)) {
-            val before = text.substring(from, match.range.first).trim()
+        fun prose(to: Int) {
+            val before = text.substring(from, to).trim()
             if (before.isNotEmpty()) blocks.add(MdBlock.Paragraph(before))
-            blocks.add(MdBlock.Image(match.groupValues[2], match.groupValues[1]))
-            from = match.range.last + 1
         }
-        val rest = text.substring(from).trim()
-        if (rest.isNotEmpty()) blocks.add(MdBlock.Paragraph(rest))
+        var i = 0
+        while (i < text.length) {
+            val found = if (text[i] == '[' || text[i] == '!') linkAt(text, i) else null
+            if (found == null) {
+                i = next(text, i)
+                continue
+            }
+            val picture = when {
+                found.image -> MdBlock.Image(found.destination, found.label)
+                // a link whose whole label is a picture; one with words as well stays a link
+                else -> found.label.trim().let { label ->
+                    val inner = if (label.startsWith("![")) linkAt(label, 0) else null
+                    if (inner == null || inner.end != label.length) null
+                    else MdBlock.Image(inner.destination, inner.label, found.destination)
+                }
+            }
+            if (picture != null) {
+                prose(i)
+                blocks.add(picture)
+                from = found.end
+            }
+            i = found.end
+        }
+        prose(text.length)
     }
 
     fun parse(lines: List<String>) {
@@ -253,11 +362,13 @@ private class MdParser(private val references: Map<String, String>) {
                 val rows = ArrayList<List<String>>()
                 i += 2
                 while (i < lines.size && '|' in lines[i] && lines[i].isNotBlank()) {
-                    val row = cells(lines[i])
-                    rows.add(List(header.size) { row.getOrElse(it) { "" } })
+                    rows.add(cells(lines[i]).dropLastWhile { it.isEmpty() })
                     i++
                 }
-                blocks.add(MdBlock.Table(header, rows))
+                // cells beyond the header are kept, some documents put links there
+                val width = maxOf(header.size, rows.maxOfOrNull { it.size } ?: 0)
+                fun widened(row: List<String>) = List(width) { row.getOrElse(it) { "" } }
+                blocks.add(MdBlock.Table(widened(header), rows.map(::widened)))
                 continue
             }
             if (trimmed.startsWith(">")) {
@@ -353,7 +464,11 @@ internal data class MdSpan(
     val link: String? = null
 )
 
-private val URL = Regex("^https?://[^\\s<>()\\[\\]`\"']+(\\([^\\s()]*\\))?[^\\s<>()\\[\\]`\"'.,;:!?*]*")
+/** A bare address, with the parentheses that pair up inside it. */
+private val URL = Regex("^https?://(?:[^\\s<>()\\[\\]`\"'“”‘’]|\\([^\\s()]*\\))+")
+
+/** What ends a sentence, not the address written at its end. */
+private const val AFTER_URL = ".,;:!?*…"
 
 internal fun parseInline(text: String): List<MdSpan> {
     val out = ArrayList<MdSpan>()
@@ -378,32 +493,28 @@ private fun inline(text: String, style: MdSpan, out: MutableList<MdSpan>) {
             continue
         }
         if (c == '`') {
-            var ticks = 1
-            while (i + ticks < text.length && text[i + ticks] == '`') ticks++
-            val end = text.indexOf("`".repeat(ticks), i + ticks)
-            if (end > 0) {
+            val end = codeSpanEnd(text, i)
+            val ticks = ticksAt(text, i)
+            if (end < 0) {
+                run.append(text, i, i + ticks)
+                i += ticks
+            } else {
                 flush()
-                val body = text.substring(i + ticks, end)
+                val body = text.substring(i + ticks, end - ticks)
                 out.add(style.copy(text = if (body.startsWith(" ") && body.endsWith(" ") && body.isNotBlank()) body.substring(1, body.length - 1) else body, code = true))
-                i = end + ticks
-                continue
+                i = end
             }
+            continue
         }
-        if (c == '[' || (c == '!' && text.getOrNull(i + 1) == '[')) {
-            val image = c == '!'
-            val open = if (image) i + 1 else i
-            val close = matching(text, open, '[', ']')
-            if (close > 0 && text.getOrNull(close + 1) == '(') {
-                val end = matching(text, close + 1, '(', ')')
-                if (end > 0) {
-                    flush()
-                    val label = text.substring(open + 1, close)
-                    val target = text.substring(close + 2, end).trim()
-                        .substringBefore(" \"").trim().removeSurrounding("<", ">")
-                    inline(label.ifEmpty { target }, style.copy(link = target), out)
-                    i = end + 1
-                    continue
-                }
+        if (c == '[' || c == '!') {
+            val found = linkAt(text, i)
+            if (found != null) {
+                flush()
+                // a picture inside a link leads where the link does
+                val target = if (found.image) style.link ?: found.destination else found.destination
+                inline(found.label.ifEmpty { found.destination }, style.copy(link = target), out)
+                i = found.end
+                continue
             }
         }
         if (c == '<') {
@@ -417,8 +528,8 @@ private fun inline(text: String, style: MdSpan, out: MutableList<MdSpan>) {
             }
         }
         if (c == 'h' && style.link == null && (i == 0 || !text[i - 1].isLetterOrDigit())) {
-            val url = URL.find(text.substring(i))?.value
-            if (url != null) {
+            val url = URL.find(text.substring(i))?.value?.trimEnd { it in AFTER_URL }
+            if (url != null && !url.endsWith("//")) {
                 flush()
                 out.add(style.copy(text = url, link = url))
                 i += url.length
@@ -463,11 +574,11 @@ private fun matching(text: String, open: Int, left: Char, right: Char): Int {
     var i = open
     while (i < text.length) {
         when (text[i]) {
-            '\\' -> i++
             left -> depth++
             right -> if (--depth == 0) return i
         }
-        i++
+        // brackets in code or escaped do not count
+        i = next(text, i)
     }
     return -1
 }

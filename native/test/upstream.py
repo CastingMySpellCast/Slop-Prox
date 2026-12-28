@@ -15,6 +15,7 @@ build tool (fpga_compress, mkversion.sh) tests do not concern the app.
 
 import argparse
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -76,6 +77,9 @@ def prepare(args):
     script = (tree / "tools/pm3_tests.sh").read_text()
     script = script.replace("PYTHON=python3\n", f"PYTHON={phone.SHARED}/bin/python3\n")
     script = script.replace("then break; fi", "then FAILED=1; fi")
+    # this one compiles firmware code, and a phone has no C compiler
+    script = re.sub(r'(?m)^( *)if ! CheckExecute "PM5 RTC tick test".*$',
+                    r'\1echo "PM5 RTC tick test skipped: it needs a C compiler"', script)
     (tree / "tools/pm3_tests_android.sh").write_text(script)
     subprocess.run(["chown", "-R", f"{phone.UID}:{phone.UID}", str(phone.SHARED)], check=True)
     return tree, env

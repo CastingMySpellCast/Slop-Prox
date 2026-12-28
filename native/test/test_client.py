@@ -32,7 +32,7 @@ def free_port():
 
 
 def plain(text):
-    return re.sub(r"\x1b\[[0-9;]*m|\x1b\][^\x07]*\x07", "", text)
+    return re.sub(r"\x1b\[[0-9;]*m|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", "", text)
 
 
 class Terminal:

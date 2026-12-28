@@ -96,6 +96,8 @@ class Profile:
         self.pipeline = True        # DEVICE_INFO_FLAG_UNDERSTANDS_WRITE_PIPELINE
         self.bwm_bootrom = False    # bootloader can flash over a wireless link
         self.reboot_ms = 600
+        self.to_boot_ms = None      # longer or shorter than reboot_ms into the bootloader
+        self.to_os_ms = None        # ... and into the OS
         self.write_ms = 0           # how long programming a page takes
         # faults, all counted in CMD_FINISH_WRITE packets from 1; 0 is off
         self.nack_write = 0         # flash controller error on this packet
@@ -321,7 +323,8 @@ class Reader:
             self.ota_pending = False
             self.bwm_version = self.profile.bwm_new_version or self.bwm_version
         self.event("reboot", into=self.mode)
-        raise Dropped(self.profile.reboot_ms)
+        away = self.profile.to_boot_ms if self.mode == "boot" else self.profile.to_os_ms
+        raise Dropped(self.profile.reboot_ms if away is None else away)
 
     # ------------------------------------------------------------------ OS
 

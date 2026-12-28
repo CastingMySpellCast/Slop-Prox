@@ -11,18 +11,98 @@ MIME = {"index.html": "text/html", "reader.glb": "model/gltf-binary",
         "viewer.css": "text/css", "viewer.js": "text/javascript"}
 
 
-def verify(browser, standalone=None):
+def moved(page, before):
+    """The camera is saved a moment after a gesture, later still on a busy machine."""
+    page.wait_for_function("before => location.href !== before", arg=before)
+
+
+def keyboard_labels_and_zoom(page):
+    """The visible wording starts each name, and the keyboard never loses its place."""
+    unnamed = page.evaluate("""() => [...document.querySelectorAll('button[aria-label]')]
+        .map(el => [el.innerText.trim().split('\\n')[0], el.getAttribute('aria-label')])
+        .filter(([seen, name]) => !name.startsWith(seen))""")
+    assert not unnamed, unnamed
+    for button in ["bigger", "smaller"]:
+        page.locator("#" + button).focus()
+        for _ in range(12):
+            page.keyboard.press("Enter")
+        assert page.evaluate("document.activeElement.id") == button, button + " lost focus at its limit"
+        assert page.locator("#" + button).get_attribute("aria-disabled") == "true", button
+    page.locator("#resetView").click()
+    assert page.locator("#bigger").get_attribute("aria-disabled") == "false"
+    page.locator("#model").focus()
+    page.wait_for_timeout(200)
+    before = page.url
+    for modifier in ["ctrlKey", "altKey", "metaKey"]:
+        for key in ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "+", "=", "-", "Home"]:
+            left_to_browser = page.evaluate("""([key, modifier]) => document.activeElement.dispatchEvent(
+                new KeyboardEvent('keydown', {key, [modifier]: true, bubbles: true, cancelable: true}))""",
+                                            [key, modifier])
+            assert left_to_browser, (modifier, key)
+    page.wait_for_timeout(200)
+    assert page.url == before
+
+
+def keyboard_stays_visible(page):
+    """Tab through everything on short screens: the focused control must be on screen."""
+    for width, height, font in [(640, 240, 16), (700, 230, 32), (640, 240, 32), (800, 390, 16)]:
+        page.set_viewport_size({"width": width, "height": height})
+        page.evaluate("n => document.documentElement.style.fontSize = n + 'px'", font)
+        page.locator("#defaults").click()
+        page.locator("[data-id=cell]").click()  # shows the deselect button too
+        expected = page.evaluate("""() => [...document.querySelectorAll('button, canvas')]
+            .filter(el => el.offsetWidth && !el.disabled).length""")
+        for key in ["Tab", "Shift+Tab"]:
+            page.evaluate("() => { document.activeElement.blur(); scrollTo(0, 0); }")
+            # start the walk from the end it begins at
+            page.locator("#smaller" if key == "Tab" else "#parts button:last-child").focus()
+            visited = set()
+            for _ in range(expected * 2):
+                page.keyboard.press(key)
+                page.wait_for_timeout(30)
+                found = page.evaluate("""() => {
+                    const el = document.activeElement;
+                    if (el === document.body) return null;
+                    const r = el.getBoundingClientRect();
+                    return [el.id || el.dataset.id || el.dataset.mode || el.getAttribute('aria-label'),
+                            Math.round(r.top), Math.round(r.bottom), innerHeight];
+                }""")
+                if not found:
+                    continue
+                name, top, bottom, screen = found
+                visited.add(name)
+                assert top >= 0 and bottom <= screen, (width, height, font, key, found)
+            assert len(visited) == expected, (width, height, font, key, expected, sorted(visited))
+    page.evaluate("document.documentElement.style.fontSize = ''")
+    page.set_viewport_size({"width": 1060, "height": 740})
+    page.wait_for_timeout(100)
+    # where the whole panel fits, the model still follows the reader down the page
+    assert page.locator(".view").evaluate("el => getComputedStyle(el).position") == "sticky"
+    page.set_viewport_size({"width": 390, "height": 810})
+
+
+def verify(browser, standalone=None, failure=None):
     page = browser.new_page(viewport={"width": 390, "height": 810}, is_mobile=True,
                             has_touch=True, reduced_motion="reduce")
     errors = []
     seen = set()
+    if failure == "webgl":
+        page.add_init_script("""{
+            const original = HTMLCanvasElement.prototype.getContext;
+            HTMLCanvasElement.prototype.getContext = function(type, ...args) {
+                return type === 'webgl2' ? null : original.call(this, type, ...args);
+            };
+        }""")
 
     def respond(route):
         url = route.request.url
         name = urlsplit(url).path.rsplit("/", 1)[-1]
         if not standalone and url.startswith(ORIGIN) and name in MIME:
             seen.add(name)
-            route.fulfill(path=ASSETS / name, content_type=MIME[name])
+            if name == "reader.glb" and failure == "model":
+                route.fulfill(status=404, body="Missing")
+            else:
+                route.fulfill(path=ASSETS / name, content_type=MIME[name])
         else:
             errors.append("Unexpected resource " + url[:200])
             route.abort()
@@ -36,6 +116,25 @@ def verify(browser, standalone=None):
     node = page.locator
     node("body[data-ready]").wait_for()
     assert not errors, errors
+    if failure:
+        assert node("body").get_attribute("data-ready") == "guide"
+        assert node("#guide").is_visible() and node("#stage").is_hidden() and node("#modes").is_hidden()
+        node("[data-id=cell]").click()
+        assert "lithium" in node("#detail").inner_text()
+        node("#shark").click()
+        assert not node("[data-id=cell]").count()
+        node("#choices button").nth(3).click()
+        node("[data-id=accessory]").click()
+        assert "larger loop" in node("#detail").inner_text()
+        if failure == "model":
+            failure = None  # serve the asset on the next request
+            node("#retry").click()
+            node('body[data-ready="1"]').wait_for()
+            assert node("#shark").get_attribute("aria-checked") == "false"
+            assert node("#component-name").inner_text() == "Long · HF"
+        assert not errors, errors
+        page.close()
+        return
     assert node("body").get_attribute("data-ready") == "1"
     assert node("#file-header").is_visible() == bool(standalone)
     assert seen == (set() if standalone else set(MIME))
@@ -50,13 +149,13 @@ def verify(browser, standalone=None):
         assert node("#selection").is_visible()
         print("Selected", node("#component-name").inner_text(), flush=True)
         click("#deselect")
+        assert node("#model:focus").count()
         start = page.url
         page.mouse.move(140, 170)
         page.mouse.down()
         page.mouse.move(190, 200, steps=3)
         page.mouse.up()
-        page.wait_for_timeout(250)
-        assert page.url != start
+        moved(page, start)
         click("#resetView")
         assert page.url == start
         click("#spin")
@@ -69,8 +168,7 @@ def verify(browser, standalone=None):
         for kind, xs in [("touchStart", [145, 225]), ("touchMove", [120, 250]), ("touchEnd", [])]:
             session.send("Input.dispatchTouchEvent", {"type": kind,
                          "touchPoints": [{"x": x, "y": 170, "id": i} for i, x in enumerate(xs)]})
-        page.wait_for_timeout(230)
-        assert float(page.url.split("#")[1].split(",")[5]) > 1
+        page.wait_for_function("() => Number(location.hash.split(',')[5]) > 1")
         assert node("#selection").is_hidden()
         click("#resetView")
         print("Tap, drag, spin, pinch and reset passed", flush=True)
@@ -92,7 +190,7 @@ def verify(browser, standalone=None):
             choice.click()
             assert choice.get_attribute("aria-pressed") == "true"
             assert node("[data-mode=closed]").is_disabled() == (i > 2)
-            assert node("#antenna-name").inner_text() == choice.get_attribute("aria-label")
+            assert node("#antenna-name").inner_text() in choice.get_attribute("aria-label")
         print("Parts, cover and antennas passed", flush=True)
 
     click("#choices button:nth-child(4)")
@@ -105,9 +203,67 @@ def verify(browser, standalone=None):
         node('body[data-ready="1"]').wait_for()
         assert page.url == saved
         assert node("[data-mode=exploded]").get_attribute("aria-pressed") == "true"
-    for width, height in [(320, 640), (412, 892), (800, 390), (1060, 740)]:
+    click("#defaults")
+    if not standalone:
+        node("#model").focus()
+        for key in ["ArrowLeft", "ArrowUp", "+", "-"]:
+            before = page.url
+            page.keyboard.press(key)
+            moved(page, before)
+        page.keyboard.press("Home")
+        page.wait_for_function("() => location.hash.split(',').slice(3, 6).join() === '0.2400,0.7700,1.000'")
+    node("[data-id=cell]").focus()
+    page.keyboard.press("Enter")
+    assert node("[data-id=cell]:focus").count()
+    assert node("[data-id=cell]").evaluate("""el => {
+        const r = el.getBoundingClientRect();
+        return r.top >= 0 && r.bottom <= innerHeight;
+    }""")
+    for width, height, font in [(320, 640, 16), (320, 640, 32), (600, 320, 16),
+                                (690, 390, 24), (412, 892, 16), (800, 390, 16), (1060, 740, 16)]:
         page.set_viewport_size({"width": width, "height": height})
+        page.evaluate("n => document.documentElement.style.fontSize = n + 'px'", font)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert page.evaluate("""() => [...document.querySelectorAll('button')].every(el =>
+            !el.offsetWidth || (el.offsetWidth >= 48 && el.offsetHeight >= 48 &&
+                el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1))"""), (width, font)
+        assert page.evaluate("""() => {
+            const box = id => document.getElementById(id).getBoundingClientRect();
+            return box('deselect').right < box('zoom').left &&
+                (!box('file-header').height || box('file-header').bottom <= box('stage').top);
+        }"""), (width, font)
+    if not standalone:
+        # Drop and restore the real WebGL context without reloading the document.
+        node("#model").focus()
+        lit = node("#model").screenshot()
+        page.evaluate("""() => {
+            window.contextTest = document.querySelector('canvas').getContext('webgl2').getExtension('WEBGL_lose_context');
+            window.contextTest.loseContext();
+        }""")
+        node("#guide").wait_for()
+        assert node("#retry:focus").count()
+        page.evaluate("window.contextTest.restoreContext()")
+        node('body[data-ready="1"]').wait_for()
+        page.wait_for_timeout(300)
+        assert node("#model").screenshot() == lit, "Restored model is lit differently"
+        page.evaluate("window.contextTest.loseContext()")
+        node("#guide").wait_for()
+        assert "lithium" in node("#detail").inner_text()
+        node("[data-id=usb]").click()
+        page.evaluate("window.contextTest.restoreContext()")
+        node('body[data-ready="1"]').wait_for()
+        assert node("#component-name").inner_text() == "USB"
+        assert node("#guide").is_hidden()
+        assert page.evaluate("""() => {
+            const gl = document.querySelector('canvas').getContext('webgl2');
+            return !gl.isContextLost() && gl.getError() === gl.NO_ERROR;
+        }""")
+        print("Keyboard focus, large text, narrow layouts and WebGL recovery passed", flush=True)
+    click("#defaults")
+    keyboard_labels_and_zoom(page)
+    print("Labels, zoom limits and browser shortcuts passed", flush=True)
+    keyboard_stays_visible(page)
+    print("Focused controls stay on short screens", flush=True)
     click("#defaults")
     assert node("#shark").get_attribute("aria-checked") == "true"
     assert node("#antenna-name").inner_text() == "Standard · LF + HF"
@@ -120,6 +276,9 @@ if __name__ == "__main__":
         browser = playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM"),
             args=["--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--disable-dev-shm-usage"])
         verify(browser)
+        verify(browser, failure="webgl")
+        verify(browser, failure="model")
+        print("Offline parts guide and retry passed", flush=True)
         if len(sys.argv) > 1:
             verify(browser, sys.argv[1])
         browser.close()

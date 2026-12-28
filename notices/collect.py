@@ -276,6 +276,9 @@ class Notices:
         add("libffi", "libffi", version("ffi"), "MIT", "Python", self.pin("ffi", "LICENSE"), ["ffi"],
             note="Also linked into Chaquopy's _ctypes module, at a version the binary does not state.")
 
+        # separate programs the client's shell scripts run, not linked into anything
+        add("bash", "GNU Bash", version("bash"), "GPL-3.0-or-later", "tools", self.pin("bash", "COPYING"), ["bash"])
+        add("awk", "One True Awk", "20240728", "SMLNJ", "tools", self.pin("awk", "LICENSE"), ["awk"])
         add("tesseract", "Tesseract OCR", version("tesseract"), "Apache-2.0", "tools",
             self.pin("tesseract", "LICENSE"), ["tesseract"])
         add("leptonica", "Leptonica", version("leptonica"), "BSD-2-Clause", "tools",

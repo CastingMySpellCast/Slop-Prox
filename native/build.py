@@ -22,8 +22,11 @@ from PATH, else a pinned download.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
+import inspect
 import json
+import lzma
 import os
 import platform
 import re
@@ -43,6 +46,7 @@ ROOT = NATIVE.parent
 SUBMODULE = ROOT / "third_party" / "proxmark3"
 
 NDK_VERSION = "28.2.13676358"
+CMAKE_VERSION = "3.31.6"
 API = 26
 PYTHON_TAG = "3.11"
 
@@ -219,59 +223,99 @@ def _tools():
 SHELL_PROGRAMS = ["awk", "bash"]
 
 
-# Firmware builds; "standalone" ones also get an image for every standalone mode.
-# "flash_kb" is the smallest microcontroller flash the images fit, checked below
-# (default 512, PM5 1024).  Left out on purpose: PM3OTHER (upstream's deprecated
-# alias of PM3GENERIC), FPC_USART_DEV and BTADDON on non-RDV4 boards (developer
-# wiring), and the PM5's CEPLOGIC logger and NO_LOWBATT_* preferences.
+# Firmware builds.  Each also gets an image for every standalone mode the board can run; the
+# 256K ones have no mode in their main firmware, as upstream builds them.  "flash_kb" is the
+# smallest microcontroller flash the images fit, checked below (default 512, PM5 1024).  Left
+# out on purpose: PM3OTHER (upstream's deprecated alias of PM3GENERIC), FPC_USART_DEV and BTADDON
+# on non-RDV4 boards (developer wiring), and the PM5's CEPLOGIC logger and NO_LOWBATT_*
+# preferences.
 _GENERIC = ["PLATFORM=PM3GENERIC"]
 _EASY = ["PLATFORM=PM3GENERIC", "LED_ORDER=PM3EASY"]
 # what upstream's tools/build_all_firmwares.sh leaves out to fit 256K
 _SMALL = ["PLATFORM_SIZE=256", "PLATFORM_EXTRAS=", "STANDALONE=", "SKIP_HITAG=1", "SKIP_LEGICRF=1", "SKIP_FELICA=1",
           "SKIP_EM4x50=1", "SKIP_EM4x70=1", "SKIP_ISO14443b=1", "SKIP_NFCBARCODE=1", "SKIP_ZX8211=1", "SKIP_LF=1",
           "SKIP_DESFIRE_SIM=1"]
+# upstream warns that such a board without the chip may not start
+_NEEDS_FLASH_CHIP = "Only for boards that have the SPI flash chip. Flash the main firmware on its own first."
+# upstream builds one image for both.  The iCopy-X's own software runs its own copy of the client,
+# which refuses firmware of another version
+_ICOPYX_WARNING = ("For a Proxmark3 Max or an iCopy-X. On an iCopy-X the device's own menus are expected to stop "
+                   "working: the factory software is incompatible, and the open-source iCopy-X firmware "
+                   "(github.com/lab-401/icopy-x) needs the Proxmark firmware that matches its client. There is no "
+                   "factory image here to go back to. Flashing the bootloader also replaces the factory one.")
+# upstream's README
+_ULTIMATE_WARNING = ("Upstream calls Proxmark3 Ultimate support experimental (unknown hardware). "
+                     "Use it at your own risk.")
+# upstream's Getting_Started_With_PM5.md
+_PM5_PORT = "Connect by the USB-C port next to the button, not the one on the side."
+# upstream clocks the card and counts the radio with the same timer (TMR2), so the SAM loses its clock
+_PM5_SAM = ("Reading cards through a SAM in the smart card slot (hf iclass, seos, mf or mfdes sam) is not "
+            "expected to work with this firmware.")
 
 
-def _platform(name, args, standalone=False, flash_kb=None):
-    return {"name": name, "args": args, "standalone": standalone,
-            "flash_kb": flash_kb or (1024 if "PLATFORM=PM5" in args else 512)}
+def _platform(name, args, flash_kb=None, warning=None):
+    spec = {"name": name, "args": args, "flash_kb": flash_kb or (1024 if "PLATFORM=PM5" in args else 512)}
+    if warning:
+        spec["warning"] = warning
+    return spec
 
 
 def _modded(board, board_name, args):
     """Clone boards with the SPI flash and/or smart card modifications."""
     return {
-        f"{board}-flash": _platform(f"{board_name} with added SPI flash", [*args, "PLATFORM_EXTRAS=FLASH"], True),
+        f"{board}-flash": _platform(f"{board_name} with added SPI flash", [*args, "PLATFORM_EXTRAS=FLASH"],
+                                    warning=_NEEDS_FLASH_CHIP),
         f"{board}-smartcard": _platform(f"{board_name} with added smart card slot",
                                         [*args, "PLATFORM_EXTRAS=SMARTCARD"]),
         f"{board}-flash-smartcard": _platform(f"{board_name} with added SPI flash and smart card slot",
-                                              [*args, "PLATFORM_EXTRAS=FLASH SMARTCARD"]),
+                                              [*args, "PLATFORM_EXTRAS=FLASH SMARTCARD"],
+                                              warning=_NEEDS_FLASH_CHIP),
     }
 
 
+def _pm5():
+    """The Proxmark5 with every combination of its add-on modules."""
+    modules = [("BWM", "Wi-Fi/Bluetooth"), ("ICSD", "iCS Decoder"), ("SMARTCARD", "smart card")]
+    platforms = {}
+    for bits in range(2 ** len(modules)):
+        fitted = [module for i, module in enumerate(modules) if bits & (1 << i)]
+        extras = [token for token, _ in fitted]
+        names = [name for _, name in fitted]
+        name = "Proxmark5"
+        if names:
+            name += f" with {', '.join(names[:-1])}{' and ' if len(names) > 1 else ''}{names[-1]}"
+            name += " modules" if len(names) > 1 else " module"
+        args = ["PLATFORM=PM5", *([f"PLATFORM_EXTRAS={' '.join(extras)}"] if extras else [])]
+        warning = f"{_PM5_PORT} {_PM5_SAM}" if "SMARTCARD" in extras else _PM5_PORT
+        platforms["-".join(["pm5", *(token.lower() for token in extras)])] = _platform(name, args, warning=warning)
+    return platforms
+
+
 PLATFORMS = {
-    "rdv4": _platform("Proxmark3 RDV4", ["PLATFORM=PM3RDV4"], True),
-    "rdv4-bt": _platform("Proxmark3 RDV4 with Blueshark", ["PLATFORM=PM3RDV4", "PLATFORM_EXTRAS=BTADDON"], True),
-    "generic": _platform("Proxmark3 generic (RDV1, RDV2, RDV3 clones)", _GENERIC, True),
+    "rdv4": _platform("Proxmark3 RDV4", ["PLATFORM=PM3RDV4"]),
+    "rdv4-bt": _platform("Proxmark3 RDV4 with Blueshark", ["PLATFORM=PM3RDV4", "PLATFORM_EXTRAS=BTADDON"]),
+    "generic": _platform("Proxmark3 generic (RDV1, RDV2, RDV3 clones)", _GENERIC),
     **_modded("generic", "Proxmark3 generic", _GENERIC),
     "generic-256": _platform("Proxmark3 generic with 256K flash", [*_GENERIC, *_SMALL], flash_kb=256),
-    "easy": _platform("Proxmark3 Easy", _EASY, True),
+    "easy": _platform("Proxmark3 Easy", _EASY),
     **_modded("easy", "Proxmark3 Easy", _EASY),
     "easy-256": _platform("Proxmark3 Easy with 256K flash", [*_EASY, *_SMALL], flash_kb=256),
-    "icopyx": _platform("iCopy-X / Proxmark3 Max", ["PLATFORM=PM3ICOPYX", "PLATFORM_EXTRAS=FLASH"], True),
-    "ultimate": _platform("Proxmark3 Ultimate", ["PLATFORM=PM3ULTIMATE"], True),
-    "pm5": _platform("Proxmark5", ["PLATFORM=PM5"], True),
-    "pm5-bwm": _platform("Proxmark5 with Wi-Fi/Bluetooth module", ["PLATFORM=PM5", "PLATFORM_EXTRAS=BWM"], True),
-    "pm5-icsd": _platform("Proxmark5 with iCS Decoder", ["PLATFORM=PM5", "PLATFORM_EXTRAS=ICSD"]),
-    "pm5-bwm-icsd": _platform("Proxmark5 with Wi-Fi/Bluetooth module and iCS Decoder",
-                              ["PLATFORM=PM5", "PLATFORM_EXTRAS=BWM ICSD"]),
+    "icopyx": _platform("iCopy-X / Proxmark3 Max", ["PLATFORM=PM3ICOPYX", "PLATFORM_EXTRAS=FLASH"],
+                        warning=_ICOPYX_WARNING),
+    "ultimate": _platform("Proxmark3 Ultimate", ["PLATFORM=PM3ULTIMATE"], warning=_ULTIMATE_WARNING),
+    **_pm5(),
 }
 
 # what a standalone mode needs, per the STANDALONE_MODES_REQ_* lists of Makefile.hal
 MODE_REQUIREMENTS = {"FLASH": ("WITH_FLASH", "needs SPI flash"),
                      "BT": ("WITH_FPC_USART_HOST", "needs the Bluetooth add-on"),
                      "SMARTCARD": ("WITH_SMARTCARD", "needs a smart card slot")}
+PM5_REASONS = {"needs the Bluetooth add-on": "needs the RDV4 Bluetooth add-on, which does not fit the Proxmark5"}
 # modes upstream does not declare a requirement for, but which only compile for one chip
 CHIP_MODES = {"GDB_GATEWAY": ("AT32", "Proxmark5 only")}
+# offered everywhere, as upstream builds them, but their sources say this about other boards
+MODE_WARNINGS = {mode: "Its author reports that it only works with the RDV4's antenna."
+                 for mode in ["HF_DOEGOX_AUTH0", "HF_DOEGOX_COMMIT"]}
 FIRMWARE_FORMAT = 2
 
 
@@ -318,6 +362,18 @@ def doc_files(source):
     return [(p.relative_to(source).as_posix(), p) for p in sorted(found) if p.is_file()]
 
 
+# the firmware trees are copied without these: nothing in them can end up in an image
+NOT_FIRMWARE = ["client", "doc", "traces"]
+
+
+def firmware_input(relative):
+    """Whether a file of the patched tree can change a firmware image."""
+    if {*NOT_FIRMWARE, "__pycache__"} & set(relative.parts):
+        return False
+    # of the host tools, the ARM build only runs these two
+    return relative.parts[0] != "tools" or relative.parts[1:2] in [("mkversion.sh",), ("fpga_compress",)]
+
+
 def log(message):
     print(f"[pm3] {message}", flush=True)
 
@@ -350,6 +406,9 @@ class Builder:
                 raise SystemExit(f"Android NDK not found at {self.ndk} (sdkmanager 'ndk;{NDK_VERSION}')")
             self.tc = next(self.ndk.glob("toolchains/llvm/prebuilt/*/bin"))
             self.cmake, self.ninja = self._find_cmake()
+        # how things are built: a change to it has to rebuild them like a change to what is built
+        ndk = [str(self.ndk), (self.ndk / "source.properties").read_text()] if self.abis else []
+        self.recipe = digest([sha256_file(__file__), *ndk])
         self.src = self.work / "src"
         for directory in (self.work, self.cache, self.logs):
             directory.mkdir(parents=True, exist_ok=True)
@@ -371,18 +430,19 @@ class Builder:
         raise SystemExit("Android SDK not found, set ANDROID_HOME or pass --sdk")
 
     def _find_cmake(self):
-        versions = sorted(self.sdk.glob("cmake/*/bin/cmake"),
-                          key=lambda p: [int(x) for x in re.findall(r"\d+", p.parts[-3])])
+        # the version the build is tested with wins over newer ones the SDK happens to have
+        versions = sorted(self.sdk.glob("cmake/*/bin/cmake"), key=lambda p: (
+            p.parts[-3] == CMAKE_VERSION, [int(x) for x in re.findall(r"\d+", p.parts[-3])]))
         if versions:
             return str(versions[-1]), str(versions[-1].with_name("ninja"))
         cmake, ninja = shutil.which("cmake"), shutil.which("ninja")
         if not cmake or not ninja:
-            raise SystemExit("cmake and ninja are needed (sdkmanager 'cmake;3.31.6')")
+            raise SystemExit(f"cmake and ninja are needed (sdkmanager 'cmake;{CMAKE_VERSION}')")
         return cmake, ninja
 
-    def run(self, cmd, name, cwd=None, env=None, quiet_failure=False):
+    def run(self, cmd, name, cwd=None, env=None, quiet_failure=False, inherit=True):
         path = self.logs / f"{name}.log"
-        full_env = dict(os.environ)
+        full_env = dict(os.environ) if inherit else {}
         full_env.update(env or {})
         with open(path, "ab") as out:
             out.write(f"$ {' '.join(map(str, cmd))}\n".encode())
@@ -397,9 +457,10 @@ class Builder:
         return True
 
     def step(self, name, inputs, outputs, action):
-        """Runs action unless it already ran with the same inputs."""
+        """Runs action unless it already ran with the same inputs and recipe."""
         stamp = self.work / "stamps" / name
-        key = digest([name, inputs])
+        # not for the source, which the patches alone decide, nor the firmware, whose options are inputs
+        key = digest([name, inputs] if name in ("source", "firmware") else [name, inputs, self.recipe])
         if stamp.is_file() and stamp.read_text() == key and all(Path(o).exists() for o in outputs):
             return key
         log(name)
@@ -536,6 +597,8 @@ class Builder:
                   "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
                   "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
                   f"-DCMAKE_INSTALL_PREFIX={self.prefix(abi)}", "-DCMAKE_INSTALL_LIBDIR=lib",
+                  # asserts hold __FILE__; the toolchain puts its own flags before these
+                  *[f'-DCMAKE_{language}_FLAGS="-ffile-prefix-map={self.work}=pm3"' for language in ("C", "CXX")],
                   *args], f"{abi}-{name}")
         self.run([self.cmake, "--build", build, "--parallel", str(self.jobs)], f"{abi}-{name}")
         self.run([self.cmake, "--install", build], f"{abi}-{name}")
@@ -557,12 +620,14 @@ class Builder:
 
         def images():
             png = self.unpack("libpng", sources / f"libpng-{abi}")
+            # libpng leaves NEON off on 32-bit ARM, the rest of the build takes it for granted
+            neon = ["-DPNG_ARM_NEON=on"] if abi == "armeabi-v7a" else []
             self.cmake_install(abi, "png", png, ["-DPNG_SHARED=OFF", "-DPNG_STATIC=ON", "-DPNG_TESTS=OFF",
-                                                 "-DPNG_TOOLS=OFF"])
+                                                 "-DPNG_TOOLS=OFF", *neon])
             jpeg = self.unpack("jpeg", sources / f"jpeg-{abi}")
-            simd = [] if abi != "x86_64" or shutil.which("nasm") else ["-DWITH_SIMD=OFF"]
+            # x86_64 is assembled by the NDK's yasm; without SIMD the build fails, not just slows down
             self.cmake_install(abi, "jpeg", jpeg, ["-DENABLE_SHARED=OFF", "-DENABLE_STATIC=ON",
-                                                   "-DWITH_TURBOJPEG=OFF", *simd])
+                                                   "-DWITH_TURBOJPEG=OFF", "-DREQUIRE_SIMD=ON"])
             gd = self.unpack("gd", sources / f"gd-{abi}")
             self.cmake_install(abi, "gd", gd, [
                 "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_STATIC_LIBS=ON", "-DENABLE_CPP=OFF", "-DBUILD_TEST=OFF",
@@ -791,7 +856,8 @@ class Builder:
     def extension(self, abi, sources, output, includes=(), defines=(), flags=(), libraries=()):
         python = self.work / abi / "python"
         output.parent.mkdir(parents=True, exist_ok=True)
-        self.run([self.cc(abi), "-shared", "-fPIC", "-O3", f"-I{python}/include/python{PYTHON_TAG}",
+        self.run([self.cc(abi), "-shared", "-fPIC", "-O3", "-DNDEBUG", f"-ffile-prefix-map={self.work}=pm3",
+                  f"-I{python}/include/python{PYTHON_TAG}",
                   *[f"-I{i}" for i in includes], *[f"-D{d}" for d in defines], *flags, *sources,
                   "-Wl,-z,max-page-size=16384", f"-L{python}/jniLibs/{abi}", f"-lpython{PYTHON_TAG}",
                   *libraries, "-o", output], f"{abi}-modules")
@@ -827,7 +893,11 @@ class Builder:
             "OPENSSL_INCLUDE_DIR": f"{python}/include",
             "OPENSSL_LIBS": "ssl_python:crypto_python",
             f"CARGO_TARGET_{upper}_LINKER": str(self.cc(abi)),
-            f"CARGO_TARGET_{upper}_RUSTFLAGS": "-C link-arg=-Wl,-z,max-page-size=16384",
+            # separated by 0x1f, so that paths may hold spaces; keeps the build machine's paths out
+            "CARGO_ENCODED_RUSTFLAGS": "\x1f".join([
+                "-Clink-arg=-Wl,-z,max-page-size=16384",
+                f"--remap-path-prefix={Path(os.environ.get('CARGO_HOME') or Path.home() / '.cargo')}=cargo",
+                f"--remap-path-prefix={self.work}=pm3"]),
             f"CC_{rust.replace('-', '_')}": str(self.cc(abi)),
             f"AR_{rust.replace('-', '_')}": str(self.tc / "llvm-ar"),
         }
@@ -884,9 +954,18 @@ class Builder:
 
             shutil.copy2(NATIVE / "python/pyaudio.py", site / "pyaudio.py")
 
+            if abi == "x86_64":
+                for name in ["Cipher/_raw_aesni", "Hash/_ghash_clmul"]:
+                    if not (site / "Cryptodome" / f"{name}.abi3.so").is_file():
+                        raise SystemExit(f"pycryptodome was built without {name}")
+            # the symbol tables are most of the Rust module's size
+            for module in site.rglob("*.so"):
+                self.run([self.tc / "llvm-strip", "--strip-unneeded", module], f"{abi}-modules")
+
+        rustc = subprocess.run(["rustc", "-V"], capture_output=True, text=True).stdout if shutil.which("rustc") else ""
         inputs = [deps_key, [p[1] for p in PINS.values()], [p[1] for p in WHEELS.values()],
                   sha256_file(NATIVE / "python/pyaudio.py"),
-                  sha256_file(NATIVE / "python/sslcrypto_discovery.py")]
+                  sha256_file(NATIVE / "python/sslcrypto_discovery.py"), rustc]
         return self.step(f"{abi}-modules", inputs,
                          [site / "cryptography/hazmat/bindings/_rust.abi3.so",
                           site / "Cryptodome/Cipher/_raw_aes.abi3.so", site / "pyaudio.py"], build_modules)
@@ -897,6 +976,8 @@ class Builder:
                   "captured = {}\n"
                   "setuptools.setup = lambda **kw: captured.update(kw)\n"
                   "os.chdir(sys.argv[1]); sys.path.insert(0, '.'); sys.argv = ['setup.py', 'build_ext']\n"
+                  # setup.py drops modules whose probes fail with this machine's compiler
+                  "import compiler_opt; compiler_opt.set_compiler_options = lambda *a: None\n"
                   "runpy.run_path('setup.py', run_name='__main__')\n"
                   "print(json.dumps([[e.name, e.sources, e.include_dirs] for e in captured['ext_modules']]))\n")
         venv = self.work / "hostvenv/bin/python"
@@ -976,8 +1057,15 @@ class Builder:
                 descriptions[current] += " " + description
         return [(m, descriptions.get(m, "")) for m in modes]
 
+    def arm_env(self):
+        """make reads its options from the environment too (PLATFORM_EXTRAS, SKIP_LF,
+        PLATFORM_FILE, ...), so the ARM builds get only what they need from it."""
+        kept = {name: value for name, value in os.environ.items()
+                if name in ("PATH", "HOME", "TMPDIR", "LANG") or name.startswith("LC_")}
+        return {**kept, **self.version_env}
+
     def firmware_env(self):
-        env = dict(self.version_env)
+        env = self.arm_env()
         ccache = shutil.which("ccache")
         if ccache:
             # standalone images differ in a file or two: with a compiler cache the rest is not rebuilt
@@ -994,7 +1082,7 @@ class Builder:
         """A private copy of the sources and the make command to build one platform in it."""
         tree = self.work / "firmware" / name
         shutil.rmtree(tree, ignore_errors=True)
-        shutil.copytree(self.src, tree, symlinks=True, ignore=shutil.ignore_patterns("client", "doc", "traces"))
+        shutil.copytree(self.src, tree, symlinks=True, ignore=shutil.ignore_patterns(*NOT_FIRMWARE))
         # switching to or from the iCopy-X makes upstream's Makefile clean the client as well
         (tree / "client").mkdir()
         (tree / "client/Makefile").write_text("clean:\n\t@true\n")
@@ -1004,7 +1092,7 @@ class Builder:
         args = [a for a in spec["args"] if not a.startswith("STANDALONE=")]
         output = subprocess.check_output(
             ["make", "-s", "-f", "common_arm/Makefile.hal", "--eval=pm3defs: ; @echo $(PLATFORM_FPGA) $(PLATFORM_DEFS)",
-             "pm3defs", *args, "STANDALONE="], cwd=self.src, text=True)
+             "pm3defs", *args, "STANDALONE="], cwd=self.src, env=self.arm_env(), text=True)
         fpga, *defines = output.strip().splitlines()[-1].split()
         return fpga, {d.removeprefix("-D") for d in defines}
 
@@ -1014,11 +1102,16 @@ class Builder:
         for kind, names in re.findall(r"^STANDALONE_MODES_REQ_(\w+) :?=(.*)$", text, re.M):
             for mode in names.split():
                 requirements.setdefault(mode, []).append(MODE_REQUIREMENTS[kind])
+        # upstream lists none for this: an LF mode links without LF support, but its FPGA image
+        # is then missing, and the multi-mode contains such a mode
+        for mode, _ in self.standalone_modes():
+            if mode.startswith("LF_") or mode == "DANKARMULTI":
+                requirements.setdefault(mode, []).append(("WITH_LF", "needs LF, which the 256K build leaves out"))
         return requirements
 
     def build_base(self, key, spec, out, env):
         tree, make = self.firmware_tree(key, spec)
-        self.run([*make, "bootrom", "fullimage"], f"firmware-{key}", env=env)
+        self.run([*make, "bootrom", "fullimage"], f"firmware-{key}", env=env, inherit=False)
         out.mkdir(parents=True, exist_ok=True)
         shutil.copy2(tree / "bootrom/obj/bootrom.elf", out / "bootrom.elf")
         shutil.copy2(tree / "armsrc/obj/fullimage.elf", out / "fullimage.elf")
@@ -1028,7 +1121,7 @@ class Builder:
         name = f"{key}-modes{part}"
         tree, make = self.firmware_tree(name, spec)
         for mode in modes:
-            self.run([*make, f"STANDALONE={mode}", "fullimage"], f"firmware-{name}", env=env)
+            self.run([*make, f"STANDALONE={mode}", "fullimage"], f"firmware-{name}", env=env, inherit=False)
             shutil.copy2(tree / "armsrc/obj/fullimage.elf", staging / f"{mode}.elf")
         shutil.rmtree(tree)
 
@@ -1036,16 +1129,40 @@ class Builder:
         """The checksum of the ARM sources that the client compares a firmware's against."""
         path = self.work / "version_pm3.c"
         self.run(["sh", "tools/mkversion.sh", "--force", path], "firmware-version", cwd=self.src,
-                 env=self.version_env)
+                 env=self.arm_env(), inherit=False)
         return re.findall(r'"([0-9a-f]{9})"', path.read_text())[-1]
 
-    def firmware(self):
+    def firmware_key(self):
+        """One digest of what the images and manifest.json are made from.  It stamps the firmware
+        step and is CI's cache key, so a change to the client or the app alone keeps the images."""
+        if shutil.which("arm-none-eabi-gcc") is None:
+            raise SystemExit("arm-none-eabi-gcc is needed for the firmware (or pass --firmware none)")
+        tree = []
+        for path in sorted(self.src.rglob("*")):
+            relative = path.relative_to(self.src)
+            if firmware_input(relative) and (path.is_symlink() or path.is_file()):
+                content = os.readlink(path) if path.is_symlink() else sha256_file(path)
+                tree.append([relative.as_posix(), content, os.access(path, os.X_OK)])
+        # an edit of the code that builds or checks the images rebuilds them, as does another
+        # compiler, linker or C library
+        code = [inspect.getsource(f) for f in [
+            check_image, firmware_input, Builder.run, Builder.standalone_modes, Builder.arm_env, Builder.firmware_env,
+            Builder.firmware_tree, Builder.platform_defines, Builder.mode_requirements, Builder.build_base,
+            Builder.build_modes, Builder.source_checksum, Builder.firmware]]
+        toolchain = [subprocess.check_output([f"arm-none-eabi-{tool}", "--version"], text=True).splitlines()[0]
+                     for tool in ["gcc", "ld"]]
+        macros = subprocess.check_output(["arm-none-eabi-gcc", "-E", "-dM", "-include", "_newlib_version.h",
+                                          "-x", "c", os.devnull], text=True)
+        toolchain.append(re.search(r'_NEWLIB_VERSION "([^"]+)"', macros)[1])
+        return digest([tree, code, toolchain, self.commit, self.version_env, self.firmware_mode, NOT_FIRMWARE,
+                       list(PLATFORMS.items()), MODE_REQUIREMENTS, PM5_REASONS, CHIP_MODES, MODE_WARNINGS,
+                       FIRMWARE_FORMAT])
+
+    def firmware(self, key):
         destination = self.out / "assets/pm3/firmware"
         if self.firmware_mode == "none":
             shutil.rmtree(destination, ignore_errors=True)
             return
-        if shutil.which("arm-none-eabi-gcc") is None:
-            raise SystemExit("arm-none-eabi-gcc is needed for the firmware (or pass --firmware none)")
 
         def build():
             shutil.rmtree(destination, ignore_errors=True)
@@ -1061,13 +1178,16 @@ class Builder:
                 entry = {"id": key, "name": spec["name"], "chip": chip, "fpga": fpga, "min_flash_kb": spec["flash_kb"],
                          "rdv4": "RDV4" in defines, "spi_flash": "WITH_FLASH" in defines,
                          "smartcard": "WITH_SMARTCARD" in defines, "bluetooth": "WITH_FPC_USART_HOST" in defines,
+                         "bwm": "WITH_BWM_FORWARD" in defines,
                          "features": sorted(d.removeprefix("WITH_") for d in defines if d.startswith("WITH_")),
                          "bootrom": "bootrom.elf", "fullimage": "fullimage.elf",
                          "default_standalone": None if "STANDALONE=" in spec["args"] else "LF_SAMYRUN",
                          "standalone": [], "standalone_unavailable": []}
+                if "warning" in spec:
+                    entry["warning"] = spec["warning"]
                 platforms[key] = entry
                 jobs.append((self.build_base, key, spec, destination / key, env))
-                if not spec["standalone"] or self.firmware_mode != "all":
+                if self.firmware_mode != "all":
                     continue
                 wanted = []
                 for mode, description in modes:
@@ -1076,9 +1196,14 @@ class Builder:
                     if needed_chip != chip:
                         reasons.append(why)
                     if reasons:
+                        if chip == "AT32":
+                            reasons = [PM5_REASONS.get(reason, reason) for reason in reasons]
                         entry["standalone_unavailable"].append({"mode": mode, "reason": ", ".join(reasons)})
                     else:
-                        entry["standalone"].append({"mode": mode, "description": description})
+                        offered = {"mode": mode, "description": description}
+                        if mode in MODE_WARNINGS and "RDV4" not in defines:
+                            offered["warning"] = MODE_WARNINGS[mode]
+                        entry["standalone"].append(offered)
                         wanted.append(mode)
                 (staging / key).mkdir(parents=True)
                 # two trees per platform keep every core busy to the end
@@ -1111,7 +1236,10 @@ class Builder:
                         raise SystemExit(f"{image}: built from other sources than the client")
                 if entry["standalone"]:
                     entry["standalone_archive"] = "standalone.tar.xz"
-                    with tarfile.open(out / "standalone.tar.xz", "w:xz", preset=9) as t:
+                    # a 16 MiB dictionary, not preset 9's 64: unpacking needs that much memory
+                    filters = [{"id": lzma.FILTER_LZMA2, "preset": 9, "dict_size": 1 << 24}]
+                    with lzma.open(out / "standalone.tar.xz", "wb", filters=filters) as xz, \
+                            tarfile.open(fileobj=xz, mode="w|") as t:
                         for mode in entry["standalone"]:
                             data = staging / key / mode["file"]
                             info = tarfile.TarInfo(mode["file"])
@@ -1121,11 +1249,9 @@ class Builder:
             shutil.rmtree(staging, ignore_errors=True)
             (destination / "manifest.json").write_text(json.dumps(
                 {"format": FIRMWARE_FORMAT, "version": self.version, "upstream": self.commit,
-                 "platforms": list(platforms.values())}, indent=1))
+                 "standalone_images": self.firmware_mode == "all", "platforms": list(platforms.values())}, indent=1))
 
-        inputs = [self.source_key, self.firmware_mode, PLATFORMS, MODE_REQUIREMENTS, CHIP_MODES,
-                  FIRMWARE_FORMAT, self.version_env]
-        self.step("firmware", inputs, [destination / "manifest.json"], build)
+        self.step("firmware", key, [destination / "manifest.json"], build)
 
     # ------------------------------------------------------------------ assets
 
@@ -1180,7 +1306,8 @@ class Builder:
 
         for stale in assets.glob("python-*.zip"):
             abi = stale.stem.removeprefix("python-")
-            if abi != "stdlib" and abi not in self.abis:
+            # without ABIs (firmware and shared assets only) an existing app build is left alone
+            if self.abis and abi != "stdlib" and abi not in self.abis:
                 stale.unlink()
 
         self.check_scripts([assets / "share.zip", *(assets / f"python-{abi}.zip" for abi in self.abis)])
@@ -1222,6 +1349,8 @@ class Builder:
 
     def build(self):
         self.source()
+        # now, before anything else can touch the tree; a missing toolchain also shows up at once
+        firmware_key = None if self.firmware_mode == "none" else self.firmware_key()
         python_keys = {}
         for abi in self.abis:
             deps = self.dependencies(abi)
@@ -1237,9 +1366,9 @@ class Builder:
             python_keys[abi] = self.modules(abi, deps)
             self.jni_libs(abi, [*keys, deps])
         for stale in (self.out / "jniLibs").glob("*"):
-            if stale.name not in self.abis:
+            if self.abis and stale.name not in self.abis:
                 shutil.rmtree(stale)
-        self.firmware()
+        self.firmware(firmware_key)
         self.assets(python_keys)
         log(f"native build ready in {self.out}")
 
@@ -1253,13 +1382,23 @@ def main():
     parser.add_argument("--ndk", type=Path)
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     parser.add_argument("--firmware", choices=["all", "default", "none"], default="all",
-                        help="all: every platform plus every standalone mode; default: platforms only")
+                        help="all: every platform and its standalone-mode images; default: platforms only")
+    parser.add_argument("--firmware-key", action="store_true",
+                        help="only print the digest of the firmware's inputs, for CI's cache")
     args = parser.parse_args()
+    if args.firmware_key:
+        args.abis = ""
     args.abis = [a.strip() for a in args.abis.split(",") if a.strip()]
     unknown = [a for a in args.abis if a not in ABIS]
     if unknown:
         parser.error(f"unknown ABI {unknown}, supported: {', '.join(ABIS)}")
-    Builder(args).build()
+    builder = Builder(args)
+    if args.firmware_key:
+        with contextlib.redirect_stdout(sys.stderr):
+            builder.source()
+        print(builder.firmware_key())
+        return
+    builder.build()
 
 
 if __name__ == "__main__":

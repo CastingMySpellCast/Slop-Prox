@@ -63,19 +63,31 @@ function parts() {
     items.push(['leds','LEDs','The reader’s indicator lights sit beside the control buttons. Their appearance here is illustrative.']);
   }
   items.push(['usb','USB','The reader’s USB connector sits along the long edge of the case, below the Blue Shark switches when fitted.']);
-  if (!wide()) items.push(['cover','Lid','The removable lid protects the antenna stack. Choose Open to see the boards underneath.']);
+  if (!wide()) items.push(['cover','Lid','The removable lid protects the antenna stack and the boards underneath.']);
   return items;
 }
 
 async function init() {
   restore();
+  const view = document.querySelector('.view');
+  // viewer.css lets the panel scroll with the page when it is too tall to stay in place.
+  const fit = () => view.parentElement.classList.toggle('short', view.offsetHeight + 10 > innerHeight);
+  new ResizeObserver(fit).observe(view);
+  addEventListener('resize', fit);
   const canvas = $('model');
-  const scene = await makeScene(canvas, $('embedded'));
+  let scene;
+  try {
+    scene = await makeScene(canvas, $('embedded'));
+  } catch (error) {
+    // Keep the same hardware choices and part descriptions without a GPU or model file.
+    console.warn('3D unavailable, switching to the parts guide', error);
+  }
   let spinning = false;
   let separation = exploded() ? 1 : 0;
   let last = 0, frame = 0;
+  let guide = !scene;
   function requestDraw() {
-    if (!frame) frame = requestAnimationFrame(draw);
+    if (!guide && !frame) frame = requestAnimationFrame(draw);
   }
   function draw(now) {
     frame = 0;
@@ -102,8 +114,9 @@ async function init() {
     state.zoom = 1;
   }
   function updateCamera(afterGesture = false) {
-    $('smaller').disabled = state.zoom <= .65;
-    $('bigger').disabled = state.zoom >= 2.6;
+    // Not `disabled`, which would drop keyboard focus on reaching a limit.
+    $('smaller').setAttribute('aria-disabled', String(state.zoom <= .65));
+    $('bigger').setAttribute('aria-disabled', String(state.zoom >= 2.6));
     requestDraw();
     if (afterGesture) saveAfterGesture();
     else save();
@@ -112,7 +125,7 @@ async function init() {
     state.zoom = clampZoom(state.zoom * by);
     updateCamera(true);
   }
-  function select(id, reveal) {
+  function select(id, reveal, scrollToModel = false) {
     const special = ['switches','usb','leds'];
     if (special.includes(state.selected)) cameraHome();
     state.selected = state.selected === id ? '' : id;
@@ -129,10 +142,13 @@ async function init() {
         state.tilt = id === 'usb' ? .07 : id === 'switches' ? .44 : 1.22;
         state.zoom = id === 'leds' ? 1.65 : 2.4;
       }
-      if (matchMedia('(max-width:799px)').matches) $('stage').scrollIntoView({block:'nearest'});
     }
     spin(false);
     refresh();
+    // Keyboard and screen reader users should stay with the part they activated.
+    if (scrollToModel && !guide && state.selected && getComputedStyle($('stage').parentElement).position !== 'sticky') {
+      $('stage').scrollIntoView({block:'nearest'});
+    }
   }
   function refresh() {
     if (wide() && state.mode === 'closed') state.mode = 'open';
@@ -143,10 +159,11 @@ async function init() {
     $('hint').hidden = !!item;
     $('component-name').textContent = item?.[1] || '';
     $('summary').textContent = item?.[2] || '';
-    $('summary').hidden = !item;
-    $('detail').textContent = item?.[2] || (wide() ?
+    $('summary').hidden = !item || guide;
+    const hint = wide() ?
       'The long antenna extends past the case, so the lid stays off. Tap a part to inspect it.' :
-      'Tap a part on the model or choose one here to see how it fits. Changes affect only this 3D view.');
+      'Tap a part on the model or choose one here to see how it fits. Changes affect only this 3D view.';
+    $('detail').textContent = item?.[2] || (guide ? 'Choose a part to read its description.' : hint);
     $('shark').setAttribute('aria-checked', String(state.shark));
     $('antenna-name').textContent = boards[state.board].name;
     for (const button of $('modes').children) {
@@ -162,20 +179,20 @@ async function init() {
         const button = document.createElement('button');
         button.textContent = label;
         button.dataset.id = id;
-        button.onclick = () => select(id,true);
+        button.onclick = event => select(id, true, event.detail > 0);
         $('parts').append(button);
       }
     }
     for (const button of $('parts').children)
       button.setAttribute('aria-pressed',String(button.dataset.id === state.selected));
-    scene.configure(state);
+    if (!guide) scene.configure(state);
     updateCamera();
   }
 
   boards.forEach((board,i)=>{
     const button = document.createElement('button');
     button.innerHTML = thumbnail(board) + board.label;
-    button.setAttribute('aria-label',board.name);
+    button.setAttribute('aria-label',`${board.label}, ${board.name}`);
     button.onclick = () => {
       state.board = i;
       if (state.mode === 'closed') state.mode = 'open';
@@ -207,11 +224,18 @@ async function init() {
     state.selected = '';
     refresh();
   };
-  $('deselect').onclick = () => select('',false);
+  $('deselect').onclick = () => {
+    select('',false);
+    canvas.focus({preventScroll:true});
+  };
+  $('retry').onclick = () => {
+    save();
+    location.reload();
+  };
   $('spin').onclick = () => spin(!spinning);
   $('bigger').onclick = () => magnify(1.2);
   $('smaller').onclick = () => magnify(1/1.2);
-  bindGestures(canvas, {
+  if (scene) bindGestures(canvas, {
     magnify, reset, stop:() => spin(false),
     pick:(x,y) => select(scene.pick(x,y),false),
     rotate(dx,dy) {
@@ -222,22 +246,40 @@ async function init() {
       saveAfterGesture();
     }
   });
-  new ResizeObserver(requestDraw).observe(canvas);
+  if (scene) new ResizeObserver(requestDraw).observe(canvas);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) save();
     else requestDraw();
   });
-  canvas.addEventListener('webglcontextlost', e => {
-    e.preventDefault();
-    $('loading').textContent = 'Restoring 3D view…';
-    $('loading').hidden = false;
-  });
-  canvas.addEventListener('webglcontextrestored', () => location.reload());
-  refresh();
-  cancelAnimationFrame(frame);
-  draw(performance.now());
-  $('loading').hidden = true;
-  document.body.dataset.ready = '1';
+  function showView(useGuide) {
+    guide = useGuide;
+    cancelAnimationFrame(frame);
+    frame = 0;
+    if (spinning) spin(false);
+    const moveFocus = guide
+      ? $('stage').contains(document.activeElement) || $('modes').contains(document.activeElement)
+      : document.activeElement === $('retry');
+    $('stage').hidden = $('modes').hidden = guide;
+    $('guide').hidden = !guide;
+    document.querySelector('main').classList.toggle('guide',guide);
+    if (moveFocus) (guide ? $('retry') : canvas).focus({preventScroll:true});
+    refresh();
+    if (!guide) {
+      cancelAnimationFrame(frame);
+      draw(performance.now());
+    }
+    $('loading').hidden = true;
+    document.body.dataset.ready = guide ? 'guide' : '1';
+  }
+  if (scene) {
+    canvas.addEventListener('webglcontextlost', event => {
+      event.preventDefault();
+      showView(true);
+    });
+    canvas.addEventListener('webglcontextrestored', () => showView(false));
+  }
+  // The context can already be gone: it may be lost while the model loads, before we listen.
+  showView(guide || canvas.getContext('webgl2').isContextLost());
 }
 
 init().catch(error => {

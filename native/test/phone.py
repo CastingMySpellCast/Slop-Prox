@@ -152,6 +152,9 @@ class Phone(emulate.Runtime):
             return self.inside(self.lib / name)
         return self.inside(self.bin / name)
 
+    def launched(self, binary, args, env=None):
+        return [self.program(binary), *args]
+
     def popen_arguments(self, binary, args, cwd=None, env=None):
         environment = self.environment()
         environment.update(env or {})

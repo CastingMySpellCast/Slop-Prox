@@ -30,6 +30,12 @@ class ProcessPm3Engine(
     @Volatile private var awaitingConfirmation = false
     @Volatile private var observer: Pm3Observer? = null
 
+    // the reader of the last link open() made. Flashing closes that link first, and a reader
+    // in its bootloader can't be asked, so it is remembered here
+    @Volatile private var linked: LinkedReader? = null
+
+    private class LinkedReader(val port: String, val capabilities: Pm3Capabilities?)
+
     override val isNativeAvailable: Boolean get() = launcher.unavailableReason == null
     override val unavailableReason: String? get() = launcher.unavailableReason
 
@@ -42,6 +48,7 @@ class ProcessPm3Engine(
         set(value) {
             if (value == launcher.iCopyX) return
             launcher.iCopyX = value
+            linked = null
             // the running client is the other build, the next command starts the right one
             client.kill()
         }
@@ -69,18 +76,23 @@ class ProcessPm3Engine(
 
     override fun open(port: String?, onChunk: (String) -> Unit): Pm3Result {
         unavailable()?.let { return it }
+        linked = null
         val collector = StreamingUtf8Collector(onChunk)
         val sink: (ByteArray) -> Unit = { collector.onOutputBytes(it, it.size) }
         return try {
             client.ensureStarted(sink)
             if (client.isBusy) stopRunningCommand()
             if (port == null) {
-                if (client.connected) client.execute("hw disconnect", sink, CONNECT_TIMEOUT_MS)
+                // also when already offline: after a lost link the client keeps reconnecting
+                val quiet: (ByteArray) -> Unit = {}
+                val run = client.execute("hw disconnect", if (client.connected) sink else quiet, DISCONNECT_TIMEOUT_MS)
+                if (run.timedOut) client.kill()
                 Pm3Result(0, collector.finish())
             } else {
                 val run = client.execute("hw connect -p $port", sink, CONNECT_TIMEOUT_MS)
                 val output = collector.finish()
                 if (client.connected) {
+                    linked = LinkedReader(port, client.capabilities)
                     Pm3Result(0, output)
                 } else {
                     if (run.timedOut) client.kill()
@@ -235,9 +247,35 @@ class ProcessPm3Engine(
         onChunk: (String) -> Unit
     ): Pm3Result = flash(Pm3FlashRequest(port, imagePaths, unlockBootloader, force), onChunk)
 
+    // of all bootloaders, only the Proxmark5's with the wireless module listens to anything but USB
+    override val wirelessFlashBlock: String?
+        get() {
+            val reader = linked?.capabilities
+            return if (reader?.isPm5 == true && reader.hasBwm) null else NEEDS_WIRELESS_MODULE
+        }
+
+    override fun flashRefusal(request: Pm3FlashRequest): String? {
+        val network = NETWORK_PORT.containsMatchIn(request.port)
+        if (!request.wireless && !network) return null
+        wirelessFlashBlock?.let { return it }
+        // a network port names a reader of its own
+        if (network && request.port != linked?.port) return "Connect to the reader at that address first."
+        // a failure here can't be repaired without a cable
+        if (request.unlockBootloader) return "The bootloader can only be flashed over USB."
+        val other = request.images.firstOrNull { !isWirelessBuild(File(it)) } ?: return null
+        return "${File(other).name} is not firmware for the Proxmark5 wireless module. Flash it over USB."
+    }
+
+    // other builds would leave the reader without the link it was flashed over
+    private fun isWirelessBuild(image: File): Boolean = runCatching {
+        val bytes = String(image.readBytes(), Charsets.ISO_8859_1)
+        WIRELESS_BUILD_MARKS.any { it in bytes }
+    }.getOrDefault(false)
+
     override fun flash(request: Pm3FlashRequest, onChunk: (String) -> Unit): Pm3Result {
         unavailable()?.let { return it }
         if (request.images.isEmpty()) return Pm3Result(-1, "", "No firmware image selected.")
+        flashRefusal(request)?.let { return Pm3Result(-1, "", it) }
         if (!takeTool()) return toolRunning()
         // the port belongs to the flashing process now
         close()
@@ -323,13 +361,13 @@ class ProcessPm3Engine(
         }
     }
 
-    private fun lastProblem(output: String): String? = output.lineSequence()
-        .map { ANSI.replace(it, "").trim() }
-        .filter { it.startsWith("[!!]") || it.startsWith("[!]") }
-        .lastOrNull()
-        ?.substringAfter(']')
-        ?.trim()
-        ?.takeIf { it.isNotEmpty() }
+    // errors and warnings first; many failures are only reported with [-]
+    private fun lastProblem(output: String): String? {
+        val lines = output.lineSequence().map { ANSI.replace(it, "").trim() }.toList()
+        fun last(vararg marks: String) = lines
+            .lastOrNull { line -> marks.any(line::startsWith) && line.substringAfter(']').isNotBlank() }
+        return (last("[!!]", "[!]") ?: last("[-]"))?.substringAfter(']')?.trim()
+    }
 
     private companion object {
         const val CONNECT_TIMEOUT_MS = 60_000L
@@ -337,6 +375,14 @@ class ProcessPm3Engine(
         const val INTERRUPT_TIMEOUT_MS = 3_000L
         const val TAIL = 256
         const val ICOPYX_PLATFORM = "icopyx"
+        // text of armsrc/bwm_wifi.c, which only the wireless module's builds contain. The first
+        // is an ordinary string. Log text such as the tag is stored compressed
+        // (common/logtext.h) and only some builds happen to keep it readable.
+        val WIRELESS_BUILD_MARKS = listOf("BWM is 2.4 GHz only", "[bwm-wifi]")
+        const val NEEDS_WIRELESS_MODULE =
+            "Only a Proxmark5 with the wireless module can be flashed without a cable. " +
+                "Connect that reader first, or use USB."
+        val NETWORK_PORT = Regex("^(tcp|udp|ws|bt|ble):")
         val QUESTION = Regex("CTRL-C to cancel[.\\s]*$")
         val ANSI = Regex("\u001B\\[[0-9;]*[A-Za-z]|\r")
     }

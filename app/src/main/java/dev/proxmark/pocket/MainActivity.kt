@@ -237,6 +237,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Keep private content out of Overview while allowing intentional screenshots.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(false)
+        }
         ContextCompat.registerReceiver(this, hardwareReceiver, IntentFilter().apply {
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
@@ -402,7 +406,7 @@ class MainActivity : ComponentActivity() {
                 putExtra(Intent.EXTRA_SUBJECT, file.name)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            startActivity(Intent.createChooser(intent, "Export ${file.name}"))
+            startChooser(intent, "Export ${file.name}")
         } catch (t: Throwable) {
             model.error = "Could not export ${file.name}: ${t.message ?: t::class.java.simpleName}"
         }
@@ -413,7 +417,7 @@ class MainActivity : ComponentActivity() {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
         }
-        startActivity(Intent.createChooser(intent, chooserTitle))
+        startChooser(intent, chooserTitle)
     }
 
     private fun settings(intent: Intent) {

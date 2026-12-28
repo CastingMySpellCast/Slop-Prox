@@ -8,12 +8,17 @@ permissions:
 concurrency:
   # per event too: a manual run builds everything, and a later push must not cancel it
   group: android-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  # a push does not cancel the run before it: the APKs and caches only come out of a run that
+  # gets to the end, and pushes arrive faster than that.  One run waits, a newer one replaces it.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test-and-build:
-    runs-on: ubuntu-latest
-    # an uncached run builds the firmware and the native code for each ABI
-    timeout-minutes: 180
+    # pinned: the image decides which arm-none-eabi-gcc compiles what gets flashed
+    runs-on: ubuntu-26.04
+    # an uncached run builds the firmware and the native code for each ABI; with every
+    # standalone mode (releases and manual runs) the firmware alone takes hours. 350 stays under
+    # the 6 hours a hosted job may last, so the steps after a timeout still run
+    timeout-minutes: ${{ (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && 350 || 180 }}
     env:
       # the standalone-mode images are by far the slowest part to build: releases (v* tags)
       # and manual runs have them, branch and pull request builds only each platform's default
@@ -28,16 +33,43 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: true
+          # the build runs third-party code (pip, cargo, Gradle): leave no token in .git
+          persist-credentials: false
+      # before anything slow: the tag names the release, versionName is what the app reports
+      - name: Check that the release tag matches versionName
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VERSION=$(sed -n "s/^ *versionName '\(.*\)'$/\1/p" app/build.gradle)
+          if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match versionName '$VERSION' (expected v$VERSION)."
+            exit 1
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+      # The 3D viewer, early because it is quick. The committed viewer.js must be what its sources
+      # build, and the browser tests run on it and on the standalone page. The playwright pin also
+      # fixes the Chromium build; it has to be one that supports the runner's Ubuntu.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.0'
+      - name: Test the 3D viewer in Chromium
+        run: |
+          python3 -m venv "$RUNNER_TEMP/viewer-venv"
+          "$RUNNER_TEMP/viewer-venv/bin/pip" install playwright==1.63.0
+          "$RUNNER_TEMP/viewer-venv/bin/playwright" install --with-deps chromium
+          cd art/viewer
+          npm ci
+          npm run build -- "$RUNNER_TEMP/viewer.html"
+          git diff --exit-code ../../app/src/main/assets/viewer
+          "$RUNNER_TEMP/viewer-venv/bin/python" test_viewer.py "$RUNNER_TEMP/viewer.html"
       - name: Install firmware toolchain and native build tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib ccache nasm \
-            libbz2-dev liblz4-dev zlib1g-dev pkg-config ninja-build
+            gcc-arm-none-eabi libnewlib-arm-none-eabi ccache nasm \
+            libbz2-dev liblz4-dev zlib1g-dev pkg-config ninja-build bison tesseract-ocr
       - name: Install Android NDK and CMake
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
@@ -47,14 +79,17 @@ jobs:
       - name: Identify the pinned Proxmark3 sources
         id: pm3
         run: echo "commit=$(git -C third_party/proxmark3 rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Cache native downloads and compiler cache
-        uses: actions/cache@v4
+      # restored here and saved at the end, also after a failed test (actions/cache would not)
+      - name: Restore native downloads and compiler cache
+        id: downloads
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/pm3-android
           key: pm3-android-${{ steps.pm3.outputs.commit }}-${{ hashFiles('native/build.py', 'native/patches/**') }}
           restore-keys: pm3-android-
-      - name: Cache Rust crates
-        uses: actions/cache@v4
+      - name: Restore Rust crates
+        id: cargo
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
@@ -62,6 +97,13 @@ jobs:
             app/build/pm3/work/cargo-target
           key: cargo-${{ runner.os }}-${{ hashFiles('native/build.py') }}
           restore-keys: cargo-${{ runner.os }}-
+      # a digest of the patched firmware sources, the platform table, the build code and the
+      # toolchain: a change to the client or the app alone does not rebuild the images
+      - name: Identify the firmware inputs
+        id: inputs
+        run: |
+          key="$(python3 native/build.py --firmware-key --firmware "$FIRMWARE")"
+          echo "firmware=firmware-$key" >> "$GITHUB_OUTPUT"
       # native/build.py skips the firmware step when its stamp matches these inputs
       - name: Restore firmware images
         id: firmware
@@ -70,7 +112,7 @@ jobs:
           path: |
             app/build/pm3/assets/pm3/firmware
             app/build/pm3/work/stamps/firmware
-          key: firmware-${{ env.FIRMWARE }}-${{ steps.pm3.outputs.commit }}-${{ hashFiles('native/build.py', 'native/patches/**') }}
+          key: ${{ steps.inputs.outputs.firmware }}
       # on its own and saved at once, so a later failure does not throw away this slow step
       - name: Build firmware
         run: python3 native/build.py --abis "" --firmware "$FIRMWARE"
@@ -88,7 +130,18 @@ jobs:
           python3 native/test/test_flash.py
           python3 native/test/test_client.py
       - uses: gradle/actions/setup-gradle@v4
+      # the unit tests' Android jars: Robolectric otherwise downloads them from Maven Central in
+      # every run, and Central rate-limits the runners' shared addresses
+      - name: Cache Robolectric's Android jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('app/build.gradle') }}
+          restore-keys: robolectric-
+      # only release tags are signed with the private key: any other run would publish an APK
+      # carrying it, built from code nobody has released
       - name: Configure optional private release keystore
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           PM3_KEYSTORE_BASE64: ${{ secrets.PM3_KEYSTORE_BASE64 }}
         run: |
@@ -98,9 +151,9 @@ jobs:
           fi
       - name: Run JVM + real host native JNI tests and build Debug & Signed Release APKs
         env:
-          PM3_KEYSTORE_PASSWORD: ${{ secrets.PM3_KEYSTORE_PASSWORD }}
-          PM3_KEY_ALIAS: ${{ secrets.PM3_KEY_ALIAS }}
-          PM3_KEY_PASSWORD: ${{ secrets.PM3_KEY_PASSWORD }}
+          PM3_KEYSTORE_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.PM3_KEYSTORE_PASSWORD || '' }}
+          PM3_KEY_ALIAS: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.PM3_KEY_ALIAS || '' }}
+          PM3_KEY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.PM3_KEY_PASSWORD || '' }}
         run: ./gradlew testDebugUnitTest assembleDebug assembleRelease -Ppm3.firmware="$FIRMWARE"
       - name: Verify APK signatures, 16 KB ELF alignment, and zero duplicate libraries
         run: |
@@ -135,13 +188,34 @@ jobs:
             app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           compression-level: 0
-      - name: Keep the native build logs of a failed run
-        if: failure()
+      - name: Keep the test reports and native build logs of a failed run
+        if: failure() || cancelled()  # a timeout cancels
         uses: actions/upload-artifact@v4
         with:
-          name: native-build-logs
-          path: app/build/pm3/work/logs
+          name: failure-logs
+          path: |
+            app/build/pm3/work/logs
+            app/build/pm3-host/build.log
+            app/build/reports/tests
+            app/build/test-results
           if-no-files-found: ignore
+      # a run that did not succeed may hold only part of it: kept apart, so that the next green
+      # run still saves the whole under the key itself
+      - name: Save native downloads and compiler cache
+        if: always() && steps.downloads.outputs.cache-primary-key != '' && steps.downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/pm3-android
+          key: ${{ steps.downloads.outputs.cache-primary-key }}${{ job.status != 'success' && '-partial' || '' }}
+      - name: Save Rust crates
+        if: always() && steps.cargo.outputs.cache-primary-key != '' && steps.cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/build/pm3/work/cargo-target
+          key: ${{ steps.cargo.outputs.cache-primary-key }}${{ job.status != 'success' && '-partial' || '' }}
       - name: Publish GitHub Release with APKs (on v* tags)
         if: startsWith(github.ref, 'refs/tags/v')
         env:

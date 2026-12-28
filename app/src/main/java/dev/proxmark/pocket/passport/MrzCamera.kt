@@ -7,6 +7,7 @@ import android.media.ExifInterface
 import dev.proxmark.pocket.nativebridge.Pm3Launcher
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -98,7 +99,8 @@ internal fun tesseract(launcher: Pm3Launcher, image: File): String {
 
 /** Finds a valid MRZ in [photo], then deletes the photo. */
 internal fun recognisePhoto(photo: File, scratch: File, ocr: (File) -> String): MrzText.Result {
-    val dir = File(scratch, "mrz-ocr")
+    // a folder of its own: a cancelled recognition may still be running
+    val dir = File(scratch, "mrz-ocr/${UUID.randomUUID()}")
     try {
         dir.mkdirs()
         val bitmap = loadPhoto(photo)

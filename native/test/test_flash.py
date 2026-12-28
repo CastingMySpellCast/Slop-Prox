@@ -334,6 +334,13 @@ class Proxmark3(FlashTest):
                 self.reader.mode = "boot"
                 self.rerun()
 
+    def test_slow_return_as_bootloader(self):
+        # the app's socket answers only after the user allows the new USB device
+        self.start(to_boot_ms=35000)
+        code, client = self.flash(image("rdv4", "fullimage"))
+        self.assertOk(code, client)
+        self.assertFlashed(image("rdv4", "fullimage"))
+
     def test_reboot_to_bootloader(self):
         self.start()
         code, client = self.run_client("--reboot-to-bootloader")
@@ -474,6 +481,14 @@ class Proxmark5(FlashTest):
         self.assertNotEqual(0, code)
         self.assertIn("Main firmware verified, but the FPGA", client.output)
         self.assertFlashed(image("pm5-bwm", "fullimage"))
+
+    def test_slow_return_after_the_flash(self):
+        # a permission prompt or a Bluetooth reconnect before the FPGA and BWM are checked
+        self.pm5(to_os_ms=15000)
+        code, client = self.flash(image("pm5-bwm", "fullimage"))
+        self.assertOk(code, client)
+        self.assertEqual(1, len(self.reader.named("fpga_finish")))
+        self.assertEqual(1, len(self.reader.named("ota_end")))
 
     def test_proxmark3_image_is_refused(self):
         self.pm5()

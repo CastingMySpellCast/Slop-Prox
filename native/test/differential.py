@@ -37,7 +37,7 @@ import emulate  # noqa: E402
 import phone  # noqa: E402
 
 BASE = phone.SHARED / "diff"
-ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 
 
 class Sides:

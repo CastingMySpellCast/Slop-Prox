@@ -37,10 +37,10 @@ def gitOutput = { File directory, String... args ->
     }
     call.result.get().exitValue == 0 ? call.standardOutput.asText.get().trim() : ''
 }
+def appCommit = gitOutput(rootProject.projectDir, 'rev-parse', 'HEAD') ?: 'unknown'
+def appModified = gitOutput(rootProject.projectDir, 'status', '--porcelain') != ''
 
 tasks.register('collectNotices', Sync) {
-    def appCommit = gitOutput(rootProject.projectDir, 'rev-parse', 'HEAD') ?: 'unknown'
-    def appModified = gitOutput(rootProject.projectDir, 'status', '--porcelain') != ''
     def upstreamCommit = gitOutput(rootProject.file('third_party/proxmark3'), 'rev-parse', 'HEAD') ?: 'unknown'
     def info = groovy.json.JsonOutput.toJson(
         [appCommit: appCommit, appModified: appModified, upstreamCommit: upstreamCommit])
@@ -69,8 +69,11 @@ android {
         applicationId 'dev.proxmark.pocket'
         minSdk 26
         targetSdk 35
-        versionCode 9
-        versionName '1.4.0'
+        // a release tag must read v<versionName>; android.yml fails the tag build otherwise
+        versionCode 10
+        versionName '1.5.0'
+        // shown beside the version, so two builds of one version can be told apart
+        buildConfigField 'String', 'SOURCE_COMMIT', "\"${appCommit.take(7)}${appModified ? '+' : ''}\""
 
         if (!project.hasProperty('splitAbis')) {
             ndk {
