@@ -1027,7 +1027,11 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             test = null
             result = null
         }
-        if (cmd.equals("clear", ignoreCase = true) || cmd.equals("cls", ignoreCase = true)) {
+        // the client's own `clear` keeps the scrollback, `clear -b` drops it; without
+        // a client, and for `cls`, the console is wiped here
+        val wipe = cmd.equals("cls", ignoreCase = true) ||
+            cmd.equals("clear", ignoreCase = true) && (demo || !session.hasNativeEngine)
+        if (wipe) {
             controller.clearOutput()
             controller.setGuidedOutput("")
             terminalInput = ""
