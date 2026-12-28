@@ -1,0 +1,196 @@
+package dev.proxmark.pocket
+
+import android.os.Looper
+import dev.proxmark.pocket.firmware.ElfImage
+import dev.proxmark.pocket.firmware.FirmwarePreferences
+import dev.proxmark.pocket.firmware.FirmwareStatus
+import dev.proxmark.pocket.firmware.FirmwareTarget
+import dev.proxmark.pocket.firmware.FlashJob
+import dev.proxmark.pocket.firmware.FlashOptions
+import dev.proxmark.pocket.firmware.FlashSource
+import dev.proxmark.pocket.firmware.NextStep
+import dev.proxmark.pocket.firmware.StagedImage
+import dev.proxmark.pocket.nativebridge.Pm3Engine
+import dev.proxmark.pocket.nativebridge.Pm3FlashRequest
+import dev.proxmark.pocket.nativebridge.Pm3OneShot
+import dev.proxmark.pocket.nativebridge.Pm3Resources
+import dev.proxmark.pocket.nativebridge.Pm3Result
+import dev.proxmark.pocket.nativebridge.Pm3SessionManager
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** The controller's flash and backup runs, with a scripted client. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class SessionFirmwareTest {
+    private val context = RuntimeEnvironment.getApplication()
+    private val client = ScriptedClient()
+    private lateinit var controller: SessionController
+
+    @Before
+    fun setUp() {
+        val session = Pm3SessionManager(
+            context,
+            nativeEngine = client,
+            resourceExtractor = { Pm3Resources.homeDir(it).apply { mkdirs() } }
+        )
+        controller = SessionController(context, session)
+        await("start up") { controller.resourcesReady && !controller.busy }
+    }
+
+    private val network = FirmwareTarget.Tcp("10.0.0.5", 4321)
+    private val image get() = StagedImage(File(context.cacheDir, "my.elf"), ElfImage(ElfImage.Chip.AT91, false))
+
+    private fun finished(): FirmwareStatus.Outcome {
+        await("the job to finish") { controller.firmware.outcome != null && !controller.flashing }
+        return controller.firmware.outcome!!
+    }
+
+    @Test
+    fun flashesTheConfirmedJobAndOffersToConnect() {
+        val job = FlashJob(
+            FlashSource.Files(listOf(image)),
+            FlashOptions(unlockBootloader = true, force = true, skipFpga = true),
+            network
+        )
+        controller.flashFirmware(job)
+        val outcome = finished()
+        assertTrue(outcome.message, outcome.ok)
+        assertEquals(listOf(NextStep.CONNECT), outcome.next)
+        assertEquals(job, controller.firmware.job)
+        val request = client.flashes.single()
+        assertEquals("tcp:10.0.0.5:4321", request.port)
+        assertEquals(listOf(image.file.absolutePath), request.images)
+        assertTrue(request.unlockBootloader && request.force && request.skipFpga && !request.skipBwm)
+    }
+
+    @Test
+    fun aFailureSaysWhyAndWhatIsNext() {
+        client.output = "[!!] Attempted to write bootloader but bootloader writes are not enabled\n" +
+            "[!] The flashing procedure failed, follow the suggested steps!\n[!!] Aborted on error\n"
+        client.status = 1
+        controller.flashFirmware(FlashJob(FlashSource.Files(listOf(image)), target = network))
+        val outcome = finished()
+        assertTrue(!outcome.ok && outcome.message.contains("Allow bootrom writes"))
+        assertEquals(listOf(NextStep.UNLOCK_BOOTLOADER), outcome.next)
+        assertNotNull(controller.firmware.job?.after(NextStep.UNLOCK_BOOTLOADER))
+    }
+
+    @Test
+    fun aBuildWithoutFirmwareSaysSoAndKeepsThePlatform() {
+        controller.flashFirmware(FlashJob(FlashSource.Bundled("rdv4"), target = network))
+        val outcome = finished()
+        assertEquals("This build has no bundled firmware.", outcome.message)
+        assertEquals("rdv4", FirmwarePreferences.lastPlatform(context))
+        assertTrue(client.flashes.isEmpty())
+    }
+
+    @Test
+    fun stoppingAtTheQuestionWritesNothing() {
+        client.asksFirst = true
+        controller.flashFirmware(FlashJob(FlashSource.Files(listOf(image)), target = network))
+        await("the question") { controller.firmware.waitingForEnter }
+        controller.cancel()
+        val outcome = finished()
+        assertTrue(outcome.message, outcome.message.startsWith("Stopped before anything was written."))
+        assertEquals(listOf(NextStep.FLASH), outcome.next)
+    }
+
+    @Test
+    fun aBackupIsReportedWithItsFile() {
+        val saved = File(Pm3Resources.pm3Dir(context), "firmware-backups/b.bin")
+        client.output = "[+] Saved 4096 bytes to binary file `${saved.path}`\n[+] All done\n"
+        controller.runOneShot(Pm3OneShot.DumpMemory(saved.path, 0, 4096), network, "", 0)
+        val outcome = finished()
+        assertEquals("Saved 4096 bytes to b.bin.", outcome.message)
+        assertEquals(saved, outcome.file)
+        assertEquals(listOf(NextStep.SHARE_BACKUP), outcome.next)
+        assertTrue(saved.parentFile!!.isDirectory)
+
+        controller.runOneShot(Pm3OneShot.RebootToBootloader, network, "", 0)
+        assertEquals(listOf(NextStep.FLASH), finished().next)
+        assertEquals("tcp:10.0.0.5:4321", client.ports.last())
+    }
+
+    // the engine's jobs run on other threads, their results arrive on the main looper
+    private fun await(what: String, done: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(20)
+        while (true) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (done()) return
+            check(System.currentTimeMillis() < deadline) { "Timed out waiting for $what" }
+            Thread.sleep(5)
+        }
+    }
+
+    /** Answers flash and one-shot runs with [output] and [status]. */
+    private class ScriptedClient : Pm3Engine {
+        @Volatile var output = "[+] All done\n"
+        @Volatile var status = 0
+        /** Waits at the outdated bootloader's question until cancelled. */
+        @Volatile var asksFirst = false
+        val flashes = CopyOnWriteArrayList<Pm3FlashRequest>()
+        val ports = CopyOnWriteArrayList<String>()
+        private val stopped = CountDownLatch(1)
+
+        override val isNativeAvailable = true
+        override fun ensureInitialized(homeDir: File) {}
+        override fun open(port: String?, onChunk: (String) -> Unit) = Pm3Result(0, "")
+        override fun close() {}
+        override fun isConnected() = false
+        override fun isPm5() = false
+        override fun clientVersion() = "Iceman/pocket/test"
+        override fun execute(command: String, onChunk: (String) -> Unit) = Pm3Result(0, "")
+        override fun sendInput(text: String) = true
+        override fun vocabulary(onlyAvailable: Boolean) = emptyList<String>()
+
+        override fun cancel() = stopped.countDown()
+        // closing the link interrupts a command of the interactive client, never a flash
+        override fun interrupt() {}
+
+        override fun flash(
+            port: String,
+            imagePaths: List<String>,
+            unlockBootloader: Boolean,
+            force: Boolean,
+            onChunk: (String) -> Unit
+        ) = flash(Pm3FlashRequest(port, imagePaths, unlockBootloader, force), onChunk)
+
+        override fun flash(request: Pm3FlashRequest, onChunk: (String) -> Unit): Pm3Result {
+            flashes.add(request)
+            if (asksFirst) {
+                onChunk("[=] Press ENTER to continue or CTRL-C to cancel...")
+                val cancelled = stopped.await(20, TimeUnit.SECONDS)
+                return Pm3Result(if (cancelled) 143 else 0, "")
+            }
+            return answer(onChunk)
+        }
+
+        override fun oneShot(
+            operation: Pm3OneShot,
+            port: String,
+            wireless: Boolean,
+            onChunk: (String) -> Unit
+        ): Pm3Result {
+            ports.add(port)
+            return answer(onChunk)
+        }
+
+        private fun answer(onChunk: (String) -> Unit): Pm3Result {
+            onChunk(output)
+            return Pm3Result(status, output, if (status == 0) null else "failed")
+        }
+    }
+}
