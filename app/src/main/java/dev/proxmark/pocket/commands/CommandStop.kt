@@ -15,7 +15,11 @@ enum class CommandStop(val hint: String?) {
     READER_KEEPS_RUNNING("Returns at once while the reader carries on. Press its button to end it, or run hw break.");
 
     companion object {
-        internal val buttonOnly = setOf("hf iclass sniff", "hf 15 sniff", "hf epa sim", "lf em 4x50 brute")
+        internal val buttonOnly = setOf(
+            "hf iclass sniff", "hf 15 sniff", "hf epa sim", "lf em 4x50 brute",
+            // the reader turns into a USB card reader and the client loses it
+            "smart ccid"
+        )
         internal val detached = setOf(
             "emv smart2nfc", "hw standalone", "lf em 4x05 brute", "lf hitag sim", "lf hitag hts sim", "lf hitag htu sim",
             "lf paxton sim"
@@ -27,7 +31,9 @@ enum class CommandStop(val hint: String?) {
         )
         internal val live = setOf(
             "hf sniff", "hf tune", "lf tune", "lf sim", "lf simask", "lf simfsk", "lf simpsk", "lf relay",
-            "lf em 410x brute", "hf 14a simaid"
+            "lf em 410x brute", "hf 14a simaid", "hf 14a antifuzz",
+            // these serve until Enter
+            "mqtt receive", "smart pcsc", "ws"
         )
         private val liveWords = setOf("sim", "litesim", "tagsim", "sniff", "watch")
         // these capture one buffer, or do nothing yet, and return without being stopped

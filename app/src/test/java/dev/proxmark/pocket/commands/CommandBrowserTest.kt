@@ -229,6 +229,9 @@ class CommandBrowserTest {
         assertEquals(CommandStop.ON_ITS_OWN, stop("hf texkom sim", "hf texkom sim --raw FFFF --timeout 1000"))
         assertEquals(CommandStop.READER_KEEPS_RUNNING, stop("hf texkom sim", "hf texkom sim --raw FFFF"))
         assertEquals(CommandStop.ON_ITS_OWN, stop("hf mf rdbl"))
+        assertEquals(CommandStop.BUTTON, stop("smart ccid"))
+        assertEquals(CommandStop.STOP, stop("smart pcsc"))
+        assertEquals(CommandStop.STOP, stop("mqtt receive"))
     }
 
     @Test fun writingCommandsAreConfirmed() {
