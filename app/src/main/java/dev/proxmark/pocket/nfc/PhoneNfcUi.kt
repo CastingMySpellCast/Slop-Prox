@@ -421,8 +421,7 @@ internal fun PhoneNfcTaskSheet(
         val f = result?.savedDumpFile
         value = if (f != null && f.isFile) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                dev.proxmark.pocket.tools.DumpInspector.readDumpBytes(f)
-                    ?.let(dev.proxmark.pocket.tools.DumpIntelligence::analyze)
+                dev.proxmark.pocket.tools.DumpIntelligence.analyzeFile(f)
             }
         } else null
     }

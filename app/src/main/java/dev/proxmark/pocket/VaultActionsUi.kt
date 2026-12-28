@@ -14,10 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import dev.proxmark.pocket.tools.ActionInput
-import dev.proxmark.pocket.tools.DumpInspector
 import dev.proxmark.pocket.tools.DumpKind
-import dev.proxmark.pocket.tools.MifareAccess
-import dev.proxmark.pocket.tools.SafeFiles
 import dev.proxmark.pocket.tools.VaultAction
 import dev.proxmark.pocket.tools.VaultActions
 import dev.proxmark.pocket.tools.VaultFile
@@ -53,7 +50,7 @@ internal fun VaultActionsBar(
                 color = colorScheme.onSurfaceVariant
             )
         }
-        VaultActions.unsendableReason(vault.file, kind)?.let {
+        VaultActions.blockedReason(vault)?.let {
             Text(it, style = typography.labelSmall, color = colorScheme.error)
         }
         if (actions.isNotEmpty()) {
@@ -67,8 +64,7 @@ internal fun VaultActionsBar(
                             when {
                                 busy -> onMessage(BUSY_MESSAGE)
                                 // Anything that writes, takes options or loads a dump with gaps is confirmed first.
-                                action.writesCard || action.inputs.isNotEmpty() || loadsUnknown(vault, action) ->
-                                    open = action
+                                VaultActions.needsConfirmation(vault, action) -> open = action
                                 else -> run(action, action.defaults)
                             }
                         },
@@ -108,7 +104,7 @@ internal fun VaultActionPrompt(
     if (action == null) {
         LaunchedEffect(vault, actionId) {
             onMessage(
-                VaultActions.unsendableReason(vault.file, vault.identity.kind)
+                VaultActions.blockedReason(vault)
                     ?: "The client has no command for this on a ${vault.identity.kind.label} dump of this size."
             )
             onDismiss()
@@ -135,12 +131,7 @@ private fun CoroutineScope.runAction(
     onMessage: (String) -> Unit
 ) {
     launch {
-        val directory = vault.file.absoluteFile.parentFile!!
-        val command = runCatching {
-            withContext(Dispatchers.IO) {
-                action.build(values) { name, bytes -> SafeFiles.writeNew(directory, name, bytes) }
-            }
-        }
+        val command = runCatching { withContext(Dispatchers.IO) { VaultActions.prepare(vault, action, values) } }
         val line = command.getOrNull()
         if (line == null) {
             onMessage("Could not prepare ${action.label}: ${command.exceptionOrNull()?.message ?: "invalid input"}")
@@ -148,40 +139,6 @@ private fun CoroutineScope.runAction(
             onRun(line)
         }
     }
-}
-
-private fun loadsUnknown(vault: VaultFile, action: VaultAction): Boolean =
-    vault.unknown.isNotEmpty() && action.id !in setOf("view", "paxton", "decode")
-
-/** What the confirmation has to say about this particular file. */
-internal fun actionWarnings(vault: VaultFile, action: VaultAction): List<String> {
-    val warnings = ArrayList<String>()
-    val bytes = vault.cardBytes
-    if (loadsUnknown(vault, action)) {
-        val width = if (vault.identity.kind == DumpKind.MIFARE_CLASSIC) 16 else 4
-        val rows = vault.unknown.map { it / width }.distinct().sorted()
-        val listed = rows.take(12).joinToString() + if (rows.size > 12) " and ${rows.size - 12} more" else ""
-        warnings += "${vault.unknown.size} bytes of this file were never read (${if (width == 16) "blocks" else "pages"} " +
-            "$listed). The client loads them as 00 or stops at the gap."
-    }
-    if (action.writesCard && vault.identity.isGuess) {
-        warnings += "Only the file size suggests this is a ${vault.identity.kind.label} dump."
-    }
-    if (action.id == "restore" && vault.identity.kind == DumpKind.MIFARE_CLASSIC && bytes != null) {
-        val summary = DumpInspector.inspectBytes(bytes) ?: return warnings
-        val trailers = summary.sectors.map { it.index to bytes.copyOfRange(it.trailerBlock * 16, it.trailerBlock * 16 + 16) }
-        val invalid = trailers.filterNot { MifareAccess.hasValidComplement(it.second) }.map { it.first }
-        val readOnly = trailers.filter { MifareAccess.hasValidComplement(it.second) && MifareAccess.isStrictReadOnly(it.second) }
-            .map { it.first }
-        if (invalid.isNotEmpty()) {
-            warnings += "Sectors ${invalid.joinToString()} have invalid access bits; the client writes factory defaults instead."
-        }
-        if (readOnly.isNotEmpty()) {
-            warnings += "Sectors ${readOnly.joinToString()} have read-only access conditions. Their trailers are skipped; " +
-                "--force writes them and locks the card for good."
-        }
-    }
-    return warnings
 }
 
 @Composable
@@ -192,7 +149,7 @@ private fun VaultActionDialog(
     onConfirm: (Map<String, String>) -> Unit
 ) {
     var values by remember(action) { mutableStateOf(action.defaults) }
-    val warnings = remember(vault, action) { actionWarnings(vault, action) }
+    val warnings = remember(vault, action) { VaultActions.warnings(vault, action) }
     var acknowledged by remember(action) { mutableStateOf(false) }
     // A preview names helper files without writing them; they are created on confirm.
     val preview = remember(action, values) {

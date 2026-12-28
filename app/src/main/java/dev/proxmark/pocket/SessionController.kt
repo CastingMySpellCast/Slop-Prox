@@ -447,10 +447,7 @@ class SessionController(
             return
         }
         scope.launch {
-            val report = withContext(Dispatchers.IO) {
-                dev.proxmark.pocket.tools.DumpInspector.readDumpBytes(file)
-                    ?.let(dev.proxmark.pocket.tools.DumpIntelligence::analyze)
-            }
+            val report = withContext(Dispatchers.IO) { dev.proxmark.pocket.tools.DumpIntelligence.analyzeFile(file) }
             lastDumpIntel = report
         }
     }

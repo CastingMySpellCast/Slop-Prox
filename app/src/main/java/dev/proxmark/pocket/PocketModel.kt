@@ -27,6 +27,7 @@ import dev.proxmark.pocket.tools.ParamFileKind
 import dev.proxmark.pocket.tools.SafeFiles
 import dev.proxmark.pocket.tools.SavedTag
 import dev.proxmark.pocket.tools.StructuredDump
+import dev.proxmark.pocket.tools.CardVault
 import dev.proxmark.pocket.tools.TagWalletStore
 import dev.proxmark.pocket.tools.TagWorkflowEngine
 import dev.proxmark.pocket.tools.ToolCatalog
@@ -553,19 +554,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         previewStructuredDump = null
     }
 
-    fun otherDumpFiles(excluding: File): List<File> {
-        val base = Pm3Resources.pm3Dir(getApplication())
-        val exts = setOf("bin", "eml", "mfd", "dump", "json", "nfc", "mct")
-        return base.listFiles().orEmpty()
-            .filter {
-                it.isFile &&
-                    it.extension.lowercase() in exts &&
-                    it.absolutePath != excluding.absolutePath &&
-                    !it.name.contains("key", ignoreCase = true)
-            }
-            .sortedByDescending { it.lastModified() }
-            .take(20)
-    }
+    fun otherDumpFiles(excluding: File): List<File> = cardVault().comparisonCandidates(excluding).take(20)
 
     suspend fun loadOtherDumpFiles(excluding: File): List<File> = withContext(Dispatchers.IO) {
         otherDumpFiles(excluding)
@@ -573,7 +562,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     /** Saves next to any file of the same name, never over it; the result carries the name used. */
     fun saveModifiedDump(suggestedName: String, bytes: ByteArray, cloneCommand: String? = null): File? {
-        val safeName = suggestedName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "edited_dump.bin" }
+        val safeName = CardVault.safeName(suggestedName, "edited_dump.bin")
         val base = Pm3Resources.pm3Dir(getApplication())
         val saved = runCatching { SafeFiles.writeNew(base, safeName, bytes) }.getOrNull()
         if (saved != null) {
@@ -615,14 +604,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     /** Extracts valid MIFARE keys from a dump or `*-key.bin` file and appends them to `custom_keys.dic`. */
     fun syncKeysFromFileToDictionary(sourceFile: File, dictName: String = "custom_keys"): Int {
-        val keys = DumpInterop.extractKeysFromFile(sourceFile)
-        if (keys.isEmpty()) return 0
-        val dictDir = File(Pm3Resources.pm3Dir(getApplication()), "dictionaries").apply { mkdirs() }
-        val target = File(dictDir, "${KeyDictionaryStore.sanitizeDictionaryName(dictName)}.dic")
-        if (!target.exists()) {
-            KeyDictionaryStore.createDictionary(dictDir, dictName)
-        }
-        val (added, _) = KeyDictionaryStore.addKeys(target, keys.joinToString("\n"))
+        val added = runCatching { cardVault().addKeysFrom(sourceFile, dictName) }
+            .onFailure { vaultNotice = "Could not add the keys of ${sourceFile.name}: ${it.message}" }
+            .getOrDefault(0)
         resourcesDirty = true
         refreshResourcesState(force = true)
         return added
@@ -642,8 +626,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteWorkspaceEntry(entry: WorkspaceEntry) {
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { entry.file.deleteRecursively() }
+            val deleted = runCatching { cardVault().delete(entry.file) }.getOrDefault(false)
             withContext(Dispatchers.Main) {
+                if (!deleted) vaultNotice = "Could not delete ${entry.name}. It may already be gone."
                 if (previewFile?.file == entry.file) closePreview()
                 resourcesDirty = true
                 refreshResourcesState(force = true)
@@ -652,10 +637,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun importWorkspaceFile(name: String, bytes: ByteArray): File? {
-        val safeName = name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "imported.bin" }
-        val base = Pm3Resources.pm3Dir(getApplication())
-        val targetDir = if (workspacePath.isBlank()) base else File(base, workspacePath)
-        return runCatching { SafeFiles.writeNew(targetDir, safeName, bytes) }
+        val safeName = CardVault.safeName(name, "imported.bin")
+        return runCatching { cardVault().import(workspacePath, name, bytes) }
             .onSuccess { saved ->
                 if (saved.name != safeName) vaultNotice = "$safeName already exists, so the import is ${saved.name}."
                 resourcesDirty = true
@@ -665,12 +648,14 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             .getOrNull()
     }
 
+    private fun cardVault() = CardVault(Pm3Resources.pm3Dir(getApplication()))
+
     fun saveCurrentTagToWallet(label: String, notes: String = ""): SavedTag? {
         val saved = SavedTag.fromWorkflow(workflow, label, notes, demo = demo) ?: return null
         if (demo) {
-            demoSavedTags = (listOf(saved) + demoSavedTags).take(TagWalletStore.LIMIT)
+            demoSavedTags = listOf(saved) + demoSavedTags
         } else {
-            val next = (listOf(saved) + savedTags).take(TagWalletStore.LIMIT)
+            val next = listOf(saved) + savedTags
             savedTags = next
             walletStore.save(next)
         }

@@ -8,14 +8,16 @@ import java.nio.file.StandardCopyOption
 /** File writes that never silently replace a file, using the client's `name-001.ext` scheme. */
 object SafeFiles {
 
-    fun uniqueFile(dir: File, name: String): File {
+    /** The first free form of [name] in [dir]. [own] counts as free: the file being renamed. */
+    fun uniqueFile(dir: File, name: String, own: File? = null): File {
+        fun taken(file: File) = file.exists() && file != own
         var candidate = File(dir, name)
-        if (!candidate.exists()) return candidate
+        if (!taken(candidate)) return candidate
         val dot = name.lastIndexOf('.')
         val stem = if (dot > 0) name.substring(0, dot) else name
         val ext = if (dot > 0) name.substring(dot) else ""
         var number = 1
-        while (candidate.exists()) {
+        while (taken(candidate)) {
             candidate = File(dir, "%s-%03d%s".format(stem, number, ext))
             number++
         }

@@ -33,6 +33,27 @@ sealed interface ActionInput {
     ) : ActionInput
 }
 
+/** How the client reads a file. It decides by the extension alone. */
+enum class ClientFormat {
+    BIN, EML, JSON, MCT, NFC, TAGINFO, BRUCE, DICTIONARY;
+
+    companion object {
+        /** What `pm3_load_dump` accepts. */
+        val DUMPS: Set<ClientFormat> = setOf(BIN, EML, JSON, MCT, NFC, TAGINFO, BRUCE)
+
+        fun of(file: File): ClientFormat = when (file.extension.lowercase(Locale.US)) {
+            "eml" -> EML
+            "json" -> JSON
+            "mct" -> MCT
+            "nfc", "picopass" -> NFC
+            "xml" -> TAGINFO
+            "rfid" -> BRUCE
+            "dic" -> DICTIONARY
+            else -> BIN
+        }
+    }
+}
+
 /** One thing the client can do with a vault file. [build] returns null while an input is invalid. */
 class VaultAction(
     val id: String,
@@ -41,6 +62,10 @@ class VaultAction(
     val writesCard: Boolean = false,
     val inputs: List<ActionInput> = emptyList(),
     val note: String? = null,
+    /** Why an action that does not write still needs an explicit confirmation. */
+    val caution: String? = null,
+    /** The file formats the command's loader reads. */
+    val reads: Set<ClientFormat> = ClientFormat.DUMPS,
     private val builder: (values: Map<String, String>, newFile: (String, ByteArray) -> File) -> String?
 ) {
     /** The command line, using [newFile] for helper files the command needs (a key file, say). */
@@ -65,7 +90,11 @@ data class VaultFile(
     /** Offsets in [cardBytes] the source never read. */
     val unknown: Set<Int> = emptySet(),
     /** Candidate MIFARE Classic key files, newest first. */
-    val keyFiles: List<File> = emptyList()
+    val keyFiles: List<File> = emptyList(),
+    /** Key lengths in bytes found in a key dictionary. */
+    val keyLengths: Set<Int> = emptySet(),
+    /** A Flipper `.rfid` credential, parsed. */
+    val flipperKey: FlipperRfidCard? = null
 )
 
 object VaultActions {
@@ -89,30 +118,84 @@ object VaultActions {
 
     fun quote(path: String): String = if (path.any { it.isWhitespace() }) "\"$path\"" else path
 
+    /** Why the client cannot be given this file at all, or null when it can. */
+    fun blockedReason(vault: VaultFile): String? = unsendableReason(vault.file, vault.identity.kind) ?: when {
+        ClientFormat.of(vault.file) == ClientFormat.MCT && vault.unknown.isNotEmpty() ->
+            "The client cannot read an MCT file with unread (--) blocks. Open it and save it as JSON first."
+        else -> null
+    }
+
     fun forFile(vault: VaultFile): List<VaultAction> {
-        if (unsendableReason(vault.file, vault.identity.kind) != null) return emptyList()
+        if (blockedReason(vault) != null) return emptyList()
+        val format = ClientFormat.of(vault.file)
+        return actionsFor(vault).filter { format in it.reads }
+    }
+
+    /** Whether [action] sends the dump's contents somewhere, so that gaps in it matter. */
+    fun loadsUnknown(vault: VaultFile, action: VaultAction): Boolean =
+        vault.unknown.isNotEmpty() && action.id !in setOf("view", "paxton", "decode")
+
+    /** Whether to ask before running [action]: it writes, takes options, carries a risk or loads a partial dump. */
+    fun needsConfirmation(vault: VaultFile, action: VaultAction): Boolean =
+        action.writesCard || action.inputs.isNotEmpty() || action.caution != null || loadsUnknown(vault, action)
+
+    /** What the confirmation has to say about this particular file. */
+    fun warnings(vault: VaultFile, action: VaultAction): List<String> {
+        val warnings = ArrayList<String>()
+        val kind = vault.identity.kind
+        val bytes = vault.cardBytes
+        action.caution?.let(warnings::add)
+        if (loadsUnknown(vault, action)) {
+            val blocks = kind == DumpKind.MIFARE_CLASSIC
+            val width = if (blocks) 16 else 4
+            val rows = vault.unknown.map { it / width }.distinct().sorted()
+            val listed = rows.take(12).joinToString() + if (rows.size > 12) " and ${rows.size - 12} more" else ""
+            val effect = if (ClientFormat.of(vault.file) == ClientFormat.JSON) {
+                "The client reads a JSON dump only up to the first of them."
+            } else {
+                "The client takes them as 00."
+            }
+            warnings += "${vault.unknown.size} bytes of this file were never read " +
+                "(${if (blocks) "blocks" else "pages"} $listed). $effect"
+        }
+        if (action.writesCard && vault.identity.isGuess) {
+            warnings += "Only the file size suggests this is a ${kind.label} dump."
+        }
+        if (action.id == "restore" && kind == DumpKind.MIFARE_CLASSIC && bytes != null) {
+            val summary = DumpInspector.inspectBytes(bytes) ?: return warnings
+            val trailers = summary.sectors.map { it.index to bytes.copyOfRange(it.trailerBlock * 16, it.trailerBlock * 16 + 16) }
+            val invalid = trailers.filterNot { MifareAccess.hasValidComplement(it.second) }.map { it.first }
+            val readOnly = trailers
+                .filter { MifareAccess.hasValidComplement(it.second) && MifareAccess.isStrictReadOnly(it.second) }
+                .map { it.first }
+            if (invalid.isNotEmpty()) {
+                warnings += "Sectors ${invalid.joinToString()} have invalid access bits; the client writes factory defaults instead."
+            }
+            if (readOnly.isNotEmpty()) {
+                warnings += "Sectors ${readOnly.joinToString()} have read-only access conditions. Their trailers are skipped; " +
+                    "--force writes them and locks the card for good."
+            }
+        }
+        return warnings
+    }
+
+    /**
+     * The command line of [action], after writing the helper files it needs beside the dump (never over an
+     * existing file). Null when an input is missing or invalid. Does file work: call off the main thread.
+     */
+    fun prepare(vault: VaultFile, action: VaultAction, values: Map<String, String>): String? {
+        val directory = vault.file.absoluteFile.parentFile ?: return null
+        return action.build(values) { name, bytes -> SafeFiles.writeNew(directory, name, bytes) }
+    }
+
+    private fun actionsFor(vault: VaultFile): List<VaultAction> {
         val path = quote(vault.file.absolutePath)
         val size = vault.cardBytes?.size
         return when (vault.identity.kind) {
             DumpKind.MIFARE_CLASSIC -> mifareClassic(vault, path)
             DumpKind.MIFARE_ULTRALIGHT -> ultralight(path, size)
             DumpKind.ICLASS -> iclass(path, size)
-            DumpKind.ISO15693 -> listOf(
-                view("hf 15 view -f $path"),
-                write(
-                    "restore", "Restore to tag",
-                    listOf(
-                        ActionInput.Hex("uid", "Tag UID (blank: scan)", "-u", setOf(8)),
-                        ActionInput.Toggle("ua", "Unaddressed mode", "--ua"),
-                        ActionInput.Toggle("opt", "OPTION flag (TI tags)", "-o")
-                    )
-                ) { flags ->
-                    if (flags.containsKey("uid") && flags.containsKey("ua")) null
-                    else join("hf 15 restore", flags["uid"], flags["ua"], flags["opt"], "-f $path")
-                },
-                simple("eload", "Load to emulator", "hf 15 eload -f $path"),
-                simple("sim", "Simulate", "hf 15 eload -f $path; hf 15 sim")
-            )
+            DumpKind.ISO15693 -> iso15693(vault.file, path)
             DumpKind.ISO14B -> buildList {
                 add(view("hf 14b view -f $path"))
                 // `hf 14b restore` only handles ST SRx memory, with or without the system block.
@@ -125,24 +208,30 @@ object VaultActions {
             }
             DumpKind.LEGIC -> legic(path, size)
             DumpKind.FELICA -> listOf(
-                view("hf felica view -f $path"),
-                simple("sim", "Simulate", "hf felica sim -f $path")
+                view("hf felica view -f $path", JSON_ONLY),
+                simple("sim", "Simulate", "hf felica sim -f $path", JSON_ONLY)
             )
             DumpKind.TOPAZ -> listOf(
                 view("hf topaz view -f $path"),
                 simple("sim", "Simulate", "hf topaz sim -f $path")
             )
             DumpKind.DESFIRE -> listOf(
-                view("hf mfdes view -f $path"),
-                simple("eload", "Load to emulator", "hf mfdes eload -f $path"),
-                simple("sim", "Simulate", "hf mfdes eload -f $path; hf mfdes sim")
+                view("hf mfdes view -f $path", JSON_ONLY),
+                simple("eload", "Load to emulator", "hf mfdes eload -f $path", JSON_ONLY),
+                simple("sim", "Simulate", "hf mfdes eload -f $path; hf mfdes sim", JSON_ONLY)
             )
+            DumpKind.DESFIRE_KEYS -> listOf(simple("dump", "Dump card with these keys", "hf mfdes dump --keys $path"))
+            DumpKind.MIFARE_PLUS_KEYS -> listOf(simple("dump", "Dump card with these keys", "hf mfp dump --keys $path"))
             DumpKind.NTAG424 -> listOf(view("hf ntag424 view -f $path"))
             DumpKind.FUDAN -> listOf(view("hf fudan view -f $path"))
             DumpKind.XEROX -> listOf(view("hf xerox view -f $path"))
-            DumpKind.CEPAS -> listOf(view("hf cepas view -f $path"))
-            DumpKind.CHINA_TRANSIT -> listOf(view("hf gp transit view -f $path"))
-            DumpKind.LTO -> listOf(write("restore", "Restore to tag") { "hf lto restore -f $path" })
+            DumpKind.CEPAS -> listOf(view("hf cepas view -f $path", JSON_ONLY))
+            DumpKind.CHINA_TRANSIT -> listOf(view("hf gp transit view -f $path", JSON_ONLY))
+            DumpKind.LTO -> listOf(
+                write("restore", "Restore to tag", reads = setOf(ClientFormat.BIN, ClientFormat.EML)) {
+                    "hf lto restore -f $path"
+                }
+            )
             DumpKind.T55XX, DumpKind.T5555 -> t55xx(vault.identity.kind, path, size)
             DumpKind.EM4X05, DumpKind.EM4X69 -> listOf(
                 view("lf em 4x05 view -f $path"),
@@ -162,19 +251,7 @@ object VaultActions {
                 simple("eload", "Load to emulator", "lf hitag eload -1 -f $path"),
                 simple("sim", "Simulate", "lf hitag eload -1 -f $path; lf hitag sim -1")
             )
-            DumpKind.HITAG2 -> listOf(
-                view("lf hitag view -f $path"),
-                simple("paxton", "Paxton view", "lf paxton view -f $path"),
-                write(
-                    "restore", "Restore to tag",
-                    listOf(
-                        ActionInput.Hex("key", "Password (4 bytes) or crypto key (6 bytes)", "-k", setOf(4, 6)),
-                        ActionInput.Toggle("force", "Write even if the configuration byte looks wrong", "--force")
-                    )
-                ) { join("lf hitag restore -f $path", it["key"], it["force"]) },
-                simple("eload", "Load to emulator", "lf hitag eload -2 -f $path"),
-                simple("sim", "Simulate", "lf hitag eload -2 -f $path; lf hitag sim -2")
-            )
+            DumpKind.HITAG2 -> hitag2(path)
             DumpKind.HITAGS -> listOf(
                 write(
                     "restore", "Restore to tag",
@@ -191,11 +268,45 @@ object VaultActions {
                 simple("eload", "Load to emulator", "lf hitag eload -m -f $path"),
                 simple("sim", "Simulate", "lf hitag eload -m -f $path; lf hitag htu sim")
             )
-            DumpKind.HITAG3 -> listOf(view("lf hitag ht3 view -f $path"))
-            DumpKind.HITAGAES -> listOf(view("lf hitag aes view -f $path"))
+            DumpKind.HITAG3 -> listOf(view("lf hitag ht3 view -f $path", BIN_OR_JSON))
+            DumpKind.HITAGAES -> listOf(view("lf hitag aes view -f $path", BIN_OR_JSON))
             DumpKind.HITAGPRO -> listOf(view("lf hitag pro view -f $path"))
+            DumpKind.HID_CREDENTIAL -> listOf(
+                VaultAction(
+                    "downgrade", "Downgrade",
+                    inputs = listOf(ActionInput.Choice("dg", "Make", DOWNGRADES, "legacy")),
+                    note = "Builds a dump or clone commands from the credential. Nothing is written to a card."
+                ) { values, _ -> "wiegand downgrade -f $path --dg ${values["dg"] ?: "legacy"}" }
+            )
+            DumpKind.MIFARE_KEY_FILE -> keyFile(vault.file, path)
+            DumpKind.KEY_DICTIONARY -> dictionary(vault.keyLengths, path)
+            DumpKind.NONCES ->
+                // Only the client's own binary nonce files; the fm11rf08s JSON has its own scripts.
+                if (ClientFormat.of(vault.file) == ClientFormat.BIN) {
+                    listOf(simple("crack", "Recover the key from these nonces", "hf mf hardnested -r -f $path"))
+                } else emptyList()
+            DumpKind.TAGINFO -> listOf(
+                simple("view", "List scans", "analyse taginfo -f $path"),
+                VaultAction(
+                    "scan", "Show one scan",
+                    inputs = listOf(ActionInput.Number("scan", "Scan number", "--scan", 1..9999, 1))
+                ) { values, _ ->
+                    flags(listOf(ActionInput.Number("scan", "Scan number", "--scan", 1..9999, 1)), values)
+                        ?.let { "analyse taginfo -f $path ${it["scan"]}" }
+                },
+                simple("extract", "Save the scans as dump files", "analyse taginfo -f $path --extract")
+            )
+            DumpKind.FLIPPER_RFID -> listOfNotNull(
+                vault.flipperKey?.cloneCommand?.let { command ->
+                    write("clone", "Clone to a T55x7 tag") { command }
+                },
+                vault.flipperKey?.simCommand?.let { simple("sim", "Simulate", it) }
+            )
             DumpKind.NDEF -> listOf(simple("decode", "Decode NDEF", "nfc decode -f $path"))
-            DumpKind.PM3_SAMPLES -> listOf(simple("load", "Load into plot", "data load -f $path"))
+            DumpKind.PM3_SAMPLES -> listOf(
+                simple("load", "Load into plot", "data load -f $path"),
+                simple("identify", "Load and identify", "data load -f $path; lf search -1")
+            )
             DumpKind.TRACE -> listOf(
                 simple("load", "Load trace", "trace load -f $path"),
                 VaultAction(
@@ -204,7 +315,105 @@ object VaultActions {
                 ) { values, _ -> "trace load -f $path; trace list -1 -t ${values["protocol"] ?: "raw"}" }
             )
             DumpKind.SCRIPT -> listOf(simple("run", "Run script", "script run $path"))
-            else -> emptyList()
+            DumpKind.CALYPSO, DumpKind.CRYPTORF, DumpKind.SETTINGS, DumpKind.UNKNOWN -> emptyList()
+        }
+    }
+
+    /** `hf 15 view` takes a `.bin` only when it is the client's own memory structure. */
+    private fun iso15693(file: File, path: String): List<VaultAction> {
+        if (ClientFormat.of(file) == ClientFormat.BIN && file.length().toInt() !in DumpType.ISO15693_STRUCT_SIZES) {
+            return emptyList()
+        }
+        return listOf(
+            view("hf 15 view -f $path"),
+            write(
+                "restore", "Restore to tag",
+                listOf(
+                    ActionInput.Hex("uid", "Tag UID (blank: scan)", "-u", setOf(8)),
+                    ActionInput.Toggle("ua", "Unaddressed mode", "--ua"),
+                    ActionInput.Toggle("opt", "OPTION flag (TI tags)", "-o")
+                )
+            ) { flags ->
+                if (flags.containsKey("uid") && flags.containsKey("ua")) null
+                else join("hf 15 restore", flags["uid"], flags["ua"], flags["opt"], "-f $path")
+            },
+            simple("eload", "Load to emulator", "hf 15 eload -f $path"),
+            simple("sim", "Simulate", "hf 15 eload -f $path; hf 15 sim")
+        )
+    }
+
+    private fun hitag2(path: String): List<VaultAction> = listOf(
+        view("lf hitag view -f $path"),
+        simple("paxton", "Paxton view", "lf paxton view -f $path"),
+        write(
+            "restore", "Restore to tag",
+            listOf(
+                ActionInput.Hex("key", "Password (4 bytes) or crypto key (6 bytes)", "-k", setOf(4, 6)),
+                ActionInput.Toggle("force", "Write even if the configuration byte looks wrong", "--force")
+            ),
+            reads = setOf(ClientFormat.BIN)
+        ) { join("lf hitag restore -f $path", it["key"], it["force"]) },
+        simple("eload", "Load to emulator", "lf hitag eload -2 -f $path"),
+        simple("sim", "Simulate", "lf hitag eload -2 -f $path; lf hitag sim -2")
+    )
+
+    /** A `-key.bin` holds every Key A then every Key B, so its length says how many sectors it covers. */
+    private fun keyFile(file: File, path: String): List<VaultAction> {
+        val flag = when (file.length().toInt()) {
+            60 -> "--mini"
+            192, 216 -> "--1k"
+            384 -> "--2k"
+            480 -> "--4k"
+            else -> return emptyList()
+        }
+        return listOf(simple("dump", "Dump card with these keys", "hf mf dump $flag -k $path"))
+    }
+
+    /** The client's dictionary checks, offered for the key lengths the file holds. */
+    private fun dictionary(lengths: Set<Int>, path: String): List<VaultAction> = buildList {
+        val dic = setOf(ClientFormat.DICTIONARY)
+        fun check(id: String, label: String, command: String) = add(simple(id, label, command, dic))
+        if (4 in lengths) {
+            add(
+                VaultAction(
+                    "t55", "Try on T55x7", writesCard = false,
+                    caution = "The client warns that trying passwords can brick a T55x7 that has no password set.",
+                    reads = dic
+                ) { _, _ -> "lf t55xx chk -f $path" }
+            )
+            check("em4x05", "Try on EM4x05", "lf em 4x05 chk -f $path")
+            check("em4x50", "Try on EM4x50", "lf em 4x50 chk -f $path")
+            check("hitagpwd", "Try as Hitag passwords", "lf hitag chk --pwd -f $path")
+        }
+        if (6 in lengths) {
+            add(
+                VaultAction(
+                    "mfc", "Check MIFARE Classic keys",
+                    inputs = listOf(ActionInput.Choice("size", "Card size", MIFARE_SIZES, "--1k")),
+                    reads = dic
+                ) { values, _ -> "hf mf fchk ${values["size"] ?: "--1k"} -f $path" }
+            )
+            check("autopwn", "Recover a MIFARE Classic card", "hf mf autopwn -f $path")
+            check("hitagkey", "Try as Hitag crypto keys", "lf hitag chk --crypto -f $path")
+        }
+        if (8 in lengths) {
+            val options = listOf(
+                ActionInput.Toggle("credit", "Credit key", "--credit"),
+                ActionInput.Toggle("elite", "Elite key computation", "--elite"),
+                ActionInput.Toggle("raw", "Raw key, no computation", "--raw")
+            )
+            add(
+                VaultAction("iclass", "Check iCLASS keys", inputs = options, reads = dic) { values, _ ->
+                    flags(options, values)?.let { join("hf iclass chk -f $path", it["credit"], it["elite"], it["raw"]) }
+                }
+            )
+        }
+        if (16 in lengths) {
+            check("mfp", "Check MIFARE Plus keys", "hf mfp chk -f $path")
+            check("ulc", "Check Ultralight C / AES keys", "hf mfu chk -f $path")
+        }
+        if (lengths.any { it == 8 || it == 16 || it == 24 }) {
+            check("desfire", "Check DESFire keys", "hf mfdes chk -f $path")
         }
     }
 
@@ -212,6 +421,13 @@ object VaultActions {
         "raw", "14a", "mf", "mfp", "des", "14b", "15", "iclass", "felica", "legic", "lto", "topaz",
         "7816", "seos", "cryptorf", "calypso", "thinfilm", "fmcos20", "ht1", "ht2", "hts", "htu"
     ).map { it to it }
+
+    private val JSON_ONLY = setOf(ClientFormat.JSON)
+    private val BIN_OR_JSON = setOf(ClientFormat.BIN, ClientFormat.JSON)
+    private val DOWNGRADES = listOf(
+        "legacy" to "iCLASS legacy", "sr" to "iCLASS SR", "mfc" to "MIFARE Classic", "prox" to "HID Prox commands"
+    )
+    private val MIFARE_SIZES = listOf("--mini" to "Mini", "--1k" to "1K", "--2k" to "2K", "--4k" to "4K")
 
     private fun mifareSizeFlag(size: Int?): String? = when (size) {
         320 -> "--mini"
@@ -274,7 +490,11 @@ object VaultActions {
             add(KEYS_CLIENT_DEFAULT to "Client default (hf-mf-<card UID>-key.bin)")
         }
         val dumpBytes = vault.cardBytes
-        val blockOption = if (size == 1152) "-q 72" else null
+        // The size flag limits how much of the file the client loads, so the 72 blocks of an EV1 1K go in as
+        // part of a 2K. The 2K simulation answers like a 1K and also serves sectors 16 and 17.
+        val emulated = if (size == 1152) "--2k" else flag
+        val load = join("hf mf eload", emulated, if (size == 1152) "-q 72" else null, "-f $path")
+        val ev1Note = "Uses the 2K emulation so that sectors 16 and 17 are served.".takeIf { size == 1152 }
         return buildList {
             add(view("hf mf view -f $path"))
             add(
@@ -315,8 +535,8 @@ object VaultActions {
                     note = "Overwrites every block of a Gen4 GTU card."
                 ) { join("hf mf gload", gloadFlag, it["pwd"], "-f $path") }
             )
-            add(simple("eload", "Load to emulator", join("hf mf eload", flag, blockOption, "-f $path")))
-            add(simple("sim", "Simulate", join("hf mf eload", flag, blockOption, "-f $path") + "; hf mf sim $flag"))
+            add(simple("eload", "Load to emulator", load, note = ev1Note))
+            add(simple("sim", "Simulate", "$load; hf mf sim $emulated", note = ev1Note))
         }
     }
 
@@ -339,7 +559,12 @@ object VaultActions {
                     ActionInput.Toggle("version", "Also write version and signature (magic NTAG 21x only)", "-e"),
                     ActionInput.Toggle("pwd", "Set the tag password from the dump (needs version/signature)", "-r")
                 ),
-                note = "By default only user pages are written."
+                note = if (type == 13) {
+                    "On Ultralight C this also writes the lock bytes (page 40), the counter (page 41) and AUTH0 " +
+                        "(page 42) from the dump. Lock and counter writes cannot be undone."
+                } else {
+                    "By default only user pages are written."
+                }
             ) {
                 if (it.containsKey("pwd") && !it.containsKey("version")) null
                 else join("hf mfu restore", it["key"], it["swap"], it["special"], it["version"], it["pwd"], "-f $path")
@@ -412,17 +637,25 @@ object VaultActions {
 
     private fun password() = ActionInput.Hex("pwd", "Current password (4 bytes, blank: none)", "-p", setOf(4))
 
-    private fun view(command: String) = simple("view", "View", command)
+    private fun view(command: String, reads: Set<ClientFormat> = ClientFormat.DUMPS) =
+        simple("view", "View", command, reads)
 
-    private fun simple(id: String, label: String, command: String) = VaultAction(id, label) { _, _ -> command }
+    private fun simple(
+        id: String,
+        label: String,
+        command: String,
+        reads: Set<ClientFormat> = ClientFormat.DUMPS,
+        note: String? = null
+    ) = VaultAction(id, label, note = note, reads = reads) { _, _ -> command }
 
     private fun write(
         id: String,
         label: String,
         inputs: List<ActionInput> = emptyList(),
         note: String? = null,
+        reads: Set<ClientFormat> = ClientFormat.DUMPS,
         command: (Map<String, String>) -> String?
-    ) = VaultAction(id, label, writesCard = true, inputs = inputs, note = note) { values, _ ->
+    ) = VaultAction(id, label, writesCard = true, inputs = inputs, note = note, reads = reads) { values, _ ->
         flags(inputs, values)?.let(command)
     }
 

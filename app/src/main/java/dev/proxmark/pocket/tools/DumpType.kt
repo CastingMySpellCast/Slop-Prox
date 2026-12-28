@@ -43,6 +43,7 @@ enum class DumpKind(val label: String) {
     KEY_DICTIONARY("Key dictionary"),
     NONCES("Nonces"),
     FLIPPER_RFID("Flipper LF key"),
+    TAGINFO("TagInfo scan"),
     PM3_SAMPLES("Signal samples"),
     TRACE("Trace"),
     SCRIPT("Script"),
@@ -74,7 +75,8 @@ object DumpType {
     private const val MAX_CONTENT_BYTES = 4L * 1024 * 1024
     private val mifareSizes = setOf(320, 1024, 1152, 2048, 4096)
     private val keyFileSizes = setOf(60, 192, 216, 384, 480)
-    private val iso15BinarySizes = setOf(2139, 2235, 2236, 2331, 2332)
+    /** Lengths of the client's ISO 15693 memory structure, the only `.bin` form it reads. */
+    val ISO15693_STRUCT_SIZES = setOf(2139, 2235, 2236, 2331, 2332)
 
     private val fileTypes = mapOf(
         "mfc v2" to DumpKind.MIFARE_CLASSIC,
@@ -180,10 +182,17 @@ object DumpType {
             "picopass" -> return format(DumpKind.ICLASS)
             "json" -> return identifyJson(bytes?.toString(Charsets.UTF_8).orEmpty())
             "nfc" -> return identifyFlipperNfc(bytes?.toString(Charsets.UTF_8).orEmpty())
-            "rfid" -> return if (bytes?.toString(Charsets.UTF_8)?.contains("Flipper RFID", ignoreCase = true) == true) {
-                format(DumpKind.FLIPPER_RFID)
-            } else {
-                DumpIdentity(DumpKind.UNKNOWN, IdentitySource.NONE)
+            // Flipper's LF keys and Bruce's tag files share the extension.
+            "rfid" -> {
+                val text = bytes?.toString(Charsets.UTF_8).orEmpty()
+                return if (text.contains("Flipper RFID", ignoreCase = true)) format(DumpKind.FLIPPER_RFID)
+                else identifyFlipperNfc(text)
+            }
+            // NXP TagInfo exports; any other text of these types is not card memory, whatever its length.
+            "xml", "txt" -> {
+                val text = bytes?.toString(Charsets.UTF_8).orEmpty()
+                return if (isTagInfo(extension, text)) DumpIdentity(DumpKind.TAGINFO, IdentitySource.CONTENT)
+                else DumpIdentity(DumpKind.UNKNOWN, IdentitySource.NONE)
             }
         }
 
@@ -208,8 +217,11 @@ object DumpType {
         return identifyBinary(bytes)
     }
 
-    private fun isKeyFileName(lower: String): Boolean =
-        lower.substringBeforeLast('.').let { stem -> Regex("""(^|[-_])keys?([-_]\d+)?$""").containsMatchIn(stem) }
+    /** `hf-mf-<UID>-key.bin`, `-key-001.bin`, and the `-key-<suffix>.bin` of `autopwn --suffix`. */
+    private fun isKeyFileName(lower: String): Boolean {
+        val stem = lower.substringBeforeLast('.')
+        return "dump" !in stem && Regex("""(^|[-_])keys?([-_][a-z0-9]+)?$""").containsMatchIn(stem)
+    }
 
     fun jsonFileType(text: String): String? =
         runCatching { JSONObject(text).optString("FileType").takeIf { it.isNotBlank() } }.getOrNull()
@@ -225,6 +237,12 @@ object DumpType {
             root.optString("type") == "calypso-dump" -> DumpIdentity(DumpKind.CALYPSO, IdentitySource.CONTENT)
             else -> DumpIdentity(DumpKind.UNKNOWN, IdentitySource.NONE)
         }
+    }
+
+    /** The marks the client's TagInfo reader looks for. */
+    private fun isTagInfo(extension: String, text: String): Boolean = when (extension) {
+        "txt" -> "** TagInfo scan" in text
+        else -> Regex("""<(scan|InfoDump)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)
     }
 
     private fun identifyFlipperNfc(text: String): DumpIdentity {
@@ -261,7 +279,7 @@ object DumpType {
                 content(DumpKind.MIFARE_CLASSIC)
             bytes.size % 4 == 0 && bytes.size in 44..1024 && hasUltralightBcc(bytes) -> content(DumpKind.MIFARE_ULTRALIGHT)
             looksLikeIclass(bytes) -> content(DumpKind.ICLASS)
-            bytes.size in iso15BinarySizes -> content(DumpKind.ISO15693)
+            bytes.size in ISO15693_STRUCT_SIZES -> content(DumpKind.ISO15693)
             bytes.size in mifareSizes -> DumpIdentity(DumpKind.MIFARE_CLASSIC, IdentitySource.SIZE)
             bytes.size == 48 -> DumpIdentity(DumpKind.T55XX, IdentitySource.SIZE)
             else -> DumpIdentity(DumpKind.UNKNOWN, IdentitySource.NONE)

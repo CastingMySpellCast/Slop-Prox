@@ -55,7 +55,10 @@ internal object TagParser {
 
     // Saved artifacts (upstream fileutils.c:583 `Saved 1024 bytes to binary file \`hf-mf-UID-dump.bin\``)
     private val savedFileRe = Regex("""(?:Saved|Wrote)[^\n`']*?(?:to\s+|file\s+)[`']?([^\s`'",)]+\.(?:bin|eml|json|mfd|trace))[`']?""", RegexOption.IGNORE_CASE)
-    private val keyFileRe = Regex("""([A-Za-z0-9_./-]+key[A-Za-z0-9_.-]*\.(?:bin|dic))""", RegexOption.IGNORE_CASE)
+    // Only the client's own key file names (hf-mf-<UID>-key.bin, -key-001.bin, -key-<suffix>.bin) and what it says
+    // it dumped: a dictionary such as mfc_default_keys.dic is not a key file and must not reach `-k`.
+    private val keyFileRe = Regex("""([A-Za-z0-9_./-]*[-_]key(?:[-_][A-Za-z0-9_.-]*)?\.bin)""", RegexOption.IGNORE_CASE)
+    private val keysDumpedRe = Regex("""Found keys have been dumped to\s+`([^`\n]+\.bin)`""", RegexOption.IGNORE_CASE)
     private val dumpFileRe = Regex("""([A-Za-z0-9_./-]+dump[A-Za-z0-9_.-]*\.(?:bin|eml|json|mfd))""", RegexOption.IGNORE_CASE)
     private val writeErrorRe = Regex("""\b(?:fail|failed|error|cannot|could\s+not|abort|timeout|no\s+tag|not\s+found)\b""", RegexOption.IGNORE_CASE)
 
@@ -126,10 +129,8 @@ internal object TagParser {
         }
         val foundDump = dumpCandidates.lastOrNull { it.endsWith(".bin", ignoreCase = true) }
             ?: dumpCandidates.lastOrNull()
-        val foundKey = keyFileRe.findAll(clean)
-            .map { it.groupValues[1] }
-            .toList()
-            .let { list -> list.lastOrNull { it.endsWith(".bin", ignoreCase = true) } ?: list.lastOrNull() }
+        val foundKey = keysDumpedRe.findAll(clean).lastOrNull()?.groupValues?.get(1)
+            ?: keyFileRe.findAll(clean).lastOrNull()?.groupValues?.get(1)
         return foundDump to foundKey
     }
 

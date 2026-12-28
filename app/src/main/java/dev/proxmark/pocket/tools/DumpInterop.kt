@@ -504,6 +504,9 @@ object DumpInterop {
         if (!file.isFile || file.length() > 128_000L) return emptyList()
         val ext = file.extension.lowercase()
         if (ext == "dic") return KeyDictionaryStore.read(file).keys
+        // Another family's dump can be exactly as long as a MIFARE one (a LEGIC 1K, say): its bytes are not keys.
+        val kind = DumpType.identify(file).kind
+        if (kind !in setOf(DumpKind.MIFARE_CLASSIC, DumpKind.MIFARE_KEY_FILE, DumpKind.UNKNOWN)) return emptyList()
 
         if (ext == "bin" && file.length().toInt() in validMfcKeyBinSizes) {
             val raw = runCatching { file.readBytes() }.getOrNull() ?: return emptyList()

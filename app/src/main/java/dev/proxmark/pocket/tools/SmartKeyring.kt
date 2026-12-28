@@ -2,6 +2,7 @@ package dev.proxmark.pocket.tools
 
 import dev.proxmark.pocket.terminal.AnsiParser
 import java.io.File
+import java.io.IOException
 import java.util.Locale
 
 data class SmartDictBuildResult(
@@ -47,14 +48,21 @@ object SmartKeyring {
         "533CB6C723F6"
     )
 
-    // Matches upstream `hf mf chk` / `fchk` / `autopwn` / `nested` / `hardnested` recovered key lines:
+    // The client's recovered key lines:
     // - `[+] found valid key [ A0A1A2A3A4A5 ]`
-    // - `| 000 |  A0A1A2A3A4A5  |  1  |  FFFFFFFFFFFF  |  1  |`
-    // - `[+] Key A: A0A1A2A3A4A5` / `Key B: FFFFFFFFFFFF`
+    // - ` 000 | 003 | A0A1A2A3A4A5 | D | ------------ | 0` (the table of chk, fchk and autopwn; `res` 0 means the
+    //   key was not found, anything else says how it was found)
+    // - `[+] UID: 11223344 Sector 01 key A [ A0A1A2A3A4A5 ]` (`hf mf elog`)
+    // - `[+] Sector 0 key A... A0A1A2A3A4A5` / `Key B: FFFFFFFFFFFF`
     private val bracketKeyRe = Regex("""found\s+(?:valid\s+)?key[^0-9A-Fa-f]{1,8}([0-9A-Fa-f]{12})\b""", RegexOption.IGNORE_CASE)
-    private val tableRowRe = Regex("""\|\s*\d{1,3}\s*\|\s*([0-9A-Fa-f]{12}|-{12})\s*\|\s*([01])\s*\|\s*([0-9A-Fa-f]{12}|-{12})\s*\|\s*([01])\s*\|""")
-    private val labeledKeyRe = Regex("""\bKey\s*[AB]\s*[:=]\s*([0-9A-Fa-f]{12})\b""", RegexOption.IGNORE_CASE)
+    private val tableRowRe = Regex(
+        """\b\d{3}\s*\|\s*\d{3}\s*\|\s*([0-9A-Fa-f]{12}|-{12})\s*\|\s*([0-9A-Z])\s*""" +
+            """\|\s*([0-9A-Fa-f]{12}|-{12})\s*\|\s*([0-9A-Z])\b"""
+    )
+    private val sectorKeyRe = Regex("""\bkey\s+[AB]\s*\[\s*([0-9A-Fa-f]{12})\s*]""", RegexOption.IGNORE_CASE)
+    private val labeledKeyRe = Regex("""\bKey\s*[AB]\s*(?::|=|\.{2,})\s*([0-9A-Fa-f]{12})\b""", RegexOption.IGNORE_CASE)
     private val validHex12 = Regex("""^[0-9A-F]{12}$""")
+    private const val SMART_HEADER = "# Proxmark Pocket auto-merged smart keyring (personal + Vault + defaults)"
 
     @Volatile private var lastSignature: String = ""
     @Volatile private var lastResult: SmartDictBuildResult? = null
@@ -72,14 +80,16 @@ object SmartKeyring {
         val defaultFile = File(dictDir, "mfc_default_keys.dic")
         val smartFile = File(dictDir, "$SMART_DICT_NAME.dic")
 
-        val vaultCandidates = pm3Dir.listFiles()
-            ?.filter { f ->
+        val vaultCandidates = pm3Dir.listFiles().orEmpty()
+            .filter { f ->
                 f.isFile && f.length() in 12L..65_536L &&
                     f.extension.lowercase(Locale.US) in setOf("bin", "mfd", "eml", "json", "nfc", "mct")
             }
-            ?.sortedByDescending { it.lastModified() }
-            ?.take(48)
-            .orEmpty()
+            .sortedByDescending { it.lastModified() }
+            .asSequence()
+            .filter(::holdsMifareKeys)
+            .take(48)
+            .toList()
 
         val sig = buildString {
             append(customFile.lastModified()).append(':').append(customFile.length()).append('|')
@@ -94,6 +104,13 @@ object SmartKeyring {
         }
 
         val ordered = LinkedHashSet<String>(4096)
+
+        // A dictionary of this name that this function did not write is the user's: keep it beside the merged one.
+        if (smartFile.isFile && !isGenerated(smartFile)) {
+            val kept = SafeFiles.uniqueFile(dictDir, "$SMART_DICT_NAME-user.dic")
+            if (!smartFile.renameTo(kept)) throw IOException("Cannot move ${smartFile.name} aside")
+            ordered.addAll(KeyDictionaryStore.read(kept).keys.filter(validHex12::matches))
+        }
 
         // 1. User & auto-harvested keys FIRST
         if (customFile.isFile) {
@@ -124,10 +141,10 @@ object SmartKeyring {
         }
 
         val content = buildString(ordered.size * 13 + 128) {
-            appendLine("# Proxmark Pocket auto-merged smart keyring (personal + Vault + defaults)")
+            appendLine(SMART_HEADER)
             for (k in ordered) appendLine(k)
         }
-        smartFile.writeText(content)
+        SafeFiles.writeAtomic(smartFile, content.toByteArray(Charsets.UTF_8))
 
         val res = SmartDictBuildResult(
             file = smartFile,
@@ -150,17 +167,28 @@ object SmartKeyring {
         }
         for (m in tableRowRe.findAll(clean)) {
             val kA = m.groupValues[1].uppercase(Locale.US)
-            val okA = m.groupValues[2] == "1"
             val kB = m.groupValues[3].uppercase(Locale.US)
-            val okB = m.groupValues[4] == "1"
-            if (okA && validHex12.matches(kA)) found.add(kA)
-            if (okB && validHex12.matches(kB)) found.add(kB)
+            if (m.groupValues[2] != "0" && validHex12.matches(kA)) found.add(kA)
+            if (m.groupValues[4] != "0" && validHex12.matches(kB)) found.add(kB)
         }
-        for (m in labeledKeyRe.findAll(clean)) {
-            found.add(m.groupValues[1].uppercase(Locale.US))
+        for (re in listOf(sectorKeyRe, labeledKeyRe)) {
+            for (m in re.findAll(clean)) found.add(m.groupValues[1].uppercase(Locale.US))
         }
         return found.toList()
     }
+
+    /**
+     * Whether keys may be collected from [file] without being asked: a MIFARE Classic dump or key file that is
+     * known to be one. Another family's dump can have the very same length, and its bytes are not keys.
+     */
+    private fun holdsMifareKeys(file: File): Boolean {
+        val identity = DumpType.identify(file)
+        return identity.kind == DumpKind.MIFARE_KEY_FILE ||
+            (identity.kind == DumpKind.MIFARE_CLASSIC && !identity.isGuess)
+    }
+
+    private fun isGenerated(file: File): Boolean =
+        runCatching { file.bufferedReader().use { it.readLine() } }.getOrNull() == SMART_HEADER
 
     /**
      * Automatically harvests newly recovered keys from saved dump/key files AND command output
@@ -175,7 +203,7 @@ object SmartKeyring {
         val harvested = LinkedHashSet<String>()
         listOfNotNull(keyFile, dumpFile).forEach { path ->
             val f = if (File(path).isAbsolute) File(path) else File(pm3Dir, path)
-            if (f.isFile) {
+            if (f.isFile && holdsMifareKeys(f)) {
                 runCatching {
                     for (k in DumpInterop.extractKeysFromFile(f)) {
                         val up = k.uppercase(Locale.US)
@@ -203,26 +231,24 @@ object SmartKeyring {
     fun findExistingVaultCard(pm3Dir: File, uidCompact: String): KnownVaultCard? {
         val cleanUid = uidCompact.replace(" ", "").uppercase(Locale.US)
         if (cleanUid.length < 8) return null
-        val files = pm3Dir.listFiles()?.filter { it.isFile } ?: return null
+        val files = pm3Dir.listFiles()?.filter { it.isFile && it.name.uppercase(Locale.US).contains(cleanUid) }
+            ?: return null
+        val kinds = files.associateWith { DumpType.identify(it).kind }
         val matchingDump = files
             .filter { f ->
-                val upper = f.name.uppercase(Locale.US)
-                upper.contains(cleanUid) &&
-                    !upper.contains("-KEY.") &&
-                    f.extension.lowercase(Locale.US) in setOf("bin", "mfd", "eml", "json", "nfc", "mct")
+                f.extension.lowercase(Locale.US) in setOf("bin", "mfd", "eml", "json", "nfc", "mct") &&
+                    kinds[f] !in setOf(DumpKind.MIFARE_KEY_FILE, DumpKind.NONCES)
             }
+            // A complete dump before a partial one, then the client's binary form, then the newest.
             .sortedWith(
-                compareByDescending<File> { it.extension.equals("bin", ignoreCase = true) }
+                compareBy<File> { it.nameWithoutExtension.contains("partial", ignoreCase = true) }
+                    .thenByDescending { it.extension.equals("bin", ignoreCase = true) }
                     .thenByDescending { it.lastModified() }
             )
             .firstOrNull() ?: return null
 
         val matchingKey = files
-            .filter { f ->
-                val upper = f.name.uppercase(Locale.US)
-                upper.contains(cleanUid) && upper.contains("KEY") &&
-                    f.extension.lowercase(Locale.US) in setOf("bin", "dic")
-            }
+            .filter { kinds[it] == DumpKind.MIFARE_KEY_FILE }
             .maxByOrNull { it.lastModified() }
 
         return KnownVaultCard(

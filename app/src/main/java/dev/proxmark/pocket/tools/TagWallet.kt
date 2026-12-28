@@ -101,9 +101,15 @@ class TagWalletStore(private val prefs: SharedPreferences) {
         }
     }.getOrDefault(emptyList())
 
+    /**
+     * Writes the whole wallet. Nothing is dropped to make room, and what this version cannot read is kept: an
+     * entry it does not understand stays in the list, and an unreadable store is set aside before being replaced.
+     */
     fun save(tags: List<SavedTag>) {
+        val stored = prefs.getString(KEY_WALLET, null)
+        val previous = stored?.let { runCatching { JSONArray(it) }.getOrNull() }
         val arr = JSONArray()
-        tags.filterNot { it.demo }.take(LIMIT).forEach { tag ->
+        tags.filterNot { it.demo }.forEach { tag ->
             arr.put(JSONObject().apply {
                 put("id", tag.id)
                 put("label", tag.label)
@@ -124,7 +130,15 @@ class TagWalletStore(private val prefs: SharedPreferences) {
                 put("savedAt", tag.savedAt)
             })
         }
-        prefs.edit().putString(KEY_WALLET, arr.toString()).apply()
+        if (previous != null) {
+            for (i in 0 until previous.length()) {
+                val item = previous.optJSONObject(i) ?: continue
+                if (parseItem(item) == null) arr.put(item)
+            }
+        }
+        val editor = prefs.edit()
+        if (stored != null && previous == null) editor.putString(KEY_UNREADABLE, stored)
+        editor.putString(KEY_WALLET, arr.toString()).apply()
     }
 
     private fun parseItem(obj: JSONObject): SavedTag? = runCatching {
@@ -159,6 +173,6 @@ class TagWalletStore(private val prefs: SharedPreferences) {
 
     companion object {
         private const val KEY_WALLET = "saved_tag_wallet"
-        const val LIMIT = 100
+        private const val KEY_UNREADABLE = "saved_tag_wallet_unreadable"
     }
 }

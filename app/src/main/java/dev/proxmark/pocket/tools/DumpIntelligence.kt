@@ -1,5 +1,6 @@
 package dev.proxmark.pocket.tools
 
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
@@ -37,6 +38,24 @@ object DumpIntelligence {
         "B0B1B2B3B4B5",
         "AABBCCDDEEFF"
     )
+
+    /**
+     * [analyze] for a saved file. The file says what it is: a LEGIC 1K is as long as a MIFARE one, so nothing is
+     * reported for another family or for a file only its length points at.
+     */
+    fun analyzeFile(file: File): DumpIntelReport? {
+        val identity = DumpType.identify(file)
+        if (identity.isGuess) return null
+        val bytes = DumpInspector.readDumpBytes(file) ?: return null
+        return when (identity.kind) {
+            DumpKind.MIFARE_CLASSIC -> DumpInspector.inspectBytes(bytes)?.let { analyzeMifareClassic(bytes, it) }
+            DumpKind.MIFARE_ULTRALIGHT -> {
+                val pages = DumpInterop.stripIcemanMfuHeaderIfPresent(bytes)
+                DumpInspector.inspectNtagBytes(pages, anySize = true)?.let { analyzeNtag(pages, it) }
+            }
+            else -> null
+        }
+    }
 
     fun analyze(bytes: ByteArray): DumpIntelReport? {
         if (bytes.isEmpty()) return null
