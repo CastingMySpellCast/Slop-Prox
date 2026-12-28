@@ -1609,7 +1609,14 @@ class SessionController(
                         lowerLast.startsWith("data ") ||
                         lowerLast.startsWith("lf sniff")
                     if (needsGraphFetch) {
-                        runCatching { session.graph() }.getOrNull()?.let { graph ->
+                        val fetched = try {
+                            session.graph()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                        fetched?.let { graph ->
                             showGraph(graph)
                             if (graph.samples.isNotEmpty() &&
                                 (lowerLast.startsWith("lf read") || lowerLast.startsWith("data load") ||
@@ -1619,6 +1626,8 @@ class SessionController(
                             }
                         }
                     }
+                    // ended by a disconnect meanwhile: the client may still be closing the old link
+                    if (execGeneration != gen) return@launch
                     onResourcesChanged?.invoke()
                     syncClientConnection(lastSubCmd)
                 }

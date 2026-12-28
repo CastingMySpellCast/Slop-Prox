@@ -5,6 +5,7 @@ import dev.proxmark.pocket.nativebridge.PM3_APP_SECRET
 import dev.proxmark.pocket.nativebridge.Pm3Client
 import dev.proxmark.pocket.nativebridge.Pm3Engine
 import dev.proxmark.pocket.nativebridge.Pm3Event
+import dev.proxmark.pocket.nativebridge.Pm3Graph
 import dev.proxmark.pocket.nativebridge.Pm3Launcher
 import dev.proxmark.pocket.nativebridge.Pm3Migration
 import dev.proxmark.pocket.nativebridge.Pm3Observer
@@ -472,6 +473,47 @@ class EngineReviewTest {
             eventually("the stop") { stops.isNotEmpty() }
         } finally {
             release.countDown()
+            controller.shutdown()
+        }
+    }
+
+    @Test
+    fun aDisconnectWhileThePlotIsFetchedIsNotUndone() {
+        val fetching = CountDownLatch(1)
+        val fetched = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val holdClose = AtomicBoolean(false)
+        val engine = object : StubEngine() {
+            override fun graph(): Pm3Graph? {
+                fetching.countDown()
+                fetched.await(10, TimeUnit.SECONDS)
+                return null
+            }
+
+            // the old link is still closing when the plot arrives
+            override fun close() {
+                if (holdClose.get()) closed.await(10, TimeUnit.SECONDS)
+                super.close()
+            }
+        }
+        val controller = SessionController(RuntimeEnvironment.getApplication(), manager(engine))
+        try {
+            eventually("startup") { controller.resourcesReady }
+            controller.connectTcp("reader", 18888)
+            eventually("the connection") { controller.hardwareConnected && !controller.busy }
+            controller.executeCommand("lf read")
+            eventually("the plot fetch") { fetching.count == 0L }
+            holdClose.set(true)
+            controller.disconnect()
+            fetched.countDown()
+            repeat(50) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            assertFalse(controller.hardwareConnected)
+        } finally {
+            fetched.countDown()
+            closed.countDown()
             controller.shutdown()
         }
     }
