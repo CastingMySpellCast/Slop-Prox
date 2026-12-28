@@ -215,8 +215,6 @@ object PhoneNfcOperations {
     private fun runIdentify(tag: Tag, onProgress: (String) -> Unit): PhoneNfcOpResult {
         onProgress("Reading tag identity…")
         var scan = PhoneNfcScanner.parseTag(tag)
-        val sb = StringBuilder(PhoneNfcScanner.toSyntheticScanOutput(scan))
-
         // Read the NDEF message from the tag when discovery did not cache it.
         if (scan.ndefPreview == null) {
             runCatching {
@@ -229,7 +227,7 @@ object PhoneNfcOperations {
                 }
             }
         }
-        scan.ndefPreview?.let { sb.appendLine(PhoneNfcScanner.ndefLine(it)) }
+        val sb = StringBuilder(PhoneNfcScanner.toSyntheticScanOutput(scan))
 
         // Probe NXP GET_VERSION (0x60) for exact NTAG213/215/216 / EV1 identification
         if ("NfcA" in scan.techNames && scan.sakHex == "00") {

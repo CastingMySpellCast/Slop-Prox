@@ -158,11 +158,7 @@ object PhoneNfcScanner {
         scan.atqaHex?.let { appendLine("[+] ATQA: $it") }
         scan.sakHex?.let { appendLine("[+]  SAK: $it") }
         appendLine("[+] ${scan.cardTypeHint}")
+        // one line whatever the tag holds; a caller that parses these lines leaves the NDEF text out
+        scan.ndefPreview?.let { appendLine("[+] NDEF: ${it.replace(Regex("\\p{Cntrl}+"), " ")}") }
     }
-
-    /**
-     * The NDEF content as one line to show. It is whatever the tag holds, so it is not part of
-     * [toSyntheticScanOutput], which is parsed.
-     */
-    fun ndefLine(preview: String): String = "[+] NDEF: " + preview.replace(Regex("\\p{Cntrl}+"), " ")
 }

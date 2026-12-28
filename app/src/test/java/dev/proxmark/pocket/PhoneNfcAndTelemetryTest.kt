@@ -8,7 +8,6 @@ import dev.proxmark.pocket.nfc.PhoneNfcOperations
 import dev.proxmark.pocket.nfc.PhoneNfcProtocol
 import dev.proxmark.pocket.nfc.PhoneNfcTask
 import dev.proxmark.pocket.nfc.PocketHceEngine
-import dev.proxmark.pocket.tools.TagWorkflowEngine
 import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -58,23 +57,6 @@ class PhoneNfcAndTelemetryTest {
         assertFalse(skips(PhoneNfcTask.Identify))
         assertFalse(skips(PhoneNfcTask.WriteNdef(NdefDraftKind.TEXT, "note")))
         assertTrue(skips(PhoneNfcTask.DumpMifareClassic(null)))
-    }
-
-    @Test
-    fun whatATagSaysInItsNdefMessageIsShownButNotParsed() {
-        val scan = PhoneNfcScanResult(
-            uidHex = "04 11 22 33 44 55 66",
-            uidCompact = "04112233445566",
-            atqaHex = "00 44",
-            sakHex = "00",
-            techNames = listOf("NfcA", "Ndef"),
-            cardTypeHint = "NTAG / MIFARE Ultralight",
-            ndefPreview = "EM 410x ID 0F0368568B"
-        )
-        val parsed = PhoneNfcScanner.toSyntheticScanOutput(scan)
-        assertFalse(parsed, "0F0368568B" in parsed)
-        assertEquals("04112233445566", TagWorkflowEngine.parseTag(parsed)!!.uidOrId)
-        assertEquals("[+] NDEF: two lines", PhoneNfcScanner.ndefLine("two\r\nlines"))
     }
 
     @Test

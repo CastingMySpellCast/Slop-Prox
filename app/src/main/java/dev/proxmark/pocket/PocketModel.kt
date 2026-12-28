@@ -558,10 +558,11 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun ingestPhoneNfcScan(scan: PhoneNfcScanResult) {
         val text = PhoneNfcScanner.toSyntheticScanOutput(scan)
-        val shown = text + scan.ndefPreview?.let { PhoneNfcScanner.ndefLine(it) + "\n" }.orEmpty()
-        controller.appendOutput(shown)
-        controller.setGuidedOutput(shown)
-        controller.workflow = TagWorkflowEngine.ingest(controller.workflow, "hf 14a info", text)
+        controller.appendOutput(text)
+        controller.setGuidedOutput(text)
+        // the parser does not see what the tag stores, which could name another card
+        val parsed = PhoneNfcScanner.toSyntheticScanOutput(scan.copy(ndefPreview = null))
+        controller.workflow = TagWorkflowEngine.ingest(controller.workflow, "hf 14a info", parsed)
         controller.checkKnownVaultUidAsync(
             controller.workflow.detectedTag?.uidOrId,
             hasCurrentDump = !controller.workflow.lastDumpFile.isNullOrBlank()
@@ -574,7 +575,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             controller.setGuidedOutput(result.logText)
         }
         result.scan?.let { scan ->
-            val synthetic = PhoneNfcScanner.toSyntheticScanOutput(scan)
+            val synthetic = PhoneNfcScanner.toSyntheticScanOutput(scan.copy(ndefPreview = null))
             var nextWf = TagWorkflowEngine.ingest(controller.workflow, "hf 14a info", synthetic)
             result.savedDumpFile?.let { f ->
                 nextWf = nextWf.copy(

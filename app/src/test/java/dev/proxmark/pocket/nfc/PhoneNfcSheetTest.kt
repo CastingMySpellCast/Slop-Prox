@@ -15,11 +15,14 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
 import dev.proxmark.pocket.MainActivity
+import dev.proxmark.pocket.PhoneNfcScanResult
+import dev.proxmark.pocket.PhoneNfcScanner
 import dev.proxmark.pocket.PocketModel
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -99,6 +102,21 @@ class PhoneNfcSheetTest {
             }
         }
         ui.runOnIdle { assertEquals(1, runs) }
+    }
+
+    @Test fun textStoredOnATagIsShownOnOneLineAndDoesNotNameTheCard() {
+        val scan = PhoneNfcScanResult(
+            "04 11 22 33 44 55 66", "04112233445566", "00 44", "00", listOf("NfcA", "Ndef"),
+            "NTAG / MIFARE Ultralight", "hf-mf-0F036856-dump.bin\r\nsecond"
+        )
+        val shown = PhoneNfcScanner.toSyntheticScanOutput(scan).lines()
+        assertTrue(shown.toString(), "[+] NDEF: hf-mf-0F036856-dump.bin second" in shown)
+        ui.runOnIdle {
+            model.ingestPhoneNfcOpResult(PhoneNfcOpResult(ok = true, headline = "", logText = "", scan = scan))
+            assertEquals("04112233445566", model.workflow.detectedTag?.uidOrId)
+            // a file name stored on the tag must not become the dump the next steps work on
+            assertNull(model.workflow.lastDumpFile)
+        }
     }
 
     @Test fun resumeIsStillOfferedAfterATapThatReadNothing() {
