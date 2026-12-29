@@ -28,6 +28,7 @@ import dev.proxmark.pocket.tools.DumpDiffResult
 import dev.proxmark.pocket.tools.DumpDocument
 import dev.proxmark.pocket.tools.DumpExportFormat
 import dev.proxmark.pocket.tools.DumpInspector
+import dev.proxmark.pocket.tools.DumpGaps
 import dev.proxmark.pocket.tools.DumpInterop
 import dev.proxmark.pocket.tools.DumpKind
 import dev.proxmark.pocket.tools.DumpType
@@ -185,6 +186,8 @@ internal fun WorkspaceInspectorSheet(
         if (saved != null) {
             dirty = false
             savedCopy = saved
+            // BIN and EML cannot say what was not read, and a JSON keeps only the list of it
+            if (source.kind == DumpKind.MIFARE_CLASSIC && source.unknown.isNotEmpty()) DumpGaps.mark(saved, source.unknown)
         }
         return saved
     }
@@ -606,8 +609,9 @@ internal fun WorkspaceInspectorSheet(
                                         leavingDraftsOut { saveAs(format, document)?.let { saved ->
                                             val identity = DumpType.identify(saved)
                                                 .copy(kind = document.kind)
-                                            pendingClone = VaultFile(saved, identity, document.bytes, document.unknown) to
-                                                cloneAction
+                                            val written = CardVault(saved.absoluteFile.parentFile!!).open(saved)
+                                                .vaultFile.copy(identity = identity)
+                                            pendingClone = written to cloneAction
                                         } }
                                     },
                                     modifier = Modifier.weight(1f),

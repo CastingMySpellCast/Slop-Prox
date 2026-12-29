@@ -842,19 +842,25 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         return file
     }
 
-    /** How many keys were added and which words were not keys, or null when the file could not be written. */
-    fun addKeysToDictionary(file: File, rawKeys: String): Pair<Int, List<String>>? {
-        val res = runCatching { KeyDictionaryStore.addKeys(file, rawKeys) }.getOrNull()
-        resourcesDirty = true
-        refreshResourcesState(force = true)
-        return res
+    /**
+     * [done] gets how many keys were added and which words were not keys, or null when the file could not be
+     * written. A big dictionary takes a while to rewrite, so not on the main thread.
+     */
+    fun addKeysToDictionary(file: File, rawKeys: String, done: (Pair<Int, List<String>>?) -> Unit = {}) {
+        editDictionary({ KeyDictionaryStore.addKeys(file, rawKeys) }, done)
     }
 
-    fun removeKeyFromDictionary(file: File, key: String): Boolean {
-        val ok = runCatching { KeyDictionaryStore.removeKey(file, key) }.getOrDefault(false)
-        resourcesDirty = true
-        refreshResourcesState(force = true)
-        return ok
+    fun removeKeyFromDictionary(file: File, key: String, done: (Boolean) -> Unit = {}) {
+        editDictionary({ KeyDictionaryStore.removeKey(file, key) }) { done(it == true) }
+    }
+
+    private fun <T> editDictionary(change: () -> T, done: (T?) -> Unit) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching(change).getOrNull() }
+            resourcesDirty = true
+            refreshResourcesState(force = true)
+            done(result)
+        }
     }
 
     /** Extracts valid MIFARE keys from a dump or `*-key.bin` file and appends them to `custom_keys.dic`. */

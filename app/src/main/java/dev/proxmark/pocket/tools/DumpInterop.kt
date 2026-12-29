@@ -343,7 +343,9 @@ object DumpInterop {
         mfuHeader: ByteArray? = null,
         unknown: Set<Int> = emptySet(),
         card: Map<String, String> = emptyMap(),
-        kind: DumpKind? = null
+        kind: DumpKind? = null,
+        /** Unread bytes the source file held a value for: written as they are, so the client loads past them. */
+        standIns: Set<Int> = emptySet()
     ): String? {
         val structured = structureOf(bytes, mfuHeader, kind) ?: return null
         val classic = structured is StructuredDump.Mifare
@@ -351,7 +353,7 @@ object DumpInterop {
             for (i in offset until offset + length) {
                 append(
                     when {
-                        i !in unknown -> "%02X".format(bytes[i].toInt() and 0xFF)
+                        i !in unknown || i in standIns -> "%02X".format(bytes[i].toInt() and 0xFF)
                         classic && isMifareKeyOffset(i) -> "FF"
                         else -> "??"
                     }
