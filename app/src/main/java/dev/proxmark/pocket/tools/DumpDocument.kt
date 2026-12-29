@@ -17,7 +17,9 @@ class DumpDocument(
     /** The source JSON, kept so that `$.Card` and other fields the editor does not show survive a save. */
     val json: String? = null,
     /** Offsets in [bytes] that the source never read. */
-    val unknown: Set<Int> = emptySet()
+    val unknown: Set<Int> = emptySet(),
+    /** Those of [unknown] that the file holds as 00 rather than marks as unread. */
+    val zeroFilled: Set<Int> = emptySet()
 ) {
     private val isUltralight get() = kind == DumpKind.MIFARE_ULTRALIGHT
     private val isMifare get() = kind == DumpKind.MIFARE_CLASSIC
@@ -55,12 +57,13 @@ class DumpDocument(
 
     /** Returns a copy holding [updated]; bytes in [edited] were set by the user and are no longer unknown. */
     fun edited(updated: ByteArray, edited: IntRange): DumpDocument = DumpDocument(
-        sourceName, kind, updated, mfuHeader, json, unknown.filterNot { it in edited && setBy(updated, it) }.toSet()
+        sourceName, kind, updated, mfuHeader, json, unknown.filterNot { it in edited && setBy(updated, it) }.toSet(),
+        zeroFilled
     )
 
     /** A copy holding [updated], in which the user typed the bytes at [offsets], whatever their values. */
     fun typed(updated: ByteArray, offsets: Set<Int>): DumpDocument =
-        DumpDocument(sourceName, kind, updated, mfuHeader, json, unknown - offsets)
+        DumpDocument(sourceName, kind, updated, mfuHeader, json, unknown - offsets, zeroFilled - offsets)
 
     /**
      * A block or page, and each field of a sector trailer, is applied as a whole. One left as it was stays
@@ -251,9 +254,12 @@ class DumpDocument(
                 is StructuredDump.T55xx -> DumpKind.T55XX
                 else -> return null
             }
+            val zeros = if (resolved == DumpKind.MIFARE_CLASSIC) {
+                DumpInspector.unreadClassic(parsed.bytes) - parsed.unknown
+            } else emptySet()
             return DumpDocument(
                 file.name, resolved, parsed.bytes,
-                header.takeIf { resolved == DumpKind.MIFARE_ULTRALIGHT }, json, parsed.unknown
+                header.takeIf { resolved == DumpKind.MIFARE_ULTRALIGHT }, json, parsed.unknown + zeros, zeros
             )
         }
 

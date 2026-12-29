@@ -149,11 +149,13 @@ private fun Entry(controller: PassportController, connect: @Composable () -> Uni
         Body(Modifier, content = {
             Note("Reads a passport or ID chip with the MRZ or CAN its holder provides. Everything stays on this phone.")
             if (controller.needsReader) {
+                Spacer(Modifier.height(Space.gap))
                 Banner(
                     "Reading a chip needs a Proxmark3; this app cannot do it with the phone's own NFC. " +
                         "Saved reads below still open.",
                     icon = R.drawable.ic_info
                 )
+                Spacer(Modifier.height(Space.gap))
                 connect()
             }
             SectionTitle("Fill from the data page")

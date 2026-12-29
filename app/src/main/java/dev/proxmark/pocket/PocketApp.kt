@@ -253,8 +253,8 @@ private fun Shell(app: AppScope, pageStates: SaveableStateHolder, back: () -> Un
                                 }
                             }
                         }
-                        // The Phone NFC page has its own, with more about it.
-                        if (page != Page.PHONE_NFC) dev.proxmark.pocket.nfc.HceActiveBanner()
+                        // On every page: it stays in view however far the page is scrolled.
+                        dev.proxmark.pocket.nfc.HceActiveBanner()
                     } }
                 },
                 bottomBar = { if (!wide && !nested) BottomMenu(model) }

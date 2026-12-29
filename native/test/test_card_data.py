@@ -32,6 +32,7 @@ sys.dont_write_bytecode = True
 
 from pm3sim import core  # noqa: E402
 import pm3sim.mifare  # noqa: E402,F401  the ISO 14443-A select
+from pm3sim import ultralight  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "app/build/pm3-host"
@@ -225,7 +226,7 @@ def serve_card(test, card):
             conn, _ = server.accept()
         except OSError:
             return
-        core.serve(core.Device(hf=card, log=False), conn)
+        core.serve(core.Device(hf=card, log=os.environ.get("SIM_LOG") == "1"), conn)
 
     threading.Thread(target=run, daemon=True).start()
     return f"tcp:127.0.0.1:{server.getsockname()[1]}"
@@ -298,6 +299,57 @@ class IclassView(Base):
         code, output, _ = self.client("-c", "hf iclass view -f ic.bin")
         self.assertSurvived(code, output)
         self.assertRegex(output, r"254/0xFE \| FE FE")
+
+
+class UltralightWrites(Base):
+    """What `hf mfu restore` and `wipe` write, upstream's fixes after the pin."""
+
+    def tag(self, pages=45, version="0004040201000f03"):
+        tag = ultralight.Ultralight(pages, version, "e1101200")
+        tag.written, tag.attempts = [], []
+        write = tag.write
+
+        def record(page, data):
+            tag.written.append(page)
+            return write(page, data)
+
+        tag.write = record
+        return tag
+
+    def dump(self, tag):
+        header = tag.version + bytes(3) + bytes([len(tag.pages) - 1]) + bytes(32) + bytes(12)
+        (self.home / "dump.bin").write_bytes(header + b"".join(bytes([0x5A] * 4) if 4 <= i else bytes(page)
+                                                              for i, page in enumerate(tag.pages)))
+
+    def run_on(self, tag, command):
+        code, output, _ = self.client("-p", serve_card(self, tag), "-c", command)
+        self.assertSurvived(code, output)
+        return output
+
+    def test_restore_writes_the_user_memory_only(self):
+        tag = self.tag()
+        self.dump(tag)
+        output = self.run_on(tag, "hf mfu restore -f dump.bin")
+        self.assertEqual(tag.written, list(range(4, 40)), output)
+
+    def test_restore_of_a_plain_ultralight_writes_every_user_page(self):
+        tag = self.tag(16, None)
+        header = bytes(11) + bytes([15]) + bytes(44)
+        (self.home / "dump.bin").write_bytes(header + b"".join(map(bytes, tag.pages[:4])) + bytes([0x5A] * 48))
+        output = self.run_on(tag, "hf mfu restore -f dump.bin")
+        self.assertEqual(tag.written, list(range(4, 16)), output)
+
+    def test_restore_with_a_wrong_password_writes_nothing(self):
+        tag = self.tag()
+        self.dump(tag)
+        output = self.run_on(tag, "hf mfu restore -f dump.bin -k 01020304")
+        self.assertEqual(tag.attempts, [], output)  # each try counts against a limited tag
+
+    def test_wipe_leaves_the_tag_writable(self):
+        tag = self.tag()
+        output = self.run_on(tag, "hf mfu wipe -k FFFFFFFF")
+        self.assertIn(4, tag.written, output)
+        self.assertEqual(tag.pages[41][3], 0xFF, output)  # AUTH0: no page is protected
 
 
 class Windows(Base):
