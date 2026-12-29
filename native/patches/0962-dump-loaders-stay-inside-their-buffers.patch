@@ -1,0 +1,153 @@
+diff --git a/client/src/cmdhfmfdes.c b/client/src/cmdhfmfdes.c
+index a70a3aa..b6743a1 100644
+--- a/client/src/cmdhfmfdes.c
++++ b/client/src/cmdhfmfdes.c
+@@ -9958,7 +9958,6 @@ static int CmdHF14ADesELoad(const char *Cmd) {
+ 
+     if (dlen != sizeof(desfire_dump_t)) {
+         PrintAndLogEx(ERR, "`" _YELLOW_("%s") "` is not a DESFire card dump", filename);
+-        desfire_dump_free(dump);
+         free(dump);
+         return PM3_EINVARG;
+     }
+@@ -10198,7 +10197,6 @@ static int CmdHF14ADesView(const char *Cmd) {
+ 
+     if (dlen != sizeof(desfire_dump_t)) {
+         PrintAndLogEx(ERR, "`" _YELLOW_("%s") "` is not a DESFire card dump", filename);
+-        desfire_dump_free(dump);
+         free(dump);
+         return PM3_EINVARG;
+     }
+diff --git a/client/src/cmdnfc.c b/client/src/cmdnfc.c
+index 43c497d..b9404df 100644
+--- a/client/src/cmdnfc.c
++++ b/client/src/cmdnfc.c
+@@ -125,7 +125,10 @@ static int CmdNfcDecode(const char *Cmd) {
+                 && bytes_read != MIFARE_MINI_MAX_BYTES) {
+ 
+             // convert plain or old mfu format to new format
+-            if (convert_mfu_dump_format(&dump, &bytes_read, verbose) == PM3_SUCCESS) {
++            int converted = convert_mfu_dump_format(&dump, &bytes_read, verbose);
++            // a short file is moved to a longer buffer even when it is not converted
++            tmp = dump;
++            if (converted == PM3_SUCCESS && bytes_read >= MFU_DUMP_PREFIX_LENGTH + (4 * 4)) {
+                 tmp = dump + MFU_DUMP_PREFIX_LENGTH + (4 * 4);
+                 bytes_read -= MFU_DUMP_PREFIX_LENGTH + (4 * 4);
+             }
+diff --git a/client/src/fileutils.c b/client/src/fileutils.c
+index cfa7369..aadae13 100644
+--- a/client/src/fileutils.c
++++ b/client/src/fileutils.c
+@@ -2629,11 +2629,33 @@ static size_t hexstream_to_bytes(FILE *f, const char *head, bool more, uint8_t *
+     return cnt;
+ }
+ 
+-int loadFileNFC_safe(const char *preferredName, void *data, size_t maxdatalen, size_t *datalen, nfc_df_e ft) {
++// The NFC and JSON loaders fill whole tag structures, whatever the size of the
++// buffer the caller has for its kind of tag.  They work on a copy with room for
++// any of them, and only what fits is handed back.
++#define LOADER_ROOM (64 * 1024)
++
++static uint8_t *loader_copy(const void *data, size_t maxdatalen) {
++    uint8_t *copy = calloc(MAX(maxdatalen, LOADER_ROOM), 1);
++    if (copy == NULL) {
++        PrintAndLogEx(WARNING, "Failed to allocate memory");
++        return NULL;
++    }
++    memcpy(copy, data, maxdatalen);
++    return copy;
++}
+ 
+-    if (data == NULL) {
+-        return PM3_EINVARG;
++static int loader_done(const char *fn, void *data, size_t maxdatalen, size_t *datalen, uint8_t *copy, int res) {
++    memcpy(data, copy, maxdatalen);
++    free(copy);
++    if (*datalen > maxdatalen) {
++        PrintAndLogEx(FAILED, "`" _YELLOW_("%s") "` holds %zu bytes, expected at most %zu", fn, *datalen, maxdatalen);
++        *datalen = 0;
++        return PM3_EMALLOC;
+     }
++    return res;
++}
++
++static int load_nfc(const char *preferredName, void *data, size_t maxdatalen, size_t *datalen, nfc_df_e ft) {
+ 
+     *datalen = 0;
+     int retval = PM3_SUCCESS;
+@@ -2866,7 +2888,8 @@ int loadFileNFC_safe(const char *preferredName, void *data, size_t maxdatalen, s
+             }
+ 
+             // the number is the file's: it may be negative or far past the buffer
+-            if (pageno < 0 || (size_t)pageno >= (maxdatalen - MFU_DUMP_PREFIX_LENGTH) / MFU_BLOCK_SIZE) {
++            if (pageno < 0 || (size_t)pageno >= maxdatalen / MFU_BLOCK_SIZE ||
++                    MFU_DUMP_PREFIX_LENGTH + ((size_t)pageno + 1) * MFU_BLOCK_SIZE > maxdatalen) {
+                 continue;
+             }
+ 
+@@ -2976,6 +2999,19 @@ int loadFileNFC_safe(const char *preferredName, void *data, size_t maxdatalen, s
+     return retval;
+ }
+ 
++int loadFileNFC_safe(const char *preferredName, void *data, size_t maxdatalen, size_t *datalen, nfc_df_e ft) {
++    if (data == NULL) {
++        return PM3_EINVARG;
++    }
++    *datalen = 0;
++    uint8_t *copy = loader_copy(data, maxdatalen);
++    if (copy == NULL) {
++        return PM3_EMALLOC;
++    }
++    int res = load_nfc(preferredName, copy, maxdatalen, datalen, ft);
++    return loader_done(preferredName, data, maxdatalen, datalen, copy, res);
++}
++
+ static int load_file_sanity(char *s, uint32_t datalen, int i, size_t len) {
+     if (len == 0) {
+         PrintAndLogEx(DEBUG, "WARNING: json %s block %d has zero-length data", s, i);
+@@ -3022,11 +3058,7 @@ static int json15_load_field(json_t *root, const char *path, uint8_t *dst, size_
+     return PM3_EFILE;
+ }
+ 
+-int loadFileJSONex(const char *preferredName, void *data, size_t maxdatalen, size_t *datalen, bool verbose, void (*callback)(json_t *)) {
+-
+-    if (data == NULL) {
+-        return PM3_EINVARG;
+-    }
++static int load_json(const char *preferredName, void *data, size_t maxdatalen, size_t *datalen, bool verbose, void (*callback)(json_t *)) {
+ 
+     *datalen = 0;
+     int retval = PM3_SUCCESS;
+@@ -3063,6 +3095,12 @@ int loadFileJSONex(const char *preferredName, void *data, size_t maxdatalen, siz
+     char ctype[100] = {0};
+     JsonLoadStr(root, "$.FileType", ctype);
+ 
++    // the DESFire image holds pointers, which no other kind of file may write
++    if (maxdatalen == sizeof(desfire_dump_t) && strcmp(ctype, "mfdes v1") != 0) {
++        retval = PM3_ESOFT;
++        goto out;
++    }
++
+     // Proxmark3 settings file.  Nothing to do except call the callback function
+     if (!strcmp(ctype, "settings")) {
+         goto out;
+@@ -4133,6 +4171,19 @@ out:
+     return retval;
+ }
+ 
++int loadFileJSONex(const char *preferredName, void *data, size_t maxdatalen, size_t *datalen, bool verbose, void (*callback)(json_t *)) {
++    if (data == NULL) {
++        return PM3_EINVARG;
++    }
++    *datalen = 0;
++    uint8_t *copy = loader_copy(data, maxdatalen);
++    if (copy == NULL) {
++        return PM3_EMALLOC;
++    }
++    int res = load_json(preferredName, copy, maxdatalen, datalen, verbose, callback);
++    return loader_done(preferredName, data, maxdatalen, datalen, copy, res);
++}
++
+ int loadFileJSONroot(const char *preferredName, void **proot, bool verbose) {
+     char *path;
+     int res = searchFile(&path, RESOURCES_SUBDIR, preferredName, ".json", false);
