@@ -179,6 +179,42 @@ class SessionFirmwareTest {
     }
 
     @Test
+    fun aHalfWrittenBootromStaysSaidUntilAFlashGoesThrough() {
+        val manager = context.getSystemService(UsbManager::class.java)
+        fun reader(id: Int) = usbDevice(id, 0x9AC4, 0x4B8F, interfaces = 2, productName = "proxmark3")
+        val first = reader(1)
+        shadowOf(manager).addOrUpdateUsbDevice(first, true)
+        val job = FlashJob(FlashSource.Files(listOf(image)), FlashOptions(unlockBootloader = true), FirmwareTarget.Current)
+        fun run(): FirmwareStatus.Outcome {
+            controller.flashFirmware(job)
+            return finished()
+        }
+        client.output = "[+]  0x00100000..0x001001ff [0x200 / 1 blocks]\n[!!] Error writing block 0 of 1\n"
+        client.status = 1
+        assertTrue(run().message.contains("Do not unplug"))
+
+        // no reader found: still not a reason to pull the cable
+        shadowOf(manager).removeUsbDevice(first)
+        val gone = run()
+        assertTrue(gone.message, "Do not unplug" in gone.message && "Plug the reader in" in gone.message)
+        assertEquals(listOf(NextStep.RETRY), gone.next)
+
+        // it is a new device to Android now, and one that says nothing
+        shadowOf(manager).addOrUpdateUsbDevice(reader(2), true)
+        client.output = "[!!] Could not get device info\n"
+        val silent = run()
+        assertTrue(silent.message, "Do not unplug" in silent.message && "Replug it" !in silent.message)
+
+        client.output = "[+] All done\n"
+        client.status = 0
+        val done = run()
+        assertTrue(done.message, done.ok)
+        client.output = "[!!] Could not get device info\n"
+        client.status = 1
+        assertFalse(run().message.contains("Do not unplug"))
+    }
+
+    @Test
     fun anIpv6ReaderIsBracketed() {
         controller.runOneShot(Pm3OneShot.RebootToBootloader, FirmwareTarget.Tcp("::1", 4321), "", 0)
         finished()
