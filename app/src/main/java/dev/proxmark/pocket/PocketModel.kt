@@ -366,7 +366,13 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var pyScripts by mutableStateOf<List<String>>(emptyList())
         private set
     var hostToolNames by mutableStateOf<List<String>>(emptyList())
+        internal set
+    /** False until the list has been read, so an empty one is not taken for "none". */
+    var hostToolsListed by mutableStateOf(false)
         private set
+    /** The host tool last started and where its output begins, so its sheet can be reopened. */
+    var lastHostRun: Pair<String, Long>? = null
+        internal set
     var sampleTraces by mutableStateOf<List<dev.proxmark.pocket.tools.SampleTrace>>(emptyList())
         private set
     var savedDumps by mutableStateOf<List<String>>(emptyList())
@@ -495,6 +501,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             cmdScripts = snap.cmd
             pyScripts = snap.py
             hostToolNames = snap.tools
+            hostToolsListed = true
             sampleTraces = snap.samples
             savedDumps = snap.dumps
             savedKeys = snap.keys
@@ -896,9 +903,16 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun importWorkspaceFile(name: String, bytes: ByteArray): File? {
         val safeName = CardVault.safeName(name, "imported.bin")
-        return runCatching { cardVault().import(workspacePath, name, bytes) }
+        // a key list imported at the top belongs where Key Dictionaries looks
+        val folder = if (workspacePath.isEmpty() && safeName.endsWith(".dic", ignoreCase = true)) "dictionaries"
+            else workspacePath
+        return runCatching {
+            if (folder != workspacePath) File(Pm3Resources.pm3Dir(getApplication()), folder).mkdirs()
+            cardVault().import(folder, name, bytes)
+        }
             .onSuccess { saved ->
                 if (saved.name != safeName) vaultNotice = "$safeName already exists, so the import is ${saved.name}."
+                else if (folder != workspacePath) vaultNotice = "${saved.name} is now under Key Dictionaries."
                 resourcesDirty = true
                 refreshResourcesState(force = true)
             }
@@ -1630,6 +1644,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
      */
     fun runHostTool(binary: String, args: List<String>) {
         if (busy) return
+        lastHostRun = binary to outputTotalChars
         controller.runHostTool(binary, args, ::log)
     }
 
@@ -1711,6 +1726,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                         else -> {
                             val r = session.execute("hw tune") {}
                             if (!r.ok && r.output.isBlank()) throw IOException(r.error ?: "Antenna test failed")
+                            // a tune that got no answer must not be kept as two dead antennas
+                            if (!ReportParser.hasAntennaReading(r.output)) {
+                                throw IOException("The antenna test got no reading. Check the connection and try again.")
+                            }
                             controller.ingestHardwareOutput("hw tune", r.output)
                             ReportParser.parseAntenna(deviceName, r.output, false)
                         }

@@ -100,6 +100,13 @@ object ReportParser {
     private fun verdictText(verdict: String) = if (verdict == "ok") verdict
     else "$verdict: take tags off the antenna, move away from metal and test again"
 
+    /** Whether [rawOutput] holds a result of `hw tune` at all: a verdict or a voltage. */
+    fun hasAntennaReading(rawOutput: String): Boolean {
+        val clean = AnsiParser.stripAnsi(rawOutput)
+        return listOf(lfVerdictRe, hfVerdictRe, upstream125, upstream134, upstreamHf, upstreamOpt)
+            .any { it.containsMatchIn(clean) }
+    }
+
     fun parseAntenna(device: String, rawOutput: String, demo: Boolean): Report {
         val clean = AnsiParser.stripAnsi(rawOutput)
         fun mv(re: Regex): Int =

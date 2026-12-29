@@ -383,6 +383,13 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                         StandaloneSection(current, platform, !model.busy) { mode ->
                             confirmFlash(FlashSource.Standalone(platform.id, mode))
                         }
+                    } else {
+                        // so that the next step is in sight under a long list of boards
+                        Section("Flash bundled firmware") {
+                            Button(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth()) {
+                                Text("Choose your hardware above first")
+                            }
+                        }
                     }
                 }
 
