@@ -94,7 +94,7 @@ internal fun GuidedWorkflowSection(
                         color = colorScheme.onPrimaryContainer
                     )
                     Text(
-                        if (model.connected) "Hold card on HF (flat) or LF (coil) antenna — next steps adapt automatically."
+                        if (model.connected) "Hold the card flat on the reader. The next steps follow from what it finds."
                         else "Tap Phone NFC to read/dump HF cards directly, or connect a Proxmark for HF+LF.",
                         style = typography.bodySmall,
                         color = colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
@@ -152,7 +152,7 @@ internal fun GuidedWorkflowSection(
                     onClick = { model.openPhoneNfcSuite() },
                     modifier = Modifier.weight(1.25f),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
-                ) { Text("NFC Suite", maxLines = 1, fontSize = 11.sp) }
+                ) { Text("Phone NFC", maxLines = 1, fontSize = 11.sp) }
             }
         }
     }
@@ -606,7 +606,7 @@ private fun DetectedTagBanner(
                     }
                     AssistChip(
                         onClick = onSyncKeys,
-                        label = { Text("Sync keys → .dic", fontSize = 11.sp) }
+                        label = { Text("Save keys to my list", fontSize = 11.sp) }
                     )
                 }
                 if (!keySyncNotice.isNullOrBlank()) {

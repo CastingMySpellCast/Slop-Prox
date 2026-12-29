@@ -275,7 +275,8 @@ fun Commands(
             nextSteps.forEach { step ->
                 AssistChip(
                     onClick = {
-                        if (step.isDestructive && step.phoneNfcKind == null) pendingStep = step
+                        if (step.needsReader && !model.connected) connect()
+                        else if (step.isDestructive && step.phoneNfcKind == null) pendingStep = step
                         else model.executeGuidedStep(step)
                     },
                     label = {
@@ -291,44 +292,10 @@ fun Commands(
     }
 
     pendingStep?.let { step ->
-        AlertDialog(
-            onDismissRequest = { pendingStep = null },
-            title = { Text("Confirm ${step.title}?") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!step.placementPrompt.isNullOrBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = colorScheme.primaryContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                step.placementPrompt,
-                                Modifier.padding(10.dp),
-                                style = typography.bodySmall,
-                                color = colorScheme.onPrimaryContainer
-                            )
-                        }
-                    }
-                    Text(
-                        step.warning ?: "This command writes or erases tag memory:",
-                        style = typography.bodySmall,
-                        color = if (step.warning != null) colorScheme.error else colorScheme.onSurface
-                    )
-                    Text(step.command, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingStep = null }) { Text("Cancel") }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val chosen = step
-                    pendingStep = null
-                    model.executeGuidedStep(chosen)
-                }) { Text("Run", color = colorScheme.error) }
-            }
-        )
+        ConfirmWriteDialog(
+            PendingWrite(step.title, step.command, step.placementPrompt, switchToTerminal = false, guidedStep = step),
+            model
+        ) { pendingStep = null }
     }
 
     // Command & live stdin input bar
@@ -524,7 +491,7 @@ fun Commands(
                             contentPadding = PaddingValues(horizontal = 8.dp)
                         ) { Text("Send Enter", fontSize = 12.sp) }
                     }
-                    if (model.cancelRequested) {
+                    if (forceResetArmed(model.cancelRequested)) {
                         TextButton(
                             onClick = model::forceDisconnect,
                             contentPadding = PaddingValues(horizontal = 8.dp)
@@ -641,8 +608,10 @@ fun Commands(
                     )
                 }
                 Spacer(Modifier.height(8.dp))
+                // not where Stop just was until the stop has had its chance
+                val armed = forceResetArmed(model.cancelRequested)
                 when {
-                    model.busy && model.cancelRequested ->
+                    model.busy && armed ->
                         Action("Force Reset", R.drawable.ic_stop, model::forceDisconnect)
                     model.busy -> Action("Stop", R.drawable.ic_stop, model::cancel)
                     model.connected -> Action("Run " + kind.command, R.drawable.ic_play_arrow, model::runCheck)

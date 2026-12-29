@@ -348,7 +348,7 @@ internal fun WorkspaceInspectorSheet(
                                 else -> "Added $added new key(s) to custom_keys.dic."
                             }
                         },
-                        label = { Text("Sync keys → .dic") }
+                        label = { Text("Save keys to my list") }
                     )
                 }
                 val vaultFile = loaded?.first

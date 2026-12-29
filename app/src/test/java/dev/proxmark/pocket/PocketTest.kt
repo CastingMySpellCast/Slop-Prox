@@ -725,7 +725,7 @@ class PocketTest {
         assertFalse(ui.activity.isFinishing)
 
         // Phone NFC and saved files don't use the reader. Back returns to the command without asking.
-        open("NFC Suite")
+        open("Phone NFC")
         assertEquals(Page.PHONE_NFC, model.page)
         back()
         ui.onNodeWithText("Stop the command?").assertDoesNotExist()

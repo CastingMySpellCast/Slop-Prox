@@ -65,9 +65,10 @@ object PhoneNfcScanner {
         mfcSizeBytes == 1024 || sakHex == "08" || "MifareClassic" in techNames -> "MIFARE Classic 1K"
         ulType == MifareUltralight.TYPE_ULTRALIGHT_C -> "MIFARE Ultralight C"
         ulType == MifareUltralight.TYPE_ULTRALIGHT || sakHex == "00" -> "NTAG / MIFARE Ultralight"
+        // Type B speaks ISO-DEP as well, so it is told apart first.
+        "NfcB" in techNames -> "ISO 14443-B"
         sakHex == "20" || "IsoDep" in techNames -> "ISO 14443-4 smartcard"
         "NfcV" in techNames -> "ISO 15693"
-        "NfcB" in techNames -> "ISO 14443-B"
         "NfcF" in techNames -> "FeliCa"
         else -> "ISO 14443-A Tag"
     }

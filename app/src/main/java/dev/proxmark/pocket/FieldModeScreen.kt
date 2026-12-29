@@ -658,7 +658,7 @@ private fun FieldDetectedCard(
                     }
                     AssistChip(
                         onClick = onSyncKeys,
-                        label = { Text("Sync keys → .dic", fontSize = 11.sp) }
+                        label = { Text("Save keys to my list", fontSize = 11.sp) }
                     )
                 }
                 if (!keySyncNotice.isNullOrBlank()) {
@@ -958,15 +958,13 @@ private fun FieldThumbDock(
         // Standalone Phone NFC Thumb Dock (100% functional with zero Proxmark)
         chips = listOf(
             DockAction("DESFire/EMV", onClick = phoneNfc(PhoneNfcTask.ProbeDesfireEmv)),
-            DockAction("ISO 15693", onClick = phoneNfc(PhoneNfcTask.DumpIso15693)),
-            DockAction("Write / HCE", onClick = onOpenPhoneNfcSuite)
+            DockAction("ISO 15693", onClick = phoneNfc(PhoneNfcTask.DumpIso15693))
         ) + pages
         scan = DockAction("SCAN NFC", weight = 1.6f, onClick = phoneNfc(PhoneNfcTask.Identify))
         beside = DockAction("Dump MFC", onClick = phoneNfc(PhoneNfcTask.DumpMifareClassic(null)))
         more = listOf(
             DockAction("Dump NTAG", onClick = phoneNfc(PhoneNfcTask.DumpNtagUltralight(null))),
-            DockAction("Write / Clone", onClick = onOpenPhoneNfcSuite),
-            DockAction("HCE / APDU", weight = 0.9f, textSize = 11.sp, onClick = onOpenPhoneNfcSuite)
+            DockAction("Write & more", onClick = onOpenPhoneNfcSuite)
         )
     }
     // a phone on its side has no height for three rows
