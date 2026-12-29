@@ -288,7 +288,11 @@ fun Commands(
                             )
                         }
                     }
-                    Text("This command writes or erases tag memory:", style = typography.bodySmall)
+                    Text(
+                        step.warning ?: "This command writes or erases tag memory:",
+                        style = typography.bodySmall,
+                        color = if (step.warning != null) colorScheme.error else colorScheme.onSurface
+                    )
                     Text(step.command, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
                 }
             },

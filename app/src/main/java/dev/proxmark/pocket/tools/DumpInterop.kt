@@ -35,6 +35,10 @@ object DumpInterop {
     private const val ICEMAN_MFU_PREFIX_BYTES = 56
     /** JSON field listing byte offsets that were never read, for the ones `??` cannot mark. The client ignores it. */
     const val UNREAD_FIELD = "PocketUnreadBytes"
+    private val mifareDumpSizes = setOf(320, 1024, 1152, 2048, 4096)
+    /** Far beyond any Flipper key: keeps a hostile file from filling the memory or the screen. */
+    private const val MAX_RFID_TEXT = 65_536
+    private const val MAX_RFID_DATA = 256
     private val validNtagBodySizes = setOf(64, 80, 164, 168, 180, 192, 224, 240, 304, 540, 924, 936)
 
     /** Length of the client's `mfu_dump_t` header at the start of [bytes], or 0 when there is none. */
@@ -45,6 +49,8 @@ object DumpInterop {
         val pagesFieldMatches = (bytes[11].toInt() and 0xFF) == body / 4 - 1
         val present = (pagesFieldMatches && (bccAfterHeader || !DumpType.hasUltralightBcc(bytes))) ||
             (body in validNtagBodySizes && bccAfterHeader)
+        // A MIFARE Classic dump whose manufacturer byte 11 happens to fit is not an Ultralight with a header.
+        if (bytes.size in mifareDumpSizes && !bccAfterHeader) return 0
         return if (present) ICEMAN_MFU_PREFIX_BYTES else 0
     }
 
@@ -90,11 +96,20 @@ object DumpInterop {
         return runs.joinToString(",") { if (it.first == it.last) "${it.first}" else "${it.first}-${it.last}" }
     }
 
-    fun parseRanges(text: String, size: Int): Set<Int> = buildSet {
-        for (part in text.split(',')) {
-            val first = part.substringBefore('-').trim().toIntOrNull() ?: continue
-            val last = part.substringAfter('-').trim().toIntOrNull() ?: continue
-            for (offset in maxOf(0, first)..minOf(last, size - 1)) add(offset)
+    fun parseRanges(text: String, size: Int): Set<Int> {
+        // a BitSet, so that a file repeating a range over the whole dump thousands of times costs little
+        val marked = java.util.BitSet()
+        for (part in text.splitToSequence(',')) {
+            val first = maxOf(0, part.substringBefore('-').trim().toIntOrNull() ?: continue)
+            val last = minOf(part.substringAfter('-').trim().toIntOrNull() ?: continue, size - 1)
+            if (first <= last) marked.set(first, last + 1)
+        }
+        return buildSet {
+            var offset = marked.nextSetBit(0)
+            while (offset >= 0) {
+                add(offset)
+                offset = marked.nextSetBit(offset + 1)
+            }
         }
     }
 
@@ -178,7 +193,7 @@ object DumpInterop {
 
     /** Parses Flipper Zero `.rfid` LF key files into structured credentials with ready-to-run Proxmark3 clone/sim commands. */
     fun parseFlipperRfid(text: String): FlipperRfidCard? {
-        if (!text.contains("Flipper RFID", ignoreCase = true)) return null
+        if (text.length > MAX_RFID_TEXT || !text.contains("Flipper RFID", ignoreCase = true)) return null
         var keyType: String? = null
         var data: String? = null
         for (rawLine in text.lineSequence()) {
@@ -192,7 +207,7 @@ object DumpInterop {
         val kt = keyType?.takeIf { it.isNotBlank() } ?: return null
         val d = data?.takeIf { it.isNotBlank() } ?: return null
         val compact = d.replace(" ", "").replace(":", "")
-        if (!compact.all { it in '0'..'9' || it in 'A'..'F' }) return null
+        if (compact.length > MAX_RFID_DATA || !compact.all { it in '0'..'9' || it in 'A'..'F' }) return null
 
         val type = kt.lowercase()
         val (clone, sim) = flipperCommands(type, compact)
@@ -285,8 +300,8 @@ object DumpInterop {
                 continue
             }
             val sec = currentSector ?: continue
-            val cleaned = line.replace(" ", "")
-            if (cleaned.length == 32) sectors.getValue(sec).add(cleaned)
+            // A damaged line keeps its place and reads as unknown, or the blocks after it would move up.
+            sectors.getValue(sec).add(line.replace(" ", ""))
         }
         if (sectors.isEmpty()) return null
         val maxSec = sectors.keys.maxOrNull() ?: return null
@@ -530,9 +545,11 @@ object DumpInterop {
      * - a `.dic` text keylist
      */
     fun extractKeysFromFile(file: File): List<String> {
-        if (!file.isFile || file.length() > 128_000L) return emptyList()
+        if (!file.isFile) return emptyList()
         val ext = file.extension.lowercase()
-        if (ext == "dic") return KeyDictionaryStore.read(file).keys
+        // dictionaries are read line by line, and the bundled MIFARE one is larger than any dump
+        if (ext == "dic") return if (file.length() > 4_000_000L) emptyList() else KeyDictionaryStore.read(file).keys
+        if (file.length() > 128_000L) return emptyList()
         // Another family's dump can be exactly as long as a MIFARE one (a LEGIC 1K, say): its bytes are not keys.
         val kind = DumpType.identify(file).kind
         if (kind !in setOf(DumpKind.MIFARE_CLASSIC, DumpKind.MIFARE_KEY_FILE, DumpKind.UNKNOWN)) return emptyList()

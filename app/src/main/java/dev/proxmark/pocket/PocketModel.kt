@@ -361,6 +361,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         private set
     var workspaceEntries by mutableStateOf<List<WorkspaceEntry>>(emptyList())
         private set
+    /** Unsaved edits of the open dump, kept here so that turning the phone does not drop them. */
+    internal var previewEdits = InspectorEdits()
+        private set
     var previewFile by mutableStateOf<WorkspaceEntry?>(null)
         private set
     /** A vault message for the user: a rename on import, a refused name, a failed write. */
@@ -664,13 +667,15 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             openWorkspaceDir(entry.relativePath)
             return
         }
+        previewEdits = InspectorEdits()
         previewFile = entry
         previewBytes = null
         previewDumpSummary = null
         previewStructuredDump = null
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) {
-                val text = Pm3Resources.formatPreview(entry.file)
+                // the file may be gone or unreadable by now
+                val text = runCatching { Pm3Resources.formatPreview(entry.file) }.getOrDefault("Could not read this file.")
                 val bytes = DumpInspector.readDumpBytes(entry.file)
                 val structured = DumpInspector.inspectAnyFile(entry.file)
                 Triple(text, bytes, structured)
@@ -685,6 +690,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closePreview() {
+        previewEdits = InspectorEdits()
         previewFile = null
         previewContent = ""
         previewBytes = null

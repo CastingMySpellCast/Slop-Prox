@@ -2,6 +2,9 @@ package dev.proxmark.pocket
 
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
@@ -43,13 +46,16 @@ class DumpEditorSheetTest {
         for (sector in 0 until 16) trailer.copyInto(bytes, (sector * 4 + 3) * 16)
     }
 
+    private val edits = InspectorEdits()
+    private var shown by mutableStateOf(true)
+
     private fun open() {
         val folder = Pm3Resources.pm3Dir(ApplicationProvider.getApplicationContext()).apply { mkdirs() }
         val file = File(folder, "hf-mf-04112233-dump.bin").apply { writeBytes(dump()) }
         val entry = WorkspaceEntry(file.name, file.name, file, false, file.length(), file.lastModified())
         ui.setContent {
             MaterialTheme {
-                WorkspaceInspectorSheet(
+                if (shown) WorkspaceInspectorSheet(
                     entry = entry,
                     rawContent = "",
                     initialBytes = dump(),
@@ -61,12 +67,30 @@ class DumpEditorSheetTest {
                     onSaveModifiedDump = { _, _, _ -> null },
                     onSyncKeysToDictionary = { 0 },
                     onWriteViaPhoneNfc = { _, bytes, _, _, _ -> written = bytes },
+                    edits = edits,
                     onRunCommand = {}
                 )
             }
         }
         // the file is read off the main thread
         ui.waitUntil(10_000) { ui.onAllNodesWithText("Restore to card").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** Turning the phone builds the screen again around the same model. */
+    @Test fun unsavedEditsOutliveTheScreen() {
+        open()
+        ui.onNode(hasText("Edit") and isSelectable()).performClick()
+        ui.onNode(hasSetTextAction() and hasText("4-byte UID")).performScrollTo().performTextReplacement("0A0B0C0D")
+        press("Apply UID")
+
+        ui.runOnIdle { shown = false }
+        ui.runOnIdle { shown = true }
+        ui.waitForIdle()
+
+        ui.onNodeWithText("Restore to card").assertDoesNotExist()
+        press("Close")
+        ui.onNodeWithText("Discard your edits?").assertExists()
+        assertEquals(0x0A.toByte(), edits.document!!.bytes[0])
     }
 
     private fun press(text: String) = ui.onNodeWithText(text).performScrollTo().performClick()

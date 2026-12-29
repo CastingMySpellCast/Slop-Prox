@@ -27,6 +27,10 @@ data class ParsedDictionary(
  */
 object KeyDictionaryStore {
     private val validKeyLengths = setOf(8, 10, 12, 16, 24, 32, 48)
+    /** One char per byte, so that rewriting a file never changes a comment saved in another encoding. */
+    private val BYTES = Charsets.ISO_8859_1
+    /** The UTF-8 byte order mark, as [BYTES] reads it. */
+    private const val UTF8_BOM = "\u00EF\u00BB\u00BF"
     private val safeNameRegex = Regex("[^a-zA-Z0-9._-]")
 
     private data class CachedSummary(
@@ -56,7 +60,7 @@ object KeyDictionaryStore {
     fun normalizeKey(raw: String): String? {
         var start = 0
         var end = raw.length
-        while (start < end && raw[start] <= ' ') start++
+        while (start < end && (raw[start] <= ' ' || raw[start] == '\uFEFF')) start++
         while (end > start && raw[end - 1] <= ' ') end--
         if (end - start >= 2 && raw[start] == '0' && (raw[start + 1] == 'x' || raw[start + 1] == 'X')) {
             start += 2
@@ -128,7 +132,7 @@ object KeyDictionaryStore {
             file.bufferedReader(Charsets.UTF_8).use { reader ->
                 while (true) {
                     val rawLine = reader.readLine() ?: break
-                    val trimmed = rawLine.trim()
+                    val trimmed = rawLine.removePrefix("\uFEFF").trim()
                     if (trimmed.isEmpty()) continue
                     if (trimmed.startsWith("#")) {
                         if (keys.isEmpty()) comments += trimmed
@@ -183,7 +187,7 @@ object KeyDictionaryStore {
                 }
             }
         if (additions.isNotEmpty() || !file.exists()) {
-            val current = if (file.exists()) file.readText(Charsets.UTF_8) else ""
+            val current = if (file.exists()) file.readText(BYTES) else ""
             val separator = if (current.isEmpty() || current.endsWith("\n")) "" else "\n"
             write(file, current + separator + additions.joinToString("") { "$it\n" })
         }
@@ -196,11 +200,11 @@ object KeyDictionaryStore {
     private fun removeLocked(file: File, key: String): Boolean {
         val norm = normalizeKey(key) ?: return false
         if (!file.isFile) return false
-        val current = file.readText(Charsets.UTF_8)
+        val current = file.readText(BYTES)
         // Split after each newline so every kept line keeps its own ending.
         val lines = current.split(Regex("(?<=\n)"))
         val next = lines.filterNot { line ->
-            val trimmed = line.trim()
+            val trimmed = line.removePrefix(UTF8_BOM).trim()
             !trimmed.startsWith("#") && normalizeKey(trimmed.substringBefore('#')) == norm
         }
         if (next.size == lines.size) return false
@@ -210,7 +214,7 @@ object KeyDictionaryStore {
 
     private fun write(file: File, content: String) {
         file.parentFile?.mkdirs()
-        SafeFiles.writeAtomic(file, content.toByteArray(Charsets.UTF_8))
+        SafeFiles.writeAtomic(file, content.toByteArray(BYTES))
         summaryCache.remove(file.absolutePath)
     }
 }

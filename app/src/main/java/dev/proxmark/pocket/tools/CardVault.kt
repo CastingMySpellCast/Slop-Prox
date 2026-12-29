@@ -227,8 +227,19 @@ class CardVault(root: File) {
             DumpKind.DESFIRE_KEYS, DumpKind.MIFARE_PLUS_KEYS, DumpKind.HID_CREDENTIAL
         )
 
+        /** Room for the `-001` of a taken name within the 255 bytes a file system allows. */
+        private const val MAX_NAME = 200
+
         /** Letters, digits, `. _ -` only: nothing the client could read as a second command, and not hidden. */
         fun safeName(name: String, fallback: String): String =
-            name.replace(Regex("[^a-zA-Z0-9._-]"), "_").trimStart('.').ifBlank { fallback }
+            shortened(name.replace(Regex("[^a-zA-Z0-9._-]"), "_").trimStart('.'), MAX_NAME).ifBlank { fallback }
+
+        /** [name] cut to [max] characters from the end of its stem: the extension says how to read the file. */
+        internal fun shortened(name: String, max: Int): String {
+            if (name.length <= max) return name
+            val dot = name.lastIndexOf('.')
+            val extension = if (dot > 0 && name.length - dot <= 16) name.substring(dot) else ""
+            return name.take(max - extension.length) + extension
+        }
     }
 }

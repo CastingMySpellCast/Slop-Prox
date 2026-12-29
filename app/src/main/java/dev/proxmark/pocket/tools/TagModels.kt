@@ -137,8 +137,14 @@ data class NextStepAction(
     val isPrimary: Boolean = false,
     val isDestructive: Boolean = false,
     val phoneNfcKind: PhoneNfcStepKind? = null,
-    val fileArg: String? = null
+    val fileArg: String? = null,
+    /** The risk the confirmation names, for a step that is not a plain write. */
+    val warning: String? = null
 )
+
+/** What the client says about trying passwords on a T55x7. */
+const val T55XX_CHK_WARNING = "Trying passwords can brick a T55x7 that has no password set."
+
 
 data class DeviceCapabilities(
     val isPm5: Boolean = false,

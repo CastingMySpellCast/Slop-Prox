@@ -84,8 +84,9 @@ object ScriptLibrary {
      */
     fun sanitizedScriptName(rawName: String, kind: ScriptKind): String {
         val base = rawName.substringAfterLast('/').substringAfterLast('\\')
-            .removeSuffix(".${kind.extension}")
+            .let { if (it.endsWith(".${kind.extension}", ignoreCase = true)) it.dropLast(kind.extension.length + 1) else it }
             .let { UNSAFE.replace(it, "_") }
+            .take(120)
             .trim('_', '.', '-')
         val safeBase = base.ifBlank { "script" }
         return "$safeBase.${kind.extension}"
