@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import dev.proxmark.pocket.ui.CheckRow
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -891,10 +892,7 @@ private fun MifareDumpEditor(
 private fun IrreversibleNotice(warnings: List<String>, accepted: Boolean, onAccept: (Boolean) -> Unit) {
     if (warnings.isEmpty()) return
     warnings.forEach { Text(it, style = typography.labelSmall, color = colorScheme.error) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked = accepted, onCheckedChange = onAccept)
-        Text("I understand", style = typography.labelMedium)
-    }
+    CheckRow("I understand", accepted, onAccept)
 }
 
 @Composable

@@ -306,3 +306,17 @@ fun Sheet(title: String, dismiss: () -> Unit, content: @Composable ColumnScope.(
         }
     }
 }
+
+/** A checkbox and its words as one control, so a tap on either works and a screen reader names it. */
+@Composable
+fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier,
+             detail: String? = null) {
+    Row(modifier.toggleable(checked, role = Role.Checkbox, onValueChange = onChange).heightIn(min = 48.dp)
+        .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked, onCheckedChange = null, Modifier.padding(start = 2.dp, end = 10.dp))
+        Column(Modifier.weight(1f, fill = false)) {
+            Text(label, style = typography.bodyMedium)
+            if (detail != null) Note(detail)
+        }
+    }
+}

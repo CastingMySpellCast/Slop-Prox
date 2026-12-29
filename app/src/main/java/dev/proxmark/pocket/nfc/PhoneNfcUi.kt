@@ -1,5 +1,8 @@
 package dev.proxmark.pocket.nfc
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
+import dev.proxmark.pocket.ui.CheckRow
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -532,7 +535,8 @@ internal fun PhoneNfcTaskSheet(
                     when (val cur = activeTask) {
                         is PhoneNfcTask.DumpMifareClassic -> {
                             Row(
-                                Modifier.fillMaxWidth(),
+                                Modifier.fillMaxWidth().toggleable(cur.exhaustiveKeyB, enabled = progress == null, role = Role.Switch,
+                                    onValueChange = { sheet.task = cur.copy(exhaustiveKeyB = it) }),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(Modifier.weight(1f)) {
@@ -547,15 +551,14 @@ internal fun PhoneNfcTaskSheet(
                                 Switch(
                                     checked = cur.exhaustiveKeyB,
                                     enabled = progress == null,
-                                    onCheckedChange = { checked ->
-                                        sheet.task = cur.copy(exhaustiveKeyB = checked)
-                                    }
+                                    onCheckedChange = null
                                 )
                             }
                         }
                         is PhoneNfcTask.WriteMifareClassic -> {
                             Row(
-                                Modifier.fillMaxWidth(),
+                                Modifier.fillMaxWidth().toggleable(cur.writeBlock0Cuid, enabled = progress == null, role = Role.Switch,
+                                    onValueChange = { sheet.task = cur.copy(writeBlock0Cuid = it) }),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(Modifier.weight(1f)) {
@@ -569,13 +572,12 @@ internal fun PhoneNfcTaskSheet(
                                 Switch(
                                     checked = cur.writeBlock0Cuid,
                                     enabled = progress == null,
-                                    onCheckedChange = { checked ->
-                                        sheet.task = cur.copy(writeBlock0Cuid = checked)
-                                    }
+                                    onCheckedChange = null
                                 )
                             }
                             Row(
-                                Modifier.fillMaxWidth(),
+                                Modifier.fillMaxWidth().toggleable(cur.writeTrailers, enabled = progress == null, role = Role.Switch,
+                                    onValueChange = { sheet.task = cur.copy(writeTrailers = it) }),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(Modifier.weight(1f)) {
@@ -589,9 +591,7 @@ internal fun PhoneNfcTaskSheet(
                                 Switch(
                                     checked = cur.writeTrailers,
                                     enabled = progress == null,
-                                    onCheckedChange = { checked ->
-                                        sheet.task = cur.copy(writeTrailers = checked)
-                                    }
+                                    onCheckedChange = null
                                 )
                             }
                         }
@@ -770,20 +770,10 @@ private fun MfcWriteConfigSheet(
                         )
                     }
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = writeBlock0, onCheckedChange = { writeBlock0 = it })
-                    Column(Modifier.weight(1f)) {
-                        Text("Write Block 0 UID (Gen2 / CUID magic card)", style = typography.bodyMedium)
-                        Text("Copies manufacturer block & UID onto direct-write CUID cards.", style = typography.bodySmall, color = colorScheme.onSurfaceVariant)
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = writeTrailers, onCheckedChange = { writeTrailers = it })
-                    Column(Modifier.weight(1f)) {
-                        Text("Write Sector Trailers (Keys & Access Bits)", style = typography.bodyMedium)
-                        Text("Validated against NXP complement bits before every write to prevent bricking.", style = typography.bodySmall, color = colorScheme.onSurfaceVariant)
-                    }
-                }
+                CheckRow("Write Block 0 UID (Gen2 / CUID magic card)", writeBlock0, { writeBlock0 = it }, Modifier.fillMaxWidth(),
+                    detail = "Copies manufacturer block & UID onto direct-write CUID cards.")
+                CheckRow("Write Sector Trailers (Keys & Access Bits)", writeTrailers, { writeTrailers = it }, Modifier.fillMaxWidth(),
+                    detail = "Validated against NXP complement bits before every write to prevent bricking.")
                 val chosen = mfcFiles[selectedIdx.coerceIn(mfcFiles.indices)]
                 Button(
                     onClick = {
