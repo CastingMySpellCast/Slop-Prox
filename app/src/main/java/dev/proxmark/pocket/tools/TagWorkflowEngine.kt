@@ -652,7 +652,8 @@ object TagWorkflowEngine {
                             id = "mf_step1_csave",
                             stepBadge = "Step 1 · Instant Dump",
                             title = "Dump Gen1A Card via Backdoor",
-                            subtitle = "Gen1A magic backdoor detected — dumps all sectors in ~1 second without cracking.",
+                            subtitle = replaces?.let { "$it " }.orEmpty() +
+                                "Gen1A magic backdoor detected — dumps all sectors in ~1 second without cracking.",
                             command = "hf mf csave $sizeFlag",
                             placementPrompt = "Keep the Gen1A card steady on the HF (flat) antenna.",
                             isPrimary = primaryAvailable,
@@ -671,7 +672,7 @@ object TagWorkflowEngine {
                         id = "mf_step1_autopwn",
                         stepBadge = "Step 1 · Read card",
                         title = "Crack Keys & Dump Card",
-                        subtitle = prngNote,
+                        subtitle = replaces?.let { "$it " }.orEmpty() + prngNote,
                         command = "hf mf autopwn $sizeFlag -f ${SmartKeyring.SMART_DICT_NAME}",
                         // asks first: the dump it saves takes the place of the one waiting to be written
                         isDestructive = replaces != null,
@@ -771,7 +772,7 @@ object TagWorkflowEngine {
                         id = "mfu_dump",
                         stepBadge = "Step 1 · Dump",
                         title = "Dump All Tag Pages",
-                        subtitle = "Read every memory page and save a copy on this phone.",
+                        subtitle = replaces?.let { "$it " }.orEmpty() + "Read every memory page and save a copy on this phone.",
                         command = "hf mfu dump",
                         placementPrompt = "Keep the ${tag.title} tag on the HF (flat) antenna.",
                         isPrimary = !written && replaces == null,
