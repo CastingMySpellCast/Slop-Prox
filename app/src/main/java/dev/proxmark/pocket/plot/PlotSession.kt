@@ -29,6 +29,9 @@ interface PlotClient {
 
     /** The client's plot, refreshed from it when it is idle. */
     suspend fun export(): Pm3Graph?
+
+    /** The client ended: asking it anything would start an empty one. */
+    val stopped: Boolean get() = false
 }
 
 data class PlotMessage(val text: String, val error: Boolean)
@@ -96,6 +99,8 @@ class PlotSession(
     fun open() {
         message = null
         isOpen = true
+        // the window then shows the trace it still holds
+        if (client.stopped) return
         if (client.demo) {
             scope.launch { client.export()?.let(::accept) }
         } else {

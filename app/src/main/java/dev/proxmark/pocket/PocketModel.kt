@@ -426,6 +426,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     )
 
     init {
+        controller.onOutcome = { notice = Notice(it, null, {}) }
         controller.onResourcesChanged = {
             resourcesDirty = true
             refreshResourcesState(force = true)
@@ -1757,6 +1758,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             // Detach UI callbacks cleanly while keeping active hardware connections,
             // running RF/flash coroutines, live terminal buffer, and FGS alive!
             controller.onResourcesChanged = null
+            controller.onOutcome = null
             controller.onLastConnectionSaved = null
             controller.onRequestUsbPermission = null
             controller.onDemoExited = null
