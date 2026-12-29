@@ -262,7 +262,7 @@ object DumpType {
     }
 
     private fun identifyEml(text: String): DumpIdentity {
-        val rows = text.lineSequence().map { it.trim().replace(" ", "") }
+        val rows = text.removePrefix("\uFEFF").lineSequence().map { it.trim().replace(" ", "") }
             .filter { it.isNotEmpty() && !it.startsWith("#") }.toList()
         val bytes = DumpInspector.parseEmlBytes(text) ?: return DumpIdentity(DumpKind.UNKNOWN, IdentitySource.NONE)
         val width = rows.map { it.length / 2 }.distinct().singleOrNull()

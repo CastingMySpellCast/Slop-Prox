@@ -279,7 +279,7 @@ object DumpInspector {
     }
 
     fun parseEmlBytes(text: String): ByteArray? {
-        val hex = text.lineSequence()
+        val hex = text.removePrefix("\uFEFF").lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("#") }
             .joinToString("")
