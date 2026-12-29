@@ -106,6 +106,10 @@ data class ProxTool(
  * Every action executes through the embedded native Iceman client and streams to Terminal.
  */
 object ToolCatalog {
+    private val sizeLabels = mapOf(
+        "" to "Auto", "--1k" to "1K", "--2k" to "2K", "--4k" to "4K", "--mini" to "Mini (320 bytes)"
+    )
+
     /** The client takes raw hex or facility code with card number, never both and never neither. */
     private fun hidCredential(values: Map<String, String>): String? {
         val raw = !values["raw"].isNullOrBlank()
@@ -189,7 +193,7 @@ object ToolCatalog {
             "Smart Keyring + darkside, nested, staticnested, multi-core ARM NEON hardnested & full dump",
             ToolCategory.HF, "MIFARE Classic",
             params = listOf(
-                ToolParam("size", "Card size", "", defaultValue = "", choices = listOf("", "--1k", "--2k", "--4k", "--mini")),
+                ToolParam("size", "Card size", "", defaultValue = "", choices = listOf("", "--1k", "--2k", "--4k", "--mini"), choiceLabels = sizeLabels),
                 ToolParam("dict", "Key dictionary", "-f", placeholder = SmartKeyring.SMART_DICT_NAME, defaultValue = SmartKeyring.SMART_DICT_NAME, fileKind = ParamFileKind.DICTIONARY),
                 ToolParam("key", "Known key (hex)", "-k", placeholder = "FFFFFFFFFFFF")
             ),
@@ -200,7 +204,7 @@ object ToolCatalog {
             "Test a key dictionary against all sectors of a MIFARE Classic card",
             ToolCategory.HF, "MIFARE Classic",
             params = listOf(
-                ToolParam("size", "Card size", "", defaultValue = "--1k", choices = listOf("--1k", "--2k", "--4k", "--mini")),
+                ToolParam("size", "Card size", "", defaultValue = "--1k", choices = listOf("--1k", "--2k", "--4k", "--mini"), choiceLabels = sizeLabels),
                 ToolParam("dict", "Dictionary file", "-f", defaultValue = "mfc_default_keys", fileKind = ParamFileKind.DICTIONARY),
                 ToolParam("dump", "Save found keys", "--dump", defaultValue = "true", isFlagOnly = true)
             )
@@ -210,7 +214,7 @@ object ToolCatalog {
             "Dump all sectors using a recovered key file",
             ToolCategory.HF, "MIFARE Classic",
             params = listOf(
-                ToolParam("size", "Card size (1K unless chosen)", "", choices = listOf("--1k", "--2k", "--4k", "--mini")),
+                ToolParam("size", "Card size (1K unless chosen)", "", choices = listOf("--1k", "--2k", "--4k", "--mini"), choiceLabels = sizeLabels),
                 ToolParam("keys", "Key file", "-k", placeholder = "hf-mf-UID-key.bin", fileKind = ParamFileKind.KEY),
                 ToolParam("out", "Output filename", "-f", placeholder = "dump_name")
             )
@@ -220,7 +224,7 @@ object ToolCatalog {
             "Write a saved dump onto a card (Gen2 / CUID or standard card), with the sector keys from its key file",
             ToolCategory.HF, "MIFARE Classic",
             params = listOf(
-                ToolParam("size", "Card size", "", defaultValue = "--1k", choices = listOf("--1k", "--2k", "--4k", "--mini")),
+                ToolParam("size", "Card size", "", defaultValue = "--1k", choices = listOf("--1k", "--2k", "--4k", "--mini"), choiceLabels = sizeLabels),
                 ToolParam("file", "Dump file", "-f", placeholder = "hf-mf-UID-dump.bin", required = true, fileKind = ParamFileKind.DUMP),
                 // without -k the client looks for a file named after the card on the reader
                 ToolParam("keys", "Key file of the dump", "-k", placeholder = "hf-mf-UID-key.bin", required = true, fileKind = ParamFileKind.KEY),
@@ -234,7 +238,7 @@ object ToolCatalog {
             "Write a full dump directly to a Gen1A magic MIFARE Classic card",
             ToolCategory.HF, "MIFARE Classic",
             params = listOf(
-                ToolParam("size", "Card size of the dump (1K unless chosen)", "", choices = listOf("--1k", "--2k", "--4k", "--mini")),
+                ToolParam("size", "Card size of the dump (1K unless chosen)", "", choices = listOf("--1k", "--2k", "--4k", "--mini"), choiceLabels = sizeLabels),
                 ToolParam("file", "Dump file (.bin/.eml)", "-f", placeholder = "hf-mf-UID-dump.bin", required = true, fileKind = ParamFileKind.DUMP)
             ),
             destructive = true,
@@ -257,7 +261,7 @@ object ToolCatalog {
             "Copy a saved dump into the reader's emulator memory, ready to simulate",
             ToolCategory.HF, "MIFARE Classic",
             params = listOf(
-                ToolParam("size", "Card size of the dump (1K unless chosen)", "", choices = listOf("--1k", "--2k", "--4k", "--mini")),
+                ToolParam("size", "Card size of the dump (1K unless chosen)", "", choices = listOf("--1k", "--2k", "--4k", "--mini"), choiceLabels = sizeLabels),
                 ToolParam("file", "Dump file", "-f", placeholder = "hf-mf-UID-dump.bin", required = true, fileKind = ParamFileKind.DUMP)
             )
         ),
@@ -266,7 +270,7 @@ object ToolCatalog {
             "Emulate the card in the reader's emulator memory (load a dump into it first). Stop ends it",
             ToolCategory.HF, "MIFARE Classic",
             params = listOf(
-                ToolParam("size", "Card size", "", defaultValue = "--1k", choices = listOf("--1k", "--2k", "--4k", "--mini")),
+                ToolParam("size", "Card size", "", defaultValue = "--1k", choices = listOf("--1k", "--2k", "--4k", "--mini"), choiceLabels = sizeLabels),
                 ToolParam("uid", "UID (optional)", "-u", placeholder = "01020304")
             )
         ),
@@ -362,7 +366,8 @@ object ToolCatalog {
             "Emulate an ISO 14443-A UID on the HF antenna",
             ToolCategory.HF, "ISO / iCLASS / Smart",
             params = listOf(
-                ToolParam("type", "Type (1=MIFARE, 2=Ultralight, 4=ISO14443-4)", "-t", defaultValue = "1", choices = listOf("1", "2", "3", "4")),
+                ToolParam("type", "Card type to pretend to be", "-t", defaultValue = "1", choices = listOf("1", "2", "3", "4"),
+                    choiceLabels = mapOf("1" to "MIFARE 1K", "2" to "Ultralight", "3" to "DESFire", "4" to "ISO 14443-4")),
                 ToolParam("uid", "UID (hex)", "--uid", placeholder = "01020304", required = true)
             )
         ),
@@ -782,7 +787,9 @@ object ToolCatalog {
             "Run ASK / FSK / PSK / NRZ demodulation on the current sample buffer",
             ToolCategory.SCRIPTS, "NFC & Data",
             params = listOf(
-                ToolParam("mod", "Modulation", "", defaultValue = "--ab", choices = listOf("--ab", "--ar", "--am", "--fs", "--p1", "--p2", "--nr"))
+                ToolParam("mod", "Modulation", "", defaultValue = "--ab", choices = listOf("--ab", "--ar", "--am", "--fs", "--p1", "--p2", "--nr"),
+                    choiceLabels = mapOf("--ab" to "ASK Biphase", "--ar" to "ASK raw", "--am" to "ASK Manchester",
+                        "--fs" to "FSK", "--p1" to "PSK1", "--p2" to "PSK2", "--nr" to "NRZ"))
             ),
             requiresDevice = false
         ),

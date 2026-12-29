@@ -114,7 +114,7 @@ internal fun ToolParamDialog(
         mutableStateOf(followDump(tool, model, defaults))
     }
     val built = tool.buildCommand(values)
-    val problems = tool.problems(values)
+    val problems = tool.problems(values) + listOfNotNull(wrongDump(tool, model, values))
     val needsReader = tool.requiresDevice && !model.connected
 
     /** A picked or typed dump brings its card size and its key file with it. */
@@ -228,7 +228,8 @@ internal fun ToolParamDialog(
                             ) {
                                 model.filesForParam(param.fileKind)
                                     .filter { param.fileKind != ParamFileKind.DUMP || fitsTool(tool, model, it) }
-                                    .take(12)
+                                    // every dictionary: the user's own come after the bundled ones
+                                    .take(if (param.fileKind == ParamFileKind.DICTIONARY) Int.MAX_VALUE else 12)
                             }
                             if (fileChoices.isNotEmpty()) {
                                 val pickCaption = when (param.fileKind) {
@@ -295,6 +296,16 @@ internal fun ToolParamDialog(
             }
         }
     }
+}
+
+/** The client writes another family's dump as if it fitted, block 0 included. */
+private fun wrongDump(tool: ProxTool, model: PocketModel, values: Map<String, String>): String? {
+    val name = tool.params.firstOrNull { it.fileKind == ParamFileKind.DUMP }
+        ?.let { values[it.id] }?.trim().orEmpty()
+    if (name.isEmpty() || fitsTool(tool, model, name)) return null
+    val wanted = if (tool.id.startsWith("hf_mfu_")) DumpKind.MIFARE_ULTRALIGHT else DumpKind.MIFARE_CLASSIC
+    val found = DumpType.identify(model.vaultPath(name)).kind
+    return "${name.substringAfterLast('/')} is a ${found.label} dump, not ${wanted.label}"
 }
 
 /** Whether [name] can be what [tool] works on; a file that cannot be identified is left to the user. */

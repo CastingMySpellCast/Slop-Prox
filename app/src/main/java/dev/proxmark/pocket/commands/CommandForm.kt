@@ -142,6 +142,12 @@ object CommandFormParser {
         var used = false
     }
 
+    // the client's `arg_litn("v", "verbose", 0, 2, ...)`
+    private val verboseTwice = setOf(
+        "lf nedap auth", "hf 14a ndefread", "hf mf ndefread", "hf fido reg", "hf fido make", "hf fido assert",
+        "lf em 4x05 view", "hf mfp initp", "hf mfp ndefread"
+    )
+
     fun parse(doc: CommandDoc): CommandForm {
         val entries = doc.options.map { it.trim() }.filter { it.isNotEmpty() }.map { entry(it) }.toMutableList()
         val problems = mutableListOf<String>()
@@ -180,6 +186,11 @@ object CommandFormParser {
             entry.required = required
             entry.repeatable = repeat
             entry.position = positions++
+        }
+
+        // these count -v twice, which their usage lines do not show
+        if (doc.name in verboseTwice && find("-v") != null) {
+            entries += Entry(OptionKind.FLAG, listOf("-vv"), help = "Even more detail").also { it.used = true }
         }
 
         val tokens = usageTokens(doc.usage)

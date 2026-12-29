@@ -11,7 +11,7 @@ data class CommandLine(
 
 object CommandLineBuilder {
     /** Commands that read their arguments themselves: the rest of the line is passed on as typed. */
-    private val rawArguments = setOf("script run", "data rawdemod")
+    private val rawArguments = setOf("script run", "data rawdemod", "reveng")
     private val hexDigits = Regex("[0-9A-Fa-f]*")
     private val integer = Regex("""[+-]?(\d+|0[xX][0-9A-Fa-f]+)""")
     private val decimal = Regex("""[+-]?\d+(\.\d+)?""")
@@ -31,7 +31,8 @@ object CommandLineBuilder {
 
         for (option in form.options.sortedBy { if (it.kind == OptionKind.POSITIONAL) it.position else -1 }) {
             if (option.kind == OptionKind.NOTE) continue
-            val entered = values[option.key].orEmpty().map { it.trim() }.filter { it.isNotEmpty() }
+            val entered = values[option.key].orEmpty().map { it.trim() }
+                .map { if (passThrough) it else unquoted(it) }.filter { it.isNotEmpty() }
             val name = if (option.kind == OptionKind.POSITIONAL) option.placeholder else option.flag
             if (entered.isEmpty()) {
                 if (option.required) errors += "$name is required"
@@ -78,6 +79,8 @@ object CommandLineBuilder {
             if (chosen > 1) errors += "Pick only one ${group.title.lowercase()}"
             if (chosen == 0 && group.required) errors += "Pick a ${group.title.lowercase()}"
         }
+        // "-v -vv" would be three, one more than the client takes
+        if ("-vv" in words) words.remove("-v")
         // a value such as -1 would otherwise be read as an option
         if (dashArgument) words += "--"
         val line = (words + arguments + raw).joinToString(" ")
@@ -90,6 +93,13 @@ object CommandLineBuilder {
      * every ";", quoted or not, and control characters act on the terminal it reads from.
      */
     fun unsafe(value: String): Boolean = value.any { it == ';' || (it.isISOControl() && it != '\t') }
+
+    // the help's examples write quotes around values with spaces; they are not part of the value
+    private fun unquoted(value: String): String {
+        val quote = value.firstOrNull()?.takeIf { it == '"' || it == '\'' } ?: return value
+        val inner = value.drop(1).dropLast(1)
+        return if (value.length >= 2 && value.last() == quote && quote !in inner) inner else value
+    }
 
     /** [value] as the client's argument splitter reads it back, or null when it cannot be written. */
     fun quote(value: String): String? {

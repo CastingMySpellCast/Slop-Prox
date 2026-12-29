@@ -107,6 +107,9 @@ data class VaultFile(
 )
 
 object VaultActions {
+    private const val SCRIPT_WARNING =
+        "A script can do anything the reader can, including writing to or wiping what is on it. " +
+            "Run it only if you know what it does."
     const val KEYS_FROM_DUMP = "@dump"
     const val KEYS_CLIENT_DEFAULT = "@default"
 
@@ -361,7 +364,9 @@ object VaultActions {
                     inputs = listOf(ActionInput.Choice("protocol", "Protocol", TRACE_PROTOCOLS, "raw"))
                 ) { values, _ -> "trace load -f $path; trace list -1 -t ${values["protocol"] ?: "raw"}" }
             )
-            DumpKind.SCRIPT -> listOf(simple("run", "Run script", "script run $path"))
+            DumpKind.SCRIPT -> listOf(
+                VaultAction("run", "Run script", caution = SCRIPT_WARNING) { _, _ -> "script run $path" }
+            )
             DumpKind.CALYPSO, DumpKind.CRYPTORF, DumpKind.SETTINGS, DumpKind.UNKNOWN -> emptyList()
         }
     }

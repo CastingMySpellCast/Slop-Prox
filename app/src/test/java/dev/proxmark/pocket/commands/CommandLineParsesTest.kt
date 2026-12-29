@@ -61,6 +61,14 @@ class CommandLineParsesTest {
         val absent = mutableListOf<String>()
         var lines = 0
         for (name in catalog.commands.keys) {
+            // reveng reads its own command line and has no help the form could be read from;
+            // the line the browser sends for it is run instead
+            if (name == "reveng") {
+                val form = CommandFormParser.parse(catalog.commands.getValue(name))
+                val built = CommandLineBuilder.build(form, mapOf(form.options.single().key to listOf("-D")))
+                if (!run(built.line).contains("CRC-", ignoreCase = true)) problems += "$name: ${built.line} listed no models"
+                continue
+            }
             // as the browser does it: the client's own help is what the form is made of
             val read = CommandFormParser.parseHelp(name, run("$name -h"))
             if (read == null) {
