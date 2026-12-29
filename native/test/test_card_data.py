@@ -1223,6 +1223,17 @@ class Scripts(Base):
         self.assertNotIn("invalid option", output, output[-2000:])
         self.assertEqual([*range(8, 24), 42, 41, 40], written, output[-3000:])
 
+    def test_ntag_3d_stops_at_a_tag_without_its_password(self):
+        tag = ultralight.Ultralight(45, "0004040201000f03", "e1101200")     # factory password
+        tag.attempts = []
+        code, output, _ = self.client(
+            "-p", serve_card(self, tag), "-c",
+            "script run hf_ntag_3d -u 04112233445566 -c 46 -m 50 -p 5448 -s 4555 -l 200")
+        self.assertSurvived(code, output)
+        self.assertEqual([8], tag.attempts, output[-3000:])
+        self.assertIn("writing page 8 failed", output)
+        self.assertNotIn("Done", output)
+
     def legic(self, status):
         offsets = []
 
@@ -1353,7 +1364,6 @@ print('packed ' .. packed:gsub('.', function(c) return string.format('%02x', c:b
         self.assertIn("packed fffefffdfffcfffffffbfffffffafffffffffffffff9fffffffffffffff8",
                       self.run_commands(f"script run {script}"))
 
-    @unittest.skipUnless(os.path.exists("/proc/self/status"), "needs /proc")
     def test_the_amiibo_restore_finds_its_key_without_errors(self):
         source = (BUILD / "share/luascripts/hf_mfu_amiibo_restore.lua").read_text()
         search = re.search(r"tmp, tmp2, (core\.search_file.*)\)\)$", source, re.M).group(1)
@@ -1363,6 +1373,7 @@ print('packed ' .. packed:gsub('.', function(c) return string.format('%02x', c:b
         self.assertRegex(output, r"key at\s+\S*key_retail\.bin")
         self.assertNotIn("can't find", output)
 
+    @unittest.skipUnless(os.path.exists("/proc/self/status"), "needs /proc")
     def test_programs_started_with_a_shell_escape_get_sigpipe(self):
         output = self.run_commands("!grep SigIgn /proc/self/status")
         ignored = int(re.search(r"SigIgn:\s*([0-9a-f]+)", output).group(1), 16)
