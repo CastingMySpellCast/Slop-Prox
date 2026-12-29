@@ -313,7 +313,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     val hapticRadarEnabled get() = controller.hapticRadarEnabled
     val autopwnStage get() = controller.autopwnStage
     val lastDumpIntel
-        get() = controller.lastDumpIntel?.takeIf { workflow.lastDumpFile != null || workflow.lastHfDump != null }
+        get() = controller.lastDumpIntel?.takeIf {
+            // the advice is about one card: the saved one is only spoken of over a card of its kind
+            workflow.lastDumpFile != null || workflow.lastHfDump?.family.let { it != null && it == workflow.detectedTag?.family }
+        }
     val lastAutoHarvestCount get() = controller.lastAutoHarvestCount
     /** Only for the card on screen: a saved dump of any other must not be offered for this one. */
     val knownVaultCard get() = controller.knownVaultCard?.takeIf { it.isOf(workflow.detectedTag) }
@@ -562,6 +565,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun executeGuidedStep(step: dev.proxmark.pocket.tools.NextStepAction, switchToTerminal: Boolean = false) {
         val phoneKind = step.phoneNfcKind
         if (phoneKind == null) {
+            // these look at the next blank, which is not held against the last write
+            if (!busy && step.id in setOf("mf_step2_blank", "mf_blank_check", "mf_step1_info")) {
+                controller.workflow = controller.workflow.copy(expected = null, verify = null)
+            }
             runTerminalCommand(step.command, switchToTerminal = switchToTerminal)
             return
         }
