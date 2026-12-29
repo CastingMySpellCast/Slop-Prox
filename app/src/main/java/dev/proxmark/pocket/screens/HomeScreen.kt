@@ -101,15 +101,19 @@ private fun Disconnected(app: AppScope) {
     }
     FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
         // A reader can't be connected while an offline command runs.
+        TextButton(onClick = { app.connectTab(PickerTab.CLASSIC) }, enabled = !model.busy) { Text("Blue Shark") }
         TextButton(onClick = { app.connectTab(PickerTab.USB) }, enabled = !model.busy) { Text("USB OTG") }
         TextButton(onClick = { app.connectTab(PickerTab.BLE) }, enabled = !model.busy) { Text("BLE") }
         TextButton(onClick = { app.connectTab(PickerTab.TCP) }, enabled = !model.busy) { Text("Wi-Fi") }
     }
     Text("Phone NFC Standalone", style = typography.titleMedium)
+    Note("Uses this phone's NFC, no Proxmark needed. These only read cards; nothing is written.")
     FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-        TextButton(onClick = { model.activePhoneNfcTask = PhoneNfcTask.Identify }) { Text("Scan ID") }
-        TextButton(onClick = { model.activePhoneNfcTask = PhoneNfcTask.DumpMifareClassic(null) }) { Text("Dump MFC") }
-        TextButton(onClick = { model.activePhoneNfcTask = PhoneNfcTask.DumpNtagUltralight(null) }) { Text("Dump NTAG") }
-        TextButton(onClick = model::openPhoneNfcSuite) { Text("All") }
+        TextButton(onClick = { model.activePhoneNfcTask = PhoneNfcTask.Identify }) { Text("Identify a card") }
+        TextButton(onClick = { model.activePhoneNfcTask = PhoneNfcTask.DumpMifareClassic(null) }) {
+            Text("Read MIFARE Classic")
+        }
+        TextButton(onClick = { model.activePhoneNfcTask = PhoneNfcTask.DumpNtagUltralight(null) }) { Text("Read NTAG") }
+        TextButton(onClick = model::openPhoneNfcSuite) { Text("All NFC tools") }
     }
 }

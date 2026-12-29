@@ -1,0 +1,100 @@
+hf emrtd info --dir reads again after a stopped read; NDEF Device Information takes its optional fields as optional
+
+diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
+index 133ab33..217dc2f 100644
+--- a/client/src/cmdhfemrtd.c
++++ b/client/src/cmdhfemrtd.c
+@@ -2792,6 +2792,7 @@ int infoHF_EMRTD(const emrtd_auth_t *auth, bool only_fast) {
+ }
+ 
+ int infoHF_EMRTD_offline(const char *path) {
++    s_emrtd_stopped = false;  // a stopped read before does not stop this one
+     uint8_t *data;
+     size_t datalen = 0;
+     char *filepath = calloc(strlen(path) + 100, sizeof(char));
+diff --git a/client/src/nfc/ndef.c b/client/src/nfc/ndef.c
+index 0d4bb7f..1202d7b 100644
+--- a/client/src/nfc/ndef.c
++++ b/client/src/nfc/ndef.c
+@@ -568,42 +568,49 @@ static int ndefDecodePayloadDeviceInfo(uint8_t *payload, size_t len) {
+         return PM3_EINVARG;
+ 
+     PrintAndLogEx(INFO, _CYAN_("Device information"));
+-    static const char *labels[] = {"Vendor........ ", "Model......... ", "Unique name... "};
+-    const uint8_t *p = NULL;
++    // [type][length][value] fields. Only the vendor and the model have to be there
+     size_t pos = 0;
+-    uint8_t n = 0;
+-    for (int i = 0; i < ARRAYLEN(labels); i++) {
+-        p = ndef_di_field(payload, len, &pos, &n);
++    while (pos < len) {
++        uint8_t type = payload[pos];
++        uint8_t n = 0;
++        const uint8_t *p = ndef_di_field(payload, len, &pos, &n);
+         if (p == NULL) {
+             goto cut;
+         }
+-        PrintAndLogEx(INFO, "%s" _YELLOW_("%.*s"), labels[i], n, p);
+-    }
+-
+-    p = ndef_di_field(payload, len, &pos, &n);
+-    if (p == NULL || n < 16) {
+-        goto cut;
+-    }
+-    //uuid string
+-    // record.uuid_string = '123e4567-e89b-12d3-a456-426655440000'
+-    //  8-4-4-4-12
+-    char uuid[37] = {0};
+-    snprintf(uuid, sizeof(uuid), "%s-", sprint_hex_inrow(p, 4));
+-    p += 4;
+-    snprintf(uuid + strlen(uuid), sizeof(uuid) - strlen(uuid), "%s-", sprint_hex_inrow(p, 2));
+-    p += 2;
+-    snprintf(uuid + strlen(uuid), sizeof(uuid) - strlen(uuid), "%s-", sprint_hex_inrow(p, 2));
+-    p += 2;
+-    snprintf(uuid + strlen(uuid), sizeof(uuid) - strlen(uuid), "%s-", sprint_hex_inrow(p, 2));
+-    p += 2;
+-    snprintf(uuid + strlen(uuid), sizeof(uuid) - strlen(uuid), "%s", sprint_hex_inrow(p, 6));
+-    PrintAndLogEx(INFO, "UUID.......... " _YELLOW_("%s"), uuid);
+-
+-    p = ndef_di_field(payload, len, &pos, &n);
+-    if (p == NULL) {
+-        goto cut;
+-    }
+-    PrintAndLogEx(INFO, "Version....... " _YELLOW_("%.*s"), n, p);
++        switch (type) {
++            case 0x00:
++                PrintAndLogEx(INFO, "Vendor........ " _YELLOW_("%.*s"), n, p);
++                break;
++            case 0x01:
++                PrintAndLogEx(INFO, "Model......... " _YELLOW_("%.*s"), n, p);
++                break;
++            case 0x02:
++                PrintAndLogEx(INFO, "Unique name... " _YELLOW_("%.*s"), n, p);
++                break;
++            case 0x03: {
++                if (n < 16) {
++                    goto cut;
++                }
++                //uuid string
++                // record.uuid_string = '123e4567-e89b-12d3-a456-426655440000'
++                //  8-4-4-4-12
++                char uuid[37] = {0};
++                snprintf(uuid, sizeof(uuid), "%s-", sprint_hex_inrow(p, 4));
++                snprintf(uuid + strlen(uuid), sizeof(uuid) - strlen(uuid), "%s-", sprint_hex_inrow(p + 4, 2));
++                snprintf(uuid + strlen(uuid), sizeof(uuid) - strlen(uuid), "%s-", sprint_hex_inrow(p + 6, 2));
++                snprintf(uuid + strlen(uuid), sizeof(uuid) - strlen(uuid), "%s-", sprint_hex_inrow(p + 8, 2));
++                snprintf(uuid + strlen(uuid), sizeof(uuid) - strlen(uuid), "%s", sprint_hex_inrow(p + 10, 6));
++                PrintAndLogEx(INFO, "UUID.......... " _YELLOW_("%s"), uuid);
++                break;
++            }
++            case 0x04:
++                PrintAndLogEx(INFO, "Version....... " _YELLOW_("%.*s"), n, p);
++                break;
++            default:
++                PrintAndLogEx(INFO, "Field 0x%02X.... %s", type, sprint_hex(p, n));
++                break;
++        }
++    }
+     PrintAndLogEx(NORMAL, "");
+     return PM3_SUCCESS;
+ 
