@@ -38,9 +38,15 @@ data class ClassicWriteReport(
     val block0: String,
     val cardGone: Boolean = false,
     /** Set when nothing was attempted. */
-    val refusal: String? = null
+    val refusal: String? = null,
+    /** The UID was asked for and is not on the card. */
+    val uidMissed: Boolean = false,
+    /** Sectors whose keys were asked for and are not on the card. */
+    val keysMissed: Int = 0
 ) {
-    val ok: Boolean get() = refusal == null && !cardGone && failed.isEmpty() && written.isNotEmpty()
+    val ok: Boolean
+        get() = refusal == null && !cardGone && failed.isEmpty() && written.isNotEmpty() &&
+            !uidMissed && keysMissed == 0
 }
 
 /** Writes a dump with a phone without doing anything the card cannot recover from. */
@@ -154,6 +160,8 @@ object ClassicWriter {
                         continue
                     }
                     written += block
+                    // Said before the read-back, which the card may not stay for.
+                    if (block == 0) block0 = "written, but not checked"
                     if (block == 0 || block == trailer) {
                         // Some cards acknowledge a write and keep the old contents.
                         val back = card.read(block)
@@ -177,7 +185,14 @@ object ClassicWriter {
         } catch (_: CardGone) {
             gone = true
         }
-        return ClassicWriteReport(written.sorted(), failed, skipped, block0, gone)
+        val keysMissed = if (!plan.writeTrailers) 0 else (0 until card.sectorCount).count { sector ->
+            val trailer = card.firstBlock(sector) + card.blocksIn(sector) - 1
+            (trailer + 1) * BLOCK <= plan.dump.size && trailer !in written
+        }
+        return ClassicWriteReport(
+            written.sorted(), failed, skipped, block0, gone,
+            uidMissed = plan.writeBlock0 && 0 !in written, keysMissed = keysMissed
+        )
     }
 
     /** The authenticated state of one sector, falling back to the other key type when a write needs it. */

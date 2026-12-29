@@ -173,6 +173,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var bleError by mutableStateOf<String?>(null)
         private set
     private var bleScan = 0
+    // a permission is not Compose state: this changes whenever it is worth asking Android again
+    private var permissionChecks by mutableStateOf(0)
+    private var scanRefused = false
     var tcpHost by mutableStateOf(prefs.getString("tcp_host", "192.168.4.1") ?: "192.168.4.1")
     var tcpPort by mutableStateOf(prefs.getString("tcp_port", "18888") ?: "18888")
     var networkProtocol by mutableStateOf(
@@ -243,18 +246,37 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     /** Restarts the client with [options] and reconnects the reader that was in use. */
     fun applyStartOptions(options: ClientStartOptions) {
         if (options == startOptions) return
+        restartingClient {
+            controller.applyStartOptions(options).also {
+                if (it == null) {
+                    consoleHistory.reload()
+                    commandHistory = consoleHistory.entries
+                }
+            }
+        }
+    }
+
+    /** Runs [restart], which drops the reader, and connects it again. */
+    private fun restartingClient(restart: () -> String?) {
         val reconnect = hardwareConnected
         val endpoint = controller.networkEndpoint
-        val refused = controller.applyStartOptions(options)
+        val refused = restart()
         if (refused != null) {
             actionFailed(refused)
             return
         }
-        consoleHistory.reload()
-        commandHistory = consoleHistory.entries
         if (reconnect) {
             if (endpoint != null) controller.connectNetwork(endpoint, ::log) else reconnectLast()
         }
+    }
+
+    /** Deletes the typed commands, here and in the client's own history file. */
+    fun clearCommandHistory() {
+        consoleHistory.clear()
+        commandHistory = consoleHistory.entries
+        val saved = File(Pm3Resources.pm3Dir(getApplication()), "history.txt")
+        // a running client would write the file again from memory, so it starts over
+        if (saved.exists()) restartingClient { controller.restartClientWithout(saved) }
     }
     val isPm5 get() = controller.isPm5
     val clientVersion get() = controller.clientVersion
@@ -1016,7 +1038,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         getApplication<Application>().checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) ==
             PackageManager.PERMISSION_GRANTED
 
-    fun bleScanPermitted(): Boolean = if (Build.VERSION.SDK_INT >= 31) {
+    fun bleScanPermitted(): Boolean = if (permissionChecks >= 0 && Build.VERSION.SDK_INT >= 31) {
         getApplication<Application>().checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) ==
             PackageManager.PERMISSION_GRANTED && permitted()
     } else {
@@ -1037,7 +1059,18 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshUsbDevices() {
         usbDevices = UsbSerialFinder.connectedDevices(getApplication())
+        val manager = getApplication<Application>().getSystemService(android.hardware.usb.UsbManager::class.java)
+        val known = usbDevices.map { it.device.deviceName }.toSet()
+        unknownUsbDevices = manager?.deviceList?.values.orEmpty().filterNot { it.deviceName in known }
+            .map { String.format(Locale.US, "%04x:%04x", it.vendorId, it.productId) }
     }
+
+    /** USB devices Android lists that are neither a reader nor a serial adapter this app knows. */
+    var unknownUsbDevices by mutableStateOf(emptyList<String>())
+        private set
+    val usbHostSupported: Boolean
+        get() = getApplication<Application>().packageManager.hasSystemFeature(PackageManager.FEATURE_USB_HOST)
+    val bluetoothOff get() = bleError == BLUETOOTH_OFF
 
     fun selectAdapterBaud(baudRate: Int) {
         if (baudRate !in UsbAdapters.BAUD_RANGE) return
@@ -1087,7 +1120,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun startBleScanning() {
         stopBleScanning()
-        if (!controller.radio.available() || !bleScanPermitted()) return
+        permissionChecks++
+        scanRefused = !bleScanPermitted()
+        if (!controller.radio.available() || scanRefused) return
         if (!controller.radio.enabled()) {
             bleDevices = emptyList()
             bleError = BLUETOOTH_OFF
@@ -1129,7 +1164,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         // Bluetooth switched off under a scan stops it, and switched on again it starts
         if (picker != Picker.NONE && pickerTab == PickerTab.BLE && bleScanPermitted()) {
             val on = runCatching { controller.radio.enabled() }.getOrDefault(false)
-            if (!on && bleError != BLUETOOTH_OFF || on && bleError == BLUETOOTH_OFF) startBleScanning()
+            // allowed in Android's settings since the tab was opened
+            if (scanRefused || !on && bleError != BLUETOOTH_OFF || on && bleError == BLUETOOTH_OFF) startBleScanning()
         }
         // Android may end no GATT connection when Bluetooth is switched off, so BLE is checked here too
         if (peer != null && transport == TransportKind.BLUETOOTH_CLASSIC ||

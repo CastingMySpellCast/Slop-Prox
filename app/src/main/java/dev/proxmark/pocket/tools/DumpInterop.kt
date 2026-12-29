@@ -306,8 +306,11 @@ object DumpInterop {
         }
         if (sectors.isEmpty()) return null
         val maxSec = sectors.keys.maxOrNull() ?: return null
+        // A 1K whose higher sectors could not be read lists only the low ones too: only a Mini says it is one.
+        val block0 = sectors[0]?.firstOrNull()?.let(::parseRow)
+        val mini = block0?.getOrNull(5)?.toInt()?.let { it and 0x7F == 0x09 } == true
         val totalBlocks = when {
-            maxSec < 5 -> 20
+            maxSec < 5 && mini -> 20
             maxSec < 16 -> 64
             maxSec < 18 -> 72
             maxSec < 32 -> 128
@@ -464,11 +467,12 @@ object DumpInterop {
         return when (structured) {
             is StructuredDump.Mifare -> {
                 val s = structured.summary
+                // Flipper loads MINI, 1K and 4K only, so a 2K cannot be written as it is
                 val mfcType = when (bytes.size) {
                     320 -> "MINI"
                     1024, 1152 -> "1K"
-                    2048 -> "2K"
-                    else -> "4K"
+                    4096 -> "4K"
+                    else -> return null
                 }
                 buildString {
                     appendLine("Filetype: Flipper NFC device")
@@ -485,6 +489,8 @@ object DumpInterop {
             }
             is StructuredDump.Ntag -> {
                 val s = structured.summary
+                // Flipper's loader requires every one of these fields; what the dump lacks is written as zeros
+                val header = mfuHeader ?: ByteArray(ICEMAN_MFU_PREFIX_BYTES)
                 buildString {
                     appendLine("Filetype: Flipper NFC device")
                     appendLine("Version: 4")
@@ -492,24 +498,46 @@ object DumpInterop {
                     appendLine("UID: ${s.uidHex}")
                     appendLine("ATQA: 00 44")
                     appendLine("SAK: 00")
-                    mfuHeader?.let { header ->
-                        appendLine("Signature: ${DumpInspector.hexSpaced(header, 12, 32)}")
-                        appendLine("Mifare version: ${DumpInspector.hexSpaced(header, 0, 8)}")
-                        for (i in 0..2) {
-                            val at = 44 + i * 4
-                            val count = (header[at].toInt() and 0xFF) or
-                                ((header[at + 1].toInt() and 0xFF) shl 8) or
-                                ((header[at + 2].toInt() and 0xFF) shl 16)
-                            appendLine("Counter $i: $count")
-                            appendLine("Tearing $i: ${DumpInspector.hexCompact(header, at + 3, 1)}")
-                        }
+                    appendLine("Data format version: 2")
+                    appendLine("NTAG/Ultralight type: ${flipperUltralightType(s.pageCount, header)}")
+                    appendLine("Signature: ${DumpInspector.hexSpaced(header, 12, 32)}")
+                    appendLine("Mifare version: ${DumpInspector.hexSpaced(header, 0, 8)}")
+                    for (i in 0..2) {
+                        val at = 44 + i * 4
+                        val count = (header[at].toInt() and 0xFF) or
+                            ((header[at + 1].toInt() and 0xFF) shl 8) or
+                            ((header[at + 2].toInt() and 0xFF) shl 16)
+                        appendLine("Counter $i: $count")
+                        appendLine("Tearing $i: ${DumpInspector.hexCompact(header, at + 3, 1)}")
                     }
                     appendLine("Pages total: ${s.pageCount}")
                     appendLine("Pages read: ${(0 until s.pageCount).count { p -> (p * 4 until p * 4 + 4).none { it in unknown } }}")
                     for (p in 0 until s.pageCount) appendLine("Page $p: ${row(p * 4, 4)}")
+                    appendLine("Failed authentication attempts: 0")
                 }.trimEnd()
             }
             else -> null
+        }
+    }
+
+    /** The chip names Flipper's loader accepts, chosen by the version's storage byte or else the page count. */
+    private fun flipperUltralightType(pages: Int, header: ByteArray): String {
+        // GET_VERSION: byte 2 is 03 for Ultralight and 04 for NTAG, byte 6 the storage size
+        val storage = header[6].toInt() and 0xFF
+        val chip = when (header[2].toInt() and 0xFF) {
+            0x03 -> mapOf(0x0B to "Mifare Ultralight 11", 0x0E to "Mifare Ultralight 21")[storage]
+            0x04 -> mapOf(0x0F to "NTAG213", 0x11 to "NTAG215", 0x13 to "NTAG216")[storage]
+            else -> null
+        }
+        return chip ?: when (pages) {
+            20 -> "Mifare Ultralight 11"
+            41 -> "Mifare Ultralight 21"
+            42 -> "NTAG203"
+            44, 48 -> "Mifare Ultralight C"
+            45 -> "NTAG213"
+            133, 135, 143 -> "NTAG215"
+            231 -> "NTAG216"
+            else -> "Mifare Ultralight"
         }
     }
 

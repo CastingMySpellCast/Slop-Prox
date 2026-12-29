@@ -132,7 +132,7 @@ class PhoneNfcAndTelemetryTest {
         assertEquals("MIFARE DESFire EV2 4K", df.chipName)
         assertEquals(4096, df.storageBytes)
         assertEquals("04 11 22 33 44 55 66", df.uidHex)
-        assertEquals(listOf("F51100", "010203"), PhoneNfcProtocol.parseDesfireAids(PhoneNfcProtocol.hexToBytes("F51100010203")!!))
+        assertEquals(listOf("0011F5", "030201"), PhoneNfcProtocol.parseDesfireAids(PhoneNfcProtocol.hexToBytes("F51100010203")!!))
 
         // EMV BER-TLV: Application Template (61, 15 B) with AID (4F = Visa) + Label (50 = "VISA"), plus Track2 (57, 12 B)
         val emvTlv = PhoneNfcProtocol.hexToBytes(

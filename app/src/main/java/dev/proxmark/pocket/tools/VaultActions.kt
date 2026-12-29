@@ -95,7 +95,9 @@ data class VaultFile(
     /** Key lengths in bytes found in a key dictionary. */
     val keyLengths: Set<Int> = emptySet(),
     /** A Flipper `.rfid` credential, parsed. */
-    val flipperKey: FlipperRfidCard? = null
+    val flipperKey: FlipperRfidCard? = null,
+    /** The first block or page of a JSON dump the client cannot load, where it stops reading. */
+    val jsonStopsAt: Int? = null
 )
 
 object VaultActions {
@@ -155,10 +157,13 @@ object VaultActions {
             val width = if (blocks) 16 else 4
             val rows = vault.unknown.map { it / width }.distinct().sorted()
             val listed = rows.take(12).joinToString() + if (rows.size > 12) " and ${rows.size - 12} more" else ""
-            val effect = if (ClientFormat.of(vault.file) == ClientFormat.JSON) {
-                "The client reads a JSON dump only up to the first of them."
-            } else {
+            val effect = if (ClientFormat.of(vault.file) != ClientFormat.JSON) {
                 "The client takes them as 00."
+            } else if (vault.jsonStopsAt != null) {
+                "The client reads a JSON dump only up to the first of them: nothing from " +
+                    "${if (blocks) "block" else "page"} ${vault.jsonStopsAt} on is loaded."
+            } else {
+                "They are keys the file holds as FFFFFFFFFFFF, so the whole card is loaded with those."
             }
             warnings += "${vault.unknown.size} bytes of this file were never read " +
                 "(${if (blocks) "blocks" else "pages"} $listed). $effect"

@@ -843,8 +843,11 @@ object PhoneNfcOperations {
             if (missing.isNotEmpty()) sb.appendLine("[!] Not read: blocks ${missing.joinToString()}")
         }
         if (result.cardGone) sb.appendLine("[!] The tag moved off the antenna. Hold it steady and retry.")
-        if (result.declaredBlocks == null && !result.complete && !result.cardGone && file != null) {
+        if (result.declaredBlocks == null && !result.complete && !result.cardGone && file != null && result.leading < 256) {
             sb.appendLine("[!] Block ${result.leading} could not be read and the tag does not say its size: more may follow.")
+        }
+        if (result.declaredBlocks == null && result.leading >= 256) {
+            sb.appendLine("[!] A phone read stops at 256 blocks and the tag does not say its size: a bigger tag has more.")
         }
         if (file == null) {
             sb.appendLine("[-] Block 0 could not be read, so nothing was saved.")

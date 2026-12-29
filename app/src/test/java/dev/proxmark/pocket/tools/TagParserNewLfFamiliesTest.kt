@@ -129,8 +129,8 @@ class TagParserNewLfFamiliesTest {
         assertEquals(TagFamily.MOTOROLA, tag!!.family)
         assertEquals("1234ABCD5678EF90", tag.uidOrId)
         assertEquals("lf motorola clone --raw 1234ABCD5678EF90", tag.cloneCommand)
-        // `lf motorola sim` re-broadcasts the graph buffer; it takes no identity flags at all.
-        assertEquals("lf motorola sim", tag.simCommand)
+        // the client's `lf motorola sim` is not implemented, so it is not offered
+        assertNull(tag.simCommand)
     }
 
     @Test fun nedap() {
