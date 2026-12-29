@@ -67,7 +67,9 @@ class WorkflowSafetyTest {
         // still offered, and says why it may be the wrong card
         val write = ctx.nextSteps().single { it.id == "mf_write_pending_gen2" }
         assertTrue(write.warning.orEmpty().contains("not recognised as a blank"))
-        assertTrue(ctx.nextSteps().single { it.id == "mf_step1_autopwn" }.isPrimary)
+        // the highlighted step only reads the card's details; dumping it would replace the dump, so it asks
+        assertTrue(ctx.nextSteps().single { it.id == "mf_blank_check" }.isPrimary)
+        assertTrue(ctx.nextSteps().single { it.id == "mf_step1_autopwn" }.isDestructive)
     }
 
     @Test fun aMagicBlankOfTheSameUidLengthIsStillOneTap() {

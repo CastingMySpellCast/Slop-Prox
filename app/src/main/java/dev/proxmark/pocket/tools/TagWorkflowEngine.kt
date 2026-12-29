@@ -20,8 +20,13 @@ object TagWorkflowEngine {
 
     private val whitespaceRe = Regex("\\s+")
 
-    /** [status] is the client's status for the command, when it came from the client. */
-    fun ingest(current: WorkflowContext, command: String, rawOutput: String, status: Int? = null): WorkflowContext {
+    /**
+     * [status] is the client's status for the command, when it came from the client. [verifyRead] says the
+     * read was asked for to check a write, where the command alone does not say so (a phone's).
+     */
+    fun ingest(
+        current: WorkflowContext, command: String, rawOutput: String, status: Int? = null, verifyRead: Boolean = false
+    ): WorkflowContext {
         val cmd = command.trim().lowercase()
         var next = current.copy(lastCommand = command.trim(), lastWriteSucceeded = false)
         // help text runs nothing, and the files its examples name are not there
@@ -94,7 +99,10 @@ object TagWorkflowEngine {
         var verifying = false
         if (scan && detected != null) {
             next = next.copy(scanMissed = false, otherCardUid = null, verify = null)
-            if (expected != null && canShow(expected, detected)) {
+            // Any other scan is of whatever is on the antenna by then: it is not held against the write
+            val checks = expected != null && (verifyRead || cmd == verifyCommandFor(expected).lowercase())
+            if (expected != null && !checks && canShow(expected, detected)) next = next.copy(expected = null)
+            if (expected != null && checks && canShow(expected, detected)) {
                 verifying = true
                 val outcome = if (isCopyOf(expected, detected)) VerifyOutcome.MATCH else VerifyOutcome.MISMATCH
                 next = next.copy(expected = null, verify = VerifyResult(outcome, describe(expected), describe(detected)))
@@ -195,7 +203,11 @@ object TagWorkflowEngine {
     // a reader command prints nothing at all for an empty antenna, so after a write silence counts too
     private fun foundNothing(current: WorkflowContext, cmd: String, clean: String): Boolean =
         !hitRe.containsMatchIn(clean) &&
-            (nothingFoundRe.containsMatchIn(clean) || cmd == current.expected?.readCommand?.lowercase())
+            (nothingFoundRe.containsMatchIn(clean) || cmd == current.expected?.readCommand?.lowercase() ||
+                // an online `lf search` with nothing there ends without saying so (cmdlf.c CmdLFfind)
+                cmd.startsWith("lf search") && " -u" !in cmd && "Checking for known tags" in clean ||
+                // and these are silent: a card select that times out is only logged for debugging
+                (cmd == "hf mf info" || cmd == "hf mfu info") && "UID" !in clean)
 
     // The client names a file after the card it read it from. When that is another card than the one shown,
     // the cards were swapped: what was saved is that card's.
@@ -462,6 +474,8 @@ object TagWorkflowEngine {
                 }
 
                 var laterWrite: NextStepAction? = null
+                // a card that is not a known blank, with a dump waiting for one: reading it would replace that
+                var doubtful: String? = null
                 if (!hasDump && pendingHf != null) {
                     val safeDump = quoteArg(pendingHf.dumpFile)
                     // `hf mf restore` needs a key file; [withSourceKeys] made one where the dump could be read
@@ -469,6 +483,7 @@ object TagWorkflowEngine {
                     val srcSize = pendingHf.mifareSizeFlag ?: sizeFlag
                     val mismatch = idMismatch(pendingHf.uidOrId, tag.uidOrId)
                     val warning = mismatch ?: NOT_A_BLANK.takeIf { tag.magicType == null }
+                    if (tag.magicType == null) doubtful = warning
                     val write = when (tag.magicType) {
                         MagicCardType.GEN1A -> NextStepAction(
                             id = "mf_write_pending_gen1a",
@@ -516,8 +531,20 @@ object TagWorkflowEngine {
                     }
                 }
 
+                if (!hasDump && doubtful != null) {
+                    steps += NextStepAction(
+                        id = "mf_blank_check",
+                        stepBadge = "Your blank",
+                        title = "Not a Recognised Blank: Check Again",
+                        subtitle = "$doubtful Put your blank flat on the antenna and check it again.",
+                        command = "hf mf info",
+                        isPrimary = true
+                    )
+                }
+
                 if (!hasDump) {
-                    val primaryAvailable = !written && steps.none { it.id.startsWith("mf_write_pending_") }
+                    val primaryAvailable = !written && doubtful == null &&
+                        steps.none { it.id.startsWith("mf_write_pending_") }
                     if (tag.magicType == MagicCardType.GEN1A) {
                         steps += NextStepAction(
                             id = "mf_step1_csave",
@@ -542,6 +569,12 @@ object TagWorkflowEngine {
                         title = "Crack Keys & Dump Card",
                         subtitle = prngNote,
                         command = "hf mf autopwn $sizeFlag -f ${SmartKeyring.SMART_DICT_NAME}",
+                        // asks first: the dump it saves takes the place of the one waiting to be written
+                        isDestructive = doubtful != null,
+                        warning = doubtful?.let {
+                            "Reading this card replaces the saved ${pendingHf?.title} (UID ${pendingHf?.uidOrId}) " +
+                                "as the card to copy."
+                        },
                         placementPrompt = "Keep the MIFARE Classic card steady on the HF (flat) antenna.",
                         isPrimary = primaryAvailable && tag.magicType != MagicCardType.GEN1A
                     )
@@ -1137,7 +1170,29 @@ object TagWorkflowEngine {
             }
         }
 
-        return ctx.ev1Dump?.let { forEv1(steps, it) } ?: steps
+        val result = ctx.ev1Dump?.let { forEv1(steps, it) } ?: steps
+        return writeAgain(ctx, result)
+    }
+
+    /** After a read-back that does not match, the card to write is still the one that was copied. */
+    private fun writeAgain(ctx: WorkflowContext, steps: List<NextStepAction>): List<NextStepAction> {
+        val tag = ctx.detectedTag ?: return steps
+        if (ctx.verify?.outcome != VerifyOutcome.MISMATCH || tag.frequency == TagFrequency.HF_13_56) return steps
+        val source = ctx.lastCloneableLfTag ?: return steps
+        val command = source.cloneCommand?.takeIf { it != tag.cloneCommand } ?: return steps
+        val again = NextStepAction(
+            id = "lf_write_again",
+            stepBadge = "Try again",
+            title = "Write ${source.title} Again",
+            subtitle = "The card read back is not the copy. Writes ${source.summaryBadge} once more.",
+            command = command,
+            placementPrompt = "Keep the blank ${source.cloneTarget} on the ${source.frequency.antennaHint}.",
+            isPrimary = true,
+            isDestructive = true
+        )
+        // the old ID read back is not something to copy from here
+        return listOf(again) + steps.filter { it.command != command && it.command != tag.cloneCommand }
+            .map { it.copy(isPrimary = false) }
     }
 
     private val ev1SavedRe = Regex("""Saved 1152 bytes to binary file `(.+?)`""")
