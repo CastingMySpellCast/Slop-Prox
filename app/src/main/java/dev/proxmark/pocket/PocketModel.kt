@@ -246,25 +246,15 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     /** Restarts the client with [options] and reconnects the reader that was in use. */
     fun applyStartOptions(options: ClientStartOptions) {
         if (options == startOptions) return
-        restartingClient {
-            controller.applyStartOptions(options).also {
-                if (it == null) {
-                    consoleHistory.reload()
-                    commandHistory = consoleHistory.entries
-                }
-            }
-        }
-    }
-
-    /** Runs [restart], which drops the reader, and connects it again. */
-    private fun restartingClient(restart: () -> String?) {
         val reconnect = hardwareConnected
         val endpoint = controller.networkEndpoint
-        val refused = restart()
+        val refused = controller.applyStartOptions(options)
         if (refused != null) {
             actionFailed(refused)
             return
         }
+        consoleHistory.reload()
+        commandHistory = consoleHistory.entries
         if (reconnect) {
             if (endpoint != null) controller.connectNetwork(endpoint, ::log) else reconnectLast()
         }
@@ -274,9 +264,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun clearCommandHistory() {
         consoleHistory.clear()
         commandHistory = consoleHistory.entries
-        val saved = File(Pm3Resources.pm3Dir(getApplication()), "history.txt")
-        // a running client would write the file again from memory, so it starts over
-        if (saved.exists()) restartingClient { controller.restartClientWithout(saved) }
+        // the client only ever appends to its file, so what is deleted stays deleted
+        File(Pm3Resources.pm3Dir(getApplication()), "history.txt").delete()
     }
     val isPm5 get() = controller.isPm5
     val clientVersion get() = controller.clientVersion

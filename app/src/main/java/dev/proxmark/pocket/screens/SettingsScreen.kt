@@ -67,10 +67,9 @@ fun SettingsScreen(app: AppScope) {
             "Commands can contain keys and passwords. Dumps, traces, logs and imported files stay in private " +
             "storage under Cards → Dumps and keys. Clear reports in Cards → History.")
         var clearing by rememberSaveable { mutableStateOf(false) }
-        Action("Clear command history", Modifier.fillMaxWidth().padding(top = Space.row), quiet = true,
-            enabled = !model.busy) { clearing = true }
-        if (clearing) Confirm("Clear command history?", "Every saved command is deleted. If the Proxmark client " +
-            "has its own copy, it restarts and a connected reader reconnects. Dumps, keys and log files are kept.",
+        Action("Clear command history", Modifier.fillMaxWidth().padding(top = Space.row), quiet = true) { clearing = true }
+        if (clearing) Confirm("Clear command history?", "Every saved command is deleted, also from the Proxmark " +
+            "client's own history. Dumps, keys and log files are kept.",
             "Clear history", "Cancel", danger = true, onDismiss = { clearing = false }) {
             clearing = false
             model.clearCommandHistory()
