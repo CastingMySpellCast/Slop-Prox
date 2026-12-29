@@ -1,0 +1,97 @@
+hf fudan saves and loads whole cards, hf iclass view shows a 2048 byte dump
+
+diff --git a/client/src/cmdhffudan.c b/client/src/cmdhffudan.c
+index a1ad855..b78c6e9 100644
+--- a/client/src/cmdhffudan.c
++++ b/client/src/cmdhffudan.c
+@@ -293,6 +293,7 @@ static int CmdHFFudanDump(const char *Cmd) {
+     }
+ 
+     uint8_t carddata[num_blocks * MAX_FUDAN_BLOCK_SIZE];
++    memset(carddata, 0, sizeof(carddata));  // a block that cannot be read stays zero
+ 
+     //
+     uint16_t flags = (ISO14A_NO_SELECT | ISO14A_NO_DISCONNECT | ISO14A_NO_RATS | ISO14A_RAW);
+@@ -353,8 +354,15 @@ static int CmdHFFudanDump(const char *Cmd) {
+         free(fptr);
+     }
+ 
+-    pm3_save_dump(dataFilename, (uint8_t *)carddata, sizeof(carddata), jsfFudan);
+-    return PM3_SUCCESS;
++    // the JSON saver takes the card description and a pointer to the blocks, not the blocks
++    iso14a_mf_extdump_t xdump = {0};
++    xdump.card_info = card;
++    xdump.dump = carddata;
++    xdump.dumplen = sizeof(carddata);
++
++    res = saveFileEx(dataFilename, ".bin", carddata, sizeof(carddata), spDump);
++    int res_json = saveFileJSON(dataFilename, jsfFudan, (uint8_t *)&xdump, sizeof(xdump), NULL);
++    return (res != PM3_SUCCESS) ? res : res_json;
+ }
+ 
+ static int CmdHFFudanWrBl(const char *Cmd) {
+@@ -543,7 +551,7 @@ static int CmdHFFudanView(const char *Cmd) {
+         return res;
+     }
+ 
+-    uint16_t block_cnt = MIN(MAX_FUDAN_05_BLOCKS, (bytes_read / MAX_FUDAN_BLOCK_SIZE));
++    uint16_t block_cnt = MIN(MAX_FUDAN_08_BLOCKS, (bytes_read / MAX_FUDAN_BLOCK_SIZE));
+ 
+     fudan_print_blocks(block_cnt, dump);
+ 
+diff --git a/client/src/cmdhficlass.c b/client/src/cmdhficlass.c
+index abecb48..78650b3 100644
+--- a/client/src/cmdhficlass.c
++++ b/client/src/cmdhficlass.c
+@@ -5453,7 +5453,7 @@ void printIclassDumpContents(uint8_t *iclass_dump, uint8_t startblock, uint8_t e
+     bool ro = ((lock & 0x80) == 0);
+ 
+     uint8_t maxmemcount;
+-    uint8_t filemaxblock = filesize / 8;
++    size_t filemaxblock = filesize / 8;  // 256 in a 2048 byte dump
+     uint8_t mem_config = iclass_dump[13];
+ 
+     if (mem_config & 0x80)
+@@ -5482,7 +5482,7 @@ void printIclassDumpContents(uint8_t *iclass_dump, uint8_t startblock, uint8_t e
+         endblock = filemaxblock - 1;
+ 
+     /*
+-    PrintAndLogEx(INFO, "startblock: %u, endblock: %u, filesize: %zu, maxmemcount: %u, filemaxblock: %u"
++    PrintAndLogEx(INFO, "startblock: %u, endblock: %u, filesize: %zu, maxmemcount: %u, filemaxblock: %zu"
+         , startblock
+         , endblock
+         , filesize
+diff --git a/client/src/fileutils.c b/client/src/fileutils.c
+index aadae13..1d2f042 100644
+--- a/client/src/fileutils.c
++++ b/client/src/fileutils.c
+@@ -3179,19 +3179,21 @@ static int load_json(const char *preferredName, void *data, size_t maxdatalen, s
+ 
+     if (!strcmp(ctype, "fudan")) {
+         size_t sptr = 0;
+-        for (int i = 0; i < maxdatalen; i++) {
+-            if (sptr + 4 > maxdatalen) {
+-                PrintAndLogEx(ERR, "loadFileJSONex: maxdatalen=%zu (%04zx)   block (i)=%4d (%04x)   sptr=%zu (%04zx) -- exceeded maxdatalen", maxdatalen, maxdatalen, i, i, sptr, sptr);
+-                retval = PM3_EMALLOC;
+-                goto out;
+-            }
+-
++        for (int i = 0;; i++) {
++            // read past the last block before judging the size, or a full dump is refused
++            uint8_t block[4] = {0};
+             snprintf(blocks, sizeof(blocks), "$.blocks.%d", i);
+-            JsonLoadBufAsHex(root, blocks, &udata.bytes[sptr], 4, &len);
++            JsonLoadBufAsHex(root, blocks, block, sizeof(block), &len);
+ 
+             if (load_file_sanity(ctype, 4, i, len) == false) {
+                 break;
+             }
++            if (sptr + len > maxdatalen) {
++                PrintAndLogEx(ERR, "loadFileJSONex: maxdatalen=%zu (%04zx)   block (i)=%4d (%04x)   sptr=%zu (%04zx) -- exceeded maxdatalen", maxdatalen, maxdatalen, i, i, sptr, sptr);
++                retval = PM3_EMALLOC;
++                goto out;
++            }
++            memcpy(&udata.bytes[sptr], block, len);
+             sptr += len;
+         }
+ 

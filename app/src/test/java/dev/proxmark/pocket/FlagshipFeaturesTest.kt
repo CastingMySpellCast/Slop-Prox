@@ -410,7 +410,7 @@ class FlagshipFeaturesTest {
         assertEquals("MIFARE Classic 1K", PhoneNfcScanner.inferCardType("08", listOf("NfcA"), null, null))
         assertEquals("MIFARE Classic 4K", PhoneNfcScanner.inferCardType("18", listOf("NfcA"), null, null))
         assertEquals("NTAG / MIFARE Ultralight", PhoneNfcScanner.inferCardType("00", listOf("NfcA"), null, null))
-        assertEquals("ISO 14443-4 / DESFire / Smartcard", PhoneNfcScanner.inferCardType("20", listOf("IsoDep"), null, null))
+        assertEquals("ISO 14443-4 smartcard", PhoneNfcScanner.inferCardType("20", listOf("IsoDep"), null, null))
 
         // NDEF URI record (0x04 = https://) & Text record
         val uriPayload = byteArrayOf(0x04) + "proxmark.org".toByteArray(Charsets.UTF_8)

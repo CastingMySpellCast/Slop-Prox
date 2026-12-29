@@ -46,12 +46,27 @@ object TagWorkflowEngine {
                 next = next.copy(hasRawLfSamples = true, lastTraceProtocol = null)
         }
 
-        val detected = identifiedTag(current.detectedTag, cmd, clean)?.let { keepKnown(current.detectedTag, it) }
+        var detected = identifiedTag(current.detectedTag, cmd, clean)?.let { keepKnown(current.detectedTag, it) }
+        val scan = isScan(cmd)
+        if (scan && detected == null && foundNothing(current, cmd, clean)) {
+            // whatever was shown before is not what is on the antenna now; what was saved from it is kept
+            return next.copy(
+                detectedTag = null, lastDumpFile = null, lastKeyFile = null, scanMissed = true,
+                verify = current.expected?.let { VerifyResult(VerifyOutcome.NOTHING_READ, describe(it)) }
+            )
+        }
 
         // The client names what it saves after the card: a file named after another one was not read
         // from the card shown here.
-        val card = detected ?: current.detectedTag
         val (savedDump, savedKey) = TagParser.extractSavedArtifacts(clean, cmd)
+        val otherUid = if (detected == null) otherCardRead(current.detectedTag, cmd, savedDump) else null
+        if (otherUid != null) {
+            // Not attached to either: the card shown is gone, and only a scan says what took its place
+            return next.copy(
+                detectedTag = null, lastDumpFile = null, lastKeyFile = null, otherCardUid = otherUid
+            )
+        }
+        val card = detected ?: current.detectedTag
         val capture = savedDump?.takeIf { macCaptureRe.containsMatchIn(it) }
         val foundDump = savedDump?.takeIf { capture == null && TagParser.mayBeFrom(it, card) }
         val foundKey = savedKey?.takeIf { TagParser.mayBeFrom(it, card) && VaultActions.mayBeKeyFile(it) }
@@ -64,12 +79,31 @@ object TagWorkflowEngine {
         ) {
             next = next.copy(lastWriteSucceeded = true)
         }
+        if (TagParser.isWriteCommand(cmd)) {
+            next = next.copy(
+                expected = if (next.lastWriteSucceeded) sourceOf(current, command.trim()) else null,
+                verify = null
+            )
+        }
+
+        // a read after a write says whether the copy took
+        val expected = current.expected
+        var verifying = false
+        if (scan && detected != null) {
+            next = next.copy(scanMissed = false, otherCardUid = null, verify = null)
+            if (expected != null && canShow(expected, detected)) {
+                verifying = true
+                val outcome = if (isCopyOf(expected, detected)) VerifyOutcome.MATCH else VerifyOutcome.MISMATCH
+                next = next.copy(expected = null, verify = VerifyResult(outcome, describe(expected), describe(detected)))
+            }
+        }
 
         // A recovered T55xx password lives on the tag itself (TagParser/DetectedTag.t55xxPassword),
         // set fresh each parse, so it is never stale: a wipe or a different chip simply parses to a
         // new DetectedTag with no password, rather than needing separate clearing logic here.
         if (detected != null) {
-            val lfCloneable = if (detected.cloneCommand != null && detected.frequency != TagFrequency.HF_13_56) {
+            // a read-back is not a new source: the card that was copied stays the one to copy
+            val lfCloneable = if (!verifying && detected.cloneCommand != null && detected.frequency != TagFrequency.HF_13_56) {
                 detected
             } else {
                 next.lastCloneableLfTag
@@ -136,6 +170,78 @@ object TagWorkflowEngine {
         if (known != null && isReadBy(read, known)) return null
         return TagParser.parseTag(clean, only)?.takeIf { isReadBy(read, it) }
     }
+
+    /** A command, on its own, whose point is to say which card is on the antenna now. */
+    private fun isScan(cmd: String): Boolean {
+        val words = cmd.split(whitespaceRe)
+        // `lf search -1` and the like read a captured signal, not the antenna
+        if (';' in cmd || "-1" in words || "-f" in words) return false
+        val verbs = words.takeWhile { !it.startsWith("-") }
+        val verb = verbs.lastOrNull() ?: return false
+        return verb == "auto" || verb == "search" || verb == "info" || verb == "reader" || verb == "detect"
+    }
+
+    private val nothingFoundRe = Regex(
+        """No known/supported 13\.56 MHz tags found|No known 125/134 kHz tags found|No known LF tags found|""" +
+            """Failed both LF / HF SEARCH|\bno tag found\b|card select failed|Can't select card""",
+        RegexOption.IGNORE_CASE
+    )
+    private val hitRe = Regex("""\bValid .+ found""")
+
+    // a reader command prints nothing at all for an empty antenna, so after a write silence counts too
+    private fun foundNothing(current: WorkflowContext, cmd: String, clean: String): Boolean =
+        !hitRe.containsMatchIn(clean) &&
+            (nothingFoundRe.containsMatchIn(clean) || cmd == current.expected?.readCommand?.lowercase())
+
+    // The client names a file after the card it read it from. When that is another card than the one shown,
+    // the cards were swapped: what was saved is that card's.
+    private fun otherCardRead(known: DetectedTag?, cmd: String, savedDump: String?): String? {
+        if (known == null || savedDump == null || ';' in cmd || TagParser.mayBeFrom(savedDump, known)) return null
+        val words = cmd.split(whitespaceRe).takeWhile { !it.startsWith("-") }
+        if (words.lastOrNull() != "autopwn" && words.lastOrNull() != "dump") return null
+        if (words.firstOrNull() != "hf" || !isReadBy(words, known)) return null
+        return TagParser.namedUid(savedDump)
+    }
+
+    /** What [command], a write that went through, has put on the card, when the app knows it. */
+    private fun sourceOf(ctx: WorkflowContext, command: String): DetectedTag? {
+        val cmd = command.lowercase()
+        if (cmd.startsWith("lf ")) {
+            return listOfNotNull(ctx.lastCloneableLfTag, ctx.detectedTag)
+                .firstOrNull { it.cloneCommand.equals(command, ignoreCase = true) }
+        }
+        // these write block 0 too, so the copy answers with the same UID
+        if (listOf("hf mf restore", "hf mf cload", "hf mf gload").none { cmd.startsWith("$it ") }) return null
+        val dump = ctx.lastHfDump?.takeIf {
+            it.family == TagFamily.MIFARE_CLASSIC && it.dumpFile.substringAfterLast('/').lowercase() in cmd
+        } ?: return null
+        return writtenCard(dump)
+    }
+
+    /** The card a saved dump makes of a blank. */
+    internal fun writtenCard(dump: HfDumpArtifact): DetectedTag = DetectedTag(
+        family = dump.family,
+        frequency = TagFrequency.HF_13_56,
+        title = dump.title,
+        summaryBadge = "UID ${dump.uidOrId}",
+        uidOrId = dump.uidOrId,
+        mifareSizeFlag = dump.mifareSizeFlag,
+        readCommand = if (dump.family == TagFamily.MIFARE_CLASSIC) "hf mf info" else "hf mfu info"
+    )
+
+    // `lf t55xx detect` reads the chip, not the credential on it
+    private fun canShow(expected: DetectedTag, read: DetectedTag): Boolean =
+        !(expected.frequency != TagFrequency.HF_13_56 && read.family == TagFamily.T55XX)
+
+    private fun isCopyOf(expected: DetectedTag, read: DetectedTag): Boolean =
+        if (expected.frequency == TagFrequency.HF_13_56) {
+            read.frequency == TagFrequency.HF_13_56 && (read.uidOrId.equals(expected.uidOrId, ignoreCase = true) ||
+                TagParser.isRandomId(read.uidOrId) && TagParser.isRandomId(expected.uidOrId))
+        } else {
+            read.family == expected.family && read.uidOrId.equals(expected.uidOrId, ignoreCase = true)
+        }
+
+    private fun describe(tag: DetectedTag): String = "${tag.title} (${tag.summaryBadge})"
 
     private fun identifies(words: List<String>): Boolean {
         val verb = words.lastOrNull() ?: return false
@@ -210,6 +316,27 @@ object TagWorkflowEngine {
         else -> 2
     }
 
+    // `hf 14a sim -t`: 2 is an Ultralight, 4 any ISO 14443-4 card, 1 a MIFARE Classic 1K
+    private fun simType(tag: DetectedTag): Int {
+        val sak = tag.fields.firstOrNull { it.first == "SAK" }?.second?.toIntOrNull(16) ?: return 1
+        return when {
+            sak and 0x20 != 0 -> 4
+            sak == 0 -> 2
+            else -> 1
+        }
+    }
+
+    // a UID is 4, 7 or 10 bytes, and block 0 of one length does not fit a card of another
+    private fun idMismatch(source: String, blank: String): String? =
+        if (source.length == blank.length) null
+        else "The saved card has a ${source.length / 2}-byte ID and this one ${blank.length / 2} bytes: " +
+            "writing it can leave this card unreadable."
+
+    private fun blankIdNote(uid: String): String =
+        if (uid.length == 8) "" else " The blank needs a ${uid.length / 2}-byte ID too."
+
+    private const val NOT_A_BLANK = "This was not recognised as a blank: writing replaces what it holds."
+
     // every family TagParser builds through its `lf(...)`/`hf(...)` helpers carries its own
     // readCommand, so this needs no per-family table; `hf search`/`lf search` is only a fallback
     // for a tag parsed before readCommand existed (e.g. from a saved wallet entry).
@@ -222,9 +349,12 @@ object TagWorkflowEngine {
         val steps = mutableListOf<NextStepAction>()
         val tag = ctx.detectedTag
 
+        // Once written, the write is not the next thing to do until a read says it failed
+        val written = ctx.lastWriteSucceeded || ctx.expected != null || ctx.verify?.outcome == VerifyOutcome.MATCH
+
         // Standalone Phone NFC next steps when no Proxmark is connected
-        if (!connected && tag != null && tag.frequency == TagFrequency.HF_13_56) {
-            return suggestPhoneNfcNextSteps(ctx, tag)
+        if (!connected && (tag?.frequency ?: ctx.expected?.frequency) == TagFrequency.HF_13_56) {
+            return suggestPhoneNfcNextSteps(ctx, tag, written)
         }
 
         // Sniff follow-ups
@@ -233,7 +363,7 @@ object TagWorkflowEngine {
             if (ctx.lastCommand?.trim()?.startsWith("hf $proto sniff", ignoreCase = true) == true) {
                 steps += NextStepAction(
                     id = "trace_list_$proto",
-                    stepBadge = "Follow-up · Dissect",
+                    stepBadge = "Follow-up · Decode",
                     title = "Decode Captured Trace ($proto)",
                     subtitle = "Inspect every frame captured during the sniff session.",
                     command = "trace list -t $proto",
@@ -291,32 +421,22 @@ object TagWorkflowEngine {
             )
         }
 
-        if (tag == null) return steps
-
         // Step 3 · Verify Clone (Proxmark read-back + dual-radio Phone NFC verify for HF tags)
-        if (ctx.lastWriteSucceeded) {
-            val verifyCmd = verifyCommandFor(tag)
+        val target = ctx.expected ?: tag
+        if (target != null && (ctx.lastWriteSucceeded || ctx.expected != null)) {
             steps += NextStepAction(
-                id = "verify_write_${tag.family.name}",
+                id = "verify_write_${target.family.name}",
                 stepBadge = "Step 3 · Verify Clone",
                 title = "Verify Written Tag",
-                subtitle = "Read back the card on the ${tag.frequency.antennaHint} to confirm the clone succeeded.",
-                command = verifyCmd,
-                placementPrompt = "Leave the newly written card on the ${tag.frequency.antennaHint}.",
+                subtitle = "Read the card again and compare it with what was written.",
+                command = verifyCommandFor(target),
+                placementPrompt = "Leave the newly written card on the ${target.frequency.antennaHint}.",
                 isPrimary = true
             )
-            if (tag.frequency == TagFrequency.HF_13_56) {
-                steps += NextStepAction(
-                    id = "verify_phone_nfc_${tag.family.name}",
-                    stepBadge = "Dual-Radio · Phone NFC",
-                    title = "Verify Clone on Phone NFC",
-                    subtitle = "Tap the newly cloned HF card on your phone to confirm real-world UID, SAK, and NDEF response.",
-                    command = "Phone NFC → Identify & Verify",
-                    placementPrompt = "Hold the newly cloned HF card against the back of your phone.",
-                    phoneNfcKind = PhoneNfcStepKind.IDENTIFY_VERIFY
-                )
-            }
+            if (target.frequency == TagFrequency.HF_13_56) steps += phoneVerifyStep(target, primary = false)
         }
+
+        if (tag == null) return steps
 
         when (tag.family) {
             TagFamily.MIFARE_CLASSIC -> {
@@ -327,55 +447,63 @@ object TagWorkflowEngine {
                         isAnotherCard(it, tag)
                 }
 
+                var laterWrite: NextStepAction? = null
                 if (!hasDump && pendingHf != null) {
                     val safeDump = quoteArg(pendingHf.dumpFile)
                     // `hf mf restore` needs a key file; [withSourceKeys] made one where the dump could be read
                     val keyArg = pendingHf.keyFile?.let { " -k ${quoteArg(it)}" }
                     val srcSize = pendingHf.mifareSizeFlag ?: sizeFlag
-                    when (tag.magicType) {
-                        MagicCardType.GEN1A -> steps += NextStepAction(
+                    val mismatch = idMismatch(pendingHf.uidOrId, tag.uidOrId)
+                    val warning = mismatch ?: NOT_A_BLANK.takeIf { tag.magicType == null }
+                    val write = when (tag.magicType) {
+                        MagicCardType.GEN1A -> NextStepAction(
                             id = "mf_write_pending_gen1a",
-                            stepBadge = "Ready · 1-Tap Clone",
+                            stepBadge = "Saved card ready",
                             title = "Write ${pendingHf.title} to This Gen1A Blank",
                             subtitle = "Clones saved dump `${pendingHf.dumpFile}` (UID ${pendingHf.uidOrId}) onto this Gen1A card.",
                             command = "hf mf cload ${loadSize(srcSize)}-f $safeDump",
                             placementPrompt = "Keep this Gen1A magic blank steady on the HF (flat) antenna.",
-                            isPrimary = !ctx.lastWriteSucceeded,
                             isDestructive = true
                         )
-                        MagicCardType.GEN4 -> steps += NextStepAction(
+                        MagicCardType.GEN4 -> NextStepAction(
                             id = "mf_write_pending_gen4",
-                            stepBadge = "Ready · 1-Tap Clone",
+                            stepBadge = "Saved card ready",
                             title = "Write ${pendingHf.title} to This Gen4 GTU Blank",
                             subtitle = "Loads saved dump `${pendingHf.dumpFile}` (UID ${pendingHf.uidOrId}) onto this Gen4 GTU/GDM card.",
                             command = "hf mf gload $srcSize -f $safeDump",
                             placementPrompt = "Keep this Gen4 GTU magic blank steady on the HF (flat) antenna.",
-                            isPrimary = !ctx.lastWriteSucceeded,
                             isDestructive = true
                         )
-                        MagicCardType.GEN3 -> steps += NextStepAction(
+                        MagicCardType.GEN3 -> NextStepAction(
                             id = "mf_write_pending_gen3_manual",
-                            stepBadge = "Ready · 1-Tap Clone",
+                            stepBadge = "Manual step",
                             title = "Gen3 Blank Needs Manual UID Unlock First",
                             subtitle = "Gen3/APDU blanks have no single write command. Run `hf mf gen3uid` to set the UID, " +
                                 "then `hf mf gen3blk` for the rest of block 0, before restoring `${pendingHf.dumpFile}`.",
                             command = "hf mf gen3uid -h"
                         )
-                        else -> if (keyArg != null) steps += NextStepAction(
-                            id = "mf_write_pending_gen2",
-                            stepBadge = "Ready · 1-Tap Clone",
-                            title = "Write ${pendingHf.title} to This Blank",
-                            subtitle = "Restores saved dump `${pendingHf.dumpFile}` (UID ${pendingHf.uidOrId}) onto this Gen2/CUID card.",
-                            command = "hf mf restore $srcSize -f $safeDump$keyArg",
-                            placementPrompt = "Keep this Gen2 / CUID blank steady on the HF (flat) antenna.",
-                            isPrimary = !ctx.lastWriteSucceeded,
-                            isDestructive = true
-                        )
+                        else -> keyArg?.let {
+                            NextStepAction(
+                                id = "mf_write_pending_gen2",
+                                stepBadge = "Saved card ready",
+                                title = "Write ${pendingHf.title} to This Blank",
+                                subtitle = "Restores saved dump `${pendingHf.dumpFile}` (UID ${pendingHf.uidOrId}) onto this Gen2/CUID card.",
+                                command = "hf mf restore $srcSize -f $safeDump$keyArg",
+                                placementPrompt = "Keep this Gen2 / CUID blank steady on the HF (flat) antenna.",
+                                isDestructive = true
+                            )
+                        }
+                    }
+                    if (write != null) {
+                        if (!write.isDestructive) steps += write
+                        else if (warning == null) steps += write.copy(isPrimary = !written)
+                        // offered below the steps that only read, with what speaks against it
+                        else laterWrite = write.copy(subtitle = "$warning ${write.subtitle}", warning = warning)
                     }
                 }
 
                 if (!hasDump) {
-                    val primaryAvailable = !ctx.lastWriteSucceeded && steps.none { it.id.startsWith("mf_write_pending_") }
+                    val primaryAvailable = !written && steps.none { it.id.startsWith("mf_write_pending_") }
                     if (tag.magicType == MagicCardType.GEN1A) {
                         steps += NextStepAction(
                             id = "mf_step1_csave",
@@ -388,15 +516,15 @@ object TagWorkflowEngine {
                         )
                     }
                     val prngNote = when (tag.prngStrength?.lowercase()) {
-                        "weak" -> "Weak PRNG detected — Smart Keyring + nested will recover keys very quickly."
-                        "static" -> "Static nonce detected — Smart Keyring + staticnested will recover keys quickly."
+                        "weak" -> "Weak PRNG: a known weakness, so finding the keys is usually quick."
+                        "static" -> "This card repeats its random number, so finding its keys is usually quick."
                     "static encrypted" -> "Static encrypted nonce — autopwn runs the backdoor (SEN) recovery for it."
-                        "hard", "hardened" -> "Hardened PRNG — tests your personal keyring first, then multi-core ARM NEON hardnested."
-                        else -> "Tests your Smart Keyring first, then runs darkside/nested/hardnested on all phone cores."
+                        "hard", "hardened" -> "Better protected card: tries your saved keys first. Cracking the rest can take many minutes."
+                        else -> "Tries your saved keys first, then works out the rest on the phone."
                     }
                     steps += NextStepAction(
                         id = "mf_step1_autopwn",
-                        stepBadge = "Step 1 · Smart Autopwn",
+                        stepBadge = "Step 1 · Read card",
                         title = "Crack Keys & Dump Card",
                         subtitle = prngNote,
                         command = "hf mf autopwn $sizeFlag -f ${SmartKeyring.SMART_DICT_NAME}",
@@ -417,6 +545,7 @@ object TagWorkflowEngine {
                         subtitle = "Decode URLs, contacts, or MAD directories if present.",
                         command = "hf mf ndefread"
                     )
+                    laterWrite?.let { steps += it }
                 } else {
                     val dump = ctx.lastDumpFile!!
                     val safeDump = quoteArg(dump)
@@ -426,20 +555,22 @@ object TagWorkflowEngine {
                         id = "mf_step2_cload",
                         stepBadge = "Step 2 · Clone (Gen1A)",
                         title = "Clone to Gen1A Magic Card",
-                        subtitle = "Uses saved dump `$dump`. Best for Chinese Gen1A magic blanks.",
+                        subtitle = "Uses saved dump `$dump`. Best for Chinese Gen1A magic blanks." + blankIdNote(tag.uidOrId),
                         command = "hf mf cload ${loadSize(sizeFlag)}-f $safeDump",
                         placementPrompt = "Remove the original card and place a Gen1A magic blank on the HF (flat) antenna.",
-                        isPrimary = !ctx.lastWriteSucceeded,
-                        isDestructive = true
+                        isPrimary = !written,
+                        isDestructive = true,
+                        swapsCard = true
                     )
                     if (keyArg != null) steps += NextStepAction(
                         id = "mf_step2_restore",
                         stepBadge = "Step 2 · Clone (Gen2 / CUID)",
                         title = "Restore to Gen2 / CUID Blank",
-                        subtitle = "Writes dump `$dump` onto a Gen2 / CUID or standard card.",
+                        subtitle = "Writes dump `$dump` onto a Gen2 / CUID or standard card." + blankIdNote(tag.uidOrId),
                         command = "hf mf restore $sizeFlag -f $safeDump$keyArg",
                         placementPrompt = "Remove the original card and place a Gen2 / CUID magic blank on the HF (flat) antenna.",
-                        isDestructive = true
+                        isDestructive = true,
+                        swapsCard = true
                     )
                     steps += NextStepAction(
                         id = "mf_step2_gload",
@@ -448,7 +579,8 @@ object TagWorkflowEngine {
                         subtitle = "Writes dump `$dump` onto a Gen4 GTU/GDM magic card.",
                         command = "hf mf gload $sizeFlag -f $safeDump",
                         placementPrompt = "Remove the original card and place a Gen4 GTU magic blank on the HF (flat) antenna.",
-                        isDestructive = true
+                        isDestructive = true,
+                        swapsCard = true
                     )
                     steps += NextStepAction(
                         id = "mf_step2_sim",
@@ -474,19 +606,6 @@ object TagWorkflowEngine {
                     it.family == TagFamily.NTAG_ULTRALIGHT &&
                         !it.uidOrId.equals(tag.uidOrId, ignoreCase = true)
                 }
-                if (dump == null && pendingNtag != null) {
-                    val safePending = quoteArg(pendingNtag.dumpFile)
-                    steps += NextStepAction(
-                        id = "mfu_write_pending",
-                        stepBadge = "Ready · 1-Tap Clone",
-                        title = "Write ${pendingNtag.title} to This Blank",
-                        subtitle = "Restores saved dump `${pendingNtag.dumpFile}` onto this blank tag.",
-                        command = "hf mfu restore -f $safePending",
-                        placementPrompt = "Keep this blank NTAG/Ultralight steady on the HF (flat) antenna.",
-                        isPrimary = !ctx.lastWriteSucceeded,
-                        isDestructive = true
-                    )
-                }
                 if (dump == null) {
                     steps += NextStepAction(
                         id = "mfu_dump",
@@ -495,7 +614,7 @@ object TagWorkflowEngine {
                         subtitle = "Read every memory page and save a copy on this phone.",
                         command = "hf mfu dump",
                         placementPrompt = "Keep the ${tag.title} tag on the HF (flat) antenna.",
-                        isPrimary = !ctx.lastWriteSucceeded && pendingNtag == null
+                        isPrimary = !written
                     )
                     steps += NextStepAction(
                         id = "mfu_ndef",
@@ -511,17 +630,28 @@ object TagWorkflowEngine {
                         subtitle = "Check version bytes, signature, lock bits, and counter.",
                         command = "hf mfu info"
                     )
+                    if (pendingNtag != null) steps += NextStepAction(
+                        id = "mfu_write_pending",
+                        stepBadge = "Saved tag ready",
+                        title = "Write ${pendingNtag.title} to This Blank",
+                        subtitle = "$NOT_A_BLANK Copies the data pages of `${pendingNtag.dumpFile}`; this tag keeps its own ID (UID).",
+                        command = "hf mfu restore -f ${quoteArg(pendingNtag.dumpFile)}",
+                        placementPrompt = "Keep this blank NTAG/Ultralight steady on the HF (flat) antenna.",
+                        isDestructive = true,
+                        warning = NOT_A_BLANK
+                    )
                 } else {
                     val safeDump = quoteArg(dump)
                     steps += NextStepAction(
                         id = "mfu_restore",
                         stepBadge = "Step 2 · Clone",
                         title = "Write Dump to Blank Tag",
-                        subtitle = "Restore `$dump` onto a compatible NTAG/Ultralight blank.",
+                        subtitle = "Copies the data pages of `$dump` onto a compatible NTAG/Ultralight. The blank keeps its own ID (UID).",
                         command = "hf mfu restore -f $safeDump",
                         placementPrompt = "Remove the original tag and place a blank NTAG/Ultralight on the HF antenna.",
-                        isPrimary = !ctx.lastWriteSucceeded,
-                        isDestructive = true
+                        isPrimary = !written,
+                        isDestructive = true,
+                        swapsCard = true
                     )
                     steps += NextStepAction(
                         id = "mfu_sim",
@@ -577,13 +707,34 @@ object TagWorkflowEngine {
             }
 
             TagFamily.ICLASS -> {
+                val dump = ctx.lastDumpFile?.let(::quoteArg)
+                if (dump != null) {
+                    steps += viewStep("iclass_view", "hf iclass view -f $dump", primary = true)
+                    steps += NextStepAction(
+                        id = "iclass_emulate",
+                        stepBadge = "Emulate",
+                        title = "Simulate This Card on the Proxmark",
+                        subtitle = "Loads the dump into the reader and answers as the card.",
+                        command = "hf iclass eload -f $dump; hf iclass sim -t 3"
+                    )
+                    steps += NextStepAction(
+                        id = "iclass_restore",
+                        stepBadge = "Write",
+                        title = "Restore Dump to a Blank Card",
+                        subtitle = "Writes blocks 6 to 18, where the access data is, using standard key 0.",
+                        command = "hf iclass restore -f $dump --first 6 --last 18 --ki 0",
+                        placementPrompt = "Remove the original card and place a writable iCLASS card on the HF (flat) antenna.",
+                        isDestructive = true,
+                        swapsCard = true
+                    )
+                }
                 steps += NextStepAction(
                     id = "iclass_dump",
                     stepBadge = "Step 1 · Dump",
                     title = "Dump iCLASS Legacy Memory",
                     subtitle = "Authenticate with standard key index 0 and dump blocks.",
                     command = "hf iclass dump --ki 0",
-                    isPrimary = true
+                    isPrimary = dump == null
                 )
                 steps += NextStepAction(
                     id = "iclass_loclass_capture",
@@ -602,13 +753,34 @@ object TagWorkflowEngine {
             }
 
             TagFamily.ISO15693 -> {
+                val dump = ctx.lastDumpFile?.let(::quoteArg)
+                if (dump != null) {
+                    steps += viewStep("hf15_view", "hf 15 view -f $dump", primary = true)
+                    steps += NextStepAction(
+                        id = "hf15_emulate",
+                        stepBadge = "Emulate",
+                        title = "Simulate This Tag on the Proxmark",
+                        subtitle = "Loads the dump into the reader and answers as the tag, until you stop it.",
+                        command = "hf 15 eload -f $dump; hf 15 sim -u ${tag.uidOrId}"
+                    )
+                    steps += NextStepAction(
+                        id = "hf15_restore",
+                        stepBadge = "Write",
+                        title = "Restore Dump to a Blank Tag",
+                        subtitle = "Writes the data blocks. The tag keeps its own ID (UID).",
+                        command = "hf 15 restore -f $dump",
+                        placementPrompt = "Remove the original tag and place a writable ISO 15693 tag on the HF (flat) antenna.",
+                        isDestructive = true,
+                        swapsCard = true
+                    )
+                }
                 steps += NextStepAction(
                     id = "hf15_dump",
                     stepBadge = "Step 1 · Dump",
                     title = "Dump ISO 15693 Blocks",
                     subtitle = "Read all data blocks from this NFC-V tag.",
                     command = "hf 15 dump",
-                    isPrimary = true
+                    isPrimary = dump == null
                 )
             }
 
@@ -644,7 +816,7 @@ object TagWorkflowEngine {
                     stepBadge = "Emulate",
                     title = "Simulate UID ${tag.uidOrId}",
                     subtitle = "Emulate this UID on the HF antenna.",
-                    command = "hf 14a sim -t 1 --uid ${tag.uidOrId}"
+                    command = "hf 14a sim -t ${simType(tag)} --uid ${tag.uidOrId}"
                 )
             }
 
@@ -669,7 +841,8 @@ object TagWorkflowEngine {
                             title = "Read the Tag Again",
                             subtitle = "Reposition the tag, then detect it again.",
                             command = "lf t55xx detect",
-                            placementPrompt = "Keep the tag flat on the LF (coil) antenna."
+                            placementPrompt = "Keep the tag flat on the LF (coil) antenna.",
+                            isPrimary = true
                         )
                     }
                     steps += NextStepAction(
@@ -681,7 +854,7 @@ object TagWorkflowEngine {
                             "Trying passwords can brick a T55x7 that has none.",
                         command = "lf t55xx chk -f t55xx_default_pwds",
                         placementPrompt = "Keep the locked T5577 tag on the LF (coil) antenna.",
-                        isPrimary = !ctx.lastWriteSucceeded,
+                        isPrimary = !unread && !written,
                         // not a write, but it can damage the tag, so it asks first
                         isDestructive = true,
                         warning = T55XX_CHK_WARNING
@@ -698,11 +871,12 @@ object TagWorkflowEngine {
                         subtitle = "Uses the recovered password ${tag.t55xxPassword} to authenticate and factory-reset the tag.",
                         command = "lf t55xx wipe -p ${tag.t55xxPassword}",
                         placementPrompt = "Keep the T5577 tag on the LF (coil) antenna.",
-                        isPrimary = !ctx.lastWriteSucceeded,
+                        isPrimary = !written,
                         isDestructive = true
                     )
                 } else {
-                    val pendingLf = ctx.lastCloneableLfTag
+                    // a Paxton copy goes on a Hitag 2, not on this
+                    val pendingLf = ctx.lastCloneableLfTag?.takeIf { it.cloneTarget == "T5577" }
                     if (pendingLf?.cloneCommand != null) {
                         steps += NextStepAction(
                             id = "t55_write_last_lf",
@@ -711,7 +885,7 @@ object TagWorkflowEngine {
                             subtitle = "Clones your previously scanned ${pendingLf.summaryBadge} onto this T5577.",
                             command = pendingLf.cloneCommand,
                             placementPrompt = "Keep this blank T5577 steady on the LF (coil) antenna.",
-                            isPrimary = !ctx.lastWriteSucceeded,
+                            isPrimary = !written,
                             isDestructive = true
                         )
                     }
@@ -721,7 +895,7 @@ object TagWorkflowEngine {
                         title = "Dump T5577 Blocks",
                         subtitle = "Read pages 0 and 1 (all 32-bit blocks) before writing.",
                         command = "lf t55xx dump",
-                        isPrimary = !ctx.lastWriteSucceeded && pendingLf == null
+                        isPrimary = !written && pendingLf == null
                     )
                     steps += NextStepAction(
                         id = "t55_wipe",
@@ -745,7 +919,7 @@ object TagWorkflowEngine {
                         subtitle = "Writes saved dump `${ctx.lastDumpFile}` back onto this EM4305/4469 chip.",
                         command = "lf em 4x05 restore -f ${quoteArg(ctx.lastDumpFile!!)}",
                         placementPrompt = "Keep the EM4305/4469 chip on the LF (coil) antenna.",
-                        isPrimary = !ctx.lastWriteSucceeded,
+                        isPrimary = !written,
                         isDestructive = true
                     )
                 } else {
@@ -797,7 +971,8 @@ object TagWorkflowEngine {
             TagFamily.TROVAN,
             // COTAG has no clone/sim command upstream; it falls through below to the read-again offer.
             TagFamily.COTAG,
-            // NEXWATCH and PAXTON keep their own cases below (scrambled raw id; Hitag 2 target).
+            // PAXTON keeps its own case below (Hitag 2 target).
+            TagFamily.NEXWATCH,
             TagFamily.MOTOROLA -> {
                 tag.cloneCommand?.let { cloneCmd ->
                     steps += NextStepAction(
@@ -807,8 +982,9 @@ object TagWorkflowEngine {
                         subtitle = "Writes ${tag.summaryBadge} directly onto a rewritable ${tag.cloneTarget} blank.",
                         command = cloneCmd,
                         placementPrompt = "1. Remove the original ${tag.title} card.\n2. Place a blank ${tag.cloneTarget} fob/card on the ${tag.frequency.antennaHint}.",
-                        isPrimary = !ctx.lastWriteSucceeded,
-                        isDestructive = true
+                        isPrimary = !written,
+                        isDestructive = true,
+                        swapsCard = true
                     )
                 }
                 tag.simCommand?.let { simCmd ->
@@ -874,7 +1050,30 @@ object TagWorkflowEngine {
                         title = "Read ${tag.family.label} Details",
                         subtitle = "Read what this ${tag.family.label} tag holds.",
                         command = info,
-                        isPrimary = true
+                        isPrimary = ctx.lastDumpFile == null || tag.family != TagFamily.LEGIC && tag.family != TagFamily.TOPAZ
+                    )
+                }
+                val saved = ctx.lastDumpFile?.let(::quoteArg)
+                if (saved != null && tag.family == TagFamily.TOPAZ) {
+                    steps += viewStep("topaz_view", "hf topaz view -f $saved", primary = true)
+                    steps += NextStepAction(
+                        id = "topaz_emulate",
+                        stepBadge = "Emulate",
+                        title = "Simulate This Tag on the Proxmark",
+                        subtitle = "Answers as the saved tag, until you stop it.",
+                        command = "hf topaz sim -f $saved"
+                    )
+                }
+                if (saved != null && tag.family == TagFamily.LEGIC) {
+                    steps += viewStep("legic_view", "hf legic view -f $saved", primary = true)
+                    steps += NextStepAction(
+                        id = "legic_restore",
+                        stepBadge = "Write",
+                        title = "Restore Dump to a LEGIC Card",
+                        subtitle = "Writes the dump back to a card of the same size. The card keeps its own ID.",
+                        command = "hf legic restore -f $saved",
+                        placementPrompt = "Place the LEGIC card to be written on the HF (flat) antenna.",
+                        isDestructive = true
                     )
                 }
                 dumpCommands[tag.family]?.let { dumpCommand ->
@@ -898,8 +1097,9 @@ object TagWorkflowEngine {
                         subtitle = "Writes ${tag.summaryBadge} onto a rewritable Hitag 2 blank (not T5577).",
                         command = cloneCmd,
                         placementPrompt = "1. Remove the original Paxton fob.\n2. Place a blank Hitag 2 card/fob on the ${tag.frequency.antennaHint}.",
-                        isPrimary = !ctx.lastWriteSucceeded,
-                        isDestructive = true
+                        isPrimary = !written,
+                        isDestructive = true,
+                        swapsCard = true
                     )
                 }
                 tag.simCommand?.let { simCmd ->
@@ -912,26 +1112,39 @@ object TagWorkflowEngine {
                     )
                 }
             }
-
-            // NexWatch's reader-side output only exposes a scrambled subset of the raw frame, not enough
-            // to safely build a `clone --raw`/`sim --raw` command — identify only, no clone/sim offered.
-            TagFamily.NEXWATCH -> {
-                steps += NextStepAction(
-                    id = "lf_nexwatch_info",
-                    stepBadge = "Inspect",
-                    title = "NexWatch Detected",
-                    subtitle = "Raw ID is scrambled in the reader output; cloning this family isn't wired up yet. Re-run to confirm the read.",
-                    command = "lf nexwatch reader"
-                )
-            }
         }
 
         return steps
     }
 
-    private fun suggestPhoneNfcNextSteps(ctx: WorkflowContext, tag: DetectedTag): List<NextStepAction> {
+    private fun viewStep(id: String, command: String, primary: Boolean = false) = NextStepAction(
+        id = id,
+        stepBadge = "Inspect",
+        title = "View Saved Dump",
+        subtitle = "Read what was saved from this tag. No reader needed.",
+        command = command,
+        isPrimary = primary
+    )
+
+    private fun phoneVerifyStep(target: DetectedTag, primary: Boolean) = NextStepAction(
+        id = "verify_phone_nfc_${target.family.name}",
+        stepBadge = "Check with phone",
+        title = "Verify Clone on Phone NFC",
+        subtitle = "Hold the written card to your phone to read its ID back.",
+        command = "Phone NFC → Identify & Verify",
+        placementPrompt = "Hold the newly written card against the back of your phone.",
+        isPrimary = primary,
+        phoneNfcKind = PhoneNfcStepKind.IDENTIFY_VERIFY
+    )
+
+    private fun suggestPhoneNfcNextSteps(ctx: WorkflowContext, tag: DetectedTag?, written: Boolean): List<NextStepAction> {
         val steps = mutableListOf<NextStepAction>()
         val dump = ctx.lastDumpFile
+        val target = ctx.expected ?: tag
+        if (target != null && (ctx.lastWriteSucceeded || ctx.expected != null)) {
+            steps += phoneVerifyStep(target, primary = true)
+        }
+        if (tag == null) return steps
         when (tag.family) {
             TagFamily.MIFARE_CLASSIC -> {
                 val pendingHf = ctx.lastHfDump?.takeIf {
@@ -939,17 +1152,19 @@ object TagWorkflowEngine {
                         isAnotherCard(it, tag)
                 }
                 if (dump == null && pendingHf != null) {
+                    val warning = idMismatch(pendingHf.uidOrId, tag.uidOrId) ?: NOT_A_BLANK
+                    // offered, but not pushed: a phone cannot tell a blank from a card in use
                     steps += NextStepAction(
                         id = "phone_mfc_write_pending",
-                        stepBadge = "Phone NFC · 1-Tap Clone",
+                        stepBadge = "Saved card ready",
                         title = "Write ${pendingHf.title} to This Blank",
-                        subtitle = "Clones saved dump `${pendingHf.dumpFile}` (UID ${pendingHf.uidOrId}) onto this Gen2/CUID blank.",
+                        subtitle = "$warning Writes saved dump `${pendingHf.dumpFile}` (UID ${pendingHf.uidOrId}) onto a Gen2/CUID blank.",
                         command = "Phone NFC → Write Gen2/CUID (${pendingHf.dumpFile})",
                         placementPrompt = "Hold this blank Gen2 / CUID card against the back of your phone.",
-                        isPrimary = true,
                         isDestructive = true,
                         phoneNfcKind = PhoneNfcStepKind.WRITE_MIFARE_CLASSIC,
-                        fileArg = pendingHf.dumpFile
+                        fileArg = pendingHf.dumpFile,
+                        warning = warning
                     )
                 }
                 if (dump == null) {
@@ -960,7 +1175,7 @@ object TagWorkflowEngine {
                         subtitle = "Tests custom_keys.dic & bundled .dic keys natively on your phone (fast resumable mode).",
                         command = "Phone NFC → MIFARE Classic Dump",
                         placementPrompt = "Hold the MIFARE Classic card against the back of your phone.",
-                        isPrimary = pendingHf == null,
+                        isPrimary = !written,
                         phoneNfcKind = PhoneNfcStepKind.DUMP_MIFARE_CLASSIC
                     )
                 } else {
@@ -971,8 +1186,9 @@ object TagWorkflowEngine {
                         subtitle = "Writes saved dump `$dump` (with Block 0 & Trailer toggles) via your phone's NFC radio.",
                         command = "Phone NFC → Write Gen2/CUID ($dump)",
                         placementPrompt = "Hold a blank Gen2 / CUID card against the back of your phone.",
-                        isPrimary = true,
+                        isPrimary = !written,
                         isDestructive = true,
+                        swapsCard = true,
                         phoneNfcKind = PhoneNfcStepKind.WRITE_MIFARE_CLASSIC,
                         fileArg = dump
                     )
@@ -993,17 +1209,18 @@ object TagWorkflowEngine {
                         !it.uidOrId.equals(tag.uidOrId, ignoreCase = true)
                 }
                 if (dump == null && pendingNtag != null) {
+                    // offered, but not pushed: a phone cannot tell a blank from a card in use
                     steps += NextStepAction(
                         id = "phone_ntag_write_pending",
-                        stepBadge = "Phone NFC · 1-Tap Clone",
+                        stepBadge = "Saved tag ready",
                         title = "Write ${pendingNtag.title} to This Blank",
-                        subtitle = "Writes user pages from `${pendingNtag.dumpFile}` onto this blank tag via Phone NFC.",
+                        subtitle = "$NOT_A_BLANK Copies the user pages of `${pendingNtag.dumpFile}`; the tag keeps its own ID (UID).",
                         command = "Phone NFC → Write NTAG (${pendingNtag.dumpFile})",
                         placementPrompt = "Hold this blank NTAG / Ultralight tag against the back of your phone.",
-                        isPrimary = true,
                         isDestructive = true,
                         phoneNfcKind = PhoneNfcStepKind.WRITE_NTAG,
-                        fileArg = pendingNtag.dumpFile
+                        fileArg = pendingNtag.dumpFile,
+                        warning = NOT_A_BLANK
                     )
                 }
                 if (dump == null) {
@@ -1014,7 +1231,7 @@ object TagWorkflowEngine {
                         subtitle = "Reads full page map via GET_VERSION + READ and saves a dump.",
                         command = "Phone NFC → NTAG Full Dump",
                         placementPrompt = "Hold the ${tag.title} tag against the back of your phone.",
-                        isPrimary = pendingNtag == null,
+                        isPrimary = !written,
                         phoneNfcKind = PhoneNfcStepKind.DUMP_NTAG
                     )
                 } else {
@@ -1022,11 +1239,12 @@ object TagWorkflowEngine {
                         id = "phone_ntag_write",
                         stepBadge = "Phone NFC · Write",
                         title = "Write Dump to Blank NTAG",
-                        subtitle = "Writes user pages from `$dump` directly using Phone NFC.",
+                        subtitle = "Copies the user pages of `$dump`. The blank keeps its own ID (UID).",
                         command = "Phone NFC → Write NTAG ($dump)",
                         placementPrompt = "Hold a blank NTAG / Ultralight tag against the back of your phone.",
-                        isPrimary = true,
+                        isPrimary = !written,
                         isDestructive = true,
+                        swapsCard = true,
                         phoneNfcKind = PhoneNfcStepKind.WRITE_NTAG,
                         fileArg = dump
                     )
@@ -1076,6 +1294,14 @@ object TagWorkflowEngine {
                         isPrimary = true,
                         phoneNfcKind = PhoneNfcStepKind.OPEN_VAULT_DUMP,
                         fileArg = dump
+                    )
+                } else {
+                    steps += NextStepAction(
+                        id = "phone_needs_reader",
+                        stepBadge = "Needs a Proxmark",
+                        title = "A Phone Can Only Read This Card's ID",
+                        subtitle = "Connect a Proxmark to read what the ${tag.family.label} card holds.",
+                        command = tag.infoCommand ?: "hf search"
                     )
                 }
             }

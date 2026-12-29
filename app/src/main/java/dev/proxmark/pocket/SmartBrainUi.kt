@@ -109,16 +109,18 @@ internal fun AutopwnStageCard(
                 } else {
                     Spacer(Modifier.weight(1f))
                 }
+                val armed = forceResetArmed(cancelRequested)
                 if (cancelRequested) {
                     FilledTonalButton(
                         onClick = onForceReset,
+                        enabled = armed,
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = colorScheme.errorContainer,
                             contentColor = colorScheme.onErrorContainer
                         ),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                         modifier = Modifier.heightIn(min = 32.dp)
-                    ) { Text("Force Reset", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                    ) { Text(if (armed) "Force Reset" else "Stopping…", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
                 } else {
                     OutlinedButton(
                         onClick = onStop,

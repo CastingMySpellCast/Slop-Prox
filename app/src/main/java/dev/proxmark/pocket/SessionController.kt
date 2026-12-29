@@ -304,6 +304,27 @@ class SessionController(
     // the Bluetooth or BLE reader the client was last linked to
     private var linkedAddress: String? = null
 
+    // the network reader that refused to connect over its firmware, so it can still be flashed
+    private var refusedReader: LastConnection? = null
+    // the last wireless job that failed and where it went, so that trying that one again gets there
+    private var failedRoute: Pair<Any, ReaderRoute>? = null
+    // the readers that were plugged in next to the one a job was aimed at
+    private val besideAimed = mutableMapOf<String, Set<String>>()
+    /** The [error] of work that had no connection to end, such as a firmware job. */
+    var unlinkedError by mutableStateOf<String?>(null)
+        private set
+    private var stopEndedClient = false
+    private var probeAwaited = false
+
+    // what an earlier attempt left to report or to retry no longer applies
+    private fun newAttempt() {
+        error = null
+        connectError = null
+        unlinkedError = null
+        refusedReader = null
+        failedRoute = null
+    }
+
     // how to open the current Bluetooth or BLE link again, for flashing over it
     private var reopenLink: (() -> HardwareLink)? = null
     private var plotRefreshPending = false
@@ -381,6 +402,10 @@ class SessionController(
                 clientVersion = "Unavailable"
                 resourcesReady = false
                 appendNotice("\u001B[31m[!] Engine initialization failed: ${t.message ?: t::class.java.simpleName}\u001B[0m\n")
+                if (t is IOException) {
+                    error = "The app could not unpack its files. Free some storage space, then close the app and open it again."
+                    unlinkedError = error
+                }
             }
         }
     }
@@ -542,9 +567,12 @@ class SessionController(
                 activeUsbDevice = null
                 peer = null
                 reopenLink = null
+                activeAdapter = null
+                hwVersionText = null
+                latency = null
             }
             // `--wait` turns the address around: the reader connected to the phone
-            listenLink = connects && " --wait" in command
+            listenLink = connects && command.split(' ').any { it == "--wait" || it == "-w" }
             networkEndpoint = endpoint?.takeUnless { listenLink }
             activeDeviceLabel = when {
                 listenLink && endpoint != null -> listenLabel(endpoint.port)
@@ -600,7 +628,11 @@ class SessionController(
         if (hardwareConnected) {
             appendNotice("\u001B[33m[!] The client stopped, so the reader was disconnected.\u001B[0m\n")
             disconnect()
+            if (stopEndedClient) {
+                error = "Stopping that command also closed the connection to the reader. Connect again to go on."
+            }
         }
+        stopEndedClient = false
     }
 
     private fun clearPendingOutput() {
@@ -657,6 +689,12 @@ class SessionController(
      * A line of the app's own. It goes below everything the client has printed, so it
      * cannot overwrite output wherever a script left the cursor.
      */
+    /** A note about Stop or Force Reset, said in the guided console as well as the terminal. */
+    private fun announce(text: String) {
+        appendNotice(text)
+        appendGuidedOutput(text)
+    }
+
     fun appendNotice(text: String) {
         flushPendingOutput()
         lineBuffer.moveToEnd()
@@ -717,19 +755,27 @@ class SessionController(
     /** Loads a previously saved Vault dump for the currently scanned UID straight into Guided Flow. */
     fun loadKnownVaultDump(known: dev.proxmark.pocket.tools.KnownVaultCard) {
         val tag = workflow.detectedTag
+        // the banner can outlive its card: its dump belongs to that UID only
+        if (tag == null || !known.isOf(tag)) {
+            knownVaultCard = null
+            return
+        }
+        // as after a scan: `hf mf restore` needs a key file, which `csave` and imports do not leave
+        val derived = if (known.keyFile == null && tag.family == dev.proxmark.pocket.tools.TagFamily.MIFARE_CLASSIC) {
+            dev.proxmark.pocket.tools.VaultActions.keyFileBeside(known.dumpFile.absolutePath, tag.uidOrId)
+        } else null
+        val keyFile = known.keyFile?.name ?: derived
         workflow = workflow.copy(
             lastDumpFile = known.dumpFile.name,
-            lastKeyFile = known.keyFile?.name ?: workflow.lastKeyFile,
-            lastHfDump = if (tag != null) {
-                dev.proxmark.pocket.tools.HfDumpArtifact(
-                    family = tag.family,
-                    title = tag.title,
-                    uidOrId = tag.uidOrId,
-                    dumpFile = known.dumpFile.name,
-                    keyFile = known.keyFile?.name,
-                    mifareSizeFlag = tag.mifareSizeFlag
-                )
-            } else workflow.lastHfDump
+            lastKeyFile = keyFile ?: workflow.lastKeyFile,
+            lastHfDump = dev.proxmark.pocket.tools.HfDumpArtifact(
+                family = tag.family,
+                title = tag.title,
+                uidOrId = tag.uidOrId,
+                dumpFile = known.dumpFile.name,
+                keyFile = keyFile,
+                mifareSizeFlag = tag.mifareSizeFlag
+            )
         )
         knownVaultCard = null
         analyzeDumpFileAsync(known.dumpFile)
@@ -743,7 +789,8 @@ class SessionController(
         }
         scope.launch {
             val report = withContext(Dispatchers.IO) { dev.proxmark.pocket.tools.DumpIntelligence.analyzeFile(file) }
-            lastDumpIntel = report
+            // another card or dump may have taken its place meanwhile
+            if (workflow.lastDumpFile?.let { java.io.File(it).name } == file.name) lastDumpIntel = report
         }
     }
 
@@ -833,14 +880,14 @@ class SessionController(
         probeJob?.cancel()
         if (!session.hasNativeEngine || !hardwareConnected || demo) return
         val probeGen = execGeneration
+        probeAwaited = false
         probeJob = scope.launch {
             delay(80)
-            if (!hardwareConnected || busy || execGeneration != probeGen) return@launch
+            // a command typed meanwhile waits for this: running it afterwards could end a simulation
+            if (!hardwareConnected || !probeAwaited && (busy || execGeneration != probeGen)) return@launch
             runCatching {
                 val res = session.execute("hw version") {}
-                if (res.ok && hardwareConnected && execGeneration == probeGen) {
-                    ingestHardwareOutput("hw version", res.output)
-                }
+                if (res.ok && hardwareConnected) ingestHardwareOutput("hw version", res.output)
             }
         }
     }
@@ -906,6 +953,7 @@ class SessionController(
     fun connectClassic(device: Peer, onLog: (String) -> Unit = {}) {
         if (busy || connected) return
         probeJob?.cancel()
+        newAttempt()
         clearOutput()
         peer = device
         activeDeviceLabel = device.name
@@ -950,6 +998,7 @@ class SessionController(
     fun connectUsb(reader: UsbReaderDevice, onLog: (String) -> Unit = {}, baudRate: Int = UsbAdapters.DEFAULT_BAUD) {
         if (busy || connected) return
         probeJob?.cancel()
+        newAttempt()
         clearOutput()
         val adapter = reader.adapter?.let { ActiveAdapter(it, reader.port, baudRate) }
         linkedAddress = null
@@ -973,6 +1022,8 @@ class SessionController(
                         onChunk = { chunk -> enqueueStreamChunk(chunk) }
                     )
                 } catch (e: IOException) {
+                    // the wiring is fine when the reader answered with other firmware
+                    if (e is Pm3ConnectException && FirmwareMismatch.inspect(e.output) != null) throw e
                     // over a UART the usual causes are the wiring, the speed and the firmware
                     throw adapter?.let { IOException(UsbAdapters.noAnswer(it.chip, it.baudRate, e.message), e) } ?: e
                 }
@@ -999,6 +1050,7 @@ class SessionController(
     fun connectBle(device: BleDeviceInfo, onLog: (String) -> Unit = {}) {
         if (busy || connected) return
         probeJob?.cancel()
+        newAttempt()
         clearOutput()
         activeDeviceLabel = device.name
         transport = TransportKind.BLE
@@ -1042,6 +1094,7 @@ class SessionController(
     fun connectNetwork(endpoint: NetworkEndpoint, onLog: (String) -> Unit = {}) {
         if (busy || connected) return
         probeJob?.cancel()
+        newAttempt()
         clearOutput()
         networkEndpoint = endpoint
         linkedAddress = null
@@ -1084,6 +1137,7 @@ class SessionController(
             return
         }
         probeJob?.cancel()
+        newAttempt()
         clearOutput()
         activeDeviceLabel = listenLabel(port)
         transport = TransportKind.WIFI_TCP
@@ -1129,6 +1183,7 @@ class SessionController(
     fun startDemo() {
         if (busy || connected) return
         probeJob?.cancel()
+        newAttempt()
         clearOutput()
         // it is about a real reader
         firmwareWarning = null
@@ -1268,7 +1323,7 @@ class SessionController(
             else appendNotice("\n\u001B[33m[!] Force reset is disabled while firmware is being written.\u001B[0m\n")
             return
         }
-        appendNotice("\n\u001B[31m[!] Force reset requested — tearing down transport and resetting command state.\u001B[0m\n")
+        announce("\n\u001B[31m[!] Force reset requested — tearing down transport and resetting command state.\u001B[0m\n")
         onLog("Transport force-reset.")
         // for whoever holds the reader this is a Stop
         holderStop?.invoke(false)
@@ -1279,6 +1334,8 @@ class SessionController(
     }
 
     fun cancel(onLog: (String) -> Unit = {}) {
+        // a Stop that arrives as the command ends, say from the notification, has nothing to stop
+        if (!flashing && holderStop == null && progress == null && !connecting) return
         probeJob?.cancel()
         if (flashing) {
             // only stops the flasher while it asks before writing; reboot and dump runs stop any time
@@ -1301,10 +1358,13 @@ class SessionController(
             cancelRequested = true
             val unanswered = session.enterAnswers()
             session.cancel()
-            appendNotice(
+            announce(
                 if (unanswered) {
+                    stopEndedClient = hardwareConnected
                     "\n\u001B[33m[^C] This command asks questions, so it was ended without pressing Enter, " +
-                        "which would answer one. The client starts again with the next command.\u001B[0m\n"
+                        "which would answer one. " +
+                        (if (hardwareConnected) "That closes the connection: connect again to go on."
+                        else "The client starts again with the next command.") + "\u001B[0m\n"
                 } else {
                     "\n\u001B[33m[^C] Stop requested… (tap Force Reset if the reader is stuck)\u001B[0m\n"
                 }
@@ -1527,10 +1587,10 @@ class SessionController(
     }
 
     fun executeCommand(cmd: String) {
-        probeJob?.cancel()
-        probeJob = null
         val subCommands = splitChainedCommands(cmd)
         if (subCommands.isEmpty()) return
+        val probe = probeJob?.takeIf { it.isActive }
+        probeAwaited = probe != null
         val gen = ++execGeneration
         val header = "\u001B[1;36m[$promptTag] pm3 -->\u001B[0m $cmd\n"
         appendNotice(header)
@@ -1553,6 +1613,7 @@ class SessionController(
         task = scope.launch {
             try {
                 awaitPendingDisconnect()
+                probe?.join()
                 val pm3Dir = dev.proxmark.pocket.nativebridge.Pm3Resources.pm3Dir(appContext)
                 val combinedOutput = StringBuilder()
                 // of the last command that printed a trace table, so no other output joins it
@@ -1614,6 +1675,7 @@ class SessionController(
                         if (!res.output.endsWith("\n")) combinedOutput.append('\n')
                     }
                     if (execGeneration == gen) {
+                        if (subLower.startsWith("hw ver") && res.ok) hwVersionText = res.output
                         if (subLower.startsWith("hw ")) {
                             val connects = subLower.startsWith("hw connect")
                             // a new attempt starts with a clean slate
@@ -2052,7 +2114,7 @@ class SessionController(
     }
 
     @Throws(IOException::class)
-    private fun readerRoute(target: FirmwareTarget, tcpHost: String, tcpPort: Int): ReaderRoute {
+    private fun readerRoute(target: FirmwareTarget, tcpHost: String, tcpPort: Int, attempt: Any?): ReaderRoute {
         if (demo) return ReaderRoute.Demo
         val route = when (target) {
             FirmwareTarget.Current -> {
@@ -2067,15 +2129,16 @@ class SessionController(
                         plugged.firstOrNull()?.device
                     }
                 // a refused TCP reader: the failed attempt's own disconnect() already reset
-                // transport to OFFLINE, so only attemptedConnection still names it
-                val refusedTcp = attemptedConnection
-                    ?.takeIf { transport != TransportKind.WIFI_TCP && it.kind == TransportKind.WIFI_TCP }
+                // transport to OFFLINE, so only refusedReader still names it
+                val refusedTcp = refusedReader?.takeIf { !hardwareConnected }
+                val again = failedRoute?.takeIf { !hardwareConnected && it.first == attempt }?.second
                 when {
                     usb != null -> ReaderRoute.Usb(usb)
                     wireless != null -> ReaderRoute.Wireless(open = wireless)
                     // the address the client is really on: the one typed last may name another reader
                     transport == TransportKind.WIFI_TCP -> connectedNetworkRoute()
                     refusedTcp != null -> ReaderRoute.Tcp(refusedTcp.address, refusedTcp.port)
+                    again != null -> again
                     else -> throw IOException(
                         if (UsbSerialFinder.connectedDevices(appContext).any { it.adapter != null }) {
                             UsbAdapters.FLASH_REFUSED
@@ -2085,7 +2148,7 @@ class SessionController(
                     )
                 }
             }
-            is FirmwareTarget.Usb -> ReaderRoute.Usb(target.device)
+            is FirmwareTarget.Usb -> ReaderRoute.Usb(pluggedIn(target.device))
             is FirmwareTarget.Bluetooth ->
                 ReaderRoute.Wireless(target.peer.address) { runBlocking { radio.openClassicLink(target.peer) } }
             is FirmwareTarget.Ble ->
@@ -2111,6 +2174,16 @@ class SessionController(
             throw IOException("Allow USB access, then try again.")
         }
         return route
+    }
+
+    // the reader a job was aimed at, which is a new device to Android after a restart or replug
+    private fun pluggedIn(device: UsbDevice): UsbDevice {
+        val present = UsbSerialFinder.connectedDevices(appContext)
+        // by path, which like the id is new each time a device enumerates
+        present.firstOrNull { it.device.deviceName == device.deviceName }?.let { return it.device }
+        val beside = besideAimed[device.deviceName].orEmpty()
+        return present.filter { it.isKnownProxmark && it.device.deviceName !in beside }.singleOrNull()?.device
+            ?: throw IOException("That reader is no longer plugged in. Plug it in by itself and try again.")
     }
 
     // What the engine would refuse, asked while the link is still up: a refusal that comes back as
@@ -2164,6 +2237,8 @@ class SessionController(
         cancelRequested = false
         flashing = true
         syncForegroundService()
+        // a backup needs the client to itself, which ends the session with this reader
+        val letsGo = operation is Pm3OneShot.DumpMemory && hardwareConnected
         val output: (String) -> Unit = { chunk ->
             enqueueStreamChunk(chunk)
             scope.launch {
@@ -2175,18 +2250,31 @@ class SessionController(
         task = scope.launch {
             var finished = false
             var outcome = FirmwareStatus.Outcome(false, "$title was interrupted.", next = listOf(NextStep.RETRY))
+            val attempt: Any? = job?.source ?: operation
             try {
                 awaitPendingDisconnect()
-                outcome = run(readerRoute(target, tcpHost, tcpPort), output)
+                val route = readerRoute(target, tcpHost, tcpPort, attempt)
+                if (route is ReaderRoute.Usb) {
+                    val name = route.device.deviceName
+                    besideAimed[name] = UsbSerialFinder.connectedDevices(appContext).map { it.device.deviceName }.toSet() - name
+                }
+                outcome = run(route, output)
                 finished = true
+                failedRoute = attempt?.takeIf { !outcome.ok && (route is ReaderRoute.Tcp || route is ReaderRoute.Wireless) }
+                    ?.let { it to route }
                 // stopped on request: not a fault of the reader or the cable
                 if (firmwareStopped && !outcome.ok) {
                     outcome = if (oneShot) {
                         stoppedEarly()
                     } else {
+                        // offered again as it was asked for, never swapped for the bundled full image
                         FirmwareStatus.Outcome(
-                            false, "Stopped before anything was written. The reader waits in its bootloader: flash it, or replug it.",
-                            next = listOf(NextStep.FLASH)
+                            false,
+                            "Stopped before anything was written. The reader waits in its old bootloader: " +
+                                "flash the bootrom first, or replug it to leave it as it was.",
+                            next = if (job == null) listOf(NextStep.FLASH) else listOfNotNull(
+                                NextStep.FLASH_BOOTROM.takeIf { job.after(it) != null }, NextStep.RETRY
+                            )
                         )
                     }
                 }
@@ -2195,7 +2283,14 @@ class SessionController(
             } catch (e: Exception) {
                 outcome = FirmwareStatus.Outcome(false, e.message ?: "$title failed", next = listOf(NextStep.RETRY))
                 error = outcome.message
+                if (!hardwareConnected) unlinkedError = error
             } finally {
+                if (letsGo && finished) {
+                    outcome = outcome.copy(
+                        message = outcome.message + " The reader was disconnected for this, connect it again to go on.",
+                        next = outcome.next + NextStep.CONNECT
+                    )
+                }
                 flushPendingOutput()
                 appendFirmware(
                     if (outcome.ok) "\u001B[32m[+] ${outcome.message}\u001B[0m\n"
@@ -2237,7 +2332,10 @@ class SessionController(
                 val res = session.runTool(name, args) { chunk -> enqueueStreamChunk(chunk) }
                 flushPendingOutput()
                 if (!res.ok) {
-                    appendNotice("\u001B[31m[-] ${res.error ?: "$name failed"}\u001B[0m\n")
+                    appendNotice(
+                        if (cancelRequested) "\u001B[33m[^C] $name stopped.\u001B[0m\n"
+                        else "\u001B[31m[-] ${res.error ?: "$name failed"}\u001B[0m\n"
+                    )
                 }
                 onResourcesChanged?.invoke()
             } catch (e: IOException) {
@@ -2277,13 +2375,18 @@ class SessionController(
                 // taken before disconnect() forgets the link
                 val refused = (e as? Pm3ConnectException)?.let { FirmwareMismatch.inspect(it.output) }
                     ?.let(::warningFor)
+                val wasLinked = hardwareConnected
                 onLog("Failed • ${e.message ?: "No reply"}")
                 disconnect()
-                if (refused != null) firmwareWarning = refused
+                if (refused != null) {
+                    firmwareWarning = refused
+                    refusedReader = attemptedConnection?.takeIf { attempt && it.kind == TransportKind.WIFI_TCP }
+                }
                 val reason = e.message?.takeIf { it.isNotBlank() }
                     ?: "The reader stopped responding. Reconnect and try again."
                 val message = if (dropped) "The reader link closed while connecting.\n$reason" else reason
                 if (attempt) connectFailed(message) else error = message
+                if (!attempt && !wasLinked) unlinkedError = message
             } catch (_: SecurityException) {
                 if (!isActive) return@launch
                 onLog("Nearby devices permission required.")
@@ -2321,7 +2424,12 @@ class SessionController(
         }
         if (!session.sendInput(line)) {
             if (line.isNotEmpty()) {
-                appendNotice("\u001B[33m[!] Nothing was sent: the running command is not asking for input.\u001B[0m\n")
+                val why = if (flashing && firmware.waitingForEnter) {
+                    "Nothing was sent: any answer would start the flash. Press Enter to flash, or Stop to leave the reader as it is."
+                } else {
+                    "Nothing was sent: the running command is not asking for input."
+                }
+                appendNotice("\u001B[33m[!] $why\u001B[0m\n")
             }
             return false
         }

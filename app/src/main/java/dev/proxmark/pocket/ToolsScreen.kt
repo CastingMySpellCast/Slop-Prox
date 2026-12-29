@@ -495,10 +495,11 @@ fun ColumnScope.ToolsScreen(
                 model.navigate(Page.COMMANDS)
             },
             onRun = { built ->
-                activeToolId = null
+                // the sheet stays until the yes, so that a Cancel loses nothing typed
                 if (tool.destructive) {
                     pendingDestructive = PendingWrite(tool.title, built, tool.placementHint, true, warning = tool.warning)
                 } else {
+                    activeToolId = null
                     model.runTerminalCommand(built, switchToTerminal = true)
                 }
             }
@@ -513,9 +514,14 @@ fun ColumnScope.ToolsScreen(
             model = model,
             scriptName = scriptName,
             onDismiss = { activeScript = null },
-            onRun = { args ->
-                activeScript = null
-                model.runTerminalCommand(model.buildScriptRunCommand(scriptName, args), switchToTerminal = true)
+            onRun = { args, helpOnly ->
+                val command = model.buildScriptRunCommand(scriptName, args)
+                if (helpOnly) {
+                    activeScript = null
+                    model.runTerminalCommand(command, switchToTerminal = true)
+                } else {
+                    pendingDestructive = PendingWrite(scriptName, command, warning = SCRIPT_WARNING)
+                }
             }
         )
     }
@@ -534,7 +540,10 @@ fun ColumnScope.ToolsScreen(
 
     // Destructive write / wipe confirmation dialog with card-swap placement guidance
     pendingDestructive?.let { pending ->
-        ConfirmWriteDialog(pending, model) { pendingDestructive = null }
+        ConfirmWriteDialog(pending, model, confirmed = {
+            activeToolId = null
+            activeScript = null
+        }) { pendingDestructive = null }
     }
 
     // Interactive Vault Inspector / Dump Editor / Diff sheet (loads diff candidates off Main thread)

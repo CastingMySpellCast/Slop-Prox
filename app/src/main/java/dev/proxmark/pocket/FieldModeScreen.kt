@@ -15,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -34,6 +35,7 @@ import dev.proxmark.pocket.tools.DetectedTag
 import dev.proxmark.pocket.tools.NextStepAction
 import dev.proxmark.pocket.tools.SavedTag
 import dev.proxmark.pocket.tools.TagFamily
+import dev.proxmark.pocket.tools.TagParser
 import java.util.Locale
 
 /**
@@ -57,8 +59,9 @@ internal fun FieldModeScreen(
     val steps = remember(workflow, model.connected) { workflow.nextSteps(model.connected) }
     val wallet = model.visibleSavedTags
 
-    var savingTag by remember { mutableStateOf(false) }
-    var pendingStep by remember { mutableStateOf<NextStepAction?>(null) }
+    var savingTag by rememberSaveable { mutableStateOf(false) }
+    var pendingStep by rememberPendingStep(steps)
+    var traceNotice by remember(model.waveformSamples) { mutableStateOf<String?>(null) }
     var keySyncNotice by remember(workflow.lastDumpFile, workflow.lastKeyFile) { mutableStateOf<String?>(null) }
 
     Scaffold(
@@ -133,6 +136,8 @@ internal fun FieldModeScreen(
                 FieldRunningCard(model = model, extras = extras)
             }
 
+            WorkflowNotices(workflow)
+
             // 2. Detected Card Focus Card OR Crisp Readiness Card
             if (tag != null) {
                 FieldDetectedCard(
@@ -142,14 +147,7 @@ internal fun FieldModeScreen(
                     keySyncNotice = keySyncNotice,
                     extras = extras,
                     onSave = { savingTag = true },
-                    onSyncKeys = {
-                        val added = model.syncWorkflowRecoveredKeys()
-                        keySyncNotice = if (added > 0) {
-                            "Synced $added key(s) → custom_keys.dic"
-                        } else {
-                            "All keys already in custom_keys.dic"
-                        }
-                    },
+                    onSyncKeys = { keySyncNotice = model.syncWorkflowKeysNotice() },
                     onClear = model::clearWorkflowTag
                 )
             } else if (!model.busy) {
@@ -189,12 +187,21 @@ internal fun FieldModeScreen(
                                 fontSize = 11.sp,
                                 color = colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
                             )
+                            if (rememberedLf.cloneTarget != "T5577") {
+                                Text(
+                                    otherBlankNeeded(rememberedLf),
+                                    style = typography.bodySmall,
+                                    color = colorScheme.onSecondaryContainer
+                                )
+                            }
                         }
-                        FilledTonalButton(
-                            onClick = { model.runTerminalCommand("lf t55xx detect", switchToTerminal = false) },
-                            enabled = !model.busy,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                        ) { Text("Check T5577", fontSize = 12.sp) }
+                        if (rememberedLf.cloneTarget == "T5577") {
+                            FilledTonalButton(
+                                onClick = { model.runTerminalCommand("lf t55xx detect", switchToTerminal = false) },
+                                enabled = !model.busy,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) { Text("Check T5577", fontSize = 12.sp) }
+                        }
                     }
                 }
             }
@@ -235,11 +242,12 @@ internal fun FieldModeScreen(
                     samples = model.waveformSamples,
                     demodBits = model.waveformDemodBits,
                     onRefresh = { model.refreshWaveform(autoShow = true) },
-                    onSaveWave = { model.saveWaveformToVault() },
+                    onSaveWave = { traceNotice = savedTraceNotice(model.saveWaveformToVault()) },
                     onDismiss = { model.showWaveformPlot = false },
                     plot = model.controller.plotGraph,
                     onOpenPlot = { model.controller.plot.open() }
                 )
+                traceNotice?.let { Text(it, style = typography.bodySmall, color = colorScheme.primary) }
             }
             if (model.showTraceTimeline && model.traceFrames.isNotEmpty()) {
                 TraceTimelineCard(
@@ -261,11 +269,13 @@ internal fun FieldModeScreen(
                 steps.forEachIndexed { idx, step ->
                     FieldStepCard(
                         step = step,
-                        prominent = idx == 0 || step.isPrimary,
+                        // being first does not make a write the thing to do
+                        prominent = step.isPrimary || (idx == 0 && !step.isDestructive),
                         busy = model.busy,
+                        needsReader = step.needsReader && !model.connected,
                         extras = extras,
                         onRun = {
-                            if (step.isDestructive && step.phoneNfcKind == null) pendingStep = step
+                            if (step.isDestructive) pendingStep = step
                             else model.executeGuidedStep(step, switchToTerminal = false)
                         },
                         onEdit = {
@@ -331,61 +341,10 @@ internal fun FieldModeScreen(
     }
 
     pendingStep?.let { step ->
-        AlertDialog(
-            onDismissRequest = { pendingStep = null },
-            title = { Text("Confirm ${step.title}?") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!step.placementPrompt.isNullOrBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = colorScheme.primaryContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(Modifier.padding(10.dp)) {
-                                Text(
-                                    "Card & Antenna Placement",
-                                    style = typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colorScheme.onPrimaryContainer
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    step.placementPrompt,
-                                    style = typography.bodySmall,
-                                    color = colorScheme.onPrimaryContainer
-                                )
-                            }
-                        }
-                    }
-                    step.warning?.let { Text(it, style = typography.bodySmall, color = colorScheme.error) }
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = extras.terminalBackground,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            step.command,
-                            Modifier.padding(10.dp),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = extras.terminalAccent
-                        )
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingStep = null }) { Text("Cancel") }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val chosen = step
-                    pendingStep = null
-                    model.executeGuidedStep(chosen, switchToTerminal = false)
-                }) { Text(if (step.warning != null) "Run" else "Run Write", color = colorScheme.error) }
-            }
-        )
+        ConfirmWriteDialog(
+            PendingWrite(step.title, step.command, step.placementPrompt, switchToTerminal = false, guidedStep = step),
+            model
+        ) { pendingStep = null }
     }
 }
 
@@ -398,6 +357,8 @@ private fun FieldTopBar(
     onOpenSettings: () -> Unit
 ) {
     val tel = model.telemetry
+    var disconnecting by remember { mutableStateOf(false) }
+    if (disconnecting) ConfirmDisconnect(model) { disconnecting = false }
     Surface(color = colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
         Row(
             Modifier
@@ -418,7 +379,7 @@ private fun FieldTopBar(
                 else -> "Phone NFC · Connect PM3"
             }
             Surface(
-                onClick = { if (model.connected) model.disconnect() else connect() },
+                onClick = { if (model.connected) disconnecting = true else connect() },
                 shape = CircleShape,
                 color = colorScheme.surfaceContainerLowest,
                 border = BorderStroke(
@@ -518,13 +479,18 @@ private fun FieldRunningCard(model: PocketModel, extras: PocketExtras) {
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedButton(
-                    onClick = model::sendTerminalEnter,
-                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = extras.terminalAccent)
-                ) { Text("Send Enter", fontWeight = FontWeight.SemiBold) }
+                // Enter ends a crack or a dump, so it is only offered to a command that waits for input
+                if (model.inputPrompt != null || model.takesText) {
+                    OutlinedButton(
+                        onClick = model::sendTerminalEnter,
+                        modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = extras.terminalAccent)
+                    ) { Text("Send Enter", fontWeight = FontWeight.SemiBold) }
+                }
+                val armed = forceResetArmed(model.cancelRequested)
                 Button(
                     onClick = { if (model.cancelRequested) model.forceDisconnect() else model.cancel() },
+                    enabled = !model.cancelRequested || armed,
                     modifier = Modifier.weight(1f).heightIn(min = 44.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colorScheme.error,
@@ -532,7 +498,7 @@ private fun FieldRunningCard(model: PocketModel, extras: PocketExtras) {
                     )
                 ) {
                     Text(
-                        if (model.cancelRequested) "FORCE RESET" else "STOP (^C)",
+                        if (armed) "FORCE RESET" else if (model.cancelRequested) "Stopping…" else "STOP (^C)",
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -576,10 +542,12 @@ private fun FieldDetectedCard(
                     )
                 }
                 Spacer(Modifier.weight(1f))
-                TextButton(
-                    onClick = onSave,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                ) { Text("Save Tag", fontWeight = FontWeight.SemiBold) }
+                if (tag.uidOrId != TagParser.T55XX_UNREAD) {
+                    TextButton(
+                        onClick = onSave,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) { Text("Save Tag", fontWeight = FontWeight.SemiBold) }
+                }
                 TextButton(
                     onClick = onClear,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
@@ -593,6 +561,7 @@ private fun FieldDetectedCard(
             )
 
             Surface(
+                enabled = tag.uidOrId != TagParser.T55XX_UNREAD,
                 onClick = {
                     val cm = context.getSystemService(ClipboardManager::class.java)
                     cm?.setPrimaryClip(ClipData.newPlainText("Tag UID", tag.uidOrId))
@@ -615,7 +584,7 @@ private fun FieldDetectedCard(
                         color = colorScheme.primary,
                         modifier = Modifier.weight(1f)
                     )
-                    Text(
+                    if (tag.uidOrId != TagParser.T55XX_UNREAD) Text(
                         if (copied) "Copied" else "Tap to copy",
                         style = typography.labelSmall,
                         color = colorScheme.onSurfaceVariant
@@ -715,7 +684,7 @@ private fun FieldReadyCard(
             }
             Text(
                 if (model.connected) {
-                    "Dual-band HF (13.56 MHz) + LF (125/134 kHz) active. Hold any badge on the reader and tap SCAN AUTO below."
+                    "Ready for HF (13.56 MHz) and LF (125/134 kHz) cards. Hold one on the reader and tap SCAN AUTO below."
                 } else {
                     "Use the dock below to scan, dump MIFARE/NTAG, or probe DESFire/EMV directly with your phone — or connect a Proxmark for LF 125 kHz, hardnested, and sniffing."
                 },
@@ -750,13 +719,15 @@ private fun FieldStepCard(
     step: NextStepAction,
     prominent: Boolean,
     busy: Boolean,
+    needsReader: Boolean,
     extras: PocketExtras,
     onRun: () -> Unit,
     onEdit: () -> Unit
 ) {
+    val enabled = !busy && !needsReader
     Surface(
-        onClick = { if (!busy) onRun() },
-        enabled = !busy,
+        onClick = { if (enabled) onRun() },
+        enabled = enabled,
         shape = RoundedCornerShape(18.dp),
         color = if (prominent && !step.isDestructive) colorScheme.primaryContainer else colorScheme.surfaceContainerLowest,
         border = BorderStroke(
@@ -810,6 +781,11 @@ private fun FieldStepCard(
                     }
                 }
             }
+            val textColor = if (prominent && !step.isDestructive) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant
+            Text(step.subtitle, style = typography.bodySmall, color = textColor)
+            step.placementPrompt?.takeIf { it.isNotBlank() }?.let {
+                Text("Placement: ${it.replace('\n', ' ')}", style = typography.labelSmall, color = textColor)
+            }
             Text(
                 step.command,
                 fontFamily = FontFamily.Monospace,
@@ -817,7 +793,9 @@ private fun FieldStepCard(
                 fontWeight = FontWeight.Medium,
                 color = if (prominent && !step.isDestructive) colorScheme.onPrimaryContainer else colorScheme.primary
             )
-            if (prominent) {
+            if (needsReader) {
+                Text("Needs a Proxmark reader.", style = typography.labelMedium, color = colorScheme.error)
+            } else if (prominent) {
                 Button(
                     onClick = onRun,
                     enabled = !busy,
@@ -833,10 +811,8 @@ private fun FieldStepCard(
                     Spacer(Modifier.width(6.dp))
                     Text(
                         when {
-                            step.phoneNfcKind != null && step.isDestructive -> "Tap Card to Write"
+                            step.isDestructive -> step.writeLabel
                             step.phoneNfcKind != null -> "Run with Phone NFC"
-                            step.id == "t55_chk_pwd" -> "Check Passwords"
-                            step.isDestructive -> "Swap Card & Write"
                             else -> "Run Now"
                         },
                         fontWeight = FontWeight.Bold
@@ -958,7 +934,7 @@ private fun FieldThumbDock(
         chips = listOf(
             DockAction("HW Tune", idle, onClick = command("hw tune")),
             DockAction("LF Live", idle, onClick = command("lf tune")),
-            DockAction("Sniff 14A", idle, onClick = command("hf 14a sniff")),
+            DockAction("Sniff 14A", idle, onClick = command("hf 14a sniff -i")),
             DockAction("Scope", idle, onClick = command("lf read"))
         ) + pages
         scan = DockAction("SCAN AUTO", idle, 1.7f, onClick = command("auto"))

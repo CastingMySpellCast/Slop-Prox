@@ -94,6 +94,8 @@ data class LastConnection(
     }
 }
 
+private const val BLUETOOTH_OFF = "Bluetooth is off. Turn it on in Bluetooth settings."
+
 /**
  * UI ViewModel coordinating navigation, pickers, Vault, Tag Wallet, History, and Terminal QoL,
  * while delegating hardware connections and long-running RF/flash execution to the process-scoped
@@ -267,6 +269,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var error: String?
         get() = controller.error
         set(value) { controller.error = value }
+    val unlinkedError get() = controller.unlinkedError
     val connectError get() = controller.connectError
     fun connectFailed(message: String) = controller.connectFailed(message)
 
@@ -291,9 +294,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     val liveTune get() = controller.liveTune
     val hapticRadarEnabled get() = controller.hapticRadarEnabled
     val autopwnStage get() = controller.autopwnStage
-    val lastDumpIntel get() = controller.lastDumpIntel
+    val lastDumpIntel get() = controller.lastDumpIntel?.takeIf { workflow.lastDumpFile != null }
     val lastAutoHarvestCount get() = controller.lastAutoHarvestCount
-    val knownVaultCard get() = controller.knownVaultCard
+    /** Only for the card on screen: a saved dump of any other must not be offered for this one. */
+    val knownVaultCard get() = controller.knownVaultCard?.takeIf { it.isOf(workflow.detectedTag) }
     val waveformSamples get() = controller.waveformSamples
     val waveformDemodBits get() = controller.waveformDemodBits
     var showWaveformPlot: Boolean
@@ -318,12 +322,16 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         set(task) { phoneNfcSheet = task?.let { dev.proxmark.pocket.nfc.PhoneNfcSheetState(it) } }
 
     // Terminal UI preferences & history
-    var terminalWordWrap by mutableStateOf(true)
+    var terminalWordWrap by mutableStateOf(prefs.getBoolean("term_wrap", true))
+        private set
     var terminalFontSizeSp by mutableStateOf(prefs.getInt("term_font_sp", 12).coerceIn(10, 18))
         private set
     var terminalMacros by mutableStateOf(macroStore.load())
         private set
     var terminalInput by mutableStateOf("")
+    /** Counts the commands run from the app, so the console shows each one's output. */
+    var terminalRuns by mutableStateOf(0)
+        private set
     // an incognito client neither reads nor keeps history
     private val consoleHistory = CommandHistory(prefs) { !controller.startOptions.incognito }
     var commandHistory by mutableStateOf(consoleHistory.entries)
@@ -446,7 +454,16 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 val lua = if (reloadScripts) Pm3Resources.listLuaScripts(app) else existingLua
                 val cmd = if (reloadScripts) Pm3Resources.listCmdScripts(app) else existingCmd
                 val py = if (reloadScripts) Pm3Resources.listPyScripts(app) else existingPy
-                val tools = if (reloadScripts || existingTools.isEmpty()) session.toolNames() else existingTools
+                // fails when the bundled client cannot be unpacked, which the controller reports
+                val tools = if (reloadScripts || existingTools.isEmpty()) {
+                    try {
+                        session.toolNames()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        existingTools
+                    }
+                } else existingTools
                 val samples = if (reloadScripts || existingSamples.isEmpty()) {
                     dev.proxmark.pocket.tools.SampleTraceLibrary.list(app)
                 } else {
@@ -553,7 +570,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                             sourceName = file.name,
                             dumpBytes = bytes,
                             writeBlock0Cuid = true,
-                            writeTrailers = false,
+                            writeTrailers = true,
                             dictName = null,
                             unknown = document.unknown
                         )
@@ -573,6 +590,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun ingestPhoneNfcScan(scan: PhoneNfcScanResult) {
+        // the running command's results belong to the card it started on
+        if (busy) return
         val text = PhoneNfcScanner.toSyntheticScanOutput(scan)
         controller.appendOutput(text)
         controller.setGuidedOutput(text)
@@ -585,12 +604,23 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    fun ingestPhoneNfcOpResult(result: dev.proxmark.pocket.nfc.PhoneNfcOpResult) {
+    fun ingestPhoneNfcOpResult(
+        result: dev.proxmark.pocket.nfc.PhoneNfcOpResult,
+        task: dev.proxmark.pocket.nfc.PhoneNfcTask? = null
+    ) {
         if (result.logText.isNotBlank()) {
             controller.appendOutput(result.logText)
-            controller.setGuidedOutput(result.logText)
+            if (!busy) controller.setGuidedOutput(result.logText)
         }
-        result.scan?.let { scan ->
+        val written = when (task) {
+            is dev.proxmark.pocket.nfc.PhoneNfcTask.WriteMifareClassic -> task.sourceName
+            is dev.proxmark.pocket.nfc.PhoneNfcTask.WriteNtagUltralight -> task.sourceName
+            else -> null
+        }
+        // A write's scan is of the card as it was before the write, so it does not become the card on
+        // screen; and while a command runs, the card on screen is the one it works on.
+        if (written != null && !busy) notePhoneWrite(result.ok, written, task)
+        result.scan?.takeIf { written == null && !busy }?.let { scan ->
             val synthetic = PhoneNfcScanner.toSyntheticScanOutput(scan.copy(ndefPreview = null))
             var nextWf = TagWorkflowEngine.ingest(controller.workflow, "hf 14a info", synthetic)
             result.savedDumpFile?.let { f ->
@@ -622,11 +652,31 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         refreshResourcesState(force = true)
     }
 
+    private fun notePhoneWrite(ok: Boolean, sourceName: String, task: dev.proxmark.pocket.nfc.PhoneNfcTask?) {
+        // only a MIFARE Classic write copies the UID, so only its copy can be told apart from the blank
+        val source = workflow.lastHfDump?.takeIf {
+            task is dev.proxmark.pocket.nfc.PhoneNfcTask.WriteMifareClassic && File(it.dumpFile).name == sourceName
+        }
+        controller.workflow = controller.workflow.copy(
+            lastWriteSucceeded = ok,
+            expected = source?.takeIf { ok }?.let { TagWorkflowEngine.writtenCard(it) },
+            verify = null,
+            scanMissed = false,
+            otherCardUid = null
+        )
+    }
+
     fun loadKnownVaultDump(known: dev.proxmark.pocket.tools.KnownVaultCard) = controller.loadKnownVaultDump(known)
     fun toggleHapticRadar() { controller.hapticRadarEnabled = !controller.hapticRadarEnabled }
 
     fun openVaultFile(file: File) {
-        if (!file.isFile) return
+        if (!file.isFile) {
+            actionFailed(
+                if (demo) "The demo saves no files, so there is nothing to open."
+                else "${file.name} is no longer on this phone."
+            )
+            return
+        }
         val base = Pm3Resources.pm3Dir(getApplication())
         val rel = runCatching { file.relativeTo(base).path }.getOrDefault(file.name)
         setFieldMode(false)
@@ -769,16 +819,50 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         return totalAdded
     }
 
+    /** Copies the card's keys into `custom_keys.dic` and says what that came to. */
+    fun syncWorkflowKeysNotice(): String {
+        val files = listOfNotNull(workflow.lastKeyFile, workflow.lastDumpFile).map(::vaultPath).filter { it.isFile }
+        var found = 0
+        var added = 0
+        for (file in files) {
+            runCatching {
+                found += DumpInterop.extractKeysFromFile(file).size
+                added += cardVault().addKeysFrom(file)
+            }.onFailure { return "Could not save the keys of ${file.name}: ${it.message}" }
+        }
+        resourcesDirty = true
+        refreshResourcesState(force = true)
+        return when {
+            added > 0 -> "Added $added key(s) to custom_keys.dic"
+            found > 0 -> "These keys are already in custom_keys.dic"
+            else -> "No keys were found in this card's files"
+        }
+    }
+
     fun deleteWorkspaceEntry(entry: WorkspaceEntry) {
         viewModelScope.launch(Dispatchers.IO) {
             val deleted = runCatching { cardVault().delete(entry.file) }.getOrDefault(false)
             withContext(Dispatchers.Main) {
                 if (!deleted) vaultNotice = "Could not delete ${entry.name}. It may already be gone."
                 if (previewFile?.file == entry.file) closePreview()
+                if (deleted) forgetDeletedFiles()
                 resourcesDirty = true
                 refreshResourcesState(force = true)
             }
         }
+    }
+
+    /** The card on screen must not go on offering a dump or key file that has just been deleted. */
+    private fun forgetDeletedFiles() {
+        fun gone(name: String?) = name != null && !vaultPath(name).exists()
+        val now = controller.workflow
+        controller.workflow = now.copy(
+            lastDumpFile = now.lastDumpFile.takeUnless(::gone),
+            lastKeyFile = now.lastKeyFile.takeUnless(::gone),
+            lastHfDump = now.lastHfDump?.takeUnless { gone(it.dumpFile) }
+                ?.let { if (gone(it.keyFile)) it.copy(keyFile = null) else it }
+        )
+        if (controller.knownVaultCard?.dumpFile?.exists() == false) controller.knownVaultCard = null
     }
 
     fun importWorkspaceFile(name: String, bytes: ByteArray): File? {
@@ -808,9 +892,19 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadSavedTagIntoWorkflow(saved: SavedTag) {
+        // the running command reads or writes the card on screen, not the one tapped now
+        if (busy) {
+            actionFailed("Wait for the running command to finish, or stop it, before switching to another card.")
+            return
+        }
+        controller.clearWorkflowTag()
         controller.workflow = saved.toWorkflowContext(controller.workflow.capabilities)
+        saved.dumpFile?.let { controller.analyzeDumpFileAsync(vaultPath(it)) }
         show(Page.HOME)
     }
+
+    private fun vaultPath(name: String): File =
+        File(name).takeIf { it.isAbsolute } ?: File(Pm3Resources.pm3Dir(getApplication()), name)
 
     fun deleteSavedTag(id: String) {
         if (demo) {
@@ -969,6 +1063,12 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun showDevices(initialTab: PickerTab? = null) {
+        // the way back to a wait for a reader that the sheet was closed over
+        if (listening != null) {
+            pickerTab = PickerTab.TCP
+            picker = Picker.PAIRED
+            return
+        }
         if (connected || busy) return
         refreshUsbDevices()
         val chosen = initialTab ?: when {
@@ -987,7 +1087,12 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun startBleScanning() {
         stopBleScanning()
-        if (!controller.radio.available() || !controller.radio.enabled() || !bleScanPermitted()) return
+        if (!controller.radio.available() || !bleScanPermitted()) return
+        if (!controller.radio.enabled()) {
+            bleDevices = emptyList()
+            bleError = BLUETOOTH_OFF
+            return
+        }
         bleDevices = emptyList()
         bleScanning = true
         val scan = bleScan
@@ -1021,6 +1126,11 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun refresh() {
         refreshUsbDevices()
         if (picker != Picker.NONE && pickerTab == PickerTab.CLASSIC) refreshClassicDevices()
+        // Bluetooth switched off under a scan stops it, and switched on again it starts
+        if (picker != Picker.NONE && pickerTab == PickerTab.BLE && bleScanPermitted()) {
+            val on = runCatching { controller.radio.enabled() }.getOrDefault(false)
+            if (!on && bleError != BLUETOOTH_OFF || on && bleError == BLUETOOTH_OFF) startBleScanning()
+        }
         // Android may end no GATT connection when Bluetooth is switched off, so BLE is checked here too
         if (peer != null && transport == TransportKind.BLUETOOTH_CLASSIC ||
             hardwareConnected && transport == TransportKind.BLE
@@ -1138,7 +1248,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
         listenPort = port.toString()
         prefs.edit().putString("listen_port", listenPort).apply()
-        dismissPicker()
+        stopBleScanning()
+        // the Wi-Fi tab shows where the reader has to connect to, and the way to give up
+        pickerTab = PickerTab.TCP
+        picker = Picker.PAIRED
         controller.listenForReader(port, ::log)
     }
 
@@ -1253,6 +1366,11 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }.getOrNull()
     }
 
+    fun toggleTerminalWrap() {
+        terminalWordWrap = !terminalWordWrap
+        prefs.edit().putBoolean("term_wrap", terminalWordWrap).apply()
+    }
+
     fun increaseTerminalFont() {
         val next = (terminalFontSizeSp + 1).coerceAtMost(18)
         terminalFontSizeSp = next
@@ -1270,7 +1388,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val cleanCmd = command.trim()
         if (cleanLabel.isEmpty() || cleanCmd.isEmpty()) return
         val macro = TerminalMacro(UUID.randomUUID().toString(), cleanLabel, cleanCmd)
-        val next = (listOf(macro) + terminalMacros).take(TerminalMacroStore.LIMIT)
+        // a full list is left as it is rather than losing its oldest one unasked
+        if (terminalMacros.size >= TerminalMacroStore.LIMIT) return
+        val next = listOf(macro) + terminalMacros
         terminalMacros = next
         macroStore.save(next)
     }
@@ -1306,6 +1426,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val lowerCmd = cmd.lowercase()
         consoleHistory.record(cmd)
         commandHistory = consoleHistory.entries
+        terminalRuns++
         terminalInput = ""
 
         // Legacy Radio Diagnostics fallback (JVM tests without native .so)
@@ -1413,7 +1534,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     /** Asks before [images] are written. Returns why they cannot be flashed, or null. */
     fun offerFlash(images: List<StagedImage>, unlockBootloader: Boolean, force: Boolean): String? {
-        if (busy || images.isEmpty()) return null
+        if (images.isEmpty()) return null
+        // busy since the picker opened: the choice must not vanish without a word
+        if (busy) return "The app is busy. Choose the files again when the current command has finished."
         flashRefusal()?.let { return it }
         val job = FlashJob(
             FlashSource.Files(images), FlashOptions(unlockBootloader, force),

@@ -78,7 +78,8 @@ data class SavedTag(
             notes: String = "",
             demo: Boolean = false
         ): SavedTag? {
-            val tag = ctx.detectedTag ?: return null
+            // a tag that was not read has nothing to keep
+            val tag = ctx.detectedTag?.takeUnless { it.uidOrId == TagParser.T55XX_UNREAD } ?: return null
             val cleanLabel = label.trim().ifEmpty { "${tag.title} (${tag.uidOrId})" }
             return SavedTag(
                 label = cleanLabel,

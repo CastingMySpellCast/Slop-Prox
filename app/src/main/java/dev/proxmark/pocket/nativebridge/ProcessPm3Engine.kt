@@ -38,6 +38,8 @@ class ProcessPm3Engine(
     // the reader of the last link open() made. Flashing closes that link first, and a reader
     // in its bootloader can't be asked, so it is remembered here
     @Volatile private var linked: LinkedReader? = null
+    // a flash without a cable failed: going offline after it must not forget what was verified
+    @Volatile private var flashFailed = false
 
     private class LinkedReader(val port: String, val capabilities: Pm3Capabilities?)
 
@@ -83,7 +85,8 @@ class ProcessPm3Engine(
 
     override fun open(port: String?, onChunk: (String) -> Unit): Pm3Result {
         unavailable()?.let { return it }
-        linked = null
+        if (port != null || !flashFailed) linked = null
+        flashFailed = false
         val collector = StreamingUtf8Collector(onChunk)
         val sink: (ByteArray) -> Unit = { collector.onOutputBytes(it, it.size) }
         return try {
@@ -210,8 +213,9 @@ class ProcessPm3Engine(
 
     override fun sendInput(text: String): Boolean {
         val running = tool ?: return client.sendInput(text)
-        // a flasher reads its one answer when it asks: input before then would answer it unseen
-        if (flashing && !awaitingConfirmation) return false
+        // a flasher reads its one answer when it asks: input before then would answer it unseen.
+        // Any line at all, "no" and "cancel" too, then confirms the flash, so only Enter is passed on
+        if (flashing && (!awaitingConfirmation || text.isNotBlank())) return false
         return try {
             running.outputStream.write((Pm3Client.sanitize(text.trimEnd('\r', '\n')) + "\n").toByteArray())
             running.outputStream.flush()
@@ -362,7 +366,9 @@ class ProcessPm3Engine(
         val program = clientProgram(request.platform?.let { it == ICOPYX_PLATFORM } ?: iCopyX)
         flashing = true
         return try {
-            runOnce(program, args, extra, onChunk)
+            runOnce(program, args, extra, onChunk).also {
+                flashFailed = !it.ok && (request.wireless || NETWORK_PORT.containsMatchIn(request.port))
+            }
         } finally {
             flashing = false
             toolTaken.set(false)

@@ -147,6 +147,12 @@ class MainActivity : ComponentActivity() {
     private var pendingFlashForce = false
 
     private var requestedNotifications = false
+    // a second copy that only handed its attach on and left
+    private var forwarded = false
+
+    private companion object {
+        var live = java.lang.ref.WeakReference<MainActivity>(null)
+    }
 
     private val nearby = registerForActivityResult(RequestPermission()) { model.showDevices(PickerTab.CLASSIC) }
 
@@ -249,6 +255,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // A reader plugged in while a picker, the camera or a settings screen covers the app starts
+        // another copy on top of it. Two would take each other's callbacks, so this one steps aside.
+        val running = live.get()?.takeIf { it !== this && !it.isFinishing && !it.isDestroyed }
+        if (running != null && intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+            forwarded = true
+            running.handleUsbAttachIntent(intent)
+            finish()
+            return
+        }
+        live = java.lang.ref.WeakReference(this)
         // a rotation must not ask again right after the user said no
         requestedNotifications = savedInstanceState?.getBoolean(ASKED_NOTIFICATIONS) == true
         savedInstanceState?.let { restore(it) }
@@ -370,19 +386,25 @@ class MainActivity : ComponentActivity() {
 
     private fun handleUsbAttachIntent(intent: Intent?) {
         if (intent?.action != UsbManager.ACTION_USB_DEVICE_ATTACHED) return
-        if (model.connected || model.busy || model.flashing) return
         // the activity is exported: another app can send this action with anything as the device
         @Suppress("DEPRECATION")
         val attached = runCatching { intent.getParcelableExtra<Parcelable>(UsbManager.EXTRA_DEVICE) }
             .getOrNull() as? UsbDevice ?: return
         model.refreshUsbDevices()
-        val match = model.usbDevices.firstOrNull { it.device.deviceId == attached.deviceId }
-            ?: UsbSerialFinder.connectedDevices(this).firstOrNull { it.device.deviceId == attached.deviceId }
-        // the port and speed of a serial adapter are the user's choice, so only offer it
-        if (match?.adapter != null) {
-            model.showDevices(PickerTab.USB)
-        } else if (match != null) {
-            requestAndConnectUsb(match)
+        val match = model.usbDevices.firstOrNull { it.device.deviceName == attached.deviceName }
+            ?: UsbSerialFinder.connectedDevices(this).firstOrNull { it.device.deviceName == attached.deviceName }
+            ?: return
+        // docks and modems are serial devices too: only a Proxmark is taken without asking
+        if (!match.isKnownProxmark && match.adapter == null) return
+        // a restarting reader attaches again while it is flashed
+        if (model.flashing) return
+        when {
+            model.demo -> model.notice = Notice("Reader plugged in. Leave the demo to connect it.", "Leave demo", model::disconnect)
+            model.connected -> return
+            model.busy -> model.notice = Notice("Reader plugged in. Connect it when this command has finished.", null) {}
+            // the port and speed of a serial adapter are the user's choice, so only offer it
+            match.adapter != null -> model.showDevices(PickerTab.USB)
+            else -> requestAndConnectUsb(match)
         }
     }
 
@@ -474,6 +496,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (forwarded) {
+            super.onDestroy()
+            return
+        }
+        if (live.get() === this) live.clear()
         model.setUsbBootloaderPermissionHandler(null)
         unregisterReceiver(hardwareReceiver)
         unregisterReceiver(usbPermissionReceiver)

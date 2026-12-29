@@ -280,6 +280,20 @@ class FlashPathTest {
     }
 
     @Test
+    fun noAnswerButEnterConfirmsTheFlash() {
+        reader("old_bootloader" to true, "flash_kb" to 256)
+        val result = flashOutdatedBootloader {
+            for (no in listOf("n", "no", "cancel")) assertFalse(no, manager.sendInput(no))
+            Thread.sleep(500)
+            assertTrue(reader!!.named("write").isEmpty())
+            manager.cancel()
+        }
+
+        assertFalse(result.ok)
+        assertTrue(reader!!.named("write").isEmpty())
+    }
+
+    @Test
     fun stopAtThePromptWritesNothing() {
         reader("old_bootloader" to true, "flash_kb" to 256)
         val result = flashOutdatedBootloader { manager.cancel() }
@@ -390,6 +404,19 @@ class FlashPathTest {
         runBlocking { manager.openOffline() }
 
         assertRefused(flashWireless(request(pm5Image("fullimage"))), "Only a Proxmark5")
+    }
+
+    @Test
+    fun aFailedWirelessFlashCanBeTriedAgain() {
+        pm5()
+        connect()
+        val again = request(pm5Image("fullimage"))
+        val failed = runBlocking { manager.flashWireless({ null }, again) { output.append(it) } }
+        assertFalse(failed.ok)
+        // the app goes offline after a flash, whatever came of it
+        runBlocking { manager.openOffline() }
+
+        assertNull(manager.flashRefusal(again.copy(wireless = true)))
     }
 
     @Test
