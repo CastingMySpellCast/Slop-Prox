@@ -306,7 +306,8 @@ class Pm3SessionManager(
     }
 
     suspend fun runTool(name: String, args: List<String>, onChunk: (String) -> Unit): Pm3Result =
-        unlessCancelled { engine.runTool(name, args, onChunk) }
+        if (usingDemo) Pm3Result(-1, "", "Host tools are not part of the demo. Leave the demo, then run it again.")
+        else unlessCancelled { engine.runTool(name, args, onChunk) }
 
     /** Names of the bundled host tools, from the real native engine (host tools run outside Demo mode). */
     suspend fun toolNames(): List<String> = withContext(Dispatchers.IO) {
@@ -409,7 +410,8 @@ class Pm3SessionManager(
                 if (cancels.get() != asked) return@withContext Pm3Result(Pm3Client.ABORTED, "")
                 isFlashing = true
                 try {
-                    nativeEngine.oneShot(operation, "tcp:${host.trim()}:$port", false, onChunk)
+                    val spec = NetworkEndpoint(NetworkProtocol.TCP, host.trim(), port).portSpec
+                    nativeEngine.oneShot(operation, spec, false, onChunk)
                 } finally {
                     isFlashing = false
                 }

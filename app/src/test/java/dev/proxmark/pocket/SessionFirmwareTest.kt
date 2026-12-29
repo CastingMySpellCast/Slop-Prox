@@ -17,6 +17,7 @@ import dev.proxmark.pocket.nativebridge.Pm3FlashRequest
 import dev.proxmark.pocket.nativebridge.Pm3OneShot
 import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nativebridge.Pm3Result
+import android.hardware.usb.UsbManager
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 import dev.proxmark.pocket.transport.TransportKind
 import java.io.File
@@ -114,7 +115,121 @@ class SessionFirmwareTest {
         controller.cancel()
         val outcome = finished()
         assertTrue(outcome.message, outcome.message.startsWith("Stopped before anything was written."))
-        assertEquals(listOf(NextStep.FLASH), outcome.next)
+        // the same images again, never the bundled full image in their place
+        assertEquals(listOf(NextStep.RETRY), outcome.next)
+    }
+
+    private fun connectAndLeave() {
+        controller.connectTcp("10.0.0.5", 4321)
+        await("the connect") { controller.hardwareConnected }
+        controller.disconnect()
+    }
+
+    @Test
+    fun automaticNeverGoesBackToANetworkReaderThatWasLeft() {
+        connectAndLeave()
+        controller.runOneShot(Pm3OneShot.RebootToBootloader, FirmwareTarget.Current, "", 0)
+        val outcome = finished()
+        assertFalse(outcome.message, outcome.ok)
+        assertTrue(client.ports.isEmpty())
+    }
+
+    @Test
+    fun aFailedNetworkJobCanBeTriedAgainAndNoOtherJobGoesThere() {
+        controller.connectTcp("10.0.0.5", 4321)
+        await("the connect") { controller.hardwareConnected }
+        client.status = 1
+        val backup = Pm3OneShot.DumpMemory(File(context.cacheDir, "b.bin").path, 0, 16)
+        controller.runOneShot(backup, FirmwareTarget.Current, "", 0)
+        assertFalse(finished().ok)
+        client.status = 0
+        await("the disconnect") { !controller.hardwareConnected }
+        controller.runOneShot(Pm3OneShot.RebootToBootloader, FirmwareTarget.Current, "", 0)
+        assertFalse(finished().ok)
+        assertEquals(1, client.ports.size)
+        controller.runOneShot(backup, FirmwareTarget.Current, "", 0)
+        finished()
+        assertEquals(listOf("tcp:10.0.0.5:4321", "tcp:10.0.0.5:4321"), client.ports.toList())
+    }
+
+    @Test
+    fun aBackupThatDisconnectsSaysSoAndOffersToConnect() {
+        controller.connectTcp("10.0.0.5", 4321)
+        await("the connect") { controller.hardwareConnected }
+        val saved = File(context.cacheDir, "b.bin")
+        client.output = "[+] Saved 16 bytes to binary file `${saved.path}`\n"
+        controller.runOneShot(Pm3OneShot.DumpMemory(saved.path, 0, 16), FirmwareTarget.Current, "", 0)
+        val outcome = finished()
+        assertFalse(controller.hardwareConnected)
+        assertTrue(outcome.message, "disconnected" in outcome.message)
+        assertTrue(NextStep.CONNECT in outcome.next)
+    }
+
+    @Test
+    fun aJobForAReaderThatCameBackFindsIt() {
+        val manager = context.getSystemService(UsbManager::class.java)
+        fun reader(id: Int) = usbDevice(id, 0x9AC4, 0x4B8F, interfaces = 2, productName = "proxmark3")
+        // aimed at a reader that has since restarted and is a new device now
+        val before = reader(1)
+        shadowOf(manager).addOrUpdateUsbDevice(reader(7), true)
+        controller.runOneShot(Pm3OneShot.RebootToBootloader, FirmwareTarget.Usb(before), "", 0)
+        val outcome = finished()
+        assertTrue(outcome.message, outcome.ok)
+        assertEquals(1, client.ports.size)
+    }
+
+    @Test
+    fun anIpv6ReaderIsBracketed() {
+        controller.runOneShot(Pm3OneShot.RebootToBootloader, FirmwareTarget.Tcp("::1", 4321), "", 0)
+        finished()
+        assertEquals(listOf("tcp:[::1]:4321"), client.ports.toList())
+    }
+
+    @Test
+    fun theDemoSaysHostToolsAreNotPartOfIt() {
+        controller.startDemo()
+        await("the demo") { !controller.busy }
+        controller.runHostTool("mfkey32v2", emptyList())
+        await("the tool") { !controller.busy }
+        assertTrue(controller.output, "not part of the demo" in controller.output)
+    }
+
+    @Test
+    fun aNewConnectionForgetsTheLastError() {
+        client.connectError = "No answer."
+        controller.connectTcp("10.0.0.5", 4321)
+        await("the refusal") { controller.error != null && !controller.busy }
+        client.connectError = null
+        controller.connectTcp("10.0.0.5", 4321)
+        await("the connect") { controller.hardwareConnected }
+        assertNull(controller.error)
+        assertNull(controller.connectError)
+    }
+
+    @Test
+    fun stopWithNothingRunningKeepsTheReader() {
+        controller.connectTcp("10.0.0.5", 4321)
+        await("the connect") { controller.hardwareConnected && !controller.busy }
+        controller.cancel()
+        assertTrue(controller.hardwareConnected)
+    }
+
+    @Test
+    fun aLostConnectionIsToldApartFromOtherErrors() {
+        controller.connectFailed("x")
+        assertTrue(controller.lostError == null)
+        controller.connectTcp("10.0.0.5", 4321)
+        await("the connect") { controller.hardwareConnected && !controller.busy }
+        controller.lostConnection()
+        assertEquals(controller.error, controller.lostError)
+    }
+
+    @Test
+    fun aTypedHwVersionIsRemembered() {
+        client.output = "unused"
+        controller.executeCommand("hw version")
+        await("the command") { !controller.busy }
+        assertNotNull(controller.hwVersionText)
     }
 
     @Test
@@ -289,7 +404,8 @@ class SessionFirmwareTest {
         override fun isConnected() = false
         override fun isPm5() = false
         override fun clientVersion() = "Iceman/pocket/test"
-        override fun execute(command: String, onChunk: (String) -> Unit) = Pm3Result(0, "")
+        override fun execute(command: String, onChunk: (String) -> Unit) =
+            Pm3Result(0, if (command == "hw version") "OS......... test" else "")
         override fun sendInput(text: String) = true
         override fun vocabulary(onlyAvailable: Boolean) = emptyList<String>()
 
