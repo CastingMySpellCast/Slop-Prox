@@ -93,3 +93,24 @@ def dump(dev, pkt):
     dev.bigbuf[offset:offset + len(out)] = out
     if send:
         dev.reply(pkt.cmd, struct.pack("<?HI", True, end + 1 - start, offset))
+
+
+@on("CMD_HF_ICLASS_EML_MEMSET")
+def eml_set(dev, pkt):
+    """`hf iclass eload`: the upload before a simulation, taken and answered."""
+    dev.reply(pkt.cmd)
+
+
+@on("CMD_HF_ICLASS_RESTORE")
+def restore(dev, pkt):
+    """iclass_restore_req_t: the key, then a count and that many (block number, eight bytes)."""
+    key, _raw, _elite, credit, _replay, _send, auth, _shallow, _blockno, count = pkt.unpack(AUTH + "B")
+    tag = _card(dev)
+    if tag is None or not _authentic(tag, key, credit, auth):
+        dev.reply(pkt.cmd, status="PM3_ETIMEOUT")
+        return
+    first = struct.calcsize(AUTH + "B")
+    for offset in range(first, first + 9 * count, 9):
+        blockno, data = struct.unpack_from("<B8s", pkt.data, offset)
+        tag.blocks[blockno][:] = data
+    dev.reply(pkt.cmd)

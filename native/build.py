@@ -256,6 +256,9 @@ _EASY = ["PLATFORM=PM3GENERIC", "LED_ORDER=PM3EASY"]
 _SMALL = ["PLATFORM_SIZE=256", "PLATFORM_EXTRAS=", "STANDALONE=", "SKIP_HITAG=1", "SKIP_LEGICRF=1", "SKIP_FELICA=1",
           "SKIP_EM4x50=1", "SKIP_EM4x70=1", "SKIP_ISO14443b=1", "SKIP_NFCBARCODE=1", "SKIP_ZX8211=1", "SKIP_LF=1",
           "SKIP_DESFIRE_SIM=1"]
+# the app preselects these for a reader with 256K, so say what that costs
+_SMALL_WARNING = ("To fit 256K this firmware leaves out all 125 kHz (LF) support, ISO14443-B, FeliCa, "
+                  "LEGIC and Hitag, and the standalone modes.")
 # upstream warns that such a board without the chip may not start
 _NEEDS_FLASH_CHIP = "Only for boards that have the SPI flash chip. Flash the main firmware on its own first."
 # upstream builds one image for both.  The iCopy-X's own software runs its own copy of the client,
@@ -317,10 +320,12 @@ PLATFORMS = {
     "rdv4-bt": _platform("Proxmark3 RDV4 with Blueshark", ["PLATFORM=PM3RDV4", "PLATFORM_EXTRAS=BTADDON"]),
     "generic": _platform("Proxmark3 generic (RDV1, RDV2, RDV3 clones)", _GENERIC),
     **_modded("generic", "Proxmark3 generic", _GENERIC),
-    "generic-256": _platform("Proxmark3 generic with 256K flash", [*_GENERIC, *_SMALL], flash_kb=256),
+    "generic-256": _platform("Proxmark3 generic with 256K flash", [*_GENERIC, *_SMALL], flash_kb=256,
+                             warning=_SMALL_WARNING),
     "easy": _platform("Proxmark3 Easy", _EASY),
     **_modded("easy", "Proxmark3 Easy", _EASY),
-    "easy-256": _platform("Proxmark3 Easy with 256K flash", [*_EASY, *_SMALL], flash_kb=256),
+    "easy-256": _platform("Proxmark3 Easy with 256K flash", [*_EASY, *_SMALL], flash_kb=256,
+                          warning=_SMALL_WARNING),
     "icopyx": _platform("iCopy-X / Proxmark3 Max", ["PLATFORM=PM3ICOPYX", "PLATFORM_EXTRAS=FLASH"],
                         warning=_ICOPYX_WARNING),
     "ultimate": _platform("Proxmark3 Ultimate", ["PLATFORM=PM3ULTIMATE"], warning=_ULTIMATE_WARNING),
@@ -890,13 +895,22 @@ class Builder:
                   "-Wl,-z,max-page-size=16384", f"-L{python}/jniLibs/{abi}", f"-lpython{PYTHON_TAG}",
                   *libraries, "-o", output], f"{abi}-modules")
 
+    def host_venv(self):
+        """A venv of this computer's Python with what cryptography's build script imports."""
+        venv = self.work / "hostvenv"
+        packages = ["cffi==2.1.1", "pycparser==3.12", "setuptools==84.2.1"]
+        # written last: a venv whose pip install failed or was interrupted is made again
+        stamp = venv / ".ready"
+        if not stamp.is_file() or stamp.read_text() != " ".join(packages):
+            shutil.rmtree(venv, ignore_errors=True)
+            self.run([sys.executable, "-m", "venv", venv], "hostvenv")
+            self.run([venv / "bin/pip", "install", "-q", *packages], "hostvenv")
+            stamp.write_text(" ".join(packages))
+        return venv
+
     def rust_module(self, abi, sources):
         python = self.work / abi / "python"
-        venv = self.work / "hostvenv"
-        if not (venv / "bin/python").is_file():
-            self.run([sys.executable, "-m", "venv", venv], "hostvenv")
-            self.run([venv / "bin/pip", "install", "-q", "cffi==2.1.1", "pycparser==3.12", "setuptools==84.2.1"],
-                     "hostvenv")
+        venv = self.host_venv()
         rust = ABIS[abi]["rust"]
         if shutil.which("cargo") is None:
             raise SystemExit("Rust is needed for the Python cryptography module (rustup target add ...)")
