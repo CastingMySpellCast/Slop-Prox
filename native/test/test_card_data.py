@@ -330,6 +330,13 @@ class UltralightWrites(Base):
                                                               for i, page in enumerate(tag.pages)))
 
     def run_on(self, tag, command):
+        def no_back_door(dev, packet):  # wipe asks for a magic tag's first
+            dev.reply(packet.cmd, status="PM3_ECARDEXCHANGE")
+
+        number = core.C["CMD_HF_MIFARE_READBL_EX"]
+        self.assertNotIn(number, core.HANDLERS)
+        core.HANDLERS[number] = no_back_door
+        self.addCleanup(core.HANDLERS.pop, number)
         code, output, _ = self.client("-p", serve_card(self, tag), "-c", command)
         self.assertSurvived(code, output)
         return output
@@ -1013,6 +1020,14 @@ class TearOff(Base):
         self.assertIn("write", seen, output[-2000:])
         self.assertIn("on", seen, output[-2000:])
         self.assertEqual("off", seen[-1], f"{seen}")
+
+
+class OnlineCases(unittest.TestCase):
+    def test_the_cases_of_online_py_load(self):
+        here = str(ROOT / "native/test")
+        result = subprocess.run([sys.executable, "-B", "-c", "import online_cases"], cwd=here,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(0, result.returncode, result.stderr[-1500:])
 
 
 class Fixes(Base):
