@@ -46,12 +46,13 @@ object DumpIntelligence {
     fun analyzeFile(file: File): DumpIntelReport? {
         val identity = DumpType.identify(file)
         if (identity.isGuess) return null
-        val bytes = DumpInspector.readDumpBytes(file) ?: return null
+        val dump = DumpInspector.readDump(file) ?: return null
+        val bytes = dump.bytes
         return when (identity.kind) {
-            DumpKind.MIFARE_CLASSIC -> DumpInspector.inspectBytes(bytes)?.let { analyzeMifareClassic(bytes, it) }
+            DumpKind.MIFARE_CLASSIC -> DumpInspector.inspectBytes(bytes)?.let { analyzeMifareClassic(bytes, it, dump.unknown) }
             DumpKind.MIFARE_ULTRALIGHT -> {
                 val pages = DumpInterop.stripIcemanMfuHeaderIfPresent(bytes)
-                DumpInspector.inspectNtagBytes(pages, anySize = true)?.let { analyzeNtag(pages, it) }
+                DumpInspector.inspectNtagBytes(pages, anySize = true)?.let { analyzeNtag(pages, it, dump.unknown) }
             }
             else -> null
         }
@@ -67,7 +68,12 @@ object DumpIntelligence {
         return null
     }
 
-    private fun analyzeMifareClassic(bytes: ByteArray, mfc: MifareDumpSummary): DumpIntelReport {
+    private fun analyzeMifareClassic(
+        bytes: ByteArray,
+        mfc: MifareDumpSummary,
+        unknown: Set<Int> = emptySet()
+    ): DumpIntelReport {
+        fun read(range: IntRange) = range.none { it in unknown }
         val totalSectors = mfc.sectors.size
         var defaultSectors = 0
         var customSectors = 0
@@ -82,12 +88,14 @@ object DumpIntelligence {
             val kB = sec.keyB.uppercase(Locale.US)
             val aDef = kA in knownDefaultKeys
             val bDef = kB in knownDefaultKeys
-            if (aDef && bDef) defaultSectors++ else customSectors++
-            if (sec.index == 0 && kA == "A0A1A2A3A4A5") hasMad = true
+            val at = sec.trailerBlock * 16
+            val keysRead = read(at until at + 6) && read(at + 10 until at + 16)
+            if (keysRead) { if (aDef && bDef) defaultSectors++ else customSectors++ }
+            if (sec.index == 0 && kA == "A0A1A2A3A4A5" && read(at until at + 6)) hasMad = true
 
             // Inspect trailer access bits C1/C2/C3 for trailer block
             val trailerOffset = sec.trailerBlock * 16
-            if (trailerOffset + 16 <= bytes.size) {
+            if (trailerOffset + 16 <= bytes.size && read(trailerOffset + 6 until trailerOffset + 9)) {
                 val b7 = bytes[trailerOffset + 7].toInt() and 0xFF
                 val b8 = bytes[trailerOffset + 8].toInt() and 0xFF
                 val c1 = (b7 ushr 7) and 1
@@ -104,7 +112,7 @@ object DumpIntelligence {
             for (absBlk in sec.startBlock until sec.trailerBlock) {
                 if (absBlk == 0) continue
                 val off = absBlk * 16
-                if (off + 16 > bytes.size) continue
+                if (off + 16 > bytes.size || !read(off until off + 16)) continue
                 if (isMifareValueBlock(bytes, off)) valueBlocks++
                 var nonZero = false
                 for (i in 0 until 16) {
@@ -119,7 +127,11 @@ object DumpIntelligence {
 
         val strings = extractPrintableStrings(bytes, skipSectorTrailers = true, mfc = mfc)
         val uidBytes = mfc.uidHex.replace(" ", "").length / 2
+        val unreadBlocks = unknown.map { it / 16 }.distinct().size
         val cloneRec = when {
+            unknown.isNotEmpty() ->
+                "Not all of this card was read ($unreadBlocks of ${bytes.size / 16} blocks have gaps), so a copy " +
+                    "would be incomplete. Read it again with all its keys before cloning."
             uidBytes == 7 ->
                 "7-byte UID detected — use a 7-byte Gen2/CUID or Gen4 Ultimate blank (standard 4-byte Gen1A cannot match a 7-byte UID)."
             customSectors > 0 ->
@@ -129,6 +141,15 @@ object DumpIntelligence {
         }
 
         val findings = buildList {
+            if (unknown.isNotEmpty()) {
+                add(
+                    DumpIntelFinding(
+                        severity = IntelSeverity.WARN,
+                        label = "${unknown.size} bytes were never read",
+                        detail = "Blocks or keys are missing from this dump; nothing here is judged from them."
+                    )
+                )
+            }
             if (defaultSectors > 0) {
                 add(
                     DumpIntelFinding(
@@ -138,7 +159,7 @@ object DumpIntelligence {
                         else "All sectors use widely known default keys."
                     )
                 )
-            } else {
+            } else if (customSectors == totalSectors) {
                 add(
                     DumpIntelFinding(
                         severity = IntelSeverity.GOOD,
@@ -215,19 +236,30 @@ object DumpIntelligence {
         )
     }
 
-    private fun analyzeNtag(raw: ByteArray, ntag: NtagDumpSummary): DumpIntelReport {
+    private fun analyzeNtag(raw: ByteArray, ntag: NtagDumpSummary, unknown: Set<Int> = emptySet()): DumpIntelReport {
         val totalPages = ntag.pageCount
         val hasNdefTlv = raw.size >= 20 && raw[16] == 0x03.toByte()
         val hasStaticLock = raw.size >= 12 && ((raw[10].toInt() and 0xFF) != 0 || (raw[11].toInt() and 0xFF) != 0)
         val strings = extractPrintableStrings(raw, skipSectorTrailers = false, mfc = null)
 
-        val cloneRec = if (hasStaticLock) {
+        val cloneRec = if (unknown.isNotEmpty()) {
+            "Not all of this tag was read, so a copy would be incomplete. Read it again, with its password if it has one."
+        } else if (hasStaticLock) {
             "Static lock bytes are set on original — write user pages to a blank NTAG21x (Phone NFC or `hf mfu restore`) without copying lock/config pages."
         } else {
             "Clean $totalPages-page NTAG/Ultralight image — write directly via Phone NFC or Proxmark `hf mfu restore`, or emulate with `hf mfu eload; hf mfu sim`."
         }
 
         val findings = buildList {
+            if (unknown.isNotEmpty()) {
+                add(
+                    DumpIntelFinding(
+                        severity = IntelSeverity.WARN,
+                        label = "${unknown.size} bytes were never read",
+                        detail = "Pages are missing from this dump; they show as 00 elsewhere."
+                    )
+                )
+            }
             add(
                 DumpIntelFinding(
                     severity = IntelSeverity.INFO,

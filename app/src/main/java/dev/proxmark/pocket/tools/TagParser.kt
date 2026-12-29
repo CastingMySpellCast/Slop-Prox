@@ -128,6 +128,8 @@ internal object TagParser {
     internal fun jablotronData(raw: String): String? =
         raw.takeIf { it.length == 16 && it.startsWith("FFFF", ignoreCase = true) }?.substring(4, 14)?.uppercase()
 
+    private val AWID_BUILDABLE = setOf("26", "34", "37", "40", "50")
+
     private val hidNameRe = Regex("""^\[([A-Za-z0-9_-]{2,16}) *] """)
 
     private val lfRules: List<LfRule> = listOf(
@@ -165,8 +167,9 @@ internal object TagParser {
                     add("Format" to "$bits-bit"); add("Facility Code" to fc); add("Card Number" to cn)
                     if (raw.isNotEmpty()) add("Raw Hex" to raw.uppercase())
                 },
-                clone = "lf awid clone --fmt $bits --fc $fc --cn $cn",
-                sim = "lf awid sim --fmt $bits --fc $fc --cn $cn",
+                // the client builds these formats only
+                clone = "lf awid clone --fmt $bits --fc $fc --cn $cn".takeIf { bits in AWID_BUILDABLE },
+                sim = "lf awid sim --fmt $bits --fc $fc --cn $cn".takeIf { bits in AWID_BUILDABLE },
                 raw = raw.uppercase().ifEmpty { null },
                 title = "AWID ($bits-bit)"
             )
@@ -202,8 +205,6 @@ internal object TagParser {
                 TagFamily.MOTOROLA, "lf motorola reader", raw.uppercase(), "FC $fc · CN $cn",
                 listOf("Format" to "$fmt-bit", "Facility Code" to fc, "Card Number" to cn, "Raw Hex" to raw.uppercase()),
                 clone = "lf motorola clone --raw ${raw.uppercase()}",
-                // `lf motorola sim` just re-broadcasts the last clone's encoding; it takes no flags at all.
-                sim = "lf motorola sim",
                 raw = raw.uppercase()
             )
         },
