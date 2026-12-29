@@ -272,6 +272,11 @@ def read_block_ex(dev, pkt):
         dev.reply(pkt.cmd, bytes(16), status="PM3_EUNDEF")
 
 
+# here any write is taken, whatever the simulator's card would say
+for _name in ("CMD_HF_ICLASS_RESTORE", "CMD_HF_ICLASS_EML_MEMSET"):
+    core.HANDLERS.pop(core.C[_name], None)
+
+
 @core.on("CMD_HF_ICLASS_WRITEBL", "CMD_HF_ICLASS_CREDIT_EPURSE", "CMD_HF_ICLASS_RESTORE",
          "CMD_HF_ICLASS_EML_MEMSET", "CMD_SET_TEAROFF", "CMD_FLASHMEM_WRITE", "CMD_SPIFFS_REMOVE",
          "CMD_SPIFFS_RENAME", "CMD_SPIFFS_COPY")

@@ -1217,7 +1217,11 @@ internal object TagParser {
 
     // the client leaves blocks out and goes on: read-only sectors without --force, a short dump, no answer
     private val incompleteWriteRe = Regex(
-        """skipping,\s+use|ends\s+before\s+block|time\s+out|all\s+zero\s+config\s+block""", RegexOption.IGNORE_CASE
+        """skipping,\s+use|ends\s+before\s+block|time\s+out|all\s+zero\s+config\s+block|""" +
+            // `hf mfu restore` leaving parts of the dump out; its "Config pages .. not restored" is normal
+            """dump\s+is\s+bigger\s+than\s+the\s+tag|special\s+blocks\s+not\s+restored|""" +
+            """uid\s+and\s+lock\s+bytes\s+not\s+restored""",
+        RegexOption.IGNORE_CASE
     )
     // `hf mf restore` status table. Key B is tried first, so the last line of a block is its result.
     // a match starts at the first digit of a number only, or a long run of digits takes seconds

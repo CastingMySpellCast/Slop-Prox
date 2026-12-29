@@ -1327,19 +1327,22 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun connect(device: Peer) {
-        if (busy || connected) return
+        // choosing a reader also ends a wait for one to call in, which the controller does
+        if (busy && listening == null || connected) return
         dismissPicker()
         controller.connectClassic(device, ::log)
     }
 
     fun connectUsb(reader: UsbReaderDevice) {
-        if (busy || connected) return
+        // choosing a reader also ends a wait for one to call in, which the controller does
+        if (busy && listening == null || connected) return
         dismissPicker()
         controller.connectUsb(reader, ::log, adapterBaud)
     }
 
     fun connectBle(device: BleDeviceInfo) {
-        if (busy || connected) return
+        // choosing a reader also ends a wait for one to call in, which the controller does
+        if (busy && listening == null || connected) return
         dismissPicker()
         controller.connectBle(device, ::log)
     }
@@ -1386,7 +1389,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun refreshListenAddresses() { controller.refreshListenAddresses() }
 
     private fun openEndpoint(endpoint: NetworkEndpoint) {
-        if (busy || connected) return
+        // choosing a reader also ends a wait for one to call in, which the controller does
+        if (busy && listening == null || connected) return
         selectProtocol(endpoint.protocol)
         tcpHost = endpoint.host
         tcpPort = endpoint.port.toString()
