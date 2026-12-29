@@ -54,7 +54,7 @@ object DumpIntelligence {
                 val pages = DumpInterop.stripIcemanMfuHeaderIfPresent(bytes)
                 // a phone read that stopped early is a shorter file, with nothing in it to mark the rest
                 DumpInspector.inspectNtagBytes(pages, anySize = true)?.let {
-                    analyzeNtag(pages, it, dump.unknown, cutShort = "-partial" in file.name)
+                    analyzeNtag(pages, it, dump.unknown, cutShort = "-partial" in file.name || DumpGaps.cutShort(file))
                 }
             }
             else -> null
