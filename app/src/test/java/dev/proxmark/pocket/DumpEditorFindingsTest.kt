@@ -1,5 +1,7 @@
 package dev.proxmark.pocket
 
+import android.view.ViewGroup
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.semantics.SemanticsActions
@@ -35,6 +37,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
@@ -114,6 +117,29 @@ class DumpEditorFindingsTest {
         press("Write via Phone NFC")
         ui.onNodeWithText("Leave out what you typed?").assertExists()
         assertEquals(0, ui.runOnIdle { written })
+    }
+
+    @Test fun backOnAndroid13AsksBeforeDroppingWhatWasTyped() {
+        open(file("hf-mf-04112233-dump.bin", classic()))
+        tab("Edit")
+        field("4-byte UID").performScrollTo().performTextReplacement("0A0B0C0D")
+        ui.waitForIdle()
+
+        ui.runOnIdle { systemBack() }
+        ui.waitForIdle()
+
+        ui.onNodeWithText("Discard your edits?").assertExists()
+        ui.onNodeWithText("Keep editing").performClick()
+        field("4-byte UID").assert(hasText("0A0B0C0D"))
+    }
+
+    /** What Android 13+ calls: the callback the sheet's own window registered when it was created. */
+    private fun systemBack() {
+        fun find(view: View): View? = if (view.javaClass.simpleName == "ModalBottomSheetDialogLayout") view
+        else (view as? ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it)) } }
+        val layout = find(ShadowDialog.getLatestDialog().window!!.decorView)!!
+        val field = layout.javaClass.getDeclaredField("backCallback").apply { isAccessible = true }
+        (field.get(layout) as android.window.OnBackInvokedCallback).onBackInvoked()
     }
 
     @Test fun whatWasNeverReadShowsAsUnreadEverywhere() {

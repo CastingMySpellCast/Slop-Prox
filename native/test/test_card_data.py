@@ -11,6 +11,7 @@ checks of other fixes the client carries (Thinfilm, MQTT, T55xx, scripts, `!`).
 """
 
 import argparse
+import hashlib
 import itertools
 import json
 import os
@@ -412,8 +413,173 @@ class Windows(Base):
         self.assertEqual(list((self.home / "gui").glob("picture-*")), [], output)
 
 
+MRZ_KEY = ("L898902C3", "690806", "940623")    # document number, birth, expiry: ICAO 9303-11 appendix D
+
+
+class BacChip(Chip):
+    """A passport behind Basic Access Control: ICAO 9303-11 4.3 and 9.8, with 3DES. Commands
+    whose MAC or layout is wrong are refused. For an odd INS the encrypted data is DO'85'
+    without the padding indicator, the form JMRTD uses too."""
+
+    def __init__(self, files):
+        super().__init__(files)
+        from cryptography.hazmat.primitives.ciphers import Cipher, modes
+        try:
+            from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
+        except ImportError:
+            from cryptography.hazmat.primitives.ciphers.algorithms import TripleDES
+        # 8, 16 and 24 byte keys, spelt as the 24 bytes of DES, 2 key and 3 key 3DES
+        self.cipher = lambda key, mode: Cipher(TripleDES(key * 3 if len(key) == 8 else key + key[:8]), mode)
+        self.modes = modes
+        check = lambda text: str(sum((int(c) if c.isdigit() else 0 if c == "<" else ord(c) - 55)
+                                     * (7, 3, 1)[i % 3] for i, c in enumerate(text)) % 10)
+        seed = hashlib.sha1("".join(part + check(part) for part in MRZ_KEY).encode()).digest()[:16]
+        self.kenc, self.kmac = self.derive(seed, 1), self.derive(seed, 2)
+        self.session = None
+        self.odd_limit = 127       # the most one B1 answer holds
+        self.reads = []            # (INS, offset) of every protected read
+
+    @staticmethod
+    def derive(seed, counter):
+        return hashlib.sha1(seed + counter.to_bytes(4, "big")).digest()[:16]
+
+    def crypt(self, key, data, encrypt):
+        cipher = self.cipher(key, self.modes.CBC(bytes(8)))
+        worker = cipher.encryptor() if encrypt else cipher.decryptor()
+        return worker.update(data) + worker.finalize()
+
+    @staticmethod
+    def pad(data):
+        return data + b"\x80" + bytes(7 - len(data) % 8)
+
+    def mac(self, key, data):
+        """ISO 9797-1 algorithm 3: DES CBC-MAC, the last block through 3DES."""
+        data = self.pad(data)
+        single = self.cipher(key[:8], self.modes.ECB()).encryptor()
+        block = bytes(8)
+        for i in range(0, len(data), 8):
+            block = single.update(bytes(a ^ b for a, b in zip(block, data[i:i + 8])))
+        block = self.cipher(key[8:], self.modes.ECB()).decryptor().update(block)
+        return single.update(block)
+
+    def apdu(self, command):
+        cla, ins = command[0], command[1]
+        if cla == 0x0C:
+            return self.protected(command) if self.session else b"\x69\x88"
+        if ins == 0x84:
+            self.challenge = os.urandom(8)
+            return self.challenge + b"\x90\x00"
+        if ins == 0x82:
+            data = command[5:45]
+            if self.mac(self.kmac, data[:32]) != data[32:]:
+                return b"\x63\x00"
+            plain = self.crypt(self.kenc, data[:32], False)
+            if plain[8:16] != self.challenge:
+                return b"\x63\x00"
+            ifd, key_ifd, key_icc = plain[:8], plain[16:], os.urandom(16)
+            answer = self.crypt(self.kenc, self.challenge + ifd + key_icc, True)
+            seed = bytes(a ^ b for a, b in zip(key_ifd, key_icc))
+            self.session = self.derive(seed, 1), self.derive(seed, 2)
+            self.ssc = int.from_bytes(self.challenge[4:] + ifd[4:], "big")
+            return answer + self.mac(self.kmac, answer) + b"\x90\x00"
+        if ins == 0xA4 and command[2] == 0x04:
+            return b"\x90\x00"
+        return b"\x69\x82"            # everything else needs the session
+
+    def protected(self, command):
+        kenc, kmac = self.session
+        ins, body = command[1], command[5:5 + command[4]]
+        objects, at = {}, 0
+        while at < len(body):
+            tag, length = body[at], body[at + 1]
+            objects[tag] = body[at + 2:at + 2 + length]
+            at += 2 + length
+        self.ssc += 1
+        signed = self.ssc.to_bytes(8, "big") + self.pad(command[:4]) + body[:-10]
+        if self.mac(kmac, signed) != objects.get(0x8E):
+            return b"\x69\x88"
+        plain = b""
+        if ins & 1 and 0x85 in objects:
+            plain = self.crypt(kenc, objects[0x85], False)
+        elif not ins & 1 and objects.get(0x87, b"")[:1] == b"\x01":
+            plain = self.crypt(kenc, objects[0x87][1:], False)
+        elif 0x85 in objects or 0x87 in objects:
+            return b"\x69\x88"
+        plain = plain[:plain.rindex(b"\x80")] if plain else b""
+        length = objects.get(0x97, b"\x00")[0]
+
+        answer = b""
+        if ins == 0xA4:
+            if command[2] != 0x04:
+                if int.from_bytes(plain, "big") not in self.files:
+                    return b"\x6a\x82"
+                self.selected = self.files[int.from_bytes(plain, "big")]
+        elif ins == 0xB0 and not command[2] & 0x80:
+            offset = command[2] << 8 | command[3]
+            self.reads.append((ins, offset))
+            answer = self.selected[offset:offset + (length or 256)]
+        elif ins == 0xB1 and self.odd_read and plain[:1] == b"\x54":
+            offset = int.from_bytes(plain[2:2 + plain[1]], "big")
+            self.reads.append((ins, offset))
+            data = self.selected[offset:offset + min(length - 2, self.odd_limit)]
+            answer = bytes([0x53, len(data)]) + data
+        else:
+            return b"\x6d\x00"
+
+        reply = b""
+        if answer:
+            cipher = self.crypt(kenc, self.pad(answer), True)
+            cipher = cipher if ins & 1 else b"\x01" + cipher
+            size = bytes([len(cipher)]) if len(cipher) < 0x80 else bytes([0x81, len(cipher)])
+            reply = bytes([0x85 if ins & 1 else 0x87]) + size + cipher
+        reply += b"\x99\x02\x90\x00"
+        self.ssc += 1
+        return reply + b"\x8e\x08" + self.mac(kmac, self.ssc.to_bytes(8, "big") + reply) + b"\x90\x00"
+
+
 class LiveChip(Base):
     """`hf emrtd dump` and `info` against the chip."""
+
+    def bac(self, content, odd_limit=127):
+        try:
+            chip = BacChip({COM: ef_com([0x6D]), DG13: content, SOD: ef_sod()})
+        except ImportError:
+            self.skipTest("cryptography is needed for the passport's side of secure messaging")
+        chip.odd_limit = odd_limit
+        server = serve_chip(chip)
+        self.addCleanup(server.close)
+        (self.home / "dump").mkdir()
+        number, birth, expiry = MRZ_KEY
+        code, output, _ = self.client(
+            "-p", f"tcp:127.0.0.1:{server.getsockname()[1]}", "-c",
+            f"hf emrtd dump -n {number} -d {birth} -e {expiry} --dir dump")
+        self.assertSurvived(code, output)
+        return chip, output
+
+    def test_a_large_file_behind_access_control_is_read_byte_for_byte(self):
+        content = tlv(0x6D, bytes(i * 7 % 251 for i in range(40000)))
+        chip, output = self.bac(content)
+        self.assertEqual(self.saved("EF_DG13.bin"), content, output[-2000:])
+        # short offsets as before, the long form only where they end
+        self.assertTrue(all((ins == 0xB1) == (offset > 0x7FFF) for ins, offset in chip.reads))
+        self.assertIn(0xB1, [ins for ins, _ in chip.reads])
+
+    def test_short_long_offset_answers_leave_no_hole(self):
+        content = tlv(0x6D, bytes(i * 11 % 239 for i in range(34000)))
+        _, output = self.bac(content, odd_limit=50)
+        self.assertEqual(self.saved("EF_DG13.bin"), content, output[-2000:])
+
+    def test_a_large_file_that_ends_early_past_the_short_offsets_is_not_saved(self):
+        _, output = self.bac(tlv(0x6D, bytes(34000), length=36000))
+        self.assertIn("ends", output)
+        self.assertIsNone(self.saved("EF_DG13.bin"))
+
+    def test_access_control_without_the_long_offset_read_saves_no_broken_file(self):
+        with unittest.mock.patch.object(BacChip, "odd_read", False):
+            _, output = self.bac(tlv(0x6D, bytes(40000)))
+        self.assertIn("Failed to read", output)
+        self.assertIsNone(self.saved("EF_DG13.bin"))
+        self.assertIsNotNone(self.saved("EF_COM.bin"), output[-2000:])
 
     def emrtd(self, verb, files):
         server = serve_chip(Chip(files))

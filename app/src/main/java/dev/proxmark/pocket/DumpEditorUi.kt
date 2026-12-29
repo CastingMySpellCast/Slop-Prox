@@ -147,7 +147,9 @@ internal fun WorkspaceInspectorSheet(
     }
     var editedDocument by edits::document
     var dirty by edits::dirty
-    val unsaved = dirty || edits.drafts.isNotEmpty()
+    // read when asked, not once per composition: see the sheet's onDismissRequest
+    fun unsavedNow() = edits.dirty || edits.drafts.isNotEmpty()
+    val unsaved = unsavedNow()
     // what to do once the user has agreed to leave typed but unapplied values out
     var withoutDrafts by remember(entry.file.absolutePath) { mutableStateOf<(() -> Unit)?>(null) }
     fun leavingDraftsOut(action: () -> Unit) {
@@ -241,13 +243,14 @@ internal fun WorkspaceInspectorSheet(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     fun close() {
-        if (unsaved) confirmDiscard = true else onDismiss()
+        if (unsavedNow()) confirmDiscard = true else onDismiss()
     }
 
     ModalBottomSheet(
         onDismissRequest = {
-            // a swipe, Back or a tap outside has hidden the sheet by now: bring it back to ask
-            if (unsaved) scope.launch { sheetState.show() }
+            // a swipe, Back or a tap outside has hidden the sheet by now: bring it back to ask.
+            // Android 13+ Back calls the handler the sheet was created with, before anything was typed
+            if (unsavedNow()) scope.launch { sheetState.show() }
             close()
         },
         sheetState = sheetState
