@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import dev.proxmark.pocket.terminal.AnsiParser
 import android.content.Context
 import android.hardware.usb.UsbDevice
 import androidx.compose.runtime.getValue
@@ -908,7 +909,7 @@ class SessionController(
 
     private fun syncConnectedCapabilities(fromNative: Boolean = session.hasNativeEngine) {
         // the firmware answered, so the reader started: it is not half written
-        if (fromNative) bootromAtRisk = false
+        if (fromNative) setBootromRisk(false)
         val nativeFlash = fromNative && session.hasFlash()
         val nativeSmart = fromNative && session.hasSmartcard()
         val nativeRdv4Fw = fromNative && session.isRdv4Fw()
@@ -2405,7 +2406,21 @@ class SessionController(
 
     private var firmwareStopped = false
     // the bootrom was left half written, and nothing has shown since that it is whole
-    private var bootromAtRisk = false
+    var bootromAtRisk by mutableStateOf(FirmwarePreferences.bootromAtRisk(appContext))
+        private set
+    /** Set at start when the last run left a bootrom write unfinished, until it has been said. */
+    var unfinishedBootrom by mutableStateOf(bootromAtRisk)
+        private set
+
+    fun dismissUnfinishedBootrom() {
+        unfinishedBootrom = false
+    }
+
+    private fun setBootromRisk(atRisk: Boolean) {
+        bootromAtRisk = atRisk
+        if (!atRisk) unfinishedBootrom = false
+        FirmwarePreferences.setBootromAtRisk(appContext, atRisk)
+    }
     // counts flash, reboot and dump runs
     @Volatile private var readerJobs = 0
 
@@ -2441,7 +2456,17 @@ class SessionController(
         syncForegroundService()
         // a backup needs the client to itself, which ends the session with this reader
         val letsGo = operation is Pm3OneShot.DumpMemory && hardwareConnected
+        // kept on disk from the first byte, in case the app is closed while it writes
+        var wroteBootrom = false
+        var tail = ""
         val output: (String) -> Unit = { chunk ->
+            if (operation == null && !demo && !wroteBootrom) {
+                tail = tail.takeLast(80) + chunk
+                if (FirmwareDiagnosis.writesBootrom(AnsiParser.stripAnsi(tail))) {
+                    wroteBootrom = true
+                    FirmwarePreferences.setBootromAtRisk(appContext, true)
+                }
+            }
             enqueueStreamChunk(chunk)
             scope.launch {
                 val asked = firmware.waitingForEnter
@@ -2493,9 +2518,9 @@ class SessionController(
                         next = outcome.next + NextStep.CONNECT
                     )
                 }
-                if (finished && outcome.ok && operation == null) bootromAtRisk = false
+                if (finished && outcome.ok && wroteBootrom) setBootromRisk(false)
                 val warning = FirmwareDiagnosis.BOOTROM_INTERRUPTED.message
-                if (outcome.message == warning) bootromAtRisk = true
+                if (outcome.message == warning) setBootromRisk(true)
                 // whatever the next try ran into, pulling the cable is still not the answer
                 if (bootromAtRisk && !outcome.ok && outcome.message != warning) {
                     // without the sentences that send people to the cable
@@ -2503,6 +2528,8 @@ class SessionController(
                         .joinToString(". ").removeSuffix(".") + "."
                     outcome = FirmwareStatus.Outcome(false, "$warning The last try: $again", next = listOf(NextStep.RETRY))
                 }
+                // a fault elsewhere, such as in the full image, leaves only what was known before
+                FirmwarePreferences.setBootromAtRisk(appContext, bootromAtRisk)
                 flushPendingOutput()
                 appendFirmware(
                     if (outcome.ok) "\u001B[32m[+] ${outcome.message}\u001B[0m\n"

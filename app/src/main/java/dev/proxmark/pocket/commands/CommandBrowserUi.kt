@@ -370,12 +370,16 @@ private fun ColumnScope.CommandDetail(
                 }) { Text("Copy") }
                 TextButton(onClick = { loadIntoTerminal(built.line) }) { Text("Edit in terminal") }
                 Spacer(Modifier.weight(1f))
-                Button(
-                    onClick = {
-                        if (CommandRisk.needsConfirmation(name, built.line)) confirm = built.line else run(built.line)
-                    },
-                    enabled = built.runnable && !model.busy
-                ) { Text("Run") }
+                if (availability == Availability.NEEDS_READER) {
+                    Button(onClick = { onClose(); model.showDevices(null) }) { Text("Connect reader") }
+                } else {
+                    Button(
+                        onClick = {
+                            if (CommandRisk.needsConfirmation(name, built.line)) confirm = built.line else run(built.line)
+                        },
+                        enabled = built.runnable && !model.busy
+                    ) { Text("Run") }
+                }
             }
         }
     }

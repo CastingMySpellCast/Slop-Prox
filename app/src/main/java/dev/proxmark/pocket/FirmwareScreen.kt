@@ -305,6 +305,12 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                     .padding(bottom = 22.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (controller.bootromAtRisk && !model.busy) {
+                    Warning(
+                        "The last bootrom write did not finish. Do not unplug the reader or press its button: " +
+                            "flash the bootrom again first."
+                    )
+                }
                 JobSection(model, shareFile, ::action) { step ->
                     if (step == NextStep.CHOOSE_IMAGE && controller.firmware.job?.platform != null) "Check the platform"
                     else step.label
@@ -323,11 +329,11 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
 
                 Section("Flasher options") {
                     Check(unlock, { unlock = it }, "Unlock bootloader",
-                        "Needed to write the bootrom, the reader's start-up code (--unlock-bootloader)")
+                        "Needed to replace the reader's start-up code, the bootrom. Leave off for a normal update (--unlock-bootloader)")
                     if (unlock) {
                         Warning("The bootrom can be overwritten. If that fails or the image is wrong, only a JTAG programmer can restore the reader.")
                     }
-                    Check(force, { force = it }, "Force", "Flash even if the image was not built for this client")
+                    Check(force, { force = it }, "Force", "Flash even if the firmware was not made for this version of the app (--force)")
                     if (platform?.isPm5 == true || traits.isPm5) {
                         Check(skipFpga, { skipFpga = it }, "Skip FPGA", "Leave the Proxmark5's radio chip (FPGA) as it is after flashing")
                         Check(skipBwm, { skipBwm = it }, "Skip BWM", "Leave the Proxmark5's wireless module (BWM) as it is after flashing")
@@ -759,7 +765,7 @@ private fun ToolsSection(
             Note("The flash size is not known. Connect the reader to fill it in, or type it: 256K or 512K for a Proxmark3.")
         }
         Check(raw, { raw = it }, "Raw address", "Read any address, not only flash (--dumpraw)")
-        Note("Saved to ${FlashBackups.FOLDER} in your files. Reads past the end of the flash are zeros.")
+        Note("Saved to ${FlashBackups.FOLDER} in your files. A backup that reaches past the end of the flash stops there.")
         Button(
             onClick = { request.operation?.let(onDump) },
             enabled = enabled && request.operation != null,

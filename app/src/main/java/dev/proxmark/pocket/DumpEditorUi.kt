@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
@@ -303,6 +305,24 @@ internal fun WorkspaceInspectorSheet(
             val scriptRunPath = entry.file.absolutePath
             // the same names the client actions below refuse: a ";" in one would start a second command
             val nameable = VaultActions.unsendableReason(entry.file, DumpKind.UNKNOWN) == null
+            var confirmScript by remember { mutableStateOf(false) }
+            if (confirmScript) {
+                AlertDialog(
+                    onDismissRequest = { confirmScript = false },
+                    title = { Text("Run ${entry.name}?") },
+                    text = {
+                        Text("A script can do anything the reader can, including writing to or wiping what is " +
+                            "on it. Run it only if you know what it does.")
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmScript = false
+                            runFromSheet("script run $scriptRunPath")
+                        }) { Text("Run script") }
+                    },
+                    dismissButton = { TextButton(onClick = { confirmScript = false }) { Text("Cancel") } }
+                )
+            }
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -354,7 +374,7 @@ internal fun WorkspaceInspectorSheet(
                 }
                 if (!edited && nameable && (ext == "lua" || ext == "cmd") && scriptRunPath.none { it.isWhitespace() }) {
                     AssistChip(
-                        onClick = { runFromSheet("script run $scriptRunPath") },
+                        onClick = { confirmScript = true },
                         label = { Text("script run") }
                     )
                 }

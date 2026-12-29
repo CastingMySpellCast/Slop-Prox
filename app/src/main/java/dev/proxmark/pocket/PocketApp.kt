@@ -125,6 +125,18 @@ fun PocketApp(app: AppScope) {
             onConfirm = model::confirmQuickFlash
         )
     }
+    if (model.controller.unfinishedBootrom && !model.busy) {
+        Confirm(
+            "Do not unplug the reader",
+            "Writing its bootrom, the start-up code, did not finish. Keep it plugged in and do not press its " +
+                "button. Open Firmware and flash the bootrom again.",
+            confirm = "Open Firmware", dismiss = "Later", danger = true,
+            onDismiss = model.controller::dismissUnfinishedBootrom
+        ) {
+            model.controller.dismissUnfinishedBootrom()
+            model.firmwareScreen = true
+        }
+    }
     val warning = model.firmwareWarning?.takeIf { !model.busy }
     if (warning != null) {
         // a refused reader also sets the error, which this dialog stands in for

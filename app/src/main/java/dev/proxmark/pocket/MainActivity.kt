@@ -1,5 +1,7 @@
 package dev.proxmark.pocket
 
+import dev.proxmark.pocket.firmware.newStagingDirectory
+import dev.proxmark.pocket.firmware.FlashSource
 import dev.proxmark.pocket.tools.CardVault
 import android.Manifest
 import android.annotation.SuppressLint
@@ -214,8 +216,11 @@ class MainActivity : ComponentActivity() {
             val force = pendingFlashForce
             lifecycleScope.launch {
                 val images = withContext(Dispatchers.IO) {
-                    val stagedDir = File(cacheDir, "pm3-flash/tools")
-                    stagedDir.deleteRecursively()
+                    // the last job's files stay: "Try again" flashes them
+                    val source = model.controller.firmware.job?.source as? FlashSource.Files
+                    val stagedDir = newStagingDirectory(
+                        File(cacheDir, "pm3-flash/tools"), source?.images.orEmpty().map { it.file }
+                    )
                     stageImages(contentResolver, uris, stagedDir)
                 }
                 // never flash part of a selection, and nothing before the user confirms

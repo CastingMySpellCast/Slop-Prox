@@ -20,6 +20,12 @@ data class HostToolParam(
     val flag: String? = null
 ) {
     val isHex: Boolean get() = "hex" in placeholder
+    /** How many digits the tool insists on, or null when it takes any number. */
+    val exactDigits: Int? get() = when {
+        "8 hex digits" in placeholder -> 8
+        "12 hex chars, for debugging" in placeholder -> 12
+        else -> null
+    }
 
     /** [raw] without the spaces or colons hex is often written with: the tools stop at the first. */
     fun packed(raw: String): String =
@@ -60,7 +66,13 @@ data class HostTool(
             val digits = word.removePrefix("0x").removePrefix("0X")
             digits.isEmpty() || digits.any { it !in "0123456789abcdefABCDEF" }
         }
-        "${p.label} takes hex digits only (0-9, A-F)".takeIf { wrong }
+        val digits = p.exactDigits
+        when {
+            wrong -> "${p.label} takes hex digits only (0-9, A-F)"
+            digits != null && value.isNotEmpty() && value.removePrefix("0x").removePrefix("0X").length != digits ->
+                "${p.label} takes exactly $digits hex digits"
+            else -> null
+        }
     }
 
     /**
@@ -339,8 +351,8 @@ object HostToolCatalog {
             usage = "ht2crack2search <rngdatafile> <UID> <nR>",
             params = listOf(
                 HostToolParam("rngdatafile", "Keystream data file", "path"),
-                HostToolParam("uid", "UID", "hex, optionally 0x-prefixed"),
-                HostToolParam("nr", "nR", "hex, optionally 0x-prefixed")
+                HostToolParam("uid", "UID", "8 hex digits"),
+                HostToolParam("nr", "nR", "8 hex digits")
             ),
             notes = "Needs the sorted/ table from ht2crack2buildtable in the working directory. The table is too large to " +
                 "build or import on a phone."
@@ -361,8 +373,8 @@ object HostToolCatalog {
             usage = "ht2crack2search_multi <rngdatafile> <UID> <nR>",
             params = listOf(
                 HostToolParam("rngdatafile", "Keystream data file", "path"),
-                HostToolParam("uid", "UID", "hex, optionally 0x-prefixed"),
-                HostToolParam("nr", "nR", "hex, optionally 0x-prefixed")
+                HostToolParam("uid", "UID", "8 hex digits"),
+                HostToolParam("nr", "nR", "8 hex digits")
             ),
             notes = "Needs the sorted/ table from ht2crack2buildtable in the working directory. The table is too large to " +
                 "build or import on a phone."
@@ -374,7 +386,7 @@ object HostToolCatalog {
             summary = "Hitag2 key recovery (crack3 method): recovers a key from a file of captured nR/aR pairs.",
             usage = "ht2crack3 <uid> <nRaRfile>",
             params = listOf(
-                HostToolParam("uid", "UID", "hex, optionally 0x-prefixed"),
+                HostToolParam("uid", "UID", "8 hex digits"),
                 HostToolParam("nrarfile", "nR/aR pairs file", "path, one \"nR aR\" pair per line")
             ),
             notes = "A few dozen pairs is enough; more pairs finish faster."
@@ -388,7 +400,7 @@ object HostToolCatalog {
             params = listOf(
                 HostToolParam("nrarfile", "nR/aR pairs file", "path, one \"nR aR\" pair per line"),
                 HostToolParam("key", "Known key", "12 hex chars"),
-                HostToolParam("uid", "UID", "hex, optionally 0x-prefixed")
+                HostToolParam("uid", "UID", "8 hex digits")
             )
         ),
         HostTool(
@@ -398,11 +410,11 @@ object HostToolCatalog {
             summary = "Hitag2 key recovery (crack4 method): a fast correlation attack using 4-16 captured nR/aR pairs.",
             usage = "ht2crack4 -u <UID> -n <nRaR pairs file> [-N count] [-t tablesize] [-T test key]",
             params = listOf(
-                HostToolParam("uid", "UID", "hex, optionally 0x-prefixed", flag = "-u"),
+                HostToolParam("uid", "UID", "8 hex digits", flag = "-u"),
                 HostToolParam("noncefile", "nR/aR pairs file", "path, one \"nR aR\" pair per line", flag = "-n"),
                 HostToolParam("count", "Pairs to use", "optional, default 32", required = false, flag = "-N"),
                 HostToolParam("tablesize", "Table size", "optional, default 800000", required = false, flag = "-t"),
-                HostToolParam("testkey", "Known test key", "optional, hex, for debugging", required = false, flag = "-T")
+                HostToolParam("testkey", "Known test key", "optional, 12 hex chars, for debugging", required = false, flag = "-T")
             ),
             notes = "Success is probabilistic \u2014 if it fails, capture a fresh set of pairs and try again."
         ),
@@ -413,9 +425,9 @@ object HostToolCatalog {
             summary = "Hitag2 key recovery (crack5 method): a bitsliced brute force using two captured nR/aR pairs.",
             usage = "ht2crack5 <UID> <nR1> <aR1> <nR2> <aR2>",
             params = listOf(
-                HostToolParam("uid", "UID", "hex, optionally 0x-prefixed"),
-                HostToolParam("nr1", "nR1", "hex"), HostToolParam("ar1", "aR1", "hex"),
-                HostToolParam("nr2", "nR2", "hex"), HostToolParam("ar2", "aR2", "hex")
+                HostToolParam("uid", "UID", "8 hex digits"),
+                HostToolParam("nr1", "nR1", "8 hex digits"), HostToolParam("ar1", "aR1", "hex"),
+                HostToolParam("nr2", "nR2", "8 hex digits"), HostToolParam("ar2", "aR2", "hex")
             )
         )
     )

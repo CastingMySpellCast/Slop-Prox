@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -113,6 +114,13 @@ internal fun HostToolRunSheet(model: PocketModel, tool: HostTool, onDismiss: () 
     val started = runStartTotal?.takeIf { runSession == model.controller.instanceId }
         ?: model.lastHostRun?.takeIf { it.first == tool.binary && model.activeCommandLabel == tool.binary }?.second
     val running = started != null && model.activeCommandLabel == tool.binary
+    // kept, so that the output and Run again are still there when the run ends
+    if (running && runSession != model.controller.instanceId) {
+        SideEffect {
+            runStartTotal = started
+            runSession = model.controller.instanceId
+        }
+    }
     val liveOutput = started?.let { AnsiParser.stripAnsi(model.outputSliceFrom(it)) } ?: ""
     val missing = tool.missingRequired(values)
     val problems = tool.problems(values)

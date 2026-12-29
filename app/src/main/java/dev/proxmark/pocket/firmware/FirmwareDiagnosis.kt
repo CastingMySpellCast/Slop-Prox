@@ -143,7 +143,7 @@ object FirmwareDiagnosis {
         rule(
             "No reply from bootloader", "No ACK from bootloader",
             problem = "The bootloader did not answer.",
-            remedy = "Press the button briefly if the reader stays in flash mode, replug it and try again.",
+            remedy = "Unplug it, hold its button while you plug it back in, keep holding, and try again.",
             next = listOf(NextStep.PRESS_BUTTON, NextStep.RETRY)
         ),
         rule(
@@ -167,7 +167,7 @@ object FirmwareDiagnosis {
         rule(
             "Could not get device info", "Couldn't get Proxmark3 state", "Unknown Proxmark3 mode",
             problem = "The reader did not answer.",
-            remedy = "Replug it and try again.",
+            remedy = "Unplug it, hold its button while you plug it back in, keep holding, and try again.",
             next = listOf(NextStep.RETRY)
         ),
         rule(
@@ -202,6 +202,12 @@ object FirmwareDiagnosis {
         // this check names no address, so it may have been the bootrom's, which is checked first
         if (lines.any { "no CRC from bootloader" in it }) return starts.any(::inBootrom)
         return starts.lastOrNull()?.let(::inBootrom) == true
+    }
+
+    /** Whether [output] shows the flasher writing the bootrom. */
+    fun writesBootrom(output: String): Boolean = RANGE.findAll(output).any { match ->
+        val start = match.groupValues[2].takeIf { it.isNotEmpty() }?.toLong(16)
+        start != null && BOOTROM.any { start in it }
     }
 
     /** Null when the output holds no known cause; the engine's own message stands then. */

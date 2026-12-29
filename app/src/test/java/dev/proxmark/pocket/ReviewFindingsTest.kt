@@ -9,6 +9,7 @@ import dev.proxmark.pocket.firmware.NextStep
 import dev.proxmark.pocket.tools.DumpIdentity
 import dev.proxmark.pocket.tools.DumpKind
 import dev.proxmark.pocket.tools.IdentitySource
+import dev.proxmark.pocket.tools.HostToolCatalog
 import dev.proxmark.pocket.tools.VaultActions
 import dev.proxmark.pocket.tools.VaultFile
 import java.io.File
@@ -42,6 +43,12 @@ class ReviewFindingsTest {
     @Test fun theBundledFirmwareIsOfferedWhereItIsAdvised() {
         val advice = FirmwareDiagnosis.explain("[!!] You can force flashing this firmware")!!
         assertTrue(NextStep.FLASH in advice.next)
+    }
+
+    @Test fun aHitagNumberOfTheWrongLengthIsNotReadAsZero() {
+        val tool = HostToolCatalog.forBinary("ht2crack5")
+        val values = tool.params.associate { it.id to "1234567" }
+        assertTrue(tool.problems(values).any { "exactly 8" in it })
     }
 
     @Test fun revengIsInTheCommandList() {
