@@ -564,7 +564,7 @@ fun HceActiveBanner() {
             Text(
                 "This phone is emulating a tag: ${PocketHceEngine.payloadLabel}. " +
                     "Hold the back of this phone against the other phone or reader. " +
-                    "The screen stays on while Pocket is open.",
+                    "The screen stays on while Pocket is open. Closing Pocket ends it.",
                 Modifier.weight(1f),
                 style = typography.bodyMedium,
                 color = colorScheme.onPrimaryContainer,
@@ -909,12 +909,17 @@ internal fun PhoneNfcTaskSheet(
                             ) { Text("Inspect Dump") }
                         }
                         // A refused password is not offered again: each try can bring the tag closer to locking.
-                        if (!res.passwordRejected && !res.sameCard) {
+                        if (!(res.passwordRejected && !res.ok) && !res.sameCard) {
                             val repeat = currentDumpTask?.copy(resumeState = null) ?: activeTask
                             // The copy now has the source's UID, which must not count against writing it again.
-                            val again = if (res.tookSourceUid && repeat is PhoneNfcTask.WriteMifareClassic) {
-                                repeat.copy(allowSameCard = true)
-                            } else repeat
+                            val again = when {
+                                res.tookSourceUid && repeat is PhoneNfcTask.WriteMifareClassic ->
+                                    repeat.copy(allowSameCard = true)
+                                // A password the tag refused is never sent again.
+                                res.passwordRejected && repeat is PhoneNfcTask.DumpNtagUltralight ->
+                                    repeat.copy(passwordHex = null)
+                                else -> repeat
+                            }
                             OutlinedButton(
                                 onClick = { sheet.restart(again) },
                                 modifier = Modifier.weight(1f)
