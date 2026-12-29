@@ -385,7 +385,7 @@ internal fun clientReport(launcher: Pm3Launcher, dir: File, scratch: File, timeo
 
 /** Where a picture of [record] is kept, marked like the EF_COM it belongs to. */
 internal fun pictureFile(record: File, number: Int, extension: String) = File(
-    folderOf(record), "EF_DG$number${if (record == folderOf(record)) "" else copyMark(record.name)}-picture.$extension"
+    folderOf(record), "EF_DG$number${comMark(record)}-picture.$extension"
 )
 
 /** A JPEG inside a data group, for dumps the client cannot report on. */
