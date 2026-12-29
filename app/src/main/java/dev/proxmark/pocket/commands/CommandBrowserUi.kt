@@ -556,7 +556,7 @@ internal fun FilePickerDialog(
             }
             val file = imported?.let { model.importWorkspaceFile(it.first, it.second) }
             if (file == null) failure = "Could not import the file (unreadable or larger than 16 MiB)."
-            else onPick(file.relativeTo(userDir).path)
+            else onPick(CommandFiles.argumentFor(userDir, file))
         }
     }
     AlertDialog(

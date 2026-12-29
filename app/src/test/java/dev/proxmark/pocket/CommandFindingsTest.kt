@@ -1,5 +1,8 @@
 package dev.proxmark.pocket
 
+import android.os.Looper
+import android.view.ViewGroup
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -23,8 +26,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
@@ -90,14 +95,30 @@ class CommandFindingsTest {
         ui.onNodeWithText("wrbl").assertIsDisplayed()
     }
 
-    @Test fun theOpenFilePickerIsHeldByTheModel() {
+    // The open picker never reports idle under Robolectric, so the clock and the frames are stepped by hand
+    private fun stepPicker() = repeat(5) {
+        ui.mainClock.advanceTimeBy(100)
+        Thread.sleep(100)
+        shadowOf(Looper.getMainLooper()).idle()
+        ui.runOnUiThread {
+            ShadowDialog.getShownDialogs().filter { it.isShowing }.forEach { dialog ->
+                generateSequence(listOf(dialog.window!!.decorView)) { level ->
+                    level.filterIsInstance<ViewGroup>().flatMap { group -> List(group.childCount, group::getChildAt) }
+                        .ifEmpty { null }
+                }.flatten().filterIsInstance<ViewRootForTest>().forEach { it.measureAndLayoutForTest() }
+            }
+        }
+    }
+
+    @Test fun theFilePickerSurvivesTurningThePhone() {
         browse(selected = "hf mf restore")
         ui.onNodeWithTag("command_form").performScrollToNode(hasTestTag("option:-f"))
-        // The open picker never reports idle under Robolectric, so the clock is stepped by hand and the
-        // activity cannot be recreated here. What outlives a recreation is what the model holds.
         ui.mainClock.autoAdvance = false
         ui.onAllNodesWithContentDescription("Choose a file").onFirst().performClick()
-        ui.mainClock.advanceTimeBy(500)
-        ui.runOnUiThread { assertEquals("hf mf restore -f", model.commandBrowser.pickingFor) }
+        stepPicker()
+        ui.activityRule.scenario.recreate()
+        stepPicker()
+        ui.mainClock.autoAdvance = true
+        ui.onNodeWithText("Import…").assertExists()
     }
 }

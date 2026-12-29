@@ -72,6 +72,12 @@ object CommandFiles {
     }
 
     /**
+     * What to type for [file], a file under [userDir], where the client runs. On a phone the
+     * app's folder is reached through a link, so both are resolved before they are compared.
+     */
+    fun argumentFor(userDir: File, file: File): String = file.canonicalFile.relativeTo(userDir.canonicalFile).path
+
+    /**
      * Files of [kind] the client finds: the user's own in [userDir], where it runs, then
      * the bundled ones in [shareDir]. With [everything], the user's files of any type.
      */

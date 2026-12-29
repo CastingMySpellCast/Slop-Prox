@@ -56,6 +56,9 @@ class CardVault(root: File) {
         return path == root.path || path.startsWith(root.path + File.separator)
     }
 
+    // [root] is resolved, so a file named through a link has to be as well; a link in the vault stays itself
+    private fun resolved(file: File): File = file.absoluteFile.let { File(it.parentFile?.canonicalFile, it.name) }
+
     /** A folder of the vault by its relative path, or null when it leads outside or is not one. */
     fun folder(relativePath: String): File? =
         (if (relativePath.isBlank()) root else File(root, relativePath)).canonicalFile
@@ -70,7 +73,7 @@ class CardVault(root: File) {
 
     fun entry(file: File): VaultEntry = VaultEntry(
         file = file,
-        relativePath = file.absoluteFile.relativeToOrSelf(root).path.replace('\\', '/'),
+        relativePath = resolved(file).relativeToOrSelf(root).path.replace('\\', '/'),
         isDirectory = file.isDirectory,
         sizeBytes = if (file.isFile) file.length() else 0L,
         lastModified = file.lastModified(),
@@ -118,7 +121,7 @@ class CardVault(root: File) {
     /** Other card dumps [file] can be compared with, newest first. */
     fun comparisonCandidates(file: File): List<File> = folders(file)
         .flatMap { it.listFiles().orEmpty().toList() }
-        .filter { it.isFile && !it.name.startsWith(".") && it.absolutePath != file.absolutePath }
+        .filter { it.isFile && !it.name.startsWith(".") && it != resolved(file) }
         .filter { it.extension.lowercase(Locale.US) in DUMP_EXTENSIONS }
         .sortedByDescending { it.lastModified() }
         .asSequence()
@@ -232,7 +235,7 @@ class CardVault(root: File) {
     }
 
     private fun folders(near: File): List<File> =
-        listOfNotNull(near.absoluteFile.parentFile, root).distinctBy { it.absolutePath }
+        listOfNotNull(resolved(near).parentFile, root).distinct()
 
     companion object {
         private val DUMP_EXTENSIONS = setOf("bin", "eml", "mfd", "dump", "json", "nfc", "mct")

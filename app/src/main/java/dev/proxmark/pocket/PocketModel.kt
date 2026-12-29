@@ -723,20 +723,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             )
             return
         }
-        val base = Pm3Resources.pm3Dir(getApplication())
-        val rel = runCatching { file.relativeTo(base).path }.getOrDefault(file.name)
         setFieldMode(false)
         show(Page.VAULT)
-        previewWorkspaceEntry(
-            WorkspaceEntry(
-                name = file.name,
-                relativePath = rel,
-                file = file,
-                isDirectory = false,
-                sizeBytes = file.length(),
-                lastModified = file.lastModified()
-            )
-        )
+        previewSavedCopy(file)
     }
 
     fun openWorkspaceDir(relativePath: String) {
@@ -787,9 +776,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     /** Turns the open sheet to a file saved from it. */
     fun previewSavedCopy(file: File) {
-        val entry = cardVault().entry(file)
+        // the sheet's files are compared with the vault's own, which are resolved
+        val entry = cardVault().entry(file.canonicalFile)
         previewWorkspaceEntry(
-            WorkspaceEntry(file.name, entry.relativePath, file, false, entry.sizeBytes, entry.lastModified)
+            WorkspaceEntry(entry.file.name, entry.relativePath, entry.file, false, entry.sizeBytes, entry.lastModified)
         )
     }
 
@@ -929,7 +919,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             if (target == null) {
                 vaultNotice = "Could not rename ${entry.name}: ${renamed.exceptionOrNull()?.message}"
             } else {
-                fun follow(name: String?) = name?.takeIf { vaultPath(it).absolutePath == entry.file.absolutePath }
+                // saved names lead through the app folder's link, the listed file does not
+                fun follow(name: String?) = name?.takeIf { vaultPath(it).canonicalFile == entry.file.canonicalFile }
                     ?.let { File(it).parent?.let { dir -> "$dir/${target.name}" } ?: target.name } ?: name
                 if (!demo) {
                     val next = savedTags.map { it.copy(dumpFile = follow(it.dumpFile), keyFile = follow(it.keyFile)) }
