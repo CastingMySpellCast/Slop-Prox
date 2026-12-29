@@ -8,6 +8,7 @@ import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
@@ -277,7 +278,7 @@ class BleLink private constructor(
                 } else {
                     BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
                 }
-                gatt.writeCharacteristic(txChar, chunk, writeType) == 0
+                gatt.writeCharacteristic(txChar, chunk, writeType) == BluetoothStatusCodes.SUCCESS
             } else {
                 @Suppress("DEPRECATION")
                 txChar.writeType = if (noResp) {
