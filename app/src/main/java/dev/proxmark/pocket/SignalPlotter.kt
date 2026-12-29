@@ -356,7 +356,8 @@ fun WaveformPlotCard(
             Spacer(Modifier.height(8.dp))
 
             if (total == 0 && onRead != null) {
-                Button(onClick = onRead) { Text("Read a 125 kHz tag") }
+                val connect = LocalConnectReader.current
+                Button(onClick = connect ?: onRead) { Text(if (connect != null) "Connect a reader" else "Read a 125 kHz tag") }
             }
             if (total >= 2) {
                 val dashed = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f) }

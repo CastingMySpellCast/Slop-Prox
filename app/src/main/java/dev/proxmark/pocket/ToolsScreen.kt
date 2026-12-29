@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -64,6 +65,10 @@ fun ColumnScope.ToolsScreen(
 
     // Vault sub-tab & dictionary sheets hosted cleanly outside LazyColumn items
     var vaultTab by rememberSaveable { mutableStateOf(VaultTab.FILES) }
+    // Back inside a folder goes up one, not off the page
+    BackHandler(model.page == Page.VAULT && vaultTab == VaultTab.FILES && model.workspacePath.isNotEmpty()) {
+        model.navigateWorkspaceUp()
+    }
     var editedDictionary by rememberSaveable { mutableStateOf<String?>(null) }
     var creatingDict by rememberSaveable { mutableStateOf(false) }
 
@@ -491,6 +496,15 @@ fun ColumnScope.ToolsScreen(
             onDismiss = { editedDictionary = null },
             onAddKeys = { rawKeys, done -> model.addKeysToDictionary(dict.file, rawKeys, done) },
             onRemoveKey = { key, done -> model.removeKeyFromDictionary(dict.file, key) { done() } },
+            onRename = { name ->
+                model.renameWorkspaceEntry(model.dictionaryEntry(dict.file), name) { renamed ->
+                    if (renamed != null) editedDictionary = renamed.path
+                }
+            },
+            onDelete = {
+                editedDictionary = null
+                model.deleteWorkspaceEntry(model.dictionaryEntry(dict.file))
+            },
             onUseWithAutopwn = {
                 editedDictionary = null
                 model.runTerminalCommand("hf mf autopwn -f ${dict.name}", switchToTerminal = true)
@@ -576,6 +590,7 @@ fun ColumnScope.ToolsScreen(
             onDismiss = model::closePreview,
             onShare = { shareFile(entry.file) },
             onDelete = { model.deleteWorkspaceEntry(entry) },
+            onRename = { model.renameWorkspaceEntry(entry, it) },
             onSaveModifiedDump = { suggestedName, bytes, cloneCmd ->
                 model.saveModifiedDump(suggestedName, bytes, cloneCmd, beside = entry.file)
             },

@@ -1,5 +1,7 @@
 package dev.proxmark.pocket
 
+import androidx.compose.ui.platform.LocalContext
+import android.text.format.DateUtils
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -100,7 +102,7 @@ internal fun LazyListScope.vaultSectionItems(
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
-                FilledTonalButton(onClick = pickImportFile) {
+                FilledTonalButton(onClick = { model.importingKeys = false; pickImportFile() }) {
                     Text("Import")
                 }
             }
@@ -151,7 +153,11 @@ internal fun LazyListScope.vaultSectionItems(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                if (entry.isDirectory) "Directory" else formatBytes(entry.sizeBytes),
+                                if (entry.isDirectory) "Directory" else formatBytes(entry.sizeBytes) + " · " +
+                                    DateUtils.formatDateTime(
+                                        LocalContext.current, entry.lastModified,
+                                        DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH
+                                    ),
                                 style = typography.bodySmall,
                                 color = colorScheme.onSurfaceVariant
                             )
@@ -187,7 +193,7 @@ internal fun LazyListScope.vaultSectionItems(
                     FilledTonalButton(onClick = onCreateDict) {
                         Text("New .dic")
                     }
-                    OutlinedButton(onClick = pickImportFile) {
+                    OutlinedButton(onClick = { model.importingKeys = true; pickImportFile() }) {
                         Text("Import")
                     }
                 }
@@ -330,8 +336,23 @@ internal fun KeyDictionaryEditorSheet(
     onDismiss: () -> Unit,
     onAddKeys: (String, (Pair<Int, List<String>>?) -> Unit) -> Unit,
     onRemoveKey: (String, () -> Unit) -> Unit,
-    onUseWithAutopwn: () -> Unit
+    onUseWithAutopwn: () -> Unit,
+    onRename: (String) -> Unit = {},
+    onDelete: () -> Unit = {}
 ) {
+    var renaming by remember(summary.file.absolutePath) { mutableStateOf(false) }
+    var deleting by remember(summary.file.absolutePath) { mutableStateOf(false) }
+    if (renaming) RenameDialog(summary.file.name, onDismiss = { renaming = false }) {
+        renaming = false
+        onRename(it)
+    }
+    if (deleting) Confirm(
+        "Delete ${summary.file.name}?", "The dictionary is removed from this phone. This cannot be undone.",
+        confirm = "Delete", dismiss = "Keep", danger = true, onDismiss = { deleting = false }
+    ) {
+        deleting = false
+        onDelete()
+    }
     var addInput by rememberSaveable(summary.file.absolutePath) { mutableStateOf("") }
     var filter by remember(summary.file.absolutePath) { mutableStateOf("") }
     var feedback by remember(summary.file.absolutePath) { mutableStateOf<String?>(null) }
@@ -378,10 +399,16 @@ internal fun KeyDictionaryEditorSheet(
                 }
                 // autopwn takes MIFARE Classic keys only
                 if (parsed.keys.any { it.length == 12 }) {
-                    FilledTonalButton(onClick = onUseWithAutopwn) {
-                        Text("Autopwn card", fontSize = 12.sp)
+                    val connect = LocalConnectReader.current
+                    FilledTonalButton(onClick = connect ?: onUseWithAutopwn) {
+                        Text(if (connect != null) "Connect" else "Autopwn card", fontSize = 12.sp)
                     }
                 }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { renaming = true }) { Text("Rename") }
+                TextButton(onClick = { deleting = true }) { Text("Delete", color = colorScheme.error) }
             }
 
             if (parsed.keys.any { it.length == 12 }) {

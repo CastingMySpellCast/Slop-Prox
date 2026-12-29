@@ -26,6 +26,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Connects a reader, or null when there is one. Buttons that need one offer this instead. */
+internal val LocalConnectReader = compositionLocalOf<(() -> Unit)?> { null }
+
+private fun needsReader(action: VaultAction) = action.writesCard || action.id in setOf("sim", "eload", "dump", "clone")
+
 private const val BUSY_MESSAGE = "The client is still running a command. Wait for it to finish or stop it first."
 
 /** The client commands that apply to a vault file, with a dialog for their parameters. */
@@ -40,6 +45,7 @@ internal fun VaultActionsBar(
     val actions = remember(vault) { VaultActions.forFile(vault) }
     var open by remember(vault.file.absolutePath) { mutableStateOf<VaultAction?>(null) }
     val scope = rememberCoroutineScope()
+    val connect = LocalConnectReader.current
 
     fun run(action: VaultAction, values: Map<String, String>) =
         scope.runAction(vault, action, values, onRun, onMessage)
@@ -66,7 +72,8 @@ internal fun VaultActionsBar(
                             when {
                                 busy -> onMessage(BUSY_MESSAGE)
                                 // Anything that writes, takes options or loads a dump with gaps is confirmed first.
-                                VaultActions.needsConfirmation(vault, action) -> open = action
+                                VaultActions.needsConfirmation(vault, action) ||
+                                    connect != null && needsReader(action) -> open = action
                                 else -> run(action, action.defaults)
                             }
                         },
@@ -158,6 +165,7 @@ private fun VaultActionDialog(
         action.build(values) { name, _ -> File(vault.file.absoluteFile.parentFile, name) }
     }
     val risk = action.risk(values)
+    val connect = LocalConnectReader.current?.takeIf { needsReader(action) }
     // ticking "Write anyway" covers the risks shown then, not ones an option adds later
     var agreedRisk by remember(action) { mutableStateOf<String?>(null) }
     val needsAcknowledgement = action.writesCard && (warnings.isNotEmpty() || risk != null)
@@ -178,6 +186,9 @@ private fun VaultActionDialog(
                         style = typography.bodySmall,
                         fontWeight = FontWeight.SemiBold
                     )
+                }
+                if (connect != null) {
+                    Text("No reader is connected.", style = typography.bodySmall, color = colorScheme.error)
                 }
                 action.note?.let { Text(it, style = typography.bodySmall) }
                 action.inputs.forEach { input ->
@@ -201,7 +212,9 @@ private fun VaultActionDialog(
             }
         },
         confirmButton = {
-            TextButton(
+            if (connect != null) {
+                TextButton(onClick = connect) { Text("Connect") }
+            } else TextButton(
                 onClick = { onConfirm(values) },
                 enabled = preview != null && (!needsAcknowledgement || acknowledged && agreedRisk == risk)
             ) {
