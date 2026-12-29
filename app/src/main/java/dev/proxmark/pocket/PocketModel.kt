@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import android.os.Bundle
 import android.Manifest
 import android.app.Application
 import android.content.Context
@@ -766,6 +767,21 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         previewWorkspaceEntry(
             WorkspaceEntry(file.name, entry.relativePath, file, false, entry.sizeBytes, entry.lastModified)
         )
+    }
+
+    /** The open sheet and its unsaved edits, for Android ending the process behind the app. */
+    fun savePreview(): Bundle? {
+        val entry = previewFile ?: return null
+        return previewEdits.save()?.apply { putString("file", entry.file.absolutePath) }
+    }
+
+    fun restorePreview(state: Bundle) {
+        // a model that outlived the screen still has its own
+        if (previewFile != null) return
+        val file = state.getString("file")?.let { File(it) } ?: return
+        if (!file.isFile || !cardVault().isInside(file)) return
+        previewSavedCopy(file)
+        previewEdits.restore(state)
     }
 
     fun closePreview() {
