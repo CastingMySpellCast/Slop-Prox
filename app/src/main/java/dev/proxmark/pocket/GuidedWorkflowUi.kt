@@ -201,6 +201,8 @@ internal fun GuidedWorkflowSection(
         )
     }
 
+    WorkflowNotices(workflow)
+
     // Detected Card Banner
     if (tag != null) {
         Spacer(Modifier.height(10.dp))
@@ -805,10 +807,8 @@ private fun GuidedStepCard(
                     Spacer(Modifier.width(6.dp))
                     Text(
                         when {
-                            step.phoneNfcKind != null && step.isDestructive -> "Tap Card to Write"
+                            step.isDestructive -> step.writeLabel
                             step.phoneNfcKind != null -> "Run with Phone NFC"
-                            step.id == "t55_chk_pwd" -> "Check Passwords"
-                            step.isDestructive -> "Swap Card & Write"
                             else -> "Run Next Step"
                         }
                     )

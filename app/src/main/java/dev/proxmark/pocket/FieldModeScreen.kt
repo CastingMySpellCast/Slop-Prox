@@ -133,6 +133,8 @@ internal fun FieldModeScreen(
                 FieldRunningCard(model = model, extras = extras)
             }
 
+            WorkflowNotices(workflow)
+
             // 2. Detected Card Focus Card OR Crisp Readiness Card
             if (tag != null) {
                 FieldDetectedCard(
@@ -265,7 +267,7 @@ internal fun FieldModeScreen(
                         busy = model.busy,
                         extras = extras,
                         onRun = {
-                            if (step.isDestructive && step.phoneNfcKind == null) pendingStep = step
+                            if (step.isDestructive) pendingStep = step
                             else model.executeGuidedStep(step, switchToTerminal = false)
                         },
                         onEdit = {
@@ -331,61 +333,10 @@ internal fun FieldModeScreen(
     }
 
     pendingStep?.let { step ->
-        AlertDialog(
-            onDismissRequest = { pendingStep = null },
-            title = { Text("Confirm ${step.title}?") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!step.placementPrompt.isNullOrBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = colorScheme.primaryContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(Modifier.padding(10.dp)) {
-                                Text(
-                                    "Card & Antenna Placement",
-                                    style = typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colorScheme.onPrimaryContainer
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    step.placementPrompt,
-                                    style = typography.bodySmall,
-                                    color = colorScheme.onPrimaryContainer
-                                )
-                            }
-                        }
-                    }
-                    step.warning?.let { Text(it, style = typography.bodySmall, color = colorScheme.error) }
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = extras.terminalBackground,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            step.command,
-                            Modifier.padding(10.dp),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = extras.terminalAccent
-                        )
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingStep = null }) { Text("Cancel") }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val chosen = step
-                    pendingStep = null
-                    model.executeGuidedStep(chosen, switchToTerminal = false)
-                }) { Text(if (step.warning != null) "Run" else "Run Write", color = colorScheme.error) }
-            }
-        )
+        ConfirmWriteDialog(
+            PendingWrite(step.title, step.command, step.placementPrompt, switchToTerminal = false, guidedStep = step),
+            model
+        ) { pendingStep = null }
     }
 }
 
@@ -398,6 +349,8 @@ private fun FieldTopBar(
     onOpenSettings: () -> Unit
 ) {
     val tel = model.telemetry
+    var disconnecting by remember { mutableStateOf(false) }
+    if (disconnecting) ConfirmDisconnect(model) { disconnecting = false }
     Surface(color = colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
         Row(
             Modifier
@@ -418,7 +371,7 @@ private fun FieldTopBar(
                 else -> "Phone NFC · Connect PM3"
             }
             Surface(
-                onClick = { if (model.connected) model.disconnect() else connect() },
+                onClick = { if (model.connected) disconnecting = true else connect() },
                 shape = CircleShape,
                 color = colorScheme.surfaceContainerLowest,
                 border = BorderStroke(
@@ -833,10 +786,8 @@ private fun FieldStepCard(
                     Spacer(Modifier.width(6.dp))
                     Text(
                         when {
-                            step.phoneNfcKind != null && step.isDestructive -> "Tap Card to Write"
+                            step.isDestructive -> step.writeLabel
                             step.phoneNfcKind != null -> "Run with Phone NFC"
-                            step.id == "t55_chk_pwd" -> "Check Passwords"
-                            step.isDestructive -> "Swap Card & Write"
                             else -> "Run Now"
                         },
                         fontWeight = FontWeight.Bold

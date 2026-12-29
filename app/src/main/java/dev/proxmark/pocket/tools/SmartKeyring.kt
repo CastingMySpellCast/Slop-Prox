@@ -16,7 +16,9 @@ data class KnownVaultCard(
     val uidCompact: String,
     val dumpFile: File,
     val keyFile: File?
-)
+) {
+    fun isOf(tag: DetectedTag?): Boolean = tag != null && tag.uidOrId.replace(" ", "").equals(uidCompact, ignoreCase = true)
+}
 
 /**
  * Turns the smartphone's storage and CPU into a persistent key brain for `hf mf autopwn`

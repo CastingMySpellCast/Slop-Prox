@@ -1,7 +1,9 @@
 package dev.proxmark.pocket
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
@@ -32,7 +34,8 @@ internal fun ConfirmWriteDialog(pending: PendingWrite, model: PocketModel, dismi
         onDismissRequest = dismiss,
         title = { Text("Confirm ${pending.title}?") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // a long warning or command has to be readable to its end on a small phone
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!pending.placementPrompt.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),

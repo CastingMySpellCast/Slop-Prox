@@ -717,19 +717,22 @@ class SessionController(
     /** Loads a previously saved Vault dump for the currently scanned UID straight into Guided Flow. */
     fun loadKnownVaultDump(known: dev.proxmark.pocket.tools.KnownVaultCard) {
         val tag = workflow.detectedTag
+        // the banner can outlive its card: its dump belongs to that UID only
+        if (tag == null || !known.isOf(tag)) {
+            knownVaultCard = null
+            return
+        }
         workflow = workflow.copy(
             lastDumpFile = known.dumpFile.name,
             lastKeyFile = known.keyFile?.name ?: workflow.lastKeyFile,
-            lastHfDump = if (tag != null) {
-                dev.proxmark.pocket.tools.HfDumpArtifact(
-                    family = tag.family,
-                    title = tag.title,
-                    uidOrId = tag.uidOrId,
-                    dumpFile = known.dumpFile.name,
-                    keyFile = known.keyFile?.name,
-                    mifareSizeFlag = tag.mifareSizeFlag
-                )
-            } else workflow.lastHfDump
+            lastHfDump = dev.proxmark.pocket.tools.HfDumpArtifact(
+                family = tag.family,
+                title = tag.title,
+                uidOrId = tag.uidOrId,
+                dumpFile = known.dumpFile.name,
+                keyFile = known.keyFile?.name,
+                mifareSizeFlag = tag.mifareSizeFlag
+            )
         )
         knownVaultCard = null
         analyzeDumpFileAsync(known.dumpFile)
@@ -743,7 +746,8 @@ class SessionController(
         }
         scope.launch {
             val report = withContext(Dispatchers.IO) { dev.proxmark.pocket.tools.DumpIntelligence.analyzeFile(file) }
-            lastDumpIntel = report
+            // another card or dump may have taken its place meanwhile
+            if (workflow.lastDumpFile?.let { java.io.File(it).name } == file.name) lastDumpIntel = report
         }
     }
 

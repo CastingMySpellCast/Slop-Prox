@@ -291,9 +291,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     val liveTune get() = controller.liveTune
     val hapticRadarEnabled get() = controller.hapticRadarEnabled
     val autopwnStage get() = controller.autopwnStage
-    val lastDumpIntel get() = controller.lastDumpIntel
+    val lastDumpIntel get() = controller.lastDumpIntel?.takeIf { workflow.lastDumpFile != null }
     val lastAutoHarvestCount get() = controller.lastAutoHarvestCount
-    val knownVaultCard get() = controller.knownVaultCard
+    /** Only for the card on screen: a saved dump of any other must not be offered for this one. */
+    val knownVaultCard get() = controller.knownVaultCard?.takeIf { it.isOf(workflow.detectedTag) }
     val waveformSamples get() = controller.waveformSamples
     val waveformDemodBits get() = controller.waveformDemodBits
     var showWaveformPlot: Boolean
@@ -812,9 +813,19 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadSavedTagIntoWorkflow(saved: SavedTag) {
+        // the running command reads or writes the card on screen, not the one tapped now
+        if (busy) {
+            actionFailed("Wait for the running command to finish, or stop it, before switching to another card.")
+            return
+        }
+        controller.clearWorkflowTag()
         controller.workflow = saved.toWorkflowContext(controller.workflow.capabilities)
+        saved.dumpFile?.let { controller.analyzeDumpFileAsync(vaultPath(it)) }
         show(Page.HOME)
     }
+
+    private fun vaultPath(name: String): File =
+        File(name).takeIf { it.isAbsolute } ?: File(Pm3Resources.pm3Dir(getApplication()), name)
 
     fun deleteSavedTag(id: String) {
         if (demo) {
