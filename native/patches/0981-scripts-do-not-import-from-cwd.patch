@@ -1,0 +1,71 @@
+Scripts load libraries from the client's own folders, not from the current directory,
+where an imported file of the same name would take their place
+
+diff --git a/client/src/cmdscript.c b/client/src/cmdscript.c
+index 281b796..b4d53dc 100644
+--- a/client/src/cmdscript.c
++++ b/client/src/cmdscript.c
+@@ -231,11 +231,8 @@ static void set_python_paths(void) {
+     // This means the following directories are in reverse order of
+     // priority for search python modules.
+ 
+-    // Allow current working directory because it seems that's what users want.
+-    // But put it with lower search priority than the typical pm3 scripts directories
+-    // but still with a higher priority than the pip installed libraries to mimic
+-    // Python interpreter behavior. That should be confusing the users the least.
+-    set_python_path(".");
++    // Not the current working directory: the user's files are there, and one named like a
++    // module (argparse.py) would be run in its place.
+     const char *exec_path = get_my_executable_directory();
+     if (exec_path != NULL) {
+         // from the ./pyscripts/ directory
+diff --git a/client/src/scripting.c b/client/src/scripting.c
+index 851da1f..3e041b8 100644
+--- a/client/src/scripting.c
++++ b/client/src/scripting.c
+@@ -1390,6 +1390,35 @@ static int setLuaPath(lua_State *L, const char *path) {
+     return 0; // all done!
+ }
+ 
++// Lua looks in the current directory first ("./?.lua"), where the user's files are: one named
++// like a library (getopt.lua) would be run in its place
++static void drop_cwd_from_lua_path(lua_State *L, const char *field) {
++    lua_getglobal(L, "package");
++    lua_getfield(L, -1, field);
++    const char *current = lua_tostring(L, -1);
++    if (current == NULL) {
++        lua_pop(L, 2);
++        return;
++    }
++    luaL_Buffer kept;
++    luaL_buffinit(L, &kept);
++    bool first = true;
++    while (*current) {
++        size_t len = strcspn(current, ";");
++        if (len > 0 && strncmp(current, "./", 2) != 0 && strncmp(current, ".\\", 2) != 0) {
++            if (first == false) {
++                luaL_addchar(&kept, ';');
++            }
++            luaL_addlstring(&kept, current, len);
++            first = false;
++        }
++        current += len + (current[len] == ';');
++    }
++    luaL_pushresult(&kept);
++    lua_setfield(L, -3, field);
++    lua_pop(L, 2);
++}
++
+ int set_pm3_libraries(lua_State *L) {
+     static const luaL_Reg libs[] = {
+         {"SendCommandNG",               l_SendCommandNG},
+@@ -1453,6 +1482,9 @@ int set_pm3_libraries(lua_State *L) {
+     // print redirect here
+     lua_register(L, "print", l_printandlogex);
+ 
++    drop_cwd_from_lua_path(L, "path");
++    drop_cwd_from_lua_path(L, "cpath");
++
+     // add to the LUA_PATH (package.path in lua)
+     // so we can load scripts from various places:
+     const char *exec_path = get_my_executable_directory();

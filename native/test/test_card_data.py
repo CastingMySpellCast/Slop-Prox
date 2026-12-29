@@ -1085,6 +1085,18 @@ class IclassDump(Base):
         self.assertIn("data exceeded buffer size", output, output[-2000:])
 
 
+class ShadowedLibraries(Base):
+    """A file in the current directory named like a script library is not loaded in its place."""
+
+    def test_lua(self):
+        for name in ("getopt.lua", "ansicolors.lua", "utils.lua"):
+            (self.home / name).write_text("print('SHADOWED')\n")
+        code, output, _ = self.client("-c", "script run hf_legic_buffer2card -h")
+        self.assertSurvived(code, output)
+        self.assertNotIn("SHADOWED", output)
+        self.assertIn("This is a script which writes value", output)
+
+
 class OnlineCases(unittest.TestCase):
     def test_the_cases_of_online_py_load(self):
         here = str(ROOT / "native/test")
