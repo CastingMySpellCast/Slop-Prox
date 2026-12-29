@@ -18,7 +18,9 @@ class FinalReviewTest {
     @Test fun renamingTheCardsFilesKeepsTheCardPointingAtThem() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val model = PocketModel(context)
-        val dump = File(Pm3Resources.pm3Dir(context), "hf-mf-AA-dump.bin").apply { writeBytes(ByteArray(1024)) }
+        // the app makes this folder in the background, which may not have run yet
+        val folder = Pm3Resources.pm3Dir(context).apply { mkdirs() }
+        val dump = File(folder, "hf-mf-AA-dump.bin").apply { writeBytes(ByteArray(1024)) }
         model.controller.workflow = model.controller.workflow.copy(lastDumpFile = dump.name, ev1Dump = dump.path)
         var done: File? = null
         model.renameWorkspaceEntry(model.dictionaryEntry(dump), "door") { done = it }

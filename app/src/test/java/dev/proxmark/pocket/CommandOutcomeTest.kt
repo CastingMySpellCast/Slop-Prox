@@ -97,7 +97,14 @@ class CommandOutcomeTest {
     @Test
     fun aPlotTheScanOpensByItselfStaysAway() {
         client.plotDuring = "auto"
-        run("auto", "[=] Trying `lf read` and save a trace for you\n")
+        client.block = "auto"
+        client.output = "[=] Trying `lf read` and save a trace for you\n"
+        controller.executeCommand("auto")
+        // a real client asks for the plot while the scan still runs: hold the fake until the app has
+        // seen it, or an instant answer can finish the scan first, which no real client does
+        await("the scan") { "auto" in client.executed }
+        client.release.countDown()
+        await("auto") { !controller.busy }
         assertFalse(controller.showWaveformPlot)
         assertFalse(controller.plot.isOpen)
     }

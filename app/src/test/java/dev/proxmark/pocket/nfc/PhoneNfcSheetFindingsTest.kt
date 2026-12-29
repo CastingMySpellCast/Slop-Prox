@@ -246,7 +246,8 @@ class PhoneNfcSheetFindingsTest {
     }
 
     @Test fun aPhoneCloneCopiesTheKeysUnlessToldNotTo() {
-        java.io.File(Pm3Resources.pm3Dir(ui.activity), "hf-mf-01020304-dump.bin").writeBytes(FakeClassicCard.blank(16))
+        val folder = Pm3Resources.pm3Dir(ui.activity).apply { mkdirs() }
+        java.io.File(folder, "hf-mf-01020304-dump.bin").writeBytes(FakeClassicCard.blank(16))
         suite()
         press("Copy a backup onto a card")
         // the list is read off the main thread
