@@ -1015,7 +1015,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun refresh() {
         refreshUsbDevices()
         if (picker != Picker.NONE && pickerTab == PickerTab.CLASSIC) refreshClassicDevices()
-        if (peer != null && transport == TransportKind.BLUETOOTH_CLASSIC) {
+        // Android may end no GATT connection when Bluetooth is switched off, so BLE is checked here too
+        if (peer != null && transport == TransportKind.BLUETOOTH_CLASSIC ||
+            hardwareConnected && transport == TransportKind.BLE
+        ) {
             val enabled = try { permitted() && controller.radio.enabled() } catch (_: SecurityException) { false }
             if (!enabled) lostConnection()
         }
@@ -1400,6 +1403,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     /** Picked images that wait for a yes: nothing is written before it. */
     var quickFlash by mutableStateOf<FlashPlan?>(null)
         private set
+    private var quickFlashReader: Any? = null
 
     /** Asks before [images] are written. Returns why they cannot be flashed, or null. */
     fun offerFlash(images: List<StagedImage>, unlockBootloader: Boolean, force: Boolean): String? {
@@ -1412,7 +1416,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val wireless = FirmwareTargets.currentIsWireless(activeUsbDevice != null, transport)
         // the user's own files need neither the bundled images nor the iCopy-X client
         val plan = FirmwarePlanner.plan(job, null, controller.readerTraits, wireless, icopyxBundled = false)
-        if (plan.blocker == null) quickFlash = plan
+        if (plan.blocker == null) {
+            quickFlash = plan
+            quickFlashReader = controller.readerKey
+        }
         return plan.blocker
     }
 
@@ -1420,6 +1427,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val plan = quickFlash ?: return
         quickFlash = null
         if (busy) return
+        if (quickFlashReader != controller.readerKey) {
+            actionFailed(READER_CHANGED)
+            return
+        }
         show(Page.COMMANDS)
         controller.flashFirmware(plan.job)
     }
