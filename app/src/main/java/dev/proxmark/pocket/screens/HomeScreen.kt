@@ -1,5 +1,7 @@
 package dev.proxmark.pocket.screens
 
+import android.content.pm.PackageManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.material3.Text
@@ -110,15 +112,22 @@ private fun Disconnected(app: AppScope) {
         TextButton(onClick = { app.connectTab(PickerTab.BLE) }, enabled = !model.busy) { Text("BLE") }
         TextButton(onClick = { app.connectTab(PickerTab.TCP) }, enabled = !model.busy) { Text("Wi-Fi") }
     }
+    val context = LocalContext.current
+    val hasNfc = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_NFC) }
     Text("Phone NFC Standalone", style = typography.titleMedium)
     Note("Uses this phone's NFC, no Proxmark needed. Reading never changes a card.")
     FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-        TextButton(onClick = { model.activePhoneNfcTask = PhoneNfcTask.Identify }) { Text("Identify a card") }
-        TextButton(onClick = { model.activePhoneNfcTask = PhoneNfcTask.DumpMifareClassic(null) }) {
+        TextButton(onClick = { model.activePhoneNfcTask = PhoneNfcTask.Identify }, enabled = hasNfc) {
+            Text("Identify a card")
+        }
+        TextButton(onClick = { model.activePhoneNfcTask = PhoneNfcTask.DumpMifareClassic(null) }, enabled = hasNfc) {
             Text("Read MIFARE Classic")
         }
-        TextButton(onClick = { model.activePhoneNfcTask = PhoneNfcTask.DumpNtagUltralight(null) }) { Text("Read NTAG") }
+        TextButton(onClick = { model.activePhoneNfcTask = PhoneNfcTask.DumpNtagUltralight(null) }, enabled = hasNfc) {
+            Text("Read NTAG")
+        }
         TextButton(onClick = model::openPhoneNfcSuite) { Text("Write or emulate a tag") }
         TextButton(onClick = model::openPhoneNfcSuite) { Text("All NFC tools") }
     }
+    if (!hasNfc) Note("This phone has no NFC, so it cannot read cards itself. Connect a Proxmark instead.")
 }

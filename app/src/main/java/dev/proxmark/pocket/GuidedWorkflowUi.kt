@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import android.content.pm.PackageManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -44,6 +45,8 @@ internal fun GuidedWorkflowSection(
 ) {
     val workflow = model.workflow
     val tag = workflow.detectedTag
+    val context = LocalContext.current
+    val hasNfc = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_NFC) }
     val steps = remember(workflow, model.connected) { workflow.nextSteps(model.connected) }
     var savingTag by rememberSaveable { mutableStateOf(false) }
     var traceNotice by remember(model.waveformSamples) { mutableStateOf<String?>(null) }
@@ -62,7 +65,8 @@ internal fun GuidedWorkflowSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Connect a Proxmark for LF cards and key recovery, or use Phone NFC below.",
+                    if (hasNfc) "Connect a Proxmark for LF cards and key recovery, or use Phone NFC below."
+                    else "This phone has no NFC. Connect a Proxmark to scan and copy cards.",
                     Modifier.weight(1f),
                     style = typography.bodySmall,
                     color = colorScheme.onSecondaryContainer
@@ -96,7 +100,8 @@ internal fun GuidedWorkflowSection(
                     Text(
                         if (model.connected) "Hold the card flat on the reader. The next steps follow from what it finds. " +
                             "A MIFARE Classic is also tried with the standard keys, which takes a moment."
-                        else "Tap Phone NFC to read/dump HF cards directly, or connect a Proxmark for HF+LF.",
+                        else if (hasNfc) "Tap Phone NFC to read/dump HF cards directly, or connect a Proxmark for HF+LF."
+                        else "This phone has no NFC, so scanning needs a Proxmark. Connect one first.",
                         style = typography.bodySmall,
                         color = colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                     )
@@ -108,7 +113,7 @@ internal fun GuidedWorkflowSection(
                     if (model.connected) model.runTerminalCommand("auto", switchToTerminal = false)
                     else model.activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.Identify
                 },
-                enabled = !model.busy,
+                enabled = !model.busy && (model.connected || hasNfc),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 46.dp),
@@ -287,15 +292,29 @@ internal fun GuidedWorkflowSection(
         }
     }
 
-    // Progress, Stop and output of a step: next to the steps, and brought into view when a command starts
-    if (model.guidedLines.isNotEmpty() || model.busy) {
-        val console = remember { BringIntoViewRequester() }
-        LaunchedEffect(model.busy) {
-            if (model.busy) console.bringIntoView()
-        }
-        Spacer(Modifier.height(14.dp))
-        Box(Modifier.bringIntoViewRequester(console)) { GuidedLiveConsole(model = model) }
+    // Progress, Stop and output of a step. While a command runs they come first and are brought into view;
+    // once it is done the recommended step comes first, so that it is not below a screen of output.
+    val console = remember { BringIntoViewRequester() }
+    LaunchedEffect(model.busy) {
+        if (model.busy) console.bringIntoView()
     }
+    val output: @Composable () -> Unit = {
+        if (model.guidedLines.isNotEmpty() || model.busy) {
+            Spacer(Modifier.height(14.dp))
+            Box(Modifier.bringIntoViewRequester(console)) { GuidedLiveConsole(model = model) }
+        }
+    }
+    val card: @Composable (NextStepAction) -> Unit = { step ->
+        GuidedStepCard(
+            step = step,
+            busy = model.busy,
+            needsReader = step.needsReader && !model.connected,
+            onRun = { onRunStep(step) },
+            onEdit = { onEditStep(step.command) }
+        )
+    }
+    val first = if (model.busy) emptyList() else steps.filter { it.isPrimary }
+    if (first.isEmpty()) output()
 
     // Contextual "If This → Then That" Next Steps
     Spacer(Modifier.height(14.dp))
@@ -306,16 +325,13 @@ internal fun GuidedWorkflowSection(
             style = typography.titleMedium,
             fontWeight = FontWeight.SemiBold
         )
+        if (first.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { first.forEach { card(it) } }
+            output()
+            Spacer(Modifier.height(8.dp))
+        }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            steps.forEach { step ->
-                GuidedStepCard(
-                    step = step,
-                    busy = model.busy,
-                    needsReader = step.needsReader && !model.connected,
-                    onRun = { onRunStep(step) },
-                    onEdit = { onEditStep(step.command) }
-                )
-            }
+            (steps - first.toSet()).forEach { card(it) }
         }
     } else if (tag == null) {
         GuidedIntroCard(model.connected)
