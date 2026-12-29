@@ -66,6 +66,9 @@ internal object TagParser {
         val chip = parseChipset(lines)
         val tag = parseLf(lines)?.let { if (chip != null) it.copy(chipset = chip.first) else it }
             ?: parseEm4x05(cleanText)
+            ?: parseEm4x70(cleanText, lines)
+            // `hf legic view` of a file prints the same table, so only `info` means a card
+            ?: parseLegicInfo(words, cleanText)
             ?: parseT55xx(cleanText, lines)
             // before the HF formats: the UID line under "Chipset... Hitag" is not an ISO 14443 UID
             ?: chip?.let { chipTag(it.first, it.second) }
@@ -714,6 +717,30 @@ internal object TagParser {
             serial?.let { "Serial $it" } ?: "Blank / no serial reported",
             listOfNotNull("Chip" to chip, serial?.let { "Serial" to it }),
             title = "$chip Chip"
+        )
+    }
+
+    private val em4x70IdRe = Regex("""^Tag ID:\s+((?:[0-9A-Fa-f]{2} ?){4})""")
+
+    /** `lf em 4x70 info`: a table ending in "Tag ID:    AA BB CC DD" and the lock bits (cmdlfem4x70.c). */
+    private fun parseEm4x70(text: String, lines: List<String>): DetectedTag? {
+        if ("Lockbit 0:" !in text) return null
+        val id = lines.firstNotNullOfOrNull { em4x70IdRe.find(it.trimStart()) }?.groupValues?.get(1) ?: return null
+        return chipTag("EM4x70", compactHex(id))
+    }
+
+    // cmdhflegic.c prints the three on one line
+    private val legicInfoRe =
+        Regex("""MCD:\s*([0-9A-Fa-f]{2})\s+MSN:\s*((?:[0-9A-Fa-f]{2} ){2}[0-9A-Fa-f]{2})\s+MCC:""")
+
+    private fun parseLegicInfo(words: List<String>, text: String): DetectedTag? {
+        if (words.take(3) != listOf("hf", "legic", "info")) return null
+        val match = legicInfoRe.find(dev.proxmark.pocket.terminal.AnsiParser.stripAnsi(text)) ?: return null
+        val (mcd, msn) = match.destructured
+        val id = compactHex(mcd + msn)
+        return hf(
+            TagFamily.LEGIC, id, "UID ${spacedHex(id)}", listOf("MCD" to mcd, "MSN" to msn),
+            reader = "hf legic reader", info = "hf legic info"
         )
     }
 
