@@ -172,6 +172,10 @@ jobs:
                   libs = sorted(n for n in z.namelist() if n.endswith(".so"))
                   print(apk, libs)
                   assert not any("libpm3rrg_rdv4.so" in n for n in libs), f"Duplicate libpm3rrg_rdv4.so in {apk}"
+                  # ARM translation ignores LD_LIBRARY_PATH: these must find libpython themselves
+                  for name in libs:
+                      if name.rsplit("/", 1)[1] in ("libpm3.so", "libpm3icopyx.so", "libpm3python.so"):
+                          assert b"$ORIGIN\0" in z.read(name), f"No $ORIGIN run path in {name} of {apk}"
                   for name in libs:
                       if "arm64-v8a" not in name:
                           continue
