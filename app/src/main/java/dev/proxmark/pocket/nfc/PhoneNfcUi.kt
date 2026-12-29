@@ -469,10 +469,10 @@ internal class PhoneNfcSheetState(val request: PhoneNfcTask) {
 private fun startSummary(task: PhoneNfcTask): String = when (task) {
     is PhoneNfcTask.WriteMifareClassic ->
         "Writes ${task.sourceName} to the MIFARE Classic card you hold to the phone next. " +
-            "What is on that card is replaced."
+            "What is on that card is replaced." + partial(task.unknown)
     is PhoneNfcTask.WriteNtagUltralight ->
         "Writes ${task.sourceName} to the NTAG / Ultralight tag you hold to the phone next. " +
-            "What is on that tag is replaced."
+            "What is on that tag is replaced." + partial(task.unknown)
     is PhoneNfcTask.WriteNdef ->
         "Writes “${task.primaryValue}” to the tag you hold to the phone next. It replaces what the tag holds, " +
             "and a blank tag is formatted, which on most tags cannot be undone."
@@ -481,6 +481,9 @@ private fun startSummary(task: PhoneNfcTask): String = when (task) {
             "Commands that change a card change it again."
     else -> "Sends the password to the tag you hold to the phone next. Wrong attempts can lock a tag for good."
 }
+
+private fun partial(unknown: Set<Int>) = if (unknown.isEmpty()) "" else
+    " ${unknown.size} bytes of this file were never read, so the copy will not be complete."
 
 /** NFC on or off can change while a screen is open: in Android settings, or from quick settings. */
 @Composable
