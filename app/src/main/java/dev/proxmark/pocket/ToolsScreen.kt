@@ -131,8 +131,14 @@ fun ColumnScope.ToolsScreen(
     }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(category, model.toolSearch) {
-        listState.scrollToItem(0)
+    // To the top for another category or search, not again when the page is rebuilt around the same one.
+    val shown = "${category.name}|${model.toolSearch}"
+    var scrolledFor by rememberSaveable { mutableStateOf(shown) }
+    LaunchedEffect(shown) {
+        if (shown != scrolledFor) {
+            scrolledFor = shown
+            listState.scrollToItem(0)
+        }
     }
 
     val query = if (browsing) model.toolSearch.trim() else ""
@@ -172,7 +178,9 @@ fun ColumnScope.ToolsScreen(
     val onSelectTool: (ProxTool) -> Unit = remember {
         { tool ->
             when {
-                tool.params.isNotEmpty() -> activeToolId = tool.id
+                // a sheet is where a tool without options says what to do first
+                tool.params.isNotEmpty() || tool.placementHint != null && !tool.destructive -> activeToolId = tool.id
+                tool.requiresDevice && !model.connected -> connect()
                 tool.destructive -> pendingDestructive = PendingWrite(
                     title = tool.title,
                     command = tool.command,
@@ -502,7 +510,8 @@ fun ColumnScope.ToolsScreen(
                     activeToolId = null
                     model.runTerminalCommand(built, switchToTerminal = true)
                 }
-            }
+            },
+            connect = connect
         )
     }
 
