@@ -561,7 +561,7 @@ internal fun WorkspaceInspectorSheet(
                 TextButton(onClick = { confirmDelete = true }) {
                     Text("Delete", color = colorScheme.error)
                 }
-                TextButton(onClick = { renaming = true }, enabled = !edited) { Text("Rename") }
+                TextButton(onClick = { leavingDraftsOut { renaming = true } }, enabled = !edited) { Text("Rename") }
                 Spacer(Modifier.weight(1f))
                 OutlinedButton(onClick = onShare, enabled = !edited) { Text("Export file") }
                 Button(onClick = ::close) { Text("Close") }

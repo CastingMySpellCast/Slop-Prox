@@ -464,6 +464,21 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
         )
     }
 
+    controller.bootromQuestion?.takeIf { !model.busy }?.let { more ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Was that the same reader?") },
+            text = {
+                Text(
+                    "Was this the reader whose start-up code write had failed? If not, the warning stays for that one. " +
+                        more
+                )
+            },
+            dismissButton = { TextButton(onClick = { controller.answerBootromQuestion(false) }) { Text("No, keep the warning") } },
+            confirmButton = { TextButton(onClick = { controller.answerBootromQuestion(true) }) { Text("Yes, that one") } }
+        )
+    }
+
     confirmation?.let { pending ->
         AlertDialog(
             onDismissRequest = { confirmation = null },

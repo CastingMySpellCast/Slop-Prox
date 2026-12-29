@@ -40,7 +40,7 @@ class HostToolsFindingsTest {
             model.openCatalog(ToolCategory.SCRIPTS)
         }
         ui.waitForIdle()
-        Thread.sleep(500)
+        ui.waitUntil(10_000) { model.resourcesReady && model.resourcesRefreshJob?.isActive != true }
         ui.runOnIdle { model.hostToolNames = tools.toList() }
     }
 
