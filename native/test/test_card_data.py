@@ -336,8 +336,10 @@ class UltralightWrites(Base):
         number = core.C["CMD_HF_MIFARE_READBL_EX"]
         self.assertNotIn(number, core.HANDLERS)
         core.HANDLERS[number] = no_back_door
-        self.addCleanup(core.HANDLERS.pop, number)
-        code, output, _ = self.client("-p", serve_card(self, tag), "-c", command)
+        try:
+            code, output, _ = self.client("-p", serve_card(self, tag), "-c", command)
+        finally:
+            del core.HANDLERS[number]
         self.assertSurvived(code, output)
         return output
 
@@ -359,6 +361,18 @@ class UltralightWrites(Base):
         self.dump(tag)
         output = self.run_on(tag, "hf mfu restore -f dump.bin -k 01020304")
         self.assertEqual(tag.attempts, [], output)  # each try counts against a limited tag
+
+    def test_restore_stops_at_the_end_of_a_short_dump(self):
+        for pages in (4, 8):
+            with self.subTest(pages=pages):
+                tag = self.tag()
+                self.dump(tag)
+                whole = (self.home / "dump.bin").read_bytes()
+                short = bytearray(whole[:56 + pages * 4])
+                short[11] = pages - 1
+                (self.home / "dump.bin").write_bytes(short)
+                output = self.run_on(tag, "hf mfu restore -f dump.bin")
+                self.assertEqual(list(range(4, pages)), tag.written, output[-1500:])
 
     def test_wipe_leaves_the_tag_writable(self):
         tag = self.tag()
@@ -1083,6 +1097,18 @@ class IclassDump(Base):
                                       "hf iclass dump --ki 0 -f out")
         self.assertSurvived(code, output)
         self.assertIn("data exceeded buffer size", output, output[-2000:])
+
+
+class ShadowedLibraries(Base):
+    """A file in the current directory named like a script library is not loaded in its place."""
+
+    def test_lua(self):
+        for name in ("getopt.lua", "ansicolors.lua", "utils.lua"):
+            (self.home / name).write_text("print('SHADOWED')\n")
+        code, output, _ = self.client("-c", "script run hf_legic_buffer2card -h")
+        self.assertSurvived(code, output)
+        self.assertNotIn("SHADOWED", output)
+        self.assertIn("This is a script which writes value", output)
 
 
 class OnlineCases(unittest.TestCase):
