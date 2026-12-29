@@ -175,9 +175,11 @@ object KeyDictionaryStore {
         val merged = LinkedHashSet(read(file).keys)
         val additions = ArrayList<String>()
         val rejected = mutableListOf<String>()
-        rawInput.split('\n', '\r', ',', ';')
+        // a comment runs to the end of its line, commas and all
+        rawInput.lineSequence()
+            .flatMap { it.substringBefore('#').splitToSequence(',', ';') }
             .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .filter { it.isNotEmpty() }
             .forEach { entry ->
                 val norm = normalizeKey(entry)
                 if (norm == null) {
@@ -201,8 +203,8 @@ object KeyDictionaryStore {
         val norm = normalizeKey(key) ?: return false
         if (!file.isFile) return false
         val current = file.readText(BYTES)
-        // Split after each newline so every kept line keeps its own ending.
-        val lines = current.split(Regex("(?<=\n)"))
+        // Split after each line end, a lone CR too as [read] does, so every kept line keeps its own.
+        val lines = current.split(Regex("(?<=\n)|(?<=\r)(?!\n)"))
         val next = lines.filterNot { line ->
             val trimmed = line.removePrefix(UTF8_BOM).trim()
             !trimmed.startsWith("#") && normalizeKey(trimmed.substringBefore('#')) == norm

@@ -1,5 +1,6 @@
 package dev.proxmark.pocket.flow
 
+import dev.proxmark.pocket.tools.SafeFiles
 import dev.proxmark.pocket.tools.TagFamily
 import dev.proxmark.pocket.tools.TagWorkflowEngine
 import dev.proxmark.pocket.tools.WorkflowContext
@@ -33,15 +34,14 @@ data class AutomationRule(
 
 /** Reads/writes the rule list as a JSON array in [file]. No Android Context dependency: the caller picks the path. */
 class AutomationRuleStore(private val file: File) {
-    fun load(): List<AutomationRule> = runCatching {
-        if (!file.isFile) return emptyList()
-        val array = JSONArray(file.readText())
-        buildList {
-            for (i in 0 until array.length()) parseRule(array.optJSONObject(i) ?: continue)?.let { add(it) }
-        }
-    }.getOrDefault(emptyList())
+    fun load(): List<AutomationRule> = read().orEmpty().mapNotNull(::parse)
 
+    /**
+     * Writes the whole list. An entry this version cannot read stays in the file, and a file that is not a list
+     * at all is set aside before being replaced.
+     */
     fun save(rules: List<AutomationRule>) {
+        val stored = read()
         val array = JSONArray()
         rules.forEach { rule ->
             array.put(
@@ -58,9 +58,24 @@ class AutomationRuleStore(private val file: File) {
                 }
             )
         }
+        var lost = stored == null && file.isFile
+        stored.orEmpty().filter { parse(it) == null }.forEach { item ->
+            // org.json reads a number such as 1e999 but cannot write it, and would write nothing at all
+            if (JSONArray().put(item).toString() as String? != null) array.put(item) else lost = true
+        }
         file.parentFile?.mkdirs()
-        file.writeText(array.toString())
+        if (lost) SafeFiles.writeNew(file.absoluteFile.parentFile!!, file.name + ".unreadable", file.readBytes())
+        SafeFiles.writeAtomic(file, array.toString().toByteArray())
     }
+
+    /** Null when there is no list to read. */
+    private fun read(): List<Any>? = runCatching {
+        if (!file.isFile) return null
+        val array = JSONArray(file.readText())
+        List(array.length()) { array.get(it) }
+    }.getOrNull()
+
+    private fun parse(item: Any): AutomationRule? = (item as? JSONObject)?.let(::parseRule)
 
     private fun parseRule(obj: JSONObject): AutomationRule? = runCatching {
         AutomationRule(

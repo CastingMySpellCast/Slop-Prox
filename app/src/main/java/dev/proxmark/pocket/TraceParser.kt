@@ -69,7 +69,10 @@ object TraceTimelineParser {
         val header = lines.indexOfLast { headerLine.containsMatchIn(it) }
         if (header < 0) return TraceTable()
         val bitColumn = headerLine.find(lines[header])!!.groupValues[1] == "Bit"
-        val timing = lines.subList(0, header).asReversed().firstNotNullOfOrNull { timingLine.find(it) }
+        // the regex takes cubic time on a long line, and the client's timing line is short
+        val timing = lines.subList(0, header).asReversed().firstNotNullOfOrNull {
+            if (it.length > MAX_TIMING_LINE || ("Timings" !in it && "all times are" !in it)) null else timingLine.find(it)
+        }
 
         val builder = Builder(bitColumn)
         for (line in lines.subList(header + 1, lines.size)) {
@@ -89,6 +92,7 @@ object TraceTimelineParser {
 
     private val headerLine = Regex("""\bStart\s*\|\s*End\s*\|\s*Src\s*\|\s*Data\b[^|]*\|\s*(CRC|Bit)\s*\|\s*Annotation""")
     private val timingLine = Regex("""(?:\[=]\s*)?(.+?) - .*?(?:all times are|Timings)(?: are)?(?: in)?\s+(.+)$""")
+    private const val MAX_TIMING_LINE = 300
     private val logPrefix = Regex("""^\[[=+!#?\-]]\s""")
     private val time = Regex("""-?\d+(\.\d+)?""")
     private val hexByte = Regex("""[0-9A-Fa-f]{1,2}!?(\((\d+)\))?!?""")
