@@ -230,8 +230,17 @@ class DumpEditorFindingsTest {
         tab("Edit")
         field("4-byte UID").performScrollTo().performTextReplacement("0A0B0C0D")
         press("Apply UID")
-        ui.onNodeWithText("Save & Clone (cload)").assertDoesNotExist()
         ui.onNodeWithText("Save Copy").assertExists()
+        ui.onNodeWithText("Save & Clone").assertDoesNotExist()
+    }
+
+    /** The control for the test above: the same steps on a 1K dump do offer the clone. */
+    @Test fun a1kDumpIsOfferedForClone() {
+        open(file("hf-mf-04112233-dump.bin", classic()))
+        tab("Edit")
+        field("4-byte UID").performScrollTo().performTextReplacement("0A0B0C0D")
+        press("Apply UID")
+        ui.onNodeWithText("Save & Clone").assertExists()
     }
 
     @Test fun aFileKnownOnlyByItsSizeAsksBeforeAPhoneWrite() {
