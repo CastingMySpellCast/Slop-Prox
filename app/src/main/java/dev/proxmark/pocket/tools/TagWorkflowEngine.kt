@@ -281,19 +281,31 @@ object TagWorkflowEngine {
         val script = scriptRun(words)
         // help text runs nothing
         if (words.any { it == "-h" || it == "--help" }) false
-        else if (script != null) {
-            scriptKindsThatWriteNoCard.none(script::startsWith) && script !in scriptsThatWriteNoCard
-        } else (cmd.startsWith("hf ") || cmd.startsWith("nfc ")) && (TagParser.isWriteCommand(cmd) ||
+        // a shell line gets the reader when it starts a client of its own
+        else if (cmd.startsWith("!")) startsAClient(cmd.drop(1))
+        else if (script != null) !writesNoCard(script)
+        else (cmd.startsWith("hf ") || cmd.startsWith("nfc ")) && (TagParser.isWriteCommand(cmd) ||
             TagParser.mayBeShortWrite(cmd) || CommandRisk.lineNeedsConfirmation(cmd))
     }
 
-    /** The script a `script run` names, without its folder, also when typed short as the client takes it. */
-    private fun scriptRun(words: List<String>): String? {
-        if (words.size < 3 || words[0].length < 2 || !"script".startsWith(words[0]) || !"run".startsWith(words[1])) {
-            return null
-        }
-        return words[2].substringAfterLast('/').substringBeforeLast('.')
+    /** What a `script run` line names, also when typed short as the client takes it. */
+    private fun scriptRun(words: List<String>): String? = words.getOrNull(2)?.takeIf {
+        words[0].length >= 2 && "script".startsWith(words[0]) && "run".startsWith(words[1])
     }
+
+    private fun writesNoCard(script: String): Boolean {
+        // the user's own scripts and the tools folder are not what the list below was read from
+        if ("/.proxmark3/" in script || "/tools/" in script || ".." in script) return false
+        val name = script.substringAfterLast('/').substringBeforeLast('.')
+        return name in scriptsThatWriteNoCard || scriptKindsThatWriteNoCard.any(name::startsWith)
+    }
+
+    // as the client decides which shell lines get the reader (patch 0606)
+    private fun startsAClient(shell: String): Boolean = "pm3-clone" in shell ||
+        shell.split(shellBreaks).any { it.substringAfterLast('/') in clientNames }
+
+    private val shellBreaks = Regex("[\\s;&|()\"'`]+")
+    private val clientNames = setOf("pm3", "proxmark3")
 
     // The bundled scripts that write no HF card: they read, imitate, convert or deal with LF or the reader. Every
     // other one counts as writing, the user's own included: a wrong "may be your copy" only costs a question.
@@ -303,10 +315,10 @@ object TagWorkflowEngine {
         "hf_mf_dump_luxeo", "hf_mf_em_util", "hf_mf_keycheck", "hf_mf_mini_dumpdecrypt", "hf_mf_sim_hid",
         "hf_mf_tnp3_dump", "hf_mf_tnp3_sim", "hf_mf_uidbruteforce", "hf_mf_uidkeycalc", "hf_mf_uidkeycalc_mizip",
         "hf_mfu_amiibo_sim", "hf_mfu_pwdgen_italy", "hf_ndef_dump", "hf_ntag_bruteforce", "amiibo_change_uid",
-        "dc34", "des_talk", "example", "findbits", "first_flash_update_bwm", "fm11rf08s_full",
+        "example", "findbits", "first_flash_update_bwm", "fm11rf08s_full",
         "fm11rf08s_recovery", "init_rdv4", "intertic", "mf_backdoor_dump", "multi_bruteforce",
         "niimbot_tag_patcher", "ntag_getsig", "parity", "rdv4_init_extflash", "read_t-union", "spi_flash_decode",
-        "test_psk_clone", "theremin", "update_bwm", "ws_console", "xorcheck"
+        "test_psk_clone", "theremin", "update_bwm", "xorcheck"
     )
 
     /** Whether a dump of [card] may be of the copy made from the saved one: the same ID, after a write. */

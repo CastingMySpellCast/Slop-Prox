@@ -200,7 +200,15 @@ class WorkflowSafetyTest {
             "script run /data/user/0/app/files/luascripts/hf_mf_format.lua -n 1", "sc r mfc_hammerlite",
             "hf mf gdmsetu -u 11223344", "hf mfu otpt -p 00",
             // one the app knows nothing about, as an imported one is
-            "script run /data/user/0/app/files/.proxmark3/cmdscripts/clone_badge.cmd")) {
+            "script run /data/user/0/app/files/pm3-home/.proxmark3/cmdscripts/clone_badge.cmd",
+            // the user's own counts whatever it is called, and so does a tool
+            "script run /data/user/0/app/files/pm3-home/.proxmark3/luascripts/data_mine.lua",
+            "script run ../tools/pm3_online_check.py",
+            "script run /data/user/0/app/files/pm3/share/pyscripts/des_talk.py",
+            "script run /data/user/0/app/files/pm3/share/pyscripts/ws_console.py", "script run dc34",
+            // a shell line that starts a client of its own gets the reader
+            "!pm3 -c \"hf mf wrbl --blk 1 -d 00\"", "!bash \$PM3_SHARE_DIR/tools/pm3-clone.sh",
+            "!/opt/proxmark3 -c 'hf mf wipe'")) {
             assertTrue(command, TagWorkflowEngine.mayChangeCard(command))
         }
         for (command in listOf("hf mf info", "hf search", "auto", "hf mf autopwn", "lf t55xx write -b 1 -d 00",
@@ -209,7 +217,9 @@ class WorkflowSafetyTest {
             "script run /data/user/0/app/files/luascripts/data_mf_bin2eml.lua -i a",
             "script run /data/user/0/app/files/luascripts/lf_t55xx_reset.lua", "script run fm11rf08s_full",
             "script run /data/user/0/app/files/luascripts/hf_mf_dump_luxeo.lua", "sc r lf_em4x05_dump",
-            "script run /data/user/0/app/files/pyscripts/read_t-union.py", "hf mf mad", "hf mf chk", "hf mfu info")) {
+            "script run /data/user/0/app/files/pyscripts/read_t-union.py", "hf mf mad", "hf mf chk", "hf mfu info",
+            "script run /data/user/0/app/files/pm3/share/luascripts/data_mf_bin2eml.lua", "!ls -l",
+            "!cat pm3-notes.txt", "!pm3 -h")) {
             assertFalse(command, TagWorkflowEngine.mayChangeCard(command))
         }
     }
