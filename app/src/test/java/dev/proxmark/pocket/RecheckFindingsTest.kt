@@ -18,6 +18,12 @@ import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 import dev.proxmark.pocket.nativebridge.StreamingUtf8Collector
 import dev.proxmark.pocket.tools.TagParser
 import java.io.File
+import java.nio.file.Files
+import java.net.ServerSocket
+import dev.proxmark.pocket.transport.UsbReaderDevice
+import dev.proxmark.pocket.nativebridge.ProcessPm3Engine
+import android.hardware.usb.UsbManager
+import android.hardware.usb.UsbDevice
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -320,10 +326,82 @@ class RecheckFindingsTest {
         assertTrue(controller.firmware.outcome!!.message, "USB" in controller.firmware.outcome!!.message)
     }
 
+    @Test
+    fun aClientThatDiesOnItsOwnIsReported() {
+        connect()
+        client.observer!!.onClientExit(139)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("${controller.error}", "client stopped unexpectedly" in controller.error.orEmpty())
+    }
+
+    @Test
+    fun aClientTheUserEndedIsNotReportedAsDead() {
+        connect()
+        client.exitsOnKill = true
+        controller.forceReset()
+        await("the reset") { !controller.busy && !controller.hardwareConnected }
+        assertNull(controller.error)
+        connect()
+        client.block = "quit"
+        controller.executeCommand("quit")
+        await("quit") { "quit" in client.executed }
+        client.observer!!.onClientExit(0)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(controller.error)
+    }
+
+    @Test
+    fun aLinkLostDuringAWriteSaysTheCardMayBeHalfWritten() {
+        connect()
+        start("hf mf wipe")
+        controller.lostConnection()
+        assertTrue("${controller.error}", "partly written" in controller.error.orEmpty())
+    }
+
+    @Test
+    fun aLinkLostDuringAReadSaysNothingAboutWriting() {
+        connect()
+        start("hf 14a reader")
+        controller.lostConnection()
+        assertFalse("${controller.error}", "partly written" in controller.error.orEmpty())
+    }
+
+    @Test
+    fun tryingAgainAfterAReplugTakesTheReaderThatIsThereNow() {
+        val manager = shadowOf(context.getSystemService(UsbManager::class.java))
+        val old = usbDevice(1, 0x9ac4, 0x4b8f, productName = "PM3")
+        val asked = CopyOnWriteArrayList<UsbDevice>()
+        controller.onConnectUsb = { asked.add(it.device) }
+        controller.connectUsb(UsbReaderDevice(old, "PM3", "9AC4:4B8F", true))
+        await("the refusal") { !controller.busy && controller.error != null }
+        val replugged = usbDevice(2, 0x9ac4, 0x4b8f, productName = "PM3")
+        manager.addOrUpdateUsbDevice(replugged, false)
+        controller.failedAttempt!!.retry()
+        assertEquals(listOf(replugged.deviceName), asked.map { it.deviceName })
+    }
+
+    @Test
+    fun aReaderThatStaysSilentComesWithSomethingToCheck() {
+        val root = Files.createTempDirectory("pm3-silent-").toFile()
+        val launcher = HostPm3Launcher(root)
+        val engine = ProcessPm3Engine(launcher)
+        try {
+            ServerSocket(0).use { silent ->
+                val result = engine.open("tcp:127.0.0.1:${silent.localPort}")
+                assertFalse(result.ok)
+                assertTrue("${result.error}", "switched on" in result.error.orEmpty())
+            }
+        } finally {
+            engine.kill()
+            root.deleteRecursively()
+        }
+    }
+
     private class Client : Pm3Engine {
         @Volatile var output = ""
         @Volatile var flashStatus = 0
         @Volatile var openFailure: String? = null
+        @Volatile var exitsOnKill = false
         @Volatile var samples = intArrayOf(1, 2, 3)
         @Volatile var plotDuring: String? = null
         @Volatile var block: String? = null
@@ -383,6 +461,10 @@ class RecheckFindingsTest {
         }
         override fun kill() {
             kills.incrementAndGet()
+            if (exitsOnKill) {
+                exitsOnKill = false
+                observer?.onClientExit(143)
+            }
             release.countDown()
         }
         override fun oneShot(operation: Pm3OneShot, port: String, wireless: Boolean, onChunk: (String) -> Unit) =

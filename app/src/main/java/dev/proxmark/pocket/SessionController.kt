@@ -29,6 +29,7 @@ import dev.proxmark.pocket.nativebridge.Pm3Runtime
 import dev.proxmark.pocket.nativebridge.Pm3FlashRequest
 import dev.proxmark.pocket.nativebridge.Pm3Graph
 import dev.proxmark.pocket.nativebridge.FirmwareMismatch
+import dev.proxmark.pocket.flow.CommandSafety
 import dev.proxmark.pocket.flow.CommandVerdict
 import dev.proxmark.pocket.flow.Verdict
 import dev.proxmark.pocket.nativebridge.Pm3ConnectException
@@ -147,6 +148,8 @@ class SessionController(
     @Volatile var onResourcesChanged: (() -> Unit)? = null
     @Volatile var onLastConnectionSaved: ((TransportKind, String, String, Int) -> Unit)? = null
     @Volatile var onRequestUsbPermission: ((UsbDevice) -> Unit)? = null
+    /** Connects a USB reader, asking Android's permission first where it is missing. */
+    @Volatile var onConnectUsb: ((UsbReaderDevice) -> Unit)? = null
     @Volatile var onDemoExited: (() -> Unit)? = null
 
     // Connection & hardware state
@@ -330,6 +333,7 @@ class SessionController(
     var unlinkedError by mutableStateOf<String?>(null)
         private set
     private var stopEndedClient = false
+    private var endingClient = false
     private var commandStartChars = 0L
     /** The post-connect `hw version` has reached the client, so a command has to wait for it. */
     private var probeSent = false
@@ -679,10 +683,16 @@ class SessionController(
         clientStopped = true
         if (demo || connecting || flashing) return
         if (hardwareConnected) {
+            val line = (runningCommand ?: activeCommandLabel).orEmpty().trim().lowercase()
+            val asked = endingClient || cancelRequested || line.substringBefore(' ') in setOf("quit", "exit")
+            val writing = isWrite(line)
             appendNotice("\u001B[33m[!] The client stopped, so the reader was disconnected.\u001B[0m\n")
             disconnect()
             if (stopEndedClient) {
                 error = "Stopping that command also closed the connection to the reader. Connect again to go on."
+            } else if (!asked) {
+                error = "The Proxmark client stopped unexpectedly, so the reader was disconnected. " +
+                    "Connect again to go on." + if (writing) " $PARTLY_WRITTEN" else ""
             }
         }
         stopEndedClient = false
@@ -1084,7 +1094,7 @@ class SessionController(
         if (busy || connected) return
         probeJob?.cancel()
         newAttempt()
-        attempt = ConnectAttempt(TransportKind.USB_OTG, reader.adapter == null) { connectUsb(reader, onLog, baudRate) }
+        attempt = ConnectAttempt(TransportKind.USB_OTG, reader.adapter == null) { connectUsbAgain(reader, onLog, baudRate) }
         clearOutput()
         val adapter = reader.adapter?.let { ActiveAdapter(it, reader.port, baudRate) }
         linkedAddress = null
@@ -1131,6 +1141,21 @@ class SessionController(
             syncForegroundService()
             schedulePostConnectTelemetryProbe()
         }
+    }
+
+    // a reader that was plugged in again is a new device to Android, without the old one's permission
+    private fun connectUsbAgain(reader: UsbReaderDevice, onLog: (String) -> Unit, baudRate: Int) {
+        val same = UsbSerialFinder.connectedDevices(appContext)
+            .filter { it.vidPid == reader.vidPid && it.port == reader.port }
+        val now = same.firstOrNull { it.device.deviceName == reader.device.deviceName } ?: same.firstOrNull()
+        if (now == null) {
+            connectFailed("${reader.name} is not plugged in. Plug it in, then try again.")
+            failedAttempt = ConnectAttempt(TransportKind.USB_OTG, firmwareHelp = false) {
+                connectUsbAgain(reader, onLog, baudRate)
+            }
+            return
+        }
+        onConnectUsb?.invoke(now) ?: connectUsb(now, onLog, baudRate)
     }
 
     fun connectBle(device: BleDeviceInfo, onLog: (String) -> Unit = {}) {
@@ -1421,7 +1446,7 @@ class SessionController(
         holderStop?.invoke(false)
         // a host tool is stopped as well, and let go of whether or not it ends
         toolRun = null
-        session.killClient()
+        endClient()
         disconnect()
         // after disconnect(), which clears the guided console
         announce("\n\u001B[31m[!] Force reset requested — tearing down transport and resetting command state.\u001B[0m\n")
@@ -1513,7 +1538,7 @@ class SessionController(
 
     private fun endScript() {
         val wasConnected = hardwareConnected
-        session.killClient()
+        endClient()
         disconnect()
         // after disconnect(), which clears the guided console
         announce(
@@ -1711,9 +1736,27 @@ class SessionController(
         }
         onLog("Connection closed.")
         val listened = listenLink
+        // asked first: disconnect() forgets what was running
+        val writing = isWrite((runningCommand ?: activeCommandLabel).orEmpty())
         disconnect()
-        error = if (listened) "The reader disconnected. Listen again to let it connect."
+        val closed = if (listened) "The reader disconnected. Listen again to let it connect."
         else "The reader connection closed. Check power, cable or wireless range and reconnect."
+        error = if (writing) "$closed $PARTLY_WRITTEN" else closed
+    }
+
+    private fun isWrite(line: String): Boolean {
+        val command = line.trim().lowercase()
+        return (command.startsWith("hf ") || command.startsWith("lf ")) && CommandSafety.isDestructive(command)
+    }
+
+    // ends the client on purpose, so that its exit is not reported as a fault
+    private fun endClient() {
+        endingClient = true
+        try {
+            session.killClient()
+        } finally {
+            endingClient = false
+        }
     }
 
     fun refreshWaveform(autoShow: Boolean = true) {
@@ -2809,6 +2852,8 @@ class SessionController(
     companion object {
         private const val SCRIPT_STOP_GRACE_MS = 3_000L
         private const val DEMO_HAS_NO_TOOLS = "Host tools are not part of the demo. Leave the demo, then run it again."
+        private const val PARTLY_WRITTEN =
+            "The card may be only partly written: read it back before you use it."
         private val BUTTON_ONLY = listOf(
             "hf 15 sniff", "hf iclass sniff", "hf cryptorf sniff", "hf sniff", "lf em 4x50 brute"
         )

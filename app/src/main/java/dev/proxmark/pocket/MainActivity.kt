@@ -320,6 +320,7 @@ class MainActivity : ComponentActivity() {
         )
 
         model.setUsbBootloaderPermissionHandler { dev -> requestBootloaderUsbPermission(dev) }
+        model.setUsbConnectHandler { reader -> requestAndConnectUsb(reader) }
         if (!isReplayedAttach(savedInstanceState != null, intent.flags)) handleUsbAttachIntent(intent)
 
         val app = AppScope(
@@ -541,6 +542,7 @@ class MainActivity : ComponentActivity() {
         }
         if (live.get() === this) live.clear()
         model.setUsbBootloaderPermissionHandler(null)
+        model.setUsbConnectHandler(null)
         unregisterReceiver(hardwareReceiver)
         unregisterReceiver(usbPermissionReceiver)
         super.onDestroy()
