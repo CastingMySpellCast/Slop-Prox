@@ -463,8 +463,13 @@ fun ColumnScope.ToolsScreen(
         )
     }
 
+    // A sheet can come back after the app was away, naming a file that has gone since.
     editedDictionary?.let { path ->
         val file = File(path)
+        if (!file.isFile) {
+            Gone(model, file.name) { editedDictionary = null }
+            return@let
+        }
         val dict = KeyDictionarySummary(file.nameWithoutExtension, file, keyCount = 0, sampleKeys = emptyList())
         KeyDictionaryEditorSheet(
             summary = dict,
@@ -523,7 +528,8 @@ fun ColumnScope.ToolsScreen(
 
     // Format-aware viewer for a file a command/script/tool produced (text, JSON, CSV, HTML, SVG, PNG)
     openProducedFile?.let { file ->
-        ProducedFileViewerSheet(file = file, shareFile = shareFile, onDismiss = { openProducedFile = null })
+        if (!file.isFile) Gone(model, file.name) { openProducedFile = null }
+        else ProducedFileViewerSheet(file = file, shareFile = shareFile, onDismiss = { openProducedFile = null })
     }
 
     // Destructive write / wipe confirmation dialog with card-swap placement guidance
@@ -580,6 +586,15 @@ fun ColumnScope.ToolsScreen(
                 model.runTerminalCommand(cmd, switchToTerminal = true)
             }
         )
+    }
+}
+
+/** Closes a sheet whose file is no longer there, and says so. */
+@Composable
+internal fun Gone(model: PocketModel, name: String, close: () -> Unit) {
+    LaunchedEffect(name) {
+        model.actionFailed("$name is no longer there.")
+        close()
     }
 }
 

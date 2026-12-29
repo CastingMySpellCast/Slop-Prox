@@ -102,8 +102,11 @@ internal fun HostToolRunSheet(model: PocketModel, tool: HostTool, onDismiss: () 
     // index (model.output.substring(oldLength) can end up slicing the wrong run's output, or
     // none at all, once that happens). outputSliceFrom accounts for truncation correctly.
     var runStartTotal by rememberSaveable(tool.binary) { mutableStateOf<Long?>(null) }
-    val running = runStartTotal != null && model.activeCommandLabel == tool.binary
-    val liveOutput = runStartTotal?.let { AnsiParser.stripAnsi(model.outputSliceFrom(it)) } ?: ""
+    var runSession by rememberSaveable(tool.binary) { mutableStateOf<String?>(null) }
+    // A run that Android killed along with the app is over and its output gone: offer to run it again.
+    val started = runStartTotal?.takeIf { runSession == model.controller.instanceId }
+    val running = started != null && model.activeCommandLabel == tool.binary
+    val liveOutput = started?.let { AnsiParser.stripAnsi(model.outputSliceFrom(it)) } ?: ""
     val missing = tool.missingRequired(values)
 
     ModalBottomSheet(
@@ -144,7 +147,7 @@ internal fun HostToolRunSheet(model: PocketModel, tool: HostTool, onDismiss: () 
             }
             Spacer(Modifier.height(12.dp))
 
-            if (runStartTotal == null) {
+            if (started == null) {
                 if (tool.freeform) {
                     OutlinedTextField(
                         value = values["args"].orEmpty(),
@@ -183,6 +186,7 @@ internal fun HostToolRunSheet(model: PocketModel, tool: HostTool, onDismiss: () 
                 Button(
                     onClick = {
                         runStartTotal = model.outputTotalChars
+                        runSession = model.controller.instanceId
                         model.runHostTool(tool.binary, tool.buildArgs(values))
                     },
                     enabled = !missing && !model.busy,

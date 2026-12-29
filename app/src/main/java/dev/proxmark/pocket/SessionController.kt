@@ -640,6 +640,9 @@ class SessionController(
     var outputTotalChars: Long by mutableStateOf(0L)
         private set
 
+    /** Tells this process's [output] from that of one before it, which saved screen state can outlive. */
+    val instanceId: String = java.util.UUID.randomUUID().toString()
+
     /** How many leading characters [output] has lost to [TERMINAL_MAX_CHARS] truncation so far. */
     private var outputDroppedChars: Long = 0L
 

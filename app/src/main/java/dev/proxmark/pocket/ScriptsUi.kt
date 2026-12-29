@@ -56,6 +56,11 @@ internal fun ScriptActionSheet(
     var showSource by rememberSaveable(scriptName) { mutableStateOf(false) }
     var args by rememberSaveable(scriptName) { mutableStateOf("") }
     var confirmDelete by remember(scriptName) { mutableStateOf(false) }
+    // a sheet brought back after the app was away, for a script that has gone since
+    if (entry == null) {
+        Gone(model, scriptName, onDismiss)
+        return
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
