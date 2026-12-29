@@ -283,6 +283,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         set(value) { controller.error = value }
     val unlinkedError get() = controller.unlinkedError
     val connectError get() = controller.connectError
+    fun notDone(message: String) = controller.notDone(message)
+    fun usbRefused(reader: String) =
+        controller.usbRefused("USB permission was denied for $reader.") { showDevices(PickerTab.USB) }
     val failedAttempt get() = controller.failedAttempt
     val firmwareReminder get() = controller.firmwareReminder
     fun showFirmwareReminder() = controller.showFirmwareReminder()
@@ -943,8 +946,26 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     private fun cardVault() = CardVault(Pm3Resources.pm3Dir(getApplication()))
 
-    fun saveCurrentTagToWallet(label: String, notes: String = ""): SavedTag? {
-        val now = SavedTag.fromWorkflow(workflow, label, notes, demo = demo) ?: return null
+    fun saveCurrentTagToWallet(label: String, notes: String = ""): SavedTag? =
+        saveToWallet(workflow, label, notes)
+
+    /**
+     * Saves the tag the phone just read. The card on screen may be another one (a command was running when
+     * this one was tapped), so it is used only if it is the same tag, for the files that go with it.
+     */
+    fun savePhoneScanToWallet(scan: PhoneNfcScanResult, label: String): SavedTag? {
+        fun plain(uid: String) = uid.filter(Char::isLetterOrDigit).uppercase()
+        val from = workflow.takeIf { plain(it.detectedTag?.uidOrId.orEmpty()) == plain(scan.uidHex) }
+            ?: TagWorkflowEngine.ingest(
+                WorkflowContext(capabilities = workflow.capabilities),
+                "hf 14a info",
+                PhoneNfcScanner.toSyntheticScanOutput(scan.copy(ndefPreview = null))
+            )
+        return saveToWallet(from, label, "")
+    }
+
+    private fun saveToWallet(from: WorkflowContext, label: String, notes: String): SavedTag? {
+        val now = SavedTag.fromWorkflow(from, label, notes, demo = demo) ?: return null
         val list = if (demo) demoSavedTags else savedTags
         // saving a card again updates its entry, and does not lose the files saved with it before
         val earlier = list.firstOrNull { it.family == now.family && it.uidOrId.equals(now.uidOrId, ignoreCase = true) }
@@ -1656,7 +1677,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun confirmQuickFlash() {
         val plan = quickFlash ?: return
         quickFlash = null
-        if (busy) return
+        if (busy) {
+            actionFailed("The app is busy, so nothing was flashed. Choose the files again when it has finished.")
+            return
+        }
         if (quickFlashReader != controller.readerKey) {
             actionFailed(READER_CHANGED)
             return

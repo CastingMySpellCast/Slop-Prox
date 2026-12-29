@@ -76,6 +76,11 @@
                 android:resource="@xml/hce_aid_list"/>
         </service>
 
+        <!-- Ends tag emulation when the app is swiped away -->
+        <service
+            android:name=".nfc.HceTaskService"
+            android:exported="false"/>
+
         <!-- "Stop" on the notification shown while the phone emulates a tag -->
         <receiver
             android:name=".nfc.HceStopReceiver"

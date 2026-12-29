@@ -178,13 +178,14 @@ object FirmwareDiagnosis {
         )
     )
 
-    // the ranges flash.c prints as it writes a segment or finds it damaged
-    private val RANGE = Regex("""0x([0-9a-fA-F]{8})\.\.0x[0-9a-fA-F]{8}""")
+    // the ranges flash.c prints as it writes a segment or finds it damaged, and the one byte
+    // it names when the read back differs
+    private val RANGE = Regex("""(?:failed at 0x([0-9a-fA-F]{8})|0x([0-9a-fA-F]{8})\.\.0x[0-9a-fA-F]{8})""")
     // flash.c's FLASH_START and BOOTLOADER_END, of the AT91 and the AT32
     private val BOOTROM = listOf(0x0010_0000L until 0x0010_2000L, 0x0800_0000L until 0x0800_4000L)
 
     // cutting the power now could leave a reader that no longer starts at all
-    private val BOOTROM_INTERRUPTED = FirmwareAdvice(
+    internal val BOOTROM_INTERRUPTED = FirmwareAdvice(
         "Writing the bootrom failed partway. Do not unplug the reader, press its button or close the app.",
         "It is still running its bootloader, so it can be repaired now, but it may not start again " +
             "after losing power. Tap Try again straight away.",
@@ -194,9 +195,13 @@ object FirmwareDiagnosis {
     /** Whether the last thing written or found wrong was the bootrom. */
     private fun bootromLeftHalfWritten(lines: List<String>): Boolean {
         if (lines.any { "Reset not sent" in it || "Main firmware verified" in it }) return false
-        val start = lines.asReversed().firstNotNullOfOrNull { RANGE.find(it) }
-            ?.groupValues?.get(1)?.toLong(16) ?: return false
-        return BOOTROM.any { start in it }
+        val starts = lines.mapNotNull { line ->
+            RANGE.find(line)?.groupValues?.drop(1)?.first { it.isNotEmpty() }?.toLong(16)
+        }
+        fun inBootrom(address: Long) = BOOTROM.any { address in it }
+        // this check names no address, so it may have been the bootrom's, which is checked first
+        if (lines.any { "no CRC from bootloader" in it }) return starts.any(::inBootrom)
+        return starts.lastOrNull()?.let(::inBootrom) == true
     }
 
     /** Null when the output holds no known cause; the engine's own message stands then. */

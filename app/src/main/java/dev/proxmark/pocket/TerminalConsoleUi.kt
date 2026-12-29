@@ -51,7 +51,7 @@ internal fun TerminalConsole(
 ) {
     val lines = model.terminalLines
     val screenStart = model.terminalScreenStart
-    val uriHandler = rememberTerminalUriHandler { model.error = it }
+    val uriHandler = rememberTerminalUriHandler { model.notDone(it) }
     val listState = rememberLazyListState()
     val horizScroll = rememberScrollState()
     val scope = rememberCoroutineScope()
@@ -199,7 +199,7 @@ internal fun TerminalConsole(
                         savedToast = true
                         model.notice = Notice("Saved as logs/${file.name} in Dumps and keys.", null) {}
                     } else {
-                        model.error = "The log could not be saved. Free some storage and try again."
+                        model.notDone("The log could not be saved. Free some storage and try again.")
                     }
                 }
             }

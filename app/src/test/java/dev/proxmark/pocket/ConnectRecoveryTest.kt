@@ -3,6 +3,9 @@ package dev.proxmark.pocket
 import android.Manifest
 import android.bluetooth.BluetoothManager
 import android.content.pm.PackageManager
+import dev.proxmark.pocket.firmware.ElfImage
+import dev.proxmark.pocket.firmware.StagedImage
+import java.io.File
 import android.hardware.usb.UsbManager
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.test.assertIsDisplayed
@@ -15,6 +18,7 @@ import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.transport.TransportKind
 import dev.proxmark.pocket.transport.UsbSerialFinder
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -69,6 +73,43 @@ class ConnectRecoveryTest {
             model.error != null
         }
         ui.onNodeWithText("turn mobile data off", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun aRefusedUsbPermissionCanBeAskedForAgain() {
+        ui.runOnIdle {
+            model.usbRefused("PM3")
+        }
+        ui.onNodeWithText("Try again").assertIsDisplayed()
+        ui.onNodeWithText("Pairing guide").assertDoesNotExist()
+    }
+
+    @Test
+    fun anErrorThatIsNotALostLinkDoesNotSayTheConnectionEnded() {
+        ui.runOnIdle { model.notDone("The log could not be saved.") }
+        ui.onNodeWithText("Not done").assertIsDisplayed()
+        ui.onNodeWithText("Connection ended").assertDoesNotExist()
+    }
+
+    @Test
+    fun aQuickFlashConfirmedWhileBusyIsNotDroppedSilently() {
+        ui.waitUntil(10_000) { !model.busy }
+        ui.runOnIdle {
+            val image = StagedImage(File(app.cacheDir, "a.elf"), ElfImage(ElfImage.Chip.AT91, false))
+            model.offerFlash(listOf(image), false, false)
+            assertNotNull(model.quickFlash)
+            model.controller.progress = "Running x…"
+            model.confirmQuickFlash()
+            assertTrue(model.notice?.text.orEmpty(), "busy" in model.notice?.text.orEmpty())
+        }
+    }
+
+    @Test
+    fun dismissingTheFirstPermissionQuestionDoesNotOpenSettings() {
+        ui.runOnIdle {
+            ui.activity.settingsIfRefusedForGood(Manifest.permission.BLUETOOTH_CONNECT, wasExplaining = false)
+            assertNull(shadowOf(ui.activity).nextStartedActivity)
+        }
     }
 
     @Test

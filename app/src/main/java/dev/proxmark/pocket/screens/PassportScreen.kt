@@ -160,6 +160,10 @@ private fun Entry(controller: PassportController, connect: @Composable () -> Uni
             }
             SectionTitle("Fill from the data page")
             Column(verticalArrangement = Arrangement.spacedBy(Space.gap)) {
+                Note(
+                    "Photograph the photo page flat, in good light and without glare, " +
+                        "with both <<< lines whole in the picture."
+                )
                 Action("Scan MRZ with camera", quiet = true) {
                     if (idle) {
                         photo.parentFile?.mkdirs()
@@ -429,6 +433,13 @@ private fun Security(record: PassportRecord) {
     val sod = record.sod
     val mismatches = sod.hashes.count { it.status == SodHash.MISMATCH }
     val checked = sod.hashes.count { it.status != SodHash.NOT_CHECKED }
+    // first, before any tick or "matched" can be read as a verdict on the passport
+    Banner(
+        "This does not show the passport is genuine. The app does not check the signature or the signer " +
+            "certificate, which needs the issuing country's CSCA certificate, so a copy or a home-made chip " +
+            "can look just like this.",
+        icon = R.drawable.ic_warning
+    )
     Text(
         when {
             !sod.available -> sod.message
@@ -459,10 +470,7 @@ private fun Security(record: PassportRecord) {
         ),
         "No security information was dumped."
     )
-    Note(
-        "Hashes are checked against the dumped files. The signature and the signer certificate chain are NOT " +
-            "validated: that needs the issuing country's CSCA certificate."
-    )
+    Note("Hashes only compare the files with the chip's own list of them.")
 }
 
 @Composable

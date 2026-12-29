@@ -233,7 +233,10 @@ object ClassicWriter {
         private fun authenticate(which: Int): Boolean {
             keys[which]?.let { return card.authenticate(sector, it, which == 1) }
             if (noKey[which]) return false
-            val key = candidates.firstOrNull { card.authenticate(sector, it, which == 1) }
+            val key = candidates.withIndex().firstOrNull { (index, key) ->
+                if (index > 0 && index % PROGRESS_EVERY == 0) searching(index)
+                card.authenticate(sector, key, which == 1)
+            }?.value
             keys[which] = key
             noKey[which] = key == null
             return key != null
