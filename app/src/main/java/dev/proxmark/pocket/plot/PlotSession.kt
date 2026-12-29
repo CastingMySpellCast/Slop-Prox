@@ -32,6 +32,8 @@ interface PlotClient {
 
     /** The client ended: asking it anything would start an empty one. */
     val stopped: Boolean get() = false
+    /** The graph that was last received, for showing while no client has one. */
+    val lastGraph: Pm3Graph? get() = null
 }
 
 data class PlotMessage(val text: String, val error: Boolean)
@@ -99,8 +101,11 @@ class PlotSession(
     fun open() {
         message = null
         isOpen = true
-        // the window then shows the trace it still holds
-        if (client.stopped) return
+        // the window then shows the trace that was last received
+        if (client.stopped) {
+            client.lastGraph?.let(::accept)
+            return
+        }
         if (client.demo) {
             scope.launch { client.export()?.let(::accept) }
         } else {

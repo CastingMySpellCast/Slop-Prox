@@ -149,7 +149,7 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
 
     fun ask(plan: FlashPlan, through: String) {
         plan.blocker?.let {
-            model.error = it
+            model.notDone(it)
             return
         }
         confirmation = Confirmation(
@@ -260,7 +260,7 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                 fun() {
                     val cabled = overUsb(job)
                     if (cabled != null) confirmAgain(cabled)
-                    else model.error = "Plug the reader in by USB, then tap Use USB again."
+                    else model.notDone("Plug the reader in by USB, then tap Use USB again.")
                 }
             }
             // for bundled firmware the wrong choice is the platform, not a file
@@ -441,7 +441,7 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                     enabled = !model.busy,
                     onClick = {
                         confirmation = null
-                        if (pending.reader == controller.readerKey) pending.run() else model.error = READER_CHANGED
+                        if (pending.reader == controller.readerKey) pending.run() else model.notDone(READER_CHANGED)
                     }
                 ) { Text(pending.action, color = colorScheme.error) }
             }
@@ -466,7 +466,7 @@ private fun targetChoices(model: PocketModel): List<TargetChoice> {
     return FirmwareTargets.list(
         connected = if (!model.hardwareConnected) null else listOfNotNull(
             model.deviceName,
-            model.transport.shortLabel,
+            model.linkLabel,
             // two wireless readers can share a name
             model.controller.attemptedConnection?.takeIf {
                 it.kind == model.transport && model.activeUsbDevice == null
@@ -574,7 +574,7 @@ private fun ReaderSection(model: PocketModel, traits: ReaderTraits, bundled: Str
         if (!traits.connected) {
             Note("Not connected. A reader on USB, even one waiting in its bootloader or running other firmware, can be flashed without connecting.")
         } else {
-            Text("${model.deviceName} · ${model.transport.label}", style = typography.bodyMedium)
+            Text("${model.deviceName} · ${if (model.linkLabel == model.transport.shortLabel) model.transport.label else model.linkLabel}", style = typography.bodyMedium)
             Note("Firmware: ${traits.osVersion ?: "not read yet"}")
             traits.bootromVersion?.let { Note("Bootrom: $it") }
         }

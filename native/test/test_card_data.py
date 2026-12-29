@@ -934,6 +934,28 @@ class LostFrames(Base):
         self.assertFalse(list(self.home.glob("card*")), output[-2000:])
 
 
+class CardWipeTool(Base):
+    """tools/mfc/pm3_mf7b_wipe.py, as the app has it: `pm3` on the PATH and no ./pm3."""
+
+    def test_it_runs_pm3_and_understands_its_answer(self):
+        trailer = "A0A1A2A3A4A5FF078069B0B1B2B3B4B5"
+        eml = "\n".join(["046E46AAA53480084400120111003113", "00" * 16, "00" * 16, trailer])
+        script = (BUILD / "src/tools/mfc/pm3_mf7b_wipe.py").read_text()
+        placeholder = "PLACE RAW hf-mf-CARD_UID-dump.eml FILE CONTENT OF CURRENTLY LOADED CARD HERE"
+        self.assertIn(placeholder, script)
+        (self.home / "wipe.py").write_text(script.replace(placeholder, eml))
+        # stands in for the client, answering as `hf mf wrbl` does on a terminal
+        pm3 = self.home / "pm3"
+        pm3.write_text("#!/bin/sh\necho \"$2\" >> commands\n"
+                       "printf '[+] Write ( \\033[32mok\\033[0m )\\n[?] Hint: Try `hf mf rdbl` to verify\\n'\n")
+        pm3.chmod(0o755)
+        result = subprocess.run([sys.executable, "-I", "wipe.py"], cwd=self.home, capture_output=True, text=True,
+                                env={**os.environ, "PATH": f"{self.home}{os.pathsep}{os.environ['PATH']}"})
+        self.assertIn("Block 0: Success", result.stdout, result.stderr)
+        self.assertIn("Block 3: Success", result.stdout, result.stderr)
+        self.assertEqual(2, len((self.home / "commands").read_text().splitlines()))
+
+
 class Fixes(Base):
     """Card bytes and option values the client used to mishandle."""
 

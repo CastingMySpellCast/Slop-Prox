@@ -281,4 +281,35 @@ class PhoneNfcFindingsTest {
         assertFalse(result.headline, result.headline.contains("NFC Error"))
         assertTrue(result.nextStep.orEmpty(), result.nextStep.orEmpty().contains("NFC off and on"))
     }
+
+    @Test
+    fun oldUltralightsKeepANameTheCardPageKnows() {
+        for ((card, name) in listOf(
+            FakeType2Card(pageCount = 16, version = null) to "MIFARE Ultralight",
+            FakeType2Card(pageCount = 48, version = null, ultralightC = true) to "MIFARE Ultralight C"
+        )) {
+            assertEquals(name, Type2Ops.identify(card).name)
+        }
+    }
+
+    @Test
+    fun theRetryOfAPartialCloneIsNotRefusedAsTheOriginal() {
+        val task = PhoneNfcTask.WriteMifareClassic("a.bin", dump(), true, true, null)
+        val partial = ClassicWriteReport(listOf(0, 1), listOf(BlockIssue(7, "refused")), emptyList(), "written")
+        assertTrue(PhoneNfcOperations.classicWriteOutcome(scan, task, partial).tookSourceUid)
+        val nothing = ClassicWriteReport(listOf(1), emptyList(), emptyList(), "skipped: x")
+        assertFalse(PhoneNfcOperations.classicWriteOutcome(scan, task, nothing).tookSourceUid)
+    }
+
+    @Test
+    fun theSearchForTheOtherKeyReportsHowFarItIs() {
+        val card = FakeClassicCard().also { it.setTrailer(1, "FFFFFFFFFFFF", "78778869", "B0B1B2B3B4B5") }
+        val junk = (1..100).map { hex("%012X".format(it)) }
+        val data = FakeClassicCard.blank(16)
+        val progress = ArrayList<String>()
+        ClassicWriter.write(
+            card, ClassicWritePlan(data, emptySet(), false, false, false, 4, listOf(hex("FFFFFFFFFFFF")) + junk)
+        ) { progress += it }
+        assertTrue(progress.toString(), progress.any { "trying key 64" in it })
+    }
 }

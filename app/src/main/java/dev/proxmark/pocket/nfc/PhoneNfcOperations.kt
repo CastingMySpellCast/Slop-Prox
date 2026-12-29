@@ -142,7 +142,9 @@ data class PhoneNfcOpResult(
     /** The tag refused the password, so the same attempt must not be offered again. */
     val passwordRejected: Boolean = false,
     /** Nothing was written because the tag already has the source's UID; the person may insist. */
-    val sameCard: Boolean = false
+    val sameCard: Boolean = false,
+    /** The write put the source's UID on the target, so writing it again is not writing over the original. */
+    val tookSourceUid: Boolean = false
 )
 
 /**
@@ -547,6 +549,7 @@ object PhoneNfcOperations {
                 (if (report.skipped.isEmpty()) "" else ", ${report.skipped.size} skipped") +
                 (if (missed.isEmpty()) "" else ". $missed")
         }
+        val tookUid = task.writeBlock0Cuid && 0 in report.written
         val next = when {
             report.refusal != null -> "Use another card, or another dump."
             report.cardGone -> HOLD_STILL
@@ -564,7 +567,8 @@ object PhoneNfcOperations {
             logText = sb.toString(),
             scan = scan,
             tagLost = report.cardGone,
-            nextStep = next
+            nextStep = if (tookUid && !report.ok) "$next Use the same copy, not the original." else next,
+            tookSourceUid = tookUid
         )
     }
 

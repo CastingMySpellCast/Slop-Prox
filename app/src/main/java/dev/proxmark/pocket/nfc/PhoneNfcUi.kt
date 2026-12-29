@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.launch
 import dev.proxmark.pocket.ui.Progress
 import dev.proxmark.pocket.ui.Select
 import android.content.Context
@@ -536,6 +537,13 @@ fun HceActiveBanner() {
     if (!PocketHceEngine.active) return
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
+    // A reader only gets an answer while the screen is on.
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val before = view.keepScreenOn
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = before }
+    }
     // The notification is put back after its permission was granted, or after it was swiped away.
     DisposableEffect(context, owner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -555,7 +563,8 @@ fun HceActiveBanner() {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "This phone is emulating a tag: ${PocketHceEngine.payloadLabel}. " +
-                    "Hold the back of this phone against the other phone or reader.",
+                    "Hold the back of this phone against the other phone or reader. " +
+                    "The screen stays on while Pocket is open.",
                 Modifier.weight(1f),
                 style = typography.bodyMedium,
                 color = colorScheme.onPrimaryContainer,
@@ -643,9 +652,13 @@ internal fun PhoneNfcTaskSheet(
     // Neither a swipe, a tap outside nor Back closes the sheet while a card is being worked on.
     val busy = rememberUpdatedState(running)
     val mayClose = remember { { target: SheetValue -> target != SheetValue.Hidden || !busy.value } }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = mayClose)
+    val scope = rememberCoroutineScope()
     ModalBottomSheet(
-        onDismissRequest = { if (!sheet.running) onDismiss() },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = mayClose),
+        // Android 13+ keeps the Back handling the sheet was created with, before anything ran: it slides the
+        // sheet away and only then asks. So while a card is being worked on, bring it back.
+        onDismissRequest = { if (!sheet.running) onDismiss() else scope.launch { sheetState.show() } },
+        sheetState = sheetState,
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !running)
     ) {
         Column(
@@ -897,7 +910,11 @@ internal fun PhoneNfcTaskSheet(
                         }
                         // A refused password is not offered again: each try can bring the tag closer to locking.
                         if (!res.passwordRejected && !res.sameCard) {
-                            val again = currentDumpTask?.copy(resumeState = null) ?: activeTask
+                            val repeat = currentDumpTask?.copy(resumeState = null) ?: activeTask
+                            // The copy now has the source's UID, which must not count against writing it again.
+                            val again = if (res.tookSourceUid && repeat is PhoneNfcTask.WriteMifareClassic) {
+                                repeat.copy(allowSameCard = true)
+                            } else repeat
                             OutlinedButton(
                                 onClick = { sheet.restart(again) },
                                 modifier = Modifier.weight(1f)
@@ -957,8 +974,8 @@ private fun ReadActions(scan: PhoneNfcScanResult, model: PocketModel) {
         }
     }
     OutlinedButton(
-        onClick = { saved = model.saveCurrentTagToWallet("${scan.cardTypeHint} (${scan.uidHex})") != null },
-        enabled = !saved && !model.busy && model.workflow.detectedTag != null,
+        onClick = { saved = model.savePhoneScanToWallet(scan, "${scan.cardTypeHint} (${scan.uidHex})") != null },
+        enabled = !saved,
         modifier = Modifier.fillMaxWidth()
     ) { Text(if (saved) "Saved to Cards" else "Save to Cards") }
 }
