@@ -673,12 +673,15 @@ object TagWorkflowEngine {
                     steps += NextStepAction(
                         id = "t55_chk_pwd",
                         stepBadge = "Step 1 · Unlock",
-                        title = "Crack Default T55xx Passwords",
-                        subtitle = if (unread) "If this is a T5577 with a password, try the default passwords."
-                        else "This T5577 chip has password mode enabled. Try default passwords first.",
+                        title = "Try Default T55xx Passwords",
+                        subtitle = (if (unread) "Only if this is a T5577 with a password. "
+                        else "This T5577 has password mode enabled. ") +
+                            "The client warns that trying passwords can brick a T55x7 that has none.",
                         command = "lf t55xx chk -f t55xx_default_pwds",
                         placementPrompt = "Keep the locked T5577 tag on the LF (coil) antenna.",
-                        isPrimary = !ctx.lastWriteSucceeded
+                        isPrimary = !ctx.lastWriteSucceeded,
+                        // not a write, but it can damage the tag, so it asks first
+                        isDestructive = true
                     )
                     // No plain "lf t55xx wipe" offer here: on a password-locked chip whose password
                     // is still unknown, the client's wipe silently does nothing without `-p`.

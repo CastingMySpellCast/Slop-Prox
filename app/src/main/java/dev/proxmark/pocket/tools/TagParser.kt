@@ -1,5 +1,7 @@
 package dev.proxmark.pocket.tools
 
+import dev.proxmark.pocket.commands.CommandLineBuilder
+
 /**
  * Reads what the Iceman client printed: which tag it found, what the Proxmark has, what it saved and
  * whether a write went through. Every format here is the client's own (cmdlf*.c, cmdhf*.c, cmdhw.c).
@@ -1257,6 +1259,11 @@ internal object TagParser {
 
     private fun baseName(path: String): String = path.substringAfterLast('/')
 
+    // A name goes onto later command lines, and these lines can be forged by text a card holds. The client
+    // splits a line at every ";", quoted or not, so such a name would carry a second command with it.
+    private fun canBeNamed(path: String): Boolean =
+        !CommandLineBuilder.unsafe(path) && '"' !in path && CommandLineBuilder.quote(path) != null
+
     /**
      * Extracts `(dumpFile, keyFile)` from what [lowerCmd] says it saved, preferring `.bin` over `.json`
      * when both are saved in one command.
@@ -1270,9 +1277,9 @@ internal object TagParser {
                 .filter { it.groupValues[1].toLongOrNull()?.let(DumpType::isKeyTableSize) == true }
                 .filter { keyFileNameRe.matches(baseName(it.groupValues[2])) }
                 .map { it.range.first to it.groupValues[2] }
-            ).sortedBy { it.first }.map { it.second }.toList()
+            ).sortedBy { it.first }.map { it.second }.filter(::canBeNamed).toList()
         // a write is given keys to put on the card, which are not read off it
-        val loaded = if (isWriteCommand(lowerCmd)) emptyList() else paths(keysLoadedRe).map { it.second }.toList()
+        val loaded = if (isWriteCommand(lowerCmd)) emptyList() else paths(keysLoadedRe).map { it.second }.filter(::canBeNamed).toList()
 
         val dumps = if (lowerCmd.split(';').all { notACardCommandRe.containsMatchIn(it.trim()) }) emptyList() else {
             (saved.asSequence().map { it.range.first to it.groupValues[2] } +
@@ -1280,7 +1287,7 @@ internal object TagParser {
                 .sortedBy { it.first }
                 .map { it.second }
                 .filter { it.substringAfterLast('.').lowercase() in dumpExtensions }
-                .filter { it !in written && !notADumpRe.containsMatchIn(baseName(it)) }
+                .filter { it !in written && !notADumpRe.containsMatchIn(baseName(it)) && canBeNamed(it) }
                 .toList()
         }
         val foundDump = dumps.lastOrNull { it.endsWith(".bin", ignoreCase = true) } ?: dumps.lastOrNull()
