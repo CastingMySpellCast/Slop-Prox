@@ -172,7 +172,8 @@ fun ColumnScope.ToolsScreen(
                     title = tool.title,
                     command = tool.command,
                     placementPrompt = tool.placementHint,
-                    switchToTerminal = true
+                    switchToTerminal = true,
+                    warning = tool.warning
                 )
                 else -> model.runTerminalCommand(tool.command, switchToTerminal = true)
             }
@@ -489,7 +490,7 @@ fun ColumnScope.ToolsScreen(
             onRun = { built ->
                 activeTool = null
                 if (tool.destructive) {
-                    pendingDestructive = PendingWrite(tool.title, built, tool.placementHint, true)
+                    pendingDestructive = PendingWrite(tool.title, built, tool.placementHint, true, warning = tool.warning)
                 } else {
                     model.runTerminalCommand(built, switchToTerminal = true)
                 }
