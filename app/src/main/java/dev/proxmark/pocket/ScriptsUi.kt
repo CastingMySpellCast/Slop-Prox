@@ -27,6 +27,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal const val SCRIPT_WARNING =
+    "A script can do anything the reader can, including writing to, wiping or flashing what is on it. " +
+        "Run it only if you know what it does; View Source shows its code."
+
 /** Scripts are source code; nothing bundled or hand-written comes close to this. Caps the import
  *  read so a mis-tapped multi-gigabyte file can't be pulled fully into memory. */
 private const val MAX_SCRIPT_IMPORT_BYTES = 2L * 1024L * 1024L // 2 MiB
@@ -43,7 +47,8 @@ internal fun ScriptActionSheet(
     model: PocketModel,
     scriptName: String,
     onDismiss: () -> Unit,
-    onRun: (args: String) -> Unit
+    /** [helpOnly] is set for "Run -h" of a script known to only print its help then. */
+    onRun: (args: String, helpOnly: Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val kind = remember(scriptName) { ScriptLibrary.kindForFileName(scriptName) }
@@ -126,9 +131,9 @@ internal fun ScriptActionSheet(
                 }
                 if (!showSource) {
                     if (hasHelp) {
-                        OutlinedButton(onClick = { onRun("-h") }, modifier = Modifier.weight(1f)) { Text("Run -h") }
+                        OutlinedButton(onClick = { onRun("-h", true) }, modifier = Modifier.weight(1f)) { Text("Run -h") }
                     }
-                    Button(onClick = { onRun(args.trim()) }, modifier = Modifier.weight(1f)) { Text("Run") }
+                    Button(onClick = { onRun(args.trim(), false) }, modifier = Modifier.weight(1f)) { Text("Run") }
                 }
             }
             if (entry?.isUserScript == true) {

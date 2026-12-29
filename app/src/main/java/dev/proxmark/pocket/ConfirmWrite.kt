@@ -29,7 +29,13 @@ internal data class PendingWrite(
 
 /** Says where the card goes and shows the exact command. Nothing runs until "Run". */
 @Composable
-internal fun ConfirmWriteDialog(pending: PendingWrite, model: PocketModel, dismiss: () -> Unit) {
+internal fun ConfirmWriteDialog(
+    pending: PendingWrite,
+    model: PocketModel,
+    /** After "Run", for a sheet that stays open behind the question until then. */
+    confirmed: () -> Unit = {},
+    dismiss: () -> Unit
+) {
     AlertDialog(
         onDismissRequest = dismiss,
         title = { Text("Confirm ${pending.title}?") },
@@ -85,6 +91,7 @@ internal fun ConfirmWriteDialog(pending: PendingWrite, model: PocketModel, dismi
         confirmButton = {
             TextButton(onClick = {
                 dismiss()
+                confirmed()
                 val guided = pending.guidedStep
                 if (guided != null) {
                     model.executeGuidedStep(guided, switchToTerminal = pending.switchToTerminal)
