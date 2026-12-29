@@ -15,8 +15,10 @@ object CommandVerdict {
         "Dump is bigger than the tag|special blocks not restored|uid and lock bytes not restored"
     )
 
+    private class Refused(val count: Int, val onlyCardNumber: Boolean)
+
     // `hf mf restore` tries one key and then the other, so a block counts by whether any try took
-    private fun failedParts(plain: String): Int {
+    private fun failedParts(plain: String): Refused {
         val written = HashSet<String>()
         val refused = HashSet<String>()
         var unnumbered = 0
@@ -30,7 +32,8 @@ object CommandVerdict {
                 okPart.containsMatchIn(line) -> written.add(block)
             }
         }
-        return unnumbered + (refused - written).size
+        val left = refused - written
+        return Refused(unnumbered + left.size, unnumbered == 0 && left == setOf("0") && written.isNotEmpty())
     }
 
     /** Null when there is nothing plain to say: the command reads, or the client did not tell. */
@@ -45,19 +48,29 @@ object CommandVerdict {
         }
         val line = command.trim().lowercase()
         if (!(line.startsWith("hf ") || line.startsWith("lf ")) || !CommandSafety.isDestructive(line)) return null
-        val failed = failedParts(plain)
+        val refused = failedParts(plain)
+        val failed = refused.count
+        // a block that was skipped, or never answered for, has no row that says so
+        val gaps = "Skipping," in plain || "command execution time out" in plain ||
+            "Dump file ends before" in plain || leftOut.containsMatchIn(plain)
         return when {
+            line.startsWith("hf mf restore") && refused.onlyCardNumber && !gaps -> Verdict(
+                "Written, except the card number (UID) in block 0. Only magic cards let that change.", true
+            )
             failed > 0 -> Verdict(
                 "The write failed: $failed ${if (failed == 1) "part" else "parts"} of the card " +
                     "${if (failed == 1) "was" else "were"} not written. Check that the card lies flat on the " +
                     "antenna and can be written, then try again." +
-                    if (line.startsWith("hf mf restore")) " A card used before may have keys of its own." else "",
+                    when {
+                        !line.startsWith("hf mf restore") -> ""
+                        "--ka" in line -> " A card used before may have keys of its own."
+                        else -> " If the card already has keys of its own, choose a file with those keys and tick " +
+                            "\"This card already has these keys\"."
+                    },
                 false
             )
             !ok || "Can't " in plain -> Verdict("The write failed. The reason is in the output.", false)
-            // a block that was skipped, or never answered for, has no row that says so
-            "Skipping," in plain || "command execution time out" in plain ||
-                "Dump file ends before" in plain || leftOut.containsMatchIn(plain) -> Verdict(
+            gaps -> Verdict(
                 "Not all of the card may have been written. Read it back to check; the output says what was left.",
                 false
             )

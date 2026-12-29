@@ -121,10 +121,10 @@ class ProcessDeathTest {
         scrollTo("New .dic")
         ui.onNodeWithText("New .dic").performClick()
         ui.onNodeWithText("Create").performScrollTo().performClick()
-        waitFor("Autopwn card")
+        waitFor("Add Keys")
         File(Pm3Resources.pm3Dir(context), "dictionaries/custom_keys.dic").delete()
         rig.killAndRestore()
-        gone("Autopwn card")
+        gone("Add Keys")
     }
 
     private fun openScripts() = ui.runOnIdle {

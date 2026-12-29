@@ -611,15 +611,16 @@ object VaultActions {
                     "restore", "Restore to card", writesCard = true,
                     inputs = listOf(
                         ActionInput.Choice("keys", "Key file", keyOptions, match?.absolutePath ?: KEYS_FROM_DUMP),
-                        ActionInput.Toggle("ka", "The key file holds the card's current keys (--ka)", "--ka"),
+                        ActionInput.Toggle("ka", "This card already has these keys", "--ka"),
                         ActionInput.Toggle("force", "Also write read-only access conditions (--force)", "--force")
                     ),
                     problem = {
                         "Not every key of this dump was read. Choose a key file."
                             .takeIf { _ -> it["keys"] == KEYS_FROM_DUMP }
                     },
-                    note = "Writes to a card with keys FFFFFFFFFFFF unless --ka is set. Without --ka the key file's " +
-                        "keys go into the sector trailers; with it the dump's keys do." +
+                    note = "Meant for a blank card (keys FFFFFFFFFFFF): the key file's keys are written to it. If the " +
+                        "card already has the keys of the key file, tick the box below; the dump's keys are " +
+                        "then written." +
                         if (size == 1152) " Sectors 16 and 17 of the EV1 dump are not restored." else ""
                 ) { values, newFile ->
                     val keyArgument = when (val choice = values["keys"]) {

@@ -149,7 +149,7 @@ object Pm3Resources {
         if (!insideBase || !dir.isDirectory) return emptyList()
         val children = dir.listFiles().orEmpty()
             .filterNot { it.name.startsWith(".") }
-            .sortedWith(compareBy<File>({ !it.isDirectory }, { it.name.lowercase() }))
+            .sortedWith(compareBy<File>({ !it.isDirectory }, { if (it.isDirectory) 0L else -it.lastModified() }, { it.name.lowercase() }))
         return children.map { f ->
             WorkspaceEntry(
                 name = f.name,

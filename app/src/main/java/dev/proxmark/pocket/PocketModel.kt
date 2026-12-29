@@ -914,6 +914,33 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Gives a saved file another name; what remembers it by name follows. */
+    fun renameWorkspaceEntry(entry: WorkspaceEntry, newName: String, done: (File?) -> Unit = {}) {
+        viewModelScope.launch {
+            val renamed = withContext(Dispatchers.IO) { runCatching { cardVault().rename(entry.file, newName) } }
+            val target = renamed.getOrNull()
+            if (target == null) {
+                vaultNotice = "Could not rename ${entry.name}: ${renamed.exceptionOrNull()?.message}"
+            } else {
+                fun follow(name: String?) = name?.takeIf { vaultPath(it).absolutePath == entry.file.absolutePath }
+                    ?.let { File(it).parent?.let { dir -> "$dir/${target.name}" } ?: target.name } ?: name
+                if (!demo) {
+                    val next = savedTags.map { it.copy(dumpFile = follow(it.dumpFile), keyFile = follow(it.keyFile)) }
+                    if (next != savedTags) {
+                        savedTags = next
+                        walletStore.save(next)
+                    }
+                }
+                if (previewFile?.file == entry.file) closePreview()
+                forgetDeletedFiles()
+                vaultNotice = "Renamed to ${target.name}."
+                resourcesDirty = true
+                refreshResourcesState(force = true)
+            }
+            done(target)
+        }
+    }
+
     fun deleteWorkspaceEntry(entry: WorkspaceEntry) {
         viewModelScope.launch(Dispatchers.IO) {
             val deleted = runCatching { cardVault().delete(entry.file) }.getOrDefault(false)
@@ -938,9 +965,25 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 ?.let { if (gone(it.keyFile)) it.copy(keyFile = null) else it }
         )
         if (controller.knownVaultCard?.dumpFile?.exists() == false) controller.knownVaultCard = null
+        if (!demo) {
+            val next = savedTags.map {
+                it.copy(dumpFile = it.dumpFile.takeUnless(::gone), keyFile = it.keyFile.takeUnless(::gone))
+            }
+            if (next != savedTags) {
+                savedTags = next
+                walletStore.save(next)
+            }
+        }
     }
 
-    fun importWorkspaceFile(name: String, bytes: ByteArray): File? {
+    /** Set while Import was tapped under Key Dictionaries, where a plain text list is a dictionary. */
+    var importingKeys = false
+
+    fun importWorkspaceFile(picked: String, bytes: ByteArray): File? {
+        val asKeys = importingKeys && picked.substringAfterLast('.', "").lowercase() in setOf("", "txt", "keys", "lst") &&
+            String(bytes, Charsets.ISO_8859_1).lineSequence().any { KeyDictionaryStore.normalizeKey(it.substringBefore('#')) != null }
+        importingKeys = false
+        val name = if (asKeys) picked.substringBeforeLast('.') + ".dic" else picked
         val safeName = CardVault.safeName(name, "imported.bin")
         // a key list imported at the top belongs where Key Dictionaries looks
         val folder = if (safeName.endsWith(".dic", ignoreCase = true) && !workspacePath.startsWith("dictionaries")) {
@@ -953,12 +996,17 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             .onSuccess { saved ->
                 if (saved.name != safeName) vaultNotice = "$safeName already exists, so the import is ${saved.name}."
                 else if (folder != workspacePath) vaultNotice = "${saved.name} is now under Key Dictionaries."
+                else vaultNotice = "Imported ${saved.name}."
                 resourcesDirty = true
                 refreshResourcesState(force = true)
             }
             .onFailure { vaultNotice = "Could not import $safeName: ${it.message}" }
             .getOrNull()
     }
+
+    fun dictionaryEntry(file: File) = WorkspaceEntry(
+        file.name, "dictionaries/${file.name}", file, false, file.length(), file.lastModified()
+    )
 
     private fun cardVault() = CardVault(Pm3Resources.pm3Dir(getApplication()))
 

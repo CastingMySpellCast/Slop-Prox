@@ -39,6 +39,7 @@ fun PocketApp(app: AppScope) {
     // Back and the quick menu return to where a page was left. Any other page starts at its top again.
     val kept = model.openPages + model.menu
     LaunchedEffect(kept) { (Page.entries - kept.toSet()).forEach { pageStates.removeState(it.name) } }
+    val connectReader = app.connect.takeIf { !model.connected && !model.demo }
     // firmware/standalone options: a full-screen overlay until it gets its own Page route
     if (model.firmwareScreen) {
         FirmwareScreen(model, app.shareFile) { model.firmwareScreen = false }
@@ -59,23 +60,25 @@ fun PocketApp(app: AppScope) {
         if (model.progress != null && runsHere) askStop() else model.back()
     }
 
-    // Field Mode's one-handed cockpit stands in for the pages, but not for a diagnostic, Settings or the guide.
-    if (model.fieldMode && !model.detail && !page.besideCockpit) {
-        BackHandler {
-            if (model.progress != null) askStop() else model.setFieldMode(false)
-        }
-        Box {
-            FieldModeScreen(
-                model = model,
-                connect = app.connect,
-                requestBluetoothPermission = app.requestBluetoothPermission,
-                onOpenSettings = { app.open(Page.SETTINGS) },
-                onExitFieldMode = { model.setFieldMode(false) }
-            )
-            Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { Notices(model) }
-        }
-    } else Shell(app, pageStates, back)
+    CompositionLocalProvider(LocalConnectReader provides connectReader) {
+        // Field Mode's one-handed cockpit stands in for the pages, but not for a diagnostic, Settings or the guide.
+        if (model.fieldMode && !model.detail && !page.besideCockpit) {
+            BackHandler {
+                if (model.progress != null) askStop() else model.setFieldMode(false)
+            }
+            Box {
+                FieldModeScreen(
+                    model = model,
+                    connect = app.connect,
+                    requestBluetoothPermission = app.requestBluetoothPermission,
+                    onOpenSettings = { app.open(Page.SETTINGS) },
+                    onExitFieldMode = { model.setFieldMode(false) }
+                )
+                Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { Notices(model) }
+            }
+        } else Shell(app, pageStates, back)
     PlotWindows(model)
+    }
     model.phoneNfcSheet?.let { sheet ->
         dev.proxmark.pocket.nfc.PhoneNfcTaskSheet(
             sheet = sheet,

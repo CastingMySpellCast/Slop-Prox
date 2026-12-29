@@ -123,6 +123,7 @@ internal fun WorkspaceInspectorSheet(
     onDismiss: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
+    onRename: (String) -> Unit = {},
     onSaveModifiedDump: (suggestedName: String, bytes: ByteArray, cloneCommand: String?) -> File?,
     onSyncKeysToDictionary: (File) -> Int,
     onWriteViaPhoneNfc: (
@@ -174,6 +175,7 @@ internal fun WorkspaceInspectorSheet(
     }
 
     var confirmDelete by remember(entry.file.absolutePath) { mutableStateOf(false) }
+    var renaming by remember(entry.file.absolutePath) { mutableStateOf(false) }
     var pendingExport by remember(entry.file.absolutePath) { mutableStateOf<DumpExportFormat?>(null) }
     var pendingClone by remember(entry.file.absolutePath) { mutableStateOf<Pair<VaultFile, String>?>(null) }
     val scope = rememberCoroutineScope()
@@ -559,6 +561,7 @@ internal fun WorkspaceInspectorSheet(
                 TextButton(onClick = { confirmDelete = true }) {
                     Text("Delete", color = colorScheme.error)
                 }
+                TextButton(onClick = { renaming = true }, enabled = !edited) { Text("Rename") }
                 Spacer(Modifier.weight(1f))
                 OutlinedButton(onClick = onShare, enabled = !edited) { Text("Export file") }
                 Button(onClick = ::close) { Text("Close") }
@@ -702,6 +705,11 @@ internal fun WorkspaceInspectorSheet(
         }
     }
 
+    if (renaming) RenameDialog(entry.name, onDismiss = { renaming = false }) {
+        renaming = false
+        onRename(it)
+    }
+
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -709,7 +717,8 @@ internal fun WorkspaceInspectorSheet(
             text = {
                 Text(
                     if (entry.isDirectory) "The folder and everything in it is removed. This cannot be undone."
-                    else "The file is removed from this phone. This cannot be undone."
+                    else "The file is removed from this phone, and Tag Wallet entries that use it forget it. This " +
+                        "cannot be undone."
                 )
             },
             confirmButton = {
@@ -1140,4 +1149,22 @@ private fun SimplePageEditor(
             modifier = Modifier.align(Alignment.End)
         ) { Text("Apply $itemLabel $selectedIndex") }
     }
+}
+
+@Composable
+internal fun RenameDialog(current: String, onDismiss: () -> Unit, onRename: (String) -> Unit) {
+    var name by remember(current) { mutableStateOf(current) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Rename $current") },
+        text = {
+            OutlinedTextField(name, { name = it }, label = { Text("New name") }, singleLine = true)
+        },
+        confirmButton = {
+            TextButton(onClick = { onRename(name.trim()) }, enabled = name.isNotBlank() && name.trim() != current) {
+                Text("Rename")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
