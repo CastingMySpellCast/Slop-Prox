@@ -4,6 +4,7 @@ import android.app.Application
 import dev.proxmark.pocket.tools.CardVault
 import dev.proxmark.pocket.tools.DumpDocument
 import dev.proxmark.pocket.tools.DumpExportFormat
+import dev.proxmark.pocket.tools.DumpGaps
 import dev.proxmark.pocket.tools.DumpIntelligence
 import dev.proxmark.pocket.tools.DumpKind
 import dev.proxmark.pocket.tools.KeyDictionaryStore
@@ -57,5 +58,41 @@ class SecondReviewTest {
         val ev1 = DumpDocument("a.bin", DumpKind.MIFARE_CLASSIC, ByteArray(1152))
         assertTrue(ev1.cutsSectors(DumpExportFormat.FLIPPER_NFC))
         assertFalse(ev1.cutsSectors(DumpExportFormat.BIN))
+    }
+
+    private fun partialClassic(): File {
+        val bytes = ByteArray(1024) { 0x11 }
+        for (sector in 0 until 16) {
+            val at = (sector * 4 + 3) * 16
+            byteArrayOf(-1, 7, -128, 0x69).copyInto(bytes, at + 6)
+        }
+        bytes.fill(0, 64, 128)
+        return File(folder.root, "hf-mf-01020304-dump.bin").apply { writeBytes(bytes) }
+    }
+
+    @Test fun copiesOfAPartialDumpKeepWhatWasNotReadAndNeverHoldALockingTrailer() {
+        val source = CardVault(folder.root).open(partialClassic()).document!!
+        for (format in listOf(DumpExportFormat.BIN, DumpExportFormat.EML, DumpExportFormat.ICEMAN_JSON)) {
+            val data = source.export(format)!!
+            val copy = File(folder.root, "copy.${format.extension}").apply { writeBytes(data) }
+            DumpGaps.mark(copy, source.unknown)
+            val vault = CardVault(folder.root).open(copy).vaultFile
+            assertEquals(format.name, source.unknown, vault.unknown)
+            assertFalse(format.name, "??" in String(data, Charsets.ISO_8859_1))
+            if (format == DumpExportFormat.BIN) {
+                assertEquals(listOf<Byte>(-1, 7, -128, 0x69), data.copyOfRange(118, 122).toList())
+            }
+        }
+    }
+
+    @Test fun theRecordOfAPartialReadFollowsTheFileAndCoversUltralight() {
+        val pages = ByteArray(56 + 64) { 0x11 }.also { it[11] = 15 }
+        val file = File(folder.root, "hf-mfu-04-dump.bin").apply { writeBytes(pages) }
+        DumpGaps.record("[+] Saved 120 bytes to binary file `${file.path}`\n[!] Partial dump created. (16 of 45 blocks)")
+        assertTrue(DumpGaps.cutShort(file))
+        val renamed = CardVault(folder.root).rename(file, "door.bin")
+        assertTrue(DumpGaps.cutShort(renamed))
+        CardVault(folder.root).delete(renamed)
+        assertTrue(folder.root.listFiles()!!.none { it.name.endsWith(".unread") })
     }
 }

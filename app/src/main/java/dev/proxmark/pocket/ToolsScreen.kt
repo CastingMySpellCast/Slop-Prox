@@ -489,8 +489,8 @@ fun ColumnScope.ToolsScreen(
         KeyDictionaryEditorSheet(
             summary = dict,
             onDismiss = { editedDictionary = null },
-            onAddKeys = { rawKeys -> model.addKeysToDictionary(dict.file, rawKeys) },
-            onRemoveKey = { key -> model.removeKeyFromDictionary(dict.file, key) },
+            onAddKeys = { rawKeys, done -> model.addKeysToDictionary(dict.file, rawKeys, done) },
+            onRemoveKey = { key, done -> model.removeKeyFromDictionary(dict.file, key) { done() } },
             onUseWithAutopwn = {
                 editedDictionary = null
                 model.runTerminalCommand("hf mf autopwn -f ${dict.name}", switchToTerminal = true)
