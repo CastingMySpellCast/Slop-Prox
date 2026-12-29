@@ -655,6 +655,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             result.savedDumpFile?.let { f ->
                 nextWf = nextWf.copy(
                     lastDumpFile = f.name,
+                    ev1Dump = f.name.takeIf { f.length() == 1152L },
                     lastHfDump = nextWf.detectedTag?.let { dt ->
                         dev.proxmark.pocket.tools.HfDumpArtifact(
                             family = dt.family,
@@ -945,8 +946,26 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     private fun cardVault() = CardVault(Pm3Resources.pm3Dir(getApplication()))
 
-    fun saveCurrentTagToWallet(label: String, notes: String = ""): SavedTag? {
-        val now = SavedTag.fromWorkflow(workflow, label, notes, demo = demo) ?: return null
+    fun saveCurrentTagToWallet(label: String, notes: String = ""): SavedTag? =
+        saveToWallet(workflow, label, notes)
+
+    /**
+     * Saves the tag the phone just read. The card on screen may be another one (a command was running when
+     * this one was tapped), so it is used only if it is the same tag, for the files that go with it.
+     */
+    fun savePhoneScanToWallet(scan: PhoneNfcScanResult, label: String): SavedTag? {
+        fun plain(uid: String) = uid.filter(Char::isLetterOrDigit).uppercase()
+        val from = workflow.takeIf { plain(it.detectedTag?.uidOrId.orEmpty()) == plain(scan.uidHex) }
+            ?: TagWorkflowEngine.ingest(
+                WorkflowContext(capabilities = workflow.capabilities),
+                "hf 14a info",
+                PhoneNfcScanner.toSyntheticScanOutput(scan.copy(ndefPreview = null))
+            )
+        return saveToWallet(from, label, "")
+    }
+
+    private fun saveToWallet(from: WorkflowContext, label: String, notes: String): SavedTag? {
+        val now = SavedTag.fromWorkflow(from, label, notes, demo = demo) ?: return null
         val list = if (demo) demoSavedTags else savedTags
         // saving a card again updates its entry, and does not lose the files saved with it before
         val earlier = list.firstOrNull { it.family == now.family && it.uidOrId.equals(now.uidOrId, ignoreCase = true) }
