@@ -1,5 +1,6 @@
 package dev.proxmark.pocket.commands
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -14,8 +15,9 @@ enum class Availability { AVAILABLE, NEEDS_READER, UNSUPPORTED }
 
 /** What the command browser shows; it outlives the dialog, so reopening it keeps the form. */
 class CommandBrowserState {
+    /** Read from the client's command list; settable so that tests without a client can give one. */
     var catalog by mutableStateOf<CommandCatalog?>(null)
-        private set
+        internal set
     var loadError by mutableStateOf<String?>(null)
         private set
     var dump by mutableStateOf<CommandDump?>(null)
@@ -23,6 +25,14 @@ class CommandBrowserState {
     // the reader the dump was read from, and whether it has to be asked again
     private var dumpKey: Any? = null
     private var dumpStale = true
+
+    /** The list's scroll position, kept while a command's form is open over it. */
+    val listState = LazyListState()
+    /** The path and search [listState] was last scrolled to the top for. */
+    var listShown = "|"
+
+    /** The command and option a file is being picked for, kept here to outlive the activity. */
+    var pickingFor by mutableStateOf<String?>(null)
 
     var query by mutableStateOf("")
     /** The category being listed, such as "hf mf"; empty at the top. */
