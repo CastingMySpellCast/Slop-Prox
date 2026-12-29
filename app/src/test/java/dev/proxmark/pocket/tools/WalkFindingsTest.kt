@@ -101,4 +101,27 @@ class WalkFindingsTest {
         assertEquals("hf mf restore --1k -f d.bin -k k.bin --ka", again.command)
         assertTrue(again.isDestructive)
     }
+
+    private fun dumped() = WorkflowContext().after("hf 14a info", mf("04 A1 B2 C3")).after(
+        "hf mf autopwn", "[+] Saved 1024 bytes to binary file `/pm3/hf-mf-04A1B2C3-dump.bin`\n"
+    )
+
+    @Test fun scanningABlankDoesNotMakeItTheCardToCopy() {
+        val blank = dumped().after(
+            "auto", mf("11 22 33 44") + "[+] Saved 1024 bytes to binary file `/pm3/hf-mf-11223344-dump.bin`\n"
+        )
+        assertEquals("04A1B2C3", blank.lastHfDump?.uidOrId)
+        assertNull(blank.lastDumpFile)
+        assertTrue(blank.steps().none { it.isDestructive && "11223344-dump" in it.command })
+    }
+
+    @Test fun aRestoreThatOnlyKeptTheCardNumberCountsAsWritten() {
+        val output = "[=]   0 | 04 A1 B2 C3 | ( fail ) key B\n[=]   1 | 00 00 00 00 | ( ok )\n"
+        val written = dumped().after("hf mf info", mf("11 22 33 44"))
+            .after("hf mf restore --1k -f /pm3/hf-mf-04A1B2C3-dump.bin -k k.bin", output, 0)
+        assertTrue(written.lastWriteSucceeded)
+        assertNull(written.expected)
+        assertTrue(written.steps().none { it.id == "mf_restore_ka" })
+        assertTrue(written.steps().any { it.id.startsWith("verify_write_") })
+    }
 }

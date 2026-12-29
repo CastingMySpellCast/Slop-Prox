@@ -12,6 +12,9 @@ import dev.proxmark.pocket.tools.DetectedTag
 import dev.proxmark.pocket.tools.TagFamily
 import dev.proxmark.pocket.tools.TagFrequency
 import dev.proxmark.pocket.tools.WorkflowContext
+import dev.proxmark.pocket.tools.HfDumpArtifact
+import dev.proxmark.pocket.tools.NextStepAction
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -57,5 +60,28 @@ class EmulatorFindingsUiTest {
         ui.onNodeWithText("Scan with Phone NFC").performScrollTo().assertIsNotEnabled()
         assertTrue(ui.onAllNodesWithText("This phone has no NFC", substring = true).fetchSemanticsNodes().isNotEmpty())
         ui.onNodeWithText("Identify a card").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test fun checkingTheNextBlankDoesNotJudgeTheLastCopyByIt() {
+        val card = DetectedTag(TagFamily.MIFARE_CLASSIC, TagFrequency.HF_13_56, "MIFARE Classic 1K", "", "04A1B2C3")
+        ui.runOnIdle {
+            model.controller.activeDeviceLabel = "PM3"
+            model.controller.transport = TransportKind.USB_OTG
+            model.controller.workflow = WorkflowContext(detectedTag = card, expected = card)
+            model.executeGuidedStep(NextStepAction("mf_step2_blank", "", "Check", "", "hf mf info"))
+            assertNull(model.workflow.expected)
+        }
+    }
+
+    @Test fun theSavedCardsAdviceIsNotShownWithNoCardOfItsKind() {
+        ui.runOnIdle {
+            model.controller.workflow = WorkflowContext(
+                lastHfDump = HfDumpArtifact(TagFamily.MIFARE_CLASSIC, "MIFARE Classic 1K", "04A1B2C3", "d.bin")
+            )
+            model.controller.lastDumpIntel = dev.proxmark.pocket.tools.DumpIntelligence.analyzeFile(
+                java.io.File.createTempFile("hf-mf-", ".bin").apply { writeBytes(ByteArray(1024)) }
+            )
+            assertNull(model.lastDumpIntel)
+        }
     }
 }
