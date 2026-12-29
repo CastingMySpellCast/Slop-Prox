@@ -117,13 +117,13 @@ internal fun AutopwnStageCard(
                             contentColor = colorScheme.onErrorContainer
                         ),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        modifier = Modifier.height(32.dp)
+                        modifier = Modifier.heightIn(min = 32.dp)
                     ) { Text("Force Reset", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
                 } else {
                     OutlinedButton(
                         onClick = onStop,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        modifier = Modifier.height(32.dp)
+                        modifier = Modifier.heightIn(min = 32.dp)
                     ) { Text("Stop", fontSize = 11.sp) }
                 }
             }
@@ -254,12 +254,12 @@ internal fun KnownVaultCardBanner(
                 Button(
                     onClick = onUseExisting,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    modifier = Modifier.height(34.dp)
+                    modifier = Modifier.heightIn(min = 34.dp)
                 ) { Text("Load Existing Dump", fontSize = 12.sp) }
                 OutlinedButton(
                     onClick = onOpenVault,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    modifier = Modifier.height(34.dp)
+                    modifier = Modifier.heightIn(min = 34.dp)
                 ) { Text("Open in Editor", fontSize = 12.sp) }
             }
         }

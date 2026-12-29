@@ -20,6 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -98,9 +100,13 @@ fun Action(label: String, modifier: Modifier = Modifier.fillMaxWidth(), quiet: B
 fun <T> Choice(options: List<T>, selected: T, label: (T) -> String, modifier: Modifier = Modifier,
                columns: Int = options.size, enabled: Boolean = true, select: (T) -> Unit) {
     if (options.size > 6) return Select(options, selected, label, modifier, enabled, select)
+    // With large text on a narrow phone, words side by side break apart ("Syste/m"), so they stack.
+    val configuration = LocalConfiguration.current
+    val perLine = if (columns > 2 && LocalDensity.current.fontScale >= 1.6f && configuration.screenWidthDp < 400) 1
+        else columns
     Column(modifier.alpha(if (enabled) 1f else .5f).background(colorScheme.surfaceContainer, Corner.control)
         .padding(2.dp).selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        options.chunked(columns).forEach { line ->
+        options.chunked(perLine).forEach { line ->
             Row {
                 line.forEach { option ->
                     val chosen = option == selected
@@ -114,7 +120,7 @@ fun <T> Choice(options: List<T>, selected: T, label: (T) -> String, modifier: Mo
                             color = if (chosen) colorScheme.onSurface else colorScheme.onSurfaceVariant)
                     }
                 }
-                repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
+                repeat(perLine - line.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -227,6 +233,10 @@ fun Fact(label: String, value: String, block: Boolean = false) {
     if (block) Column(Modifier.fillMaxWidth().padding(vertical = Space.row)) {
         Note(label)
         Text(value, Modifier.padding(top = 6.dp), fontFamily = FontFamily.Monospace, style = typography.bodySmall)
+    } else if (LocalDensity.current.fontScale >= 1.6f) Column(Modifier.fillMaxWidth().padding(vertical = Space.row)) {
+        // beside each other, large text breaks a label mid-word
+        Note(label)
+        Text(value, style = typography.titleSmall)
     } else Row(Modifier.fillMaxWidth().padding(vertical = Space.row)) {
         Note(label, Modifier.weight(1f))
         Text(value, Modifier.weight(1.2f), style = typography.titleSmall, textAlign = TextAlign.End)
@@ -293,6 +303,20 @@ fun Sheet(title: String, dismiss: () -> Unit, content: @Composable ColumnScope.(
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = Space.section)) {
             Text(title, Modifier.padding(horizontal = Space.edge).semantics { heading() }, style = typography.headlineSmall)
             content()
+        }
+    }
+}
+
+/** A checkbox and its words as one control, so a tap on either works and a screen reader names it. */
+@Composable
+fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier,
+             detail: String? = null) {
+    Row(modifier.toggleable(checked, role = Role.Checkbox, onValueChange = onChange).heightIn(min = 48.dp)
+        .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked, onCheckedChange = null, Modifier.padding(start = 2.dp, end = 10.dp))
+        Column(Modifier.weight(1f, fill = false)) {
+            Text(label, style = typography.bodyMedium)
+            if (detail != null) Note(detail)
         }
     }
 }

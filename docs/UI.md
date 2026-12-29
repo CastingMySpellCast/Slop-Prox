@@ -130,6 +130,7 @@ Add a control to `screens/SettingsScreen.kt`, under a `SectionTitle`. Keep the v
 | Any other button | `Action(label, quiet = true) { }`, or `TextButton` for small ones |
 | Rows that open something | `RowList(items) { ListRow(icon, title, detail, meta) { } }` |
 | On or off | `SwitchRow(title, detail, checked, icon) { }` |
+| A box to tick in a dialog or form | `CheckRow(label, checked, onChange)` |
 | One of a few | `Choice(options, selected, label, columns = 3) { }`. Past six it becomes a `Select` |
 | One of many | `Select(options, selected, label) { }` |
 | Text input | `Field(value, label, icon = …, error = …) { }` |
