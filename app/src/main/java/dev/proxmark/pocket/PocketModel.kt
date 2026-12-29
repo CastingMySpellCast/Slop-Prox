@@ -416,7 +416,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var previewStructuredDump by mutableStateOf<StructuredDump?>(null)
         private set
 
-    private var resourcesRefreshJob: kotlinx.coroutines.Job? = null
+    internal var resourcesRefreshJob: kotlinx.coroutines.Job? = null
+        private set
     private var lastResourcesRefreshMs: Long = 0L
     private var resourcesDirty: Boolean = true
     private var cachedVocabRef: List<String> = emptyList()
