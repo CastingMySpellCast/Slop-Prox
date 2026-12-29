@@ -6,6 +6,26 @@ data class Verdict(val message: String, val ok: Boolean)
 object CommandVerdict {
     private val colors = Regex("\u001B\\[[0-9;]*[A-Za-z]")
     private val failedPart = Regex("\\(\\s*fail\\s*\\)")
+    private val okPart = Regex("\\(\\s*ok\\s*\\)")
+    // the block number that starts a row of a write table, such as "[=]   4 | 00 11 … | ( fail ) key B"
+    private val tableRow = Regex("^\\S*\\s*(\\d+)\\s*\\|")
+
+    // `hf mf restore` tries one key and then the other, so a block counts by whether any try took
+    private fun failedParts(plain: String): Int {
+        val written = HashSet<String>()
+        val refused = HashSet<String>()
+        var unnumbered = 0
+        plain.lineSequence().forEach { line ->
+            val failed = failedPart.containsMatchIn(line)
+            val block = tableRow.find(line.trim())?.groupValues?.get(1)
+            when {
+                block == null -> if (failed) unnumbered++
+                failed -> refused.add(block)
+                okPart.containsMatchIn(line) -> written.add(block)
+            }
+        }
+        return unnumbered + (refused - written).size
+    }
 
     /** Null when there is nothing plain to say: the command reads, or the client did not tell. */
     fun of(command: String, output: String, ok: Boolean): Verdict? {
@@ -19,7 +39,7 @@ object CommandVerdict {
         }
         val line = command.trim().lowercase()
         if (!(line.startsWith("hf ") || line.startsWith("lf ")) || !CommandSafety.isDestructive(line)) return null
-        val failed = failedPart.findAll(plain).count()
+        val failed = failedParts(plain)
         return when {
             failed > 0 -> Verdict(
                 "The write failed: $failed ${if (failed == 1) "part" else "parts"} of the card " +
@@ -28,6 +48,12 @@ object CommandVerdict {
                 false
             )
             !ok || "Can't " in plain -> Verdict("The write failed. The reason is in the output.", false)
+            // a block that was skipped, or never answered for, has no row that says so
+            "Skipping," in plain || "command execution time out" in plain ||
+                "Dump file ends before" in plain -> Verdict(
+                "Not all of the card may have been written. Read it back to check; the output says what was left.",
+                false
+            )
             "( ok )" in plain -> Verdict("Written.", true)
             "Done!" in plain -> Verdict("Sent to the card. Scan it to check the result.", true)
             else -> null

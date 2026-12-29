@@ -104,9 +104,10 @@ object Pm3Resources {
         return head + all.filterNot { it in head }
     }
 
-    // "key" in a name is not enough: a .bin also has to be the size of a key table, or of a single key
+    // "key" in a name is not enough: only a .bin the size of a key table, or of a single key, holds keys
     private fun holdsKeys(file: File): Boolean = file.name.contains("key", ignoreCase = true) &&
-        (!file.extension.equals("bin", ignoreCase = true) || file.length() <= 32 || DumpType.isKeyTableSize(file.length()))
+        file.extension.equals("bin", ignoreCase = true) &&
+        (file.length() <= 32 || DumpType.isKeyTableSize(file.length()))
 
     fun listDumps(context: Context): List<String> {
         val base = pm3Dir(context)

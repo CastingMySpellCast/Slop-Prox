@@ -283,6 +283,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         set(value) { controller.error = value }
     val unlinkedError get() = controller.unlinkedError
     val connectError get() = controller.connectError
+    fun notDone(message: String) = controller.notDone(message)
+    fun usbRefused(reader: String) =
+        controller.usbRefused("USB permission was denied for $reader.") { showDevices(PickerTab.USB) }
     val failedAttempt get() = controller.failedAttempt
     val firmwareReminder get() = controller.firmwareReminder
     fun showFirmwareReminder() = controller.showFirmwareReminder()
@@ -1655,7 +1658,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun confirmQuickFlash() {
         val plan = quickFlash ?: return
         quickFlash = null
-        if (busy) return
+        if (busy) {
+            actionFailed("The app is busy, so nothing was flashed. Choose the files again when it has finished.")
+            return
+        }
         if (quickFlashReader != controller.readerKey) {
             actionFailed(READER_CHANGED)
             return

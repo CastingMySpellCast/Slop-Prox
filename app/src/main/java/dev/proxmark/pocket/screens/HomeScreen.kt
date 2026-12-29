@@ -72,7 +72,7 @@ private fun Connection(app: AppScope) {
         Signal.Demo -> Status(Signal.Demo, "Demo mode", detail = "Sample data")
         Signal.Busy -> Status(Signal.Busy, "Connecting…", detail = "Waiting for a reply")
         Signal.On -> Status(Signal.On, "Connected",
-            detail = listOfNotNull(model.transport.shortLabel, model.latency?.let { "$it ms" }).joinToString(" · "))
+            detail = listOfNotNull(model.linkLabel, model.latency?.let { "$it ms" }).joinToString(" · "))
         Signal.Off -> Status(Signal.Off, "Disconnected")
     }
     if (model.signal == Signal.Off) Note("RDV4 · PM3 Easy · Proxmark5 · ${model.clientVersion}")

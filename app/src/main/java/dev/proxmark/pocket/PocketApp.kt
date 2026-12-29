@@ -116,7 +116,7 @@ fun PocketApp(app: AppScope) {
         }
     }
     model.quickFlash?.let { plan ->
-        val reader = if (model.connected) "${model.deviceName} · ${model.transport.shortLabel}" else "the reader on USB"
+        val reader = if (model.connected) "${model.deviceName} · ${model.linkLabel}" else "the reader on USB"
         Confirm(
             plan.title,
             (listOf("Images: ${plan.images.joinToString(", ")}\nThrough: $reader") + plan.warnings +
