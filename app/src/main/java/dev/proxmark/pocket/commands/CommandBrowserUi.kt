@@ -554,6 +554,8 @@ internal fun FilePickerDialog(
                     FileStaging.readBoundedBytes(context.contentResolver.openInputStream(uri), FileStaging.MAX_IMPORT_BYTES)
                 }.getOrNull()?.let { name to it }
             }
+            // left set by a Key Dictionaries import that was cancelled, it would rename this one
+            model.importingKeys = false
             val file = imported?.let { model.importWorkspaceFile(it.first, it.second) }
             if (file == null) failure = "Could not import the file (unreadable or larger than 16 MiB)."
             else onPick(file.relativeTo(userDir).path)

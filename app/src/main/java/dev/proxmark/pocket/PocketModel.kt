@@ -416,7 +416,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var previewStructuredDump by mutableStateOf<StructuredDump?>(null)
         private set
 
-    private var resourcesRefreshJob: kotlinx.coroutines.Job? = null
+    internal var resourcesRefreshJob: kotlinx.coroutines.Job? = null
+        private set
     private var lastResourcesRefreshMs: Long = 0L
     private var resourcesDirty: Boolean = true
     private var cachedVocabRef: List<String> = emptyList()
@@ -924,12 +925,16 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     /** Gives a saved file another name; what remembers it by name follows. */
     fun renameWorkspaceEntry(entry: WorkspaceEntry, newName: String, done: (File?) -> Unit = {}) {
         viewModelScope.launch {
+            // taken while the file still has its old name: links in the path are resolved by it
+            val old = entry.file.canonicalFile
             val renamed = withContext(Dispatchers.IO) { runCatching { cardVault().rename(entry.file, newName) } }
             val target = renamed.getOrNull()
             if (target == null) {
                 vaultNotice = "Could not rename ${entry.name}: ${renamed.exceptionOrNull()?.message}"
             } else {
-                fun follow(name: String?) = name?.takeIf { vaultPath(it).absolutePath == entry.file.absolutePath }
+                // the old file is gone, so only the folder of a name can be resolved
+                fun isOld(file: File) = file.absoluteFile.let { File(it.parentFile!!.canonicalFile, it.name) } == old
+                fun follow(name: String?) = name?.takeIf { isOld(vaultPath(it)) }
                     ?.let { File(it).parent?.let { dir -> "$dir/${target.name}" } ?: target.name } ?: name
                 if (!demo) {
                     val next = savedTags.map { it.copy(dumpFile = follow(it.dumpFile), keyFile = follow(it.keyFile)) }
@@ -937,6 +942,22 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                         savedTags = next
                         walletStore.save(next)
                     }
+                }
+                val now = controller.workflow
+                controller.workflow = now.copy(
+                    lastDumpFile = follow(now.lastDumpFile),
+                    lastKeyFile = follow(now.lastKeyFile),
+                    ev1Dump = follow(now.ev1Dump),
+                    lastMacCapture = follow(now.lastMacCapture),
+                    lastHfDump = now.lastHfDump?.let {
+                        it.copy(dumpFile = follow(it.dumpFile)!!, keyFile = follow(it.keyFile))
+                    }
+                )
+                controller.knownVaultCard = controller.knownVaultCard?.let { card ->
+                    card.copy(
+                        dumpFile = if (isOld(card.dumpFile)) target else card.dumpFile,
+                        keyFile = card.keyFile?.let { if (isOld(it)) target else it }
+                    )
                 }
                 if (previewFile?.file == entry.file) closePreview()
                 forgetDeletedFiles()

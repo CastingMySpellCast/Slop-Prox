@@ -120,6 +120,14 @@ class DumpEditorFindingsTest {
         assertEquals(0, ui.runOnIdle { written })
     }
 
+    @Test fun renameAsksBeforeDroppingWhatWasTyped() {
+        open(file("hf-mf-04112233-dump.bin", classic()))
+        tab("Edit")
+        field("4-byte UID").performScrollTo().performTextReplacement("0A0B0C0D")
+        press("Rename")
+        ui.onNodeWithText("Leave out what you typed?").assertExists()
+    }
+
     @Test fun backOnAndroid13AsksBeforeDroppingWhatWasTyped() {
         open(file("hf-mf-04112233-dump.bin", classic()))
         tab("Edit")
