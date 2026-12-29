@@ -130,6 +130,8 @@ interface Pm3Engine {
 internal class StreamingUtf8Collector(
     private val onChunk: (String) -> Unit
 ) : Pm3OutputListener {
+    /** False for output nobody asks for as a whole, such as what the client says while idle. */
+    var keep = true
     private val decoder = StandardCharsets.UTF_8.newDecoder()
         .onMalformedInput(CodingErrorAction.REPLACE)
         .onUnmappableCharacter(CodingErrorAction.REPLACE)
@@ -159,9 +161,20 @@ internal class StreamingUtf8Collector(
         chars.flip()
         if (chars.hasRemaining()) {
             val text = chars.toString()
-            buffer.append(text)
+            retain(text)
             onChunk(text)
         }
+    }
+
+    // a live tune prints for as long as it runs: only its end is kept, cut in large steps
+    private fun retain(text: String) {
+        if (!keep) return
+        buffer.append(text)
+        if (buffer.length <= 2 * RETAINED_CHARS) return
+        val from = buffer.length - RETAINED_CHARS
+        val line = buffer.indexOf("\n", from)
+        buffer.delete(0, if (line < 0 || line + 1 >= buffer.length) from else line + 1)
+        buffer.trimToSize()
     }
 
     @Synchronized
@@ -176,9 +189,13 @@ internal class StreamingUtf8Collector(
         chars.flip()
         if (chars.hasRemaining()) {
             val text = chars.toString()
-            buffer.append(text)
+            retain(text)
             onChunk(text)
         }
         return buffer.toString()
+    }
+
+    private companion object {
+        const val RETAINED_CHARS = 1 shl 20
     }
 }

@@ -11,9 +11,12 @@ import dev.proxmark.pocket.nativebridge.Pm3Engine
 import dev.proxmark.pocket.nativebridge.Pm3Event
 import dev.proxmark.pocket.nativebridge.Pm3Graph
 import dev.proxmark.pocket.nativebridge.Pm3Observer
+import dev.proxmark.pocket.nativebridge.Pm3OneShot
 import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
+import dev.proxmark.pocket.nativebridge.StreamingUtf8Collector
+import dev.proxmark.pocket.tools.TagParser
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -206,8 +209,89 @@ class RecheckFindingsTest {
         assertEquals(listOf("hf-mf-01020304-key.bin"), Pm3Resources.listKeyFiles(context))
     }
 
+    private fun mfuRestore(vararg lines: String) = (
+        listOf("[=] Restoring `dump.bin` to card", "[=] Restoring data blocks.", "[=] .......") +
+            lines + "[?] Hint: Try `hf mfu dump --ns` to verify" + "[=] Done!"
+        ).joinToString("\n", postfix = "\n")
+
+    @Test
+    fun anUltralightRestoreThatLeftSomethingOutIsNotAWrite() {
+        val command = "hf mfu restore -f dump.bin -s"
+        for (warning in listOf(
+            "[!] Dump is bigger than the tag, pages 0x10..0x2A not restored",
+            "[!] Dump does not match the tag, special blocks not restored",
+            "[!] No BCC in the dump, uid and lock bytes not restored",
+            "[!] failed to write block 7",
+            "[!] command execution time out"
+        )) {
+            assertTrue(warning, TagParser.hasWriteError(mfuRestore(warning), command))
+            assertFalse(warning, CommandVerdict.of(command, mfuRestore(warning), true)!!.ok)
+        }
+        // pages a restore never writes are no fault
+        val whole = mfuRestore(
+            "[=] Config pages 0x29..0x2C not restored",
+            "[=] Key pages 0x30..0x37 not restored"
+        )
+        assertFalse(TagParser.hasWriteError(whole, command))
+        assertTrue(CommandVerdict.of(command, whole, true)!!.ok)
+    }
+
+    @Test
+    fun aRunningMeterDoesNotKeepAllItPrints() {
+        val kept = StreamingUtf8Collector({})
+        val idle = StreamingUtf8Collector({}).apply { keep = false }
+        val line = ("x".repeat(99) + "\n").toByteArray()
+        repeat(60_000) {
+            kept.onOutputBytes(line, line.size)
+            idle.onOutputBytes(line, line.size)
+        }
+        val last = "the end\n".toByteArray()
+        kept.onOutputBytes(last, last.size)
+        val result = kept.finish()
+        assertTrue("${result.length}", result.length in 500_000..2_100_000)
+        assertTrue(result.startsWith("x".repeat(99) + "\n") && result.endsWith("the end\n"))
+        assertEquals("", idle.finish())
+    }
+
+    @Test
+    fun theNotificationNamesTheCommandWithoutItsArguments() {
+        connect()
+        val service = shadowOf(context)
+        while (service.nextStartedService != null) Unit
+        start("hf mf wrbl --blk 4 -k A0A1A2A3A4A5 -d 00112233445566778899AABBCCDDEEFF")
+        val shown = generateSequence { service.nextStartedService }
+            .joinToString { intent -> intent.extras?.keySet().orEmpty().joinToString { "${intent.extras?.get(it)}" } }
+        assertTrue(shown, "Running: hf mf wrbl" in shown)
+        assertFalse(shown, "A0A1" in shown || "0011" in shown)
+    }
+
+    @Test
+    fun aRebootRemembersItsTargetAndNamesTheReaderItWouldFallBackTo() {
+        val target = FirmwareTarget.Tcp("10.0.0.9", 18888)
+        controller.runOneShot(Pm3OneShot.RebootToBootloader, target, "", 18888)
+        await("the reboot") { controller.firmware.outcome != null && !controller.flashing }
+        assertEquals(target, controller.firmware.way)
+        client.flashStatus = 1
+        val image = StagedImage(File(context.cacheDir, "my.elf"), ElfImage(ElfImage.Chip.AT91, false))
+        val source = FlashSource.Files(listOf(image))
+        controller.flashFirmware(FlashJob(source, target = target))
+        await("the flash") { controller.firmware.outcome != null && !controller.flashing }
+        assertEquals("10.0.0.9:18888", controller.wirelessCurrentReader(source))
+    }
+
+    @Test
+    fun choosingAReaderEndsTheWaitForANetworkOne() {
+        controller.listenForReader(18888)
+        await("the wait") { "listen" in client.executed }
+        controller.connectTcp("10.0.0.5", 4321)
+        await("the other reader") { controller.hardwareConnected && !controller.busy }
+        assertNull(controller.listening)
+        assertEquals("10.0.0.5", controller.attemptedConnection?.address)
+    }
+
     private class Client : Pm3Engine {
         @Volatile var output = ""
+        @Volatile var flashStatus = 0
         @Volatile var samples = intArrayOf(1, 2, 3)
         @Volatile var plotDuring: String? = null
         @Volatile var block: String? = null
@@ -228,6 +312,11 @@ class RecheckFindingsTest {
         override fun open(port: String?, onChunk: (String) -> Unit): Pm3Result {
             connected = port != null
             return Pm3Result(0, "")
+        }
+        override fun listen(port: String, onChunk: (String) -> Unit): Pm3Result {
+            executed.add("listen")
+            release.await(20, TimeUnit.SECONDS)
+            return Pm3Result(-1, "", "No reader connected.")
         }
         override fun close() {
             connected = false
@@ -250,7 +339,7 @@ class RecheckFindingsTest {
             markerB = 0, markerC = 0, markerD = 0, tempMarkers = emptyList()
         )
         override fun sendInput(text: String) = true
-        override fun vocabulary(onlyAvailable: Boolean) = emptyList<String>()
+        override fun vocabulary(onlyAvailable: Boolean) = listOf("hf mf", "hf mf wrbl")
         // as the real client: a stop that has to end it reports the exit before it returns
         override fun cancel() {
             if (asking || block?.startsWith("!") == true) {
@@ -263,6 +352,8 @@ class RecheckFindingsTest {
             kills.incrementAndGet()
             release.countDown()
         }
+        override fun oneShot(operation: Pm3OneShot, port: String, wireless: Boolean, onChunk: (String) -> Unit) =
+            Pm3Result(0, "")
         override fun flash(
             port: String,
             imagePaths: List<String>,
@@ -271,7 +362,7 @@ class RecheckFindingsTest {
             onChunk: (String) -> Unit
         ): Pm3Result {
             ports.add(port)
-            return Pm3Result(0, "")
+            return Pm3Result(flashStatus, "")
         }
     }
 }

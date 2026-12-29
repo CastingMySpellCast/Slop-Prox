@@ -63,7 +63,18 @@ class FirmwareStatus {
     var operation by mutableStateOf<Pm3OneShot?>(null)
         private set
 
-    fun start(title: String, oneShot: Boolean, job: FlashJob? = null, operation: Pm3OneShot? = null) {
+    /** How the running or last job was told to reach the reader. */
+    var way by mutableStateOf<FirmwareTarget?>(null)
+        private set
+
+    fun start(
+        title: String,
+        oneShot: Boolean,
+        job: FlashJob? = null,
+        operation: Pm3OneShot? = null,
+        way: FirmwareTarget? = job?.target
+    ) {
+        this.way = way
         buffer.clear()
         lines = emptyList()
         answeredPrompt = null

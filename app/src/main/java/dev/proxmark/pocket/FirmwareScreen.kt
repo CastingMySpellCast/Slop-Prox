@@ -127,8 +127,9 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
         )
     }
     /** Which reader and address a job would reach, for its confirmation. */
-    fun describe(way: FirmwareTarget): String = when {
-        way == FirmwareTarget.Current && !model.hardwareConnected -> "the one on USB"
+    fun describe(way: FirmwareTarget, attempt: Any? = null): String = when {
+        way == FirmwareTarget.Current && !model.hardwareConnected ->
+            controller.wirelessCurrentReader(attempt) ?: "the one on USB"
         else -> choices.firstOrNull { it.target == way }?.let { "${it.label} (${it.detail})" }
             ?: when (way) {
                 is FirmwareTarget.Tcp -> "${way.host}:${way.port}"
@@ -138,7 +139,8 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
             }
     }
     // the way the last reboot or backup took, which "Try again" and "Flash firmware" keep
-    var oneShotWay by remember { mutableStateOf<FirmwareTarget?>(null) }
+    // kept with the job's status, so it outlives leaving the screen and a rotation
+    val oneShotWay = controller.firmware.way.takeIf { controller.firmware.operation != null }
     val modelPort = model.tcpPort.toIntOrNull() ?: FlashJob.DEFAULT_TCP_PORT
     val wireless = FirmwareTargets.isWireless(choice, model.activeUsbDevice != null, model.transport)
 
@@ -170,8 +172,9 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
 
     fun confirmFlash(source: FlashSource) = ask(
         plan(source),
-        if (choice.target == FirmwareTarget.Current && !model.hardwareConnected) "${choice.label} (${choice.detail})"
-        else describe(target())
+        if (choice.target == FirmwareTarget.Current && !model.hardwareConnected) {
+            controller.wirelessCurrentReader(source) ?: "${choice.label} (${choice.detail})"
+        } else describe(target())
     )
 
     fun isWireless(way: FirmwareTarget) = when (way) {
@@ -184,7 +187,8 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
     fun confirmAgain(job: FlashJob) {
         val way = job.target
         val through = if (way == FirmwareTarget.Current) {
-            choices.firstOrNull { it.target == way }?.let { "${it.label} (${it.detail})" }.orEmpty()
+            controller.wirelessCurrentReader(job.source)
+                ?: choices.firstOrNull { it.target == way }?.let { "${it.label} (${it.detail})" }.orEmpty()
         } else {
             describe(way)
         }
@@ -202,7 +206,7 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
     fun askReboot(way: FirmwareTarget = target()) {
         confirmation = Confirmation(
             title = "Reboot to bootloader?",
-            text = "Reader: ${describe(way)}\n\n" +
+            text = "Reader: ${describe(way, Pm3OneShot.RebootToBootloader)}\n\n" +
                 "The reader stops working until it is flashed, replugged or its button is pressed.",
             // the way this job takes, which need not be how the app is connected now
             warnings = if (isWireless(way) && !traits.isPm5) {
@@ -212,14 +216,12 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
             reader = controller.readerKey
         ) {
             val through = kept(way)
-            oneShotWay = through
             controller.runOneShot(Pm3OneShot.RebootToBootloader, through, model.tcpHost, modelPort)
         }
     }
 
     fun dump(operation: Pm3OneShot.DumpMemory, way: FirmwareTarget = target()) {
         val through = kept(way)
-        oneShotWay = through
         controller.runOneShot(operation, through, model.tcpHost, modelPort)
     }
 

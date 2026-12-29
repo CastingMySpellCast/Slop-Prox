@@ -10,11 +10,17 @@ object CommandVerdict {
     // the block number that starts a row of a write table, such as "[=]   4 | 00 11 … | ( fail ) key B"
     private val tableRow = Regex("^\\S*\\s*(\\d+)\\s*\\|")
 
+    // what `hf mfu restore` says when it leaves a part of the dump off the card
+    private val leftOut = Regex(
+        "Dump is bigger than the tag|special blocks not restored|uid and lock bytes not restored"
+    )
+
     // `hf mf restore` tries one key and then the other, so a block counts by whether any try took
     private fun failedParts(plain: String): Int {
         val written = HashSet<String>()
         val refused = HashSet<String>()
         var unnumbered = 0
+        unnumbered += plain.lineSequence().count { "failed to write block" in it }
         plain.lineSequence().forEach { line ->
             val failed = failedPart.containsMatchIn(line)
             val block = tableRow.find(line.trim())?.groupValues?.get(1)
@@ -50,7 +56,7 @@ object CommandVerdict {
             !ok || "Can't " in plain -> Verdict("The write failed. The reason is in the output.", false)
             // a block that was skipped, or never answered for, has no row that says so
             "Skipping," in plain || "command execution time out" in plain ||
-                "Dump file ends before" in plain -> Verdict(
+                "Dump file ends before" in plain || leftOut.containsMatchIn(plain) -> Verdict(
                 "Not all of the card may have been written. Read it back to check; the output says what was left.",
                 false
             )
