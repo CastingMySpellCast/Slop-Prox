@@ -76,7 +76,7 @@ enum class Page(
     FIRMWARE("Firmware", R.drawable.ic_memory, Place.Under(TOOLS, "Reader"), "Flash bootloader and firmware images",
         content = { FirmwarePage(it) }),
     PASSPORT("Passport", R.drawable.ic_badge, Place.Under(TOOLS, "Reader"), "Read an e-passport chip and check its signature",
-        scrolls = false, content = { PassportPage(it.model) }),
+        scrolls = false, content = { PassportPage(it) }),
     PHONE_NFC("Phone NFC", R.drawable.ic_nfc, Place.Under(TOOLS, "This phone"),
         "Read, clone and emulate tags without a Proxmark", whileBusy = true, content = { PhoneNfcScreen(it) }),
 

@@ -38,6 +38,27 @@ object SampleTraceLibrary {
             .toList()
     }
 
+    /** The protocol `trace list -t` reads this capture as, going by upstream's file names. */
+    fun protocol(trace: SampleTrace): String? {
+        if (trace.kind != SampleTraceKind.PROTOCOL) return null
+        val path = trace.relativePath.lowercase()
+        val name = path.substringAfterLast('/')
+        return PROTOCOLS.firstOrNull { (marker, _) -> marker in name }?.second
+            ?: PROTOCOLS.firstOrNull { (marker, _) -> marker in path }?.second
+            ?: "14a".takeIf { name.startsWith("hf_14a") || name.startsWith("hf_visa") }
+    }
+
+    /** Loads the capture and, for protocol traffic, prints it decoded. */
+    fun openCommand(trace: SampleTrace): String =
+        loadCommand(trace) + (protocol(trace)?.let { "; trace list -1 -t $it" } ?: "")
+
+    private val PROTOCOLS = listOf(
+        "iclass" to "iclass", "seos" to "seos", "mfdes" to "des", "desfire" to "des", "mfp" to "mfp",
+        "mifare" to "mf", "hf_mf_" to "mf", "cryptorf" to "cryptorf", "14b" to "14b", "hf_15" to "15",
+        "7816" to "7816", "hitags" to "hts", "hitag_crypto" to "ht2", "ht2" to "ht2",
+        "14a" to "14a", "ictel" to "14a"
+    )
+
     /** `trace load` for a protocol capture, `data load` for a raw analog signal file — the two
      *  loaders upstream's own traces/README.md documents for `.trace` and `.pm3` respectively.
      *  Quotes the path when it has whitespace: cliparser's `-f` honors a quoted argument (unlike

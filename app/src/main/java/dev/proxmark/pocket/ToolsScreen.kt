@@ -134,6 +134,10 @@ fun ColumnScope.ToolsScreen(
     }
 
     val listState = rememberLazyListState()
+    // a notice sits at the top of the list, so go there when one arrives
+    LaunchedEffect(model.vaultNotice) {
+        if (model.vaultNotice != null && category == ToolCategory.VAULT) listState.animateScrollToItem(0)
+    }
     // To the top for another category or search, not again when the page is rebuilt around the same one.
     val shown = "${category.name}|${model.toolSearch}"
     var scrolledFor by rememberSaveable { mutableStateOf(shown) }
@@ -352,7 +356,7 @@ fun ColumnScope.ToolsScreen(
                         )
                     }
                     sampleTraceItems(model.sampleTraces) { sample ->
-                        model.runTerminalCommand(dev.proxmark.pocket.tools.SampleTraceLibrary.loadCommand(sample), switchToTerminal = true)
+                        model.runTerminalCommand(dev.proxmark.pocket.tools.SampleTraceLibrary.openCommand(sample), switchToTerminal = true)
                     }
                 }
 

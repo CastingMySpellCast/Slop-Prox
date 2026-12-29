@@ -31,13 +31,16 @@ data class ProxmarkHardwareTelemetry(
     val hfMv: Int? = null,
     /** The client's own judgement in `hw tune`: ok, marginal or unusable. */
     val lfVerdict: String? = null,
-    val hfVerdict: String? = null
+    val hfVerdict: String? = null,
+    /** The voltages of the last `hw tune`. A live tune reads with a card on the antenna, so it is no health check. */
+    val lfTuneMv: Int? = null,
+    val hfTuneMv: Int? = null
 ) {
     val lfGrade: AntennaGrade
-        get() = grade(lfVerdict, lf125Mv)
+        get() = grade(lfVerdict, lfTuneMv)
 
     val hfGrade: AntennaGrade
-        get() = grade(hfVerdict, hfMv)
+        get() = grade(hfVerdict, hfTuneMv)
 
     private fun grade(verdict: String?, mv: Int?): AntennaGrade = when {
         verdict == "marginal" || verdict == "unusable" -> AntennaGrade.WEAK
@@ -136,9 +139,9 @@ object HardwareTelemetryParser {
         // `hw tune`: "125.00 kHz ........... 29.85 V"
         fun millivolts(re: Regex): Int? =
             re.find(text)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { (it * 1000.0).roundToInt() }
-        millivolts(upstreamLf125Re)?.let { next = next.copy(lf125Mv = it) }
+        millivolts(upstreamLf125Re)?.let { next = next.copy(lf125Mv = it, lfTuneMv = it) }
         millivolts(upstreamLf134Re)?.let { next = next.copy(lf134Mv = it) }
-        millivolts(upstreamHfRe)?.let { next = next.copy(hfMv = it) }
+        millivolts(upstreamHfRe)?.let { next = next.copy(hfMv = it, hfTuneMv = it) }
         upstreamLfOptRe.find(text)?.let { m ->
             next = next.copy(lfOptimalKhz = "${m.groupValues[2]} V @ ${m.groupValues[1]} kHz")
         }
@@ -146,9 +149,8 @@ object HardwareTelemetryParser {
         // The last reading of a live `lf tune` / `hf tune` also goes into the meters
         val live = if (TuneStreamParser.isLiveTune(command)) TuneStreamParser.extractReadings(rawOutput).lastOrNull() else null
         if (live != null) {
-            // a verdict of an earlier `hw tune` says nothing about this reading
-            next = if (lowerCommand(command).startsWith("hf")) next.copy(hfMv = live.mv, hfVerdict = null)
-            else next.copy(lf125Mv = live.mv, lfVerdict = null)
+            next = if (lowerCommand(command).startsWith("hf")) next.copy(hfMv = live.mv)
+            else next.copy(lf125Mv = live.mv)
         }
 
         return next

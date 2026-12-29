@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.proxmark.pocket.tools.ActionInput
 import dev.proxmark.pocket.tools.DumpKind
@@ -167,13 +168,21 @@ private fun VaultActionDialog(
         title = { Text(if (action.writesCard) "${action.label}?" else action.label) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (action.writesCard) {
+                    Text(
+                        "This overwrites whichever card is on the antenna. To keep the original, take it off " +
+                            "and put the card you want to write there.",
+                        style = typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
                 action.note?.let { Text(it, style = typography.bodySmall) }
                 action.inputs.forEach { input ->
                     ActionInputField(input, values[input.id]) { set(input.id, it) }
                 }
                 warnings.forEach { Text(it, style = typography.bodySmall, color = colorScheme.error) }
                 Text(
-                    preview ?: "Complete the fields above.",
+                    preview ?: missing(action, values),
                     style = typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
                     color = if (preview == null) colorScheme.error else colorScheme.onSurfaceVariant
@@ -196,6 +205,19 @@ private fun VaultActionDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+}
+
+/** Why there is no command yet. */
+private fun missing(action: VaultAction, values: Map<String, String>): String {
+    val badHex = action.inputs.filterIsInstance<ActionInput.Hex>().firstOrNull { input ->
+        val typed = values[input.id]?.replace(" ", "").orEmpty()
+        typed.isNotEmpty() && (typed.length / 2 !in input.byteLengths || typed.length % 2 != 0 ||
+            typed.any { it.digitToIntOrNull(16) == null })
+    }
+    if (badHex != null) {
+        return "${badHex.label}: enter ${badHex.byteLengths.sorted().joinToString(" or ") { "${it * 2}" }} hex characters."
+    }
+    return action.problem(values) ?: "Complete the fields above."
 }
 
 @Composable
