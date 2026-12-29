@@ -131,11 +131,15 @@ object DumpInterop {
         val blocks = mutableListOf<Pair<Int, String>>()
         val pages = mutableListOf<Pair<Int, String>>()
         var pagesTotal = 0
+        var pagesRead: Int? = null
 
         for (rawLine in text.lineSequence()) {
             val line = rawLine.trim()
             if (line.startsWith("Pages total:", ignoreCase = true)) {
                 pagesTotal = line.substringAfter(':').trim().toIntOrNull() ?: 0
+            }
+            if (line.startsWith("Pages read:", ignoreCase = true)) {
+                pagesRead = line.substringAfter(':').trim().toIntOrNull()?.takeIf { it >= 0 }
             }
             val m = rowRe.matchEntire(line) ?: continue
             val idx = m.groupValues[2].toIntOrNull()?.takeIf { it in 0..4095 } ?: continue
@@ -156,7 +160,10 @@ object DumpInterop {
         }
         if (pages.isNotEmpty()) {
             val count = maxOf(pages.maxOf { it.first } + 1, pagesTotal.coerceAtMost(256))
-            return assemble(pages, 4, count)
+            val dump = assemble(pages, 4, count) ?: return null
+            // Flipper reads from page 0 on and writes zeros for the rest
+            val read = pagesRead?.takeIf { it < count } ?: return dump
+            return ParsedDump(dump.bytes, dump.unknown + (read * 4 until count * 4))
         }
         return null
     }
@@ -511,8 +518,16 @@ object DumpInterop {
                         appendLine("Tearing $i: ${DumpInspector.hexCompact(header, at + 3, 1)}")
                     }
                     appendLine("Pages total: ${s.pageCount}")
-                    appendLine("Pages read: ${(0 until s.pageCount).count { p -> (p * 4 until p * 4 + 4).none { it in unknown } }}")
-                    for (p in 0 until s.pageCount) appendLine("Page $p: ${row(p * 4, 4)}")
+                    // Flipper loads only hex here, so what was not read is said by the count alone: the pages
+                    // from the first gap on count as unread
+                    val read = (0 until s.pageCount).takeWhile { p -> (p * 4 until p * 4 + 4).none { it in unknown } }.size
+                    appendLine("Pages read: $read")
+                    for (p in 0 until s.pageCount) {
+                        val hex = (p * 4 until p * 4 + 4).joinToString(" ") {
+                            if (it in unknown) "00" else "%02X".format(bytes[it].toInt() and 0xFF)
+                        }
+                        appendLine("Page $p: $hex")
+                    }
                     appendLine("Failed authentication attempts: 0")
                 }.trimEnd()
             }
