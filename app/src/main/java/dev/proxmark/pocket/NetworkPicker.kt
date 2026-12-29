@@ -64,7 +64,8 @@ internal fun NetworkPickerFields(model: PocketModel) {
     )
     if (protocol == NetworkProtocol.TCP) Note(
         "Proxmark5 wireless module: connect by USB once and run pm5 bwm wifi on --ssid <network> --pwd <password> " +
-            "in Commands. The reader joins your network, and pm5 bwm wifi status shows its address.",
+            "in Terminal. Put quotes around a name or password with spaces, as in --ssid \"My Home\". " +
+            "The reader joins your network, and pm5 bwm wifi status shows its address.",
         Modifier.padding(bottom = 10.dp)
     )
     AddressField(model.tcpHost, "Host or IP address", "192.168.1.50") { model.tcpHost = it }

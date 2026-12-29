@@ -309,8 +309,7 @@ private fun ConnectionChip(app: AppScope, cramped: Boolean) {
     if (disconnecting) ConfirmDisconnect(model) { disconnecting = false }
     val connect = {
         if (!model.connected) app.connect()
-        // a firmware write cannot be disconnected
-        else if (!model.flashing) disconnecting = true
+        else disconnecting = true
     }
     val waiting = model.listening != null
     val label = when {

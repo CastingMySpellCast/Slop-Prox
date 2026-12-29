@@ -2623,6 +2623,12 @@ class SessionController(
         failedAttempt = ConnectAttempt(TransportKind.USB_OTG, firmwareHelp = false, retry = retry)
     }
 
+    /** What was typed cannot be connected to; [retry] goes back to where it was typed. */
+    fun addressRefused(message: String, retry: () -> Unit) {
+        connectFailed(message)
+        failedAttempt = ConnectAttempt(TransportKind.WIFI_TCP, firmwareHelp = false, retry = retry)
+    }
+
     fun connectFailed(message: String) {
         failedAttempt = null
         connectError = message
