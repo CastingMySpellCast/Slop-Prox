@@ -35,6 +35,9 @@ import dev.proxmark.pocket.tools.TagWorkflowEngine
 import dev.proxmark.pocket.tools.ToolCatalog
 import dev.proxmark.pocket.tools.ToolCategory
 import java.io.File
+import dev.proxmark.pocket.tools.ScriptLibrary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun ColumnScope.ToolsScreen(
@@ -341,7 +344,7 @@ fun ColumnScope.ToolsScreen(
                         )
                     }
                 }
-                hostToolItems(model.hostToolNames) { tool -> hostBinary = tool.binary }
+                hostToolItems(model.hostToolNames, model.hostToolsListed) { tool -> hostBinary = tool.binary }
 
                 if (model.sampleTraces.isNotEmpty()) {
                     item(key = "sample_traces_hdr", contentType = "header") {
@@ -714,6 +717,10 @@ internal fun LazyListScope.scriptsItems(
         key = { _, name -> "${prefix}_$name" },
         contentType = { _, _ -> "script_row" }
     ) { idx, name ->
+        val context = LocalContext.current
+        val about by produceState("", name) {
+            value = withContext(Dispatchers.IO) { ScriptLibrary.describe(context, name) }
+        }
         Surface(
             onClick = { onSelect(name) },
             shape = groupShape(idx, scripts.size),
@@ -728,14 +735,24 @@ internal fun LazyListScope.scriptsItems(
                     .padding(horizontal = 15.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    name,
-                    Modifier.weight(1f),
-                    fontFamily = FontFamily.Monospace,
-                    style = typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        name,
+                        fontFamily = FontFamily.Monospace,
+                        style = typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (about.isNotEmpty()) {
+                        Text(
+                            about,
+                            style = typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 Symbol(R.drawable.ic_play_arrow, tint = colorScheme.primary)
             }
         }

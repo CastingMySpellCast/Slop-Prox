@@ -5,7 +5,8 @@ enum class HostToolFamily(val title: String) {
     MIFARE_CLASSIC("MIFARE Classic key recovery"),
     MIFARE_OTHER("MIFARE Ultralight / DESFire brute-force"),
     CRYPTORF("CryptoRF"),
-    HITAG2("Hitag2")
+    HITAG2("Hitag2"),
+    HELPERS("Programs the scripts use")
 }
 
 data class HostToolParam(
@@ -17,7 +18,13 @@ data class HostToolParam(
     val multiToken: Boolean = false,
     /** A literal argv token (e.g. "-u") emitted right before the field's value, for a getopt-style tool. */
     val flag: String? = null
-)
+) {
+    val isHex: Boolean get() = "hex" in placeholder
+
+    /** [raw] without the spaces or colons hex is often written with: the tools stop at the first. */
+    fun packed(raw: String): String =
+        if (isHex && !multiToken) raw.filterNot { it.isWhitespace() || it == ':' } else raw
+}
 
 /**
  * One bundled native host tool (built by native/build.py's `_tools()`, run as `lib<binary>.so`
@@ -33,12 +40,28 @@ data class HostTool(
     val summary: String,
     val usage: String,
     val params: List<HostToolParam> = emptyList(),
-    val notes: String? = null
+    val notes: String? = null,
+    /** What running it costs, asked about before it starts. */
+    val runWarning: String? = null,
+    /** A freeform tool that must not be started empty, such as a shell, which would wait for input. */
+    val needsArguments: Boolean = false
 ) {
     val freeform: Boolean get() = params.isEmpty()
 
     fun missingRequired(values: Map<String, String>): Boolean =
-        !freeform && params.any { it.required && values[it.id].isNullOrBlank() }
+        if (freeform) needsArguments && values["args"].isNullOrBlank()
+        else params.any { it.required && values[it.id].isNullOrBlank() }
+
+    /** Hex fields holding something else, which the tool would read as a shorter or different number. */
+    fun problems(values: Map<String, String>): List<String> = params.filter { it.isHex }.mapNotNull { p ->
+        val value = p.packed(values[p.id].orEmpty().trim())
+        val words = if (p.multiToken) value.split(Regex("\\s+")) else listOf(value)
+        val wrong = value.isNotEmpty() && words.any { word ->
+            val digits = word.removePrefix("0x").removePrefix("0X")
+            digits.isEmpty() || digits.any { it !in "0123456789abcdefABCDEF" }
+        }
+        "${p.label} takes hex digits only (0-9, A-F)".takeIf { wrong }
+    }
 
     /**
      * Builds the argv for `runTool`: ordered field values for a fixed-shape tool (dropping a
@@ -51,7 +74,7 @@ data class HostTool(
         }
         val tokens = mutableListOf<String>()
         for (param in params) {
-            val raw = values[param.id].orEmpty().trim()
+            val raw = param.packed(values[param.id].orEmpty().trim())
             if (raw.isEmpty()) {
                 if (param.required) break else continue
             }
@@ -304,6 +327,8 @@ object HostToolCatalog {
             title = "ht2crack2buildtable",
             summary = "Hitag2 key recovery (crack2 method): builds the precomputed rainbow-style table under table/ and sorted/ in the working directory.",
             usage = "ht2crack2buildtable",
+            runWarning = "This needs about 13 GB of memory and 1.5 TB of free storage, far more than a phone has. " +
+                "It would fill the phone's storage before Android stops it.",
             notes = "Needs roughly 1.5 TB of free storage and about a day to finish \u2014 not practical on a phone. Build it on a desktop and copy only the finished sorted/ folder into the workspace to use with ht2crack2search."
         ),
         HostTool(
@@ -317,7 +342,8 @@ object HostToolCatalog {
                 HostToolParam("uid", "UID", "hex, optionally 0x-prefixed"),
                 HostToolParam("nr", "nR", "hex, optionally 0x-prefixed")
             ),
-            notes = "Needs the sorted/ table from ht2crack2buildtable in the working directory."
+            notes = "Needs the sorted/ table from ht2crack2buildtable in the working directory. The table is too large to " +
+                "build or import on a phone."
         ),
         HostTool(
             binary = "ht2crack2gentest",
@@ -338,7 +364,8 @@ object HostToolCatalog {
                 HostToolParam("uid", "UID", "hex, optionally 0x-prefixed"),
                 HostToolParam("nr", "nR", "hex, optionally 0x-prefixed")
             ),
-            notes = "Needs the sorted/ table from ht2crack2buildtable in the working directory."
+            notes = "Needs the sorted/ table from ht2crack2buildtable in the working directory. The table is too large to " +
+                "build or import on a phone."
         ),
         HostTool(
             binary = "ht2crack3",
@@ -404,9 +431,18 @@ object HostToolCatalog {
         notes = "This app does not pin exact flags for $binary; type raw arguments below, same as at a command line."
     )
 
+    /** Not recovery tools of their own: interpreters and OCR that bundled scripts start. */
+    private val helpers = mapOf(
+        "awk" to "Text processing, used by some scripts.",
+        "bash" to "Shell, used by some scripts. It takes a script file here; there is no prompt to type into.",
+        "tesseract" to "Reads text from pictures, used by some scripts."
+    )
+
     private val byBinary = known.associateBy { it.binary }
 
     /** Looks up a tool by its bundled binary name, from [Pm3Engine.toolNames] or [Pm3Launcher].
      *  Always returns something runnable, even for a name this catalog has never seen. */
-    fun forBinary(name: String): HostTool = byBinary[name] ?: generic(name, HostToolFamily.MIFARE_OTHER, "Bundled native helper tool.")
+    fun forBinary(name: String): HostTool = byBinary[name]
+        ?: helpers[name]?.let { generic(name, HostToolFamily.HELPERS, it).copy(needsArguments = true) }
+        ?: generic(name, HostToolFamily.MIFARE_OTHER, "Bundled native helper tool.")
 }

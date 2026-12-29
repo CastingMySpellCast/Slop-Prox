@@ -92,9 +92,11 @@ internal fun tesseract(launcher: Pm3Launcher, image: File): String {
         100, mapOf("TESSDATA_PREFIX" to File(launcher.shareDir, "tessdata").absolutePath)
     )
     thread(isDaemon = true) { runCatching { process.inputStream.use { it.readBytes() } } }
-    if (!process.waitFor(30, TimeUnit.SECONDS)) {
+    // a cancel interrupts the wait, and the tool must not run on
+    try {
+        if (!process.waitFor(30, TimeUnit.SECONDS)) throw IOException("The text recognition took too long.")
+    } finally {
         process.destroy()
-        throw IOException("The text recognition took too long.")
     }
     val output = File(base.path + ".txt")
     if (!output.isFile) throw IOException("The text recognition failed.")

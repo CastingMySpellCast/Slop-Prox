@@ -366,7 +366,13 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var pyScripts by mutableStateOf<List<String>>(emptyList())
         private set
     var hostToolNames by mutableStateOf<List<String>>(emptyList())
+        internal set
+    /** False until the list has been read, so an empty one is not taken for "none". */
+    var hostToolsListed by mutableStateOf(false)
         private set
+    /** The host tool last started and where its output begins, so its sheet can be reopened. */
+    var lastHostRun: Pair<String, Long>? = null
+        internal set
     var sampleTraces by mutableStateOf<List<dev.proxmark.pocket.tools.SampleTrace>>(emptyList())
         private set
     var savedDumps by mutableStateOf<List<String>>(emptyList())
@@ -495,6 +501,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             cmdScripts = snap.cmd
             pyScripts = snap.py
             hostToolNames = snap.tools
+            hostToolsListed = true
             sampleTraces = snap.samples
             savedDumps = snap.dumps
             savedKeys = snap.keys
@@ -1627,6 +1634,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
      */
     fun runHostTool(binary: String, args: List<String>) {
         if (busy) return
+        lastHostRun = binary to outputTotalChars
         controller.runHostTool(binary, args, ::log)
     }
 

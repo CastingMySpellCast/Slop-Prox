@@ -87,8 +87,13 @@ object PlatformAdvisor {
         val last = byId[remembered]
         fun only(id: String) = id.takeIf { it in byId }
         return when {
-            traits.isPm5 -> last?.takeIf { it.isPm5 && ("bwm" in it.id) == traits.hasBwm }?.id
-                ?: only(if (traits.hasBwm) "pm5-bwm" else "pm5")
+            // the iCS Decoder module is not reported, so only the build flashed last knows of it
+            traits.isPm5 -> last?.takeIf {
+                it.isPm5 && ("bwm" in it.id) == traits.hasBwm && (!traits.hasSmartcard || "smartcard" in it.id)
+            }?.id ?: run {
+                val modules = listOfNotNull("bwm".takeIf { traits.hasBwm }, "smartcard".takeIf { traits.hasSmartcard })
+                only((listOf("pm5") + modules).joinToString("-")) ?: only(if (traits.hasBwm) "pm5-bwm" else "pm5")
+            }
             traits.isRdv4 -> only(if (traits.hasBtAddon) "rdv4-bt" else "rdv4")
             icopyxClient || traits.fpga == ReaderTraits.Fpga.ICOPYX -> only(FirmwarePlanner.ICOPYX)
             traits.fpga == ReaderTraits.Fpga.ULTIMATE -> only(ULTIMATE)

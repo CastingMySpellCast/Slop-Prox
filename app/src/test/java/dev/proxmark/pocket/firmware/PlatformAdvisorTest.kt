@@ -33,6 +33,20 @@ class PlatformAdvisorTest {
         PlatformAdvisor.suggest(traits, platforms, icopyx, remembered)
 
     @Test
+    fun aProxmark5ThatReportsASmartCardModuleKeepsIt() {
+        val all = listOf("pm5", "pm5-bwm", "pm5-smartcard", "pm5-bwm-smartcard", "pm5-icsd", "pm5-icsd-smartcard")
+            .map { FirmwarePlatform(it, it) }
+        fun pick(bwm: Boolean, remembered: String? = null) = PlatformAdvisor.suggest(
+            ReaderTraits(connected = true, isPm5 = true, hasBwm = bwm, hasSmartcard = true), all, false, remembered
+        )
+        assertEquals("pm5-smartcard", pick(bwm = false))
+        assertEquals("pm5-bwm-smartcard", pick(bwm = true))
+        assertEquals("pm5-icsd-smartcard", pick(bwm = false, remembered = "pm5-icsd-smartcard"))
+        // the build flashed last lacked the module the reader now reports
+        assertEquals("pm5-smartcard", pick(bwm = false, remembered = "pm5-icsd"))
+    }
+
+    @Test
     fun readsTheReaderFromHwVersion() {
         val traits = traits()
         assertEquals(true, traits.isRdv4)
