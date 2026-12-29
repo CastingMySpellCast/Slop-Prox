@@ -30,6 +30,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.proxmark.pocket.R
+import dev.proxmark.pocket.ui.Action
+import dev.proxmark.pocket.ui.Space
 import dev.proxmark.pocket.ui.Corner
 import dev.proxmark.pocket.ui.Panel
 import dev.proxmark.pocket.ui.Symbol
@@ -68,9 +70,16 @@ internal fun ColumnScope.ViewerScreen() {
     val theme = if (surfaceColor.luminance() < .5f) "dark" else "light"
     var fragment by rememberSaveable { mutableStateOf("") }
     var unavailable by remember { mutableStateOf(false) }
+    var stopped by remember { mutableStateOf(false) }
     if (unavailable) {
         Text("The 3D viewer is unavailable. Check that Android System WebView is enabled and up to date.",
             Modifier.padding(24.dp), style = typography.bodyLarge)
+    } else if (stopped) {
+        // Android ends the page's process when memory runs short, and a new one starts fine
+        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(Space.gap)) {
+            Text("The 3D view stopped, often because the phone was low on memory.", style = typography.bodyLarge)
+            Action("Try again") { stopped = false }
+        }
     } else key(theme) {
         AndroidView(
             modifier = Modifier.fillMaxWidth().weight(1f),
@@ -93,7 +102,7 @@ internal fun ColumnScope.ViewerScreen() {
                         javaScriptEnabled = true
                     }
                     webViewClient = ViewerAssets(context.assets,
-                        rememberCamera = { fragment = it }, onFailure = { unavailable = true })
+                        rememberCamera = { fragment = it }, onFailure = { stopped = true })
                     val saved = if (fragment.isEmpty()) "" else "#$fragment"
                     loadUrl("$ORIGIN$PAGE?theme=$theme$saved")
                 } ?: View(context)
