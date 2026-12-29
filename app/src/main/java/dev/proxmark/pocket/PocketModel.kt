@@ -94,6 +94,8 @@ data class LastConnection(
     }
 }
 
+private const val BLUETOOTH_OFF = "Bluetooth is off. Turn it on in Bluetooth settings."
+
 /**
  * UI ViewModel coordinating navigation, pickers, Vault, Tag Wallet, History, and Terminal QoL,
  * while delegating hardware connections and long-running RF/flash execution to the process-scoped
@@ -267,6 +269,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var error: String?
         get() = controller.error
         set(value) { controller.error = value }
+    val unlinkedError get() = controller.unlinkedError
     val connectError get() = controller.connectError
     fun connectFailed(message: String) = controller.connectFailed(message)
 
@@ -451,7 +454,16 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 val lua = if (reloadScripts) Pm3Resources.listLuaScripts(app) else existingLua
                 val cmd = if (reloadScripts) Pm3Resources.listCmdScripts(app) else existingCmd
                 val py = if (reloadScripts) Pm3Resources.listPyScripts(app) else existingPy
-                val tools = if (reloadScripts || existingTools.isEmpty()) session.toolNames() else existingTools
+                // fails when the bundled client cannot be unpacked, which the controller reports
+                val tools = if (reloadScripts || existingTools.isEmpty()) {
+                    try {
+                        session.toolNames()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        existingTools
+                    }
+                } else existingTools
                 val samples = if (reloadScripts || existingSamples.isEmpty()) {
                     dev.proxmark.pocket.tools.SampleTraceLibrary.list(app)
                 } else {
@@ -659,7 +671,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun openVaultFile(file: File) {
         if (!file.isFile) {
-            actionFailed("${file.name} is no longer on this phone.")
+            actionFailed(
+                if (demo) "The demo saves no files, so there is nothing to open."
+                else "${file.name} is no longer on this phone."
+            )
             return
         }
         val base = Pm3Resources.pm3Dir(getApplication())
@@ -1048,6 +1063,12 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun showDevices(initialTab: PickerTab? = null) {
+        // the way back to a wait for a reader that the sheet was closed over
+        if (listening != null) {
+            pickerTab = PickerTab.TCP
+            picker = Picker.PAIRED
+            return
+        }
         if (connected || busy) return
         refreshUsbDevices()
         val chosen = initialTab ?: when {
@@ -1066,7 +1087,12 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun startBleScanning() {
         stopBleScanning()
-        if (!controller.radio.available() || !controller.radio.enabled() || !bleScanPermitted()) return
+        if (!controller.radio.available() || !bleScanPermitted()) return
+        if (!controller.radio.enabled()) {
+            bleDevices = emptyList()
+            bleError = BLUETOOTH_OFF
+            return
+        }
         bleDevices = emptyList()
         bleScanning = true
         val scan = bleScan
@@ -1100,6 +1126,11 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun refresh() {
         refreshUsbDevices()
         if (picker != Picker.NONE && pickerTab == PickerTab.CLASSIC) refreshClassicDevices()
+        // Bluetooth switched off under a scan stops it, and switched on again it starts
+        if (picker != Picker.NONE && pickerTab == PickerTab.BLE && bleScanPermitted()) {
+            val on = runCatching { controller.radio.enabled() }.getOrDefault(false)
+            if (!on && bleError != BLUETOOTH_OFF || on && bleError == BLUETOOTH_OFF) startBleScanning()
+        }
         // Android may end no GATT connection when Bluetooth is switched off, so BLE is checked here too
         if (peer != null && transport == TransportKind.BLUETOOTH_CLASSIC ||
             hardwareConnected && transport == TransportKind.BLE
@@ -1217,7 +1248,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
         listenPort = port.toString()
         prefs.edit().putString("listen_port", listenPort).apply()
-        dismissPicker()
+        stopBleScanning()
+        // the Wi-Fi tab shows where the reader has to connect to, and the way to give up
+        pickerTab = PickerTab.TCP
+        picker = Picker.PAIRED
         controller.listenForReader(port, ::log)
     }
 
@@ -1500,7 +1534,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     /** Asks before [images] are written. Returns why they cannot be flashed, or null. */
     fun offerFlash(images: List<StagedImage>, unlockBootloader: Boolean, force: Boolean): String? {
-        if (busy || images.isEmpty()) return null
+        if (images.isEmpty()) return null
+        // busy since the picker opened: the choice must not vanish without a word
+        if (busy) return "The app is busy. Choose the files again when the current command has finished."
         flashRefusal()?.let { return it }
         val job = FlashJob(
             FlashSource.Files(images), FlashOptions(unlockBootloader, force),
