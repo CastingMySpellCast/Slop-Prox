@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.nfc.NfcAdapter
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
@@ -255,5 +256,73 @@ class PhoneNfcSheetFindingsTest {
         press("Continue")
         assertFalse(readerArmed)
         assertTrue((ui.runOnIdle { model.activePhoneNfcTask } as PhoneNfcTask.WriteMifareClassic).writeTrailers)
+    }
+
+    @Test fun aWaitingReadSaysWhatAPhoneCannotRead() {
+        open(PhoneNfcTask.Identify)
+        assertTrue(exists("125 kHz"))
+        assertTrue(exists("back of the phone"))
+    }
+
+    @Test fun theLinkWriterHasNothingToWriteUntilAnAddressIsTyped() {
+        suite()
+        press("Write NDEF Tag (URL / Text / Wi-Fi)")
+        ui.onNodeWithText("Continue").assertIsNotEnabled()
+        assertFalse(exists("proxmark.org/"))
+        assertFalse(exists("Finish the address."))
+    }
+
+    @Test fun tappingTheChosenTypeKeepsWhatWasTyped() {
+        suite()
+        press("Write NDEF Tag (URL / Text / Wi-Fi)")
+        press(NdefDraftKind.TEXT.label)
+        ui.onNode(hasSetTextAction()).performTextReplacement("badge 42")
+        press(NdefDraftKind.TEXT.label)
+        assertTrue(exists("badge 42"))
+    }
+
+    @Test fun noSheetShowsBackticks() {
+        suite()
+        press("MIFARE Classic Dict Dump")
+        assertFalse(exists("`"))
+    }
+
+    @Test fun theEmulatorSheetShowsNoBackticks() {
+        suite()
+        press("Phone HCE Tag & HF Reader Probe")
+        assertFalse(exists("`"))
+    }
+
+    @Test fun afterStartingEmulationThePageSaysWhatToDo() {
+        suite()
+        press("Phone HCE Tag & HF Reader Probe")
+        press("Start HCE Emulation")
+        ui.onNodeWithText("Hold the back of this phone", substring = true).assertIsDisplayed()
+    }
+
+    @Test fun anotherWriteOverTheSameCardIsAskedFor() {
+        open(writeTask)
+        press("Start writing")
+        finish(PhoneNfcOpResult(ok = false, headline = "Same UID", logText = "[!] same\n", sameCard = true))
+        press("Write over it anyway")
+        assertTrue((ui.runOnIdle { model.phoneNfcSheet!!.task } as PhoneNfcTask.WriteMifareClassic).allowSameCard)
+        assertFalse(readerArmed)
+    }
+
+    @Test fun aReadCanBeKeptCopiedAndOpened() {
+        val scan = dev.proxmark.pocket.PhoneNfcScanResult(
+            "04 11 22 33 44 55 66", "04112233445566", "00 44", "00", listOf("NfcA"), "NTAG215", "https://example.com/x"
+        )
+        open(PhoneNfcTask.Identify)
+        val result = PhoneNfcOpResult(ok = true, headline = "NTAG215", logText = "[+] read\n", scan = scan)
+        ui.runOnIdle { model.ingestPhoneNfcOpResult(result, PhoneNfcTask.Identify) }
+        finish(result)
+        press("Copy text")
+        val clipboard = ui.activity.getSystemService(android.content.ClipboardManager::class.java)
+        assertEquals("https://example.com/x", clipboard.primaryClip!!.getItemAt(0).text.toString())
+        press("Open link")
+        assertEquals("https://example.com/x", shadowOf(ui.activity).nextStartedActivity.dataString)
+        press("Save to Cards")
+        ui.runOnIdle { assertTrue(model.savedTags.any { it.uidOrId.replace(" ", "") == "04112233445566" }) }
     }
 }

@@ -69,7 +69,9 @@ sealed interface PhoneNfcTask {
         /** Byte offsets of [dumpBytes] that the source file marked as never read. */
         val unknown: Set<Int> = emptySet(),
         /** Also write trailers that lock the keys or access bits for good. */
-        val allowIrreversible: Boolean = false
+        val allowIrreversible: Boolean = false,
+        /** Write even though the target already has the source's UID. */
+        val allowSameCard: Boolean = false
     ) : PhoneNfcTask {
         override val title = if (writeBlock0Cuid) "Clone MIFARE → Gen2/CUID" else "Write MIFARE Dump"
         override val instruction = if (writeBlock0Cuid) {
@@ -92,7 +94,9 @@ sealed interface PhoneNfcTask {
         /** Byte offsets of [dumpBytes] that the source file marked as never read. */
         val unknown: Set<Int> = emptySet(),
         /** The source's `mfu_dump_t` header, when [dumpBytes] does not start with it; it names the source chip. */
-        val mfuHeader: ByteArray? = null
+        val mfuHeader: ByteArray? = null,
+        /** Write even though the target already has the source's UID. */
+        val allowSameCard: Boolean = false
     ) : PhoneNfcTask {
         override val title = "Write NTAG / Ultralight"
         override val instruction = "Place a blank or unlocked NTAG / Ultralight tag steady against your phone’s NFC antenna."
@@ -136,7 +140,9 @@ data class PhoneNfcOpResult(
     /** What the person can do now, in plain words. */
     val nextStep: String? = null,
     /** The tag refused the password, so the same attempt must not be offered again. */
-    val passwordRejected: Boolean = false
+    val passwordRejected: Boolean = false,
+    /** Nothing was written because the tag already has the source's UID; the person may insist. */
+    val sameCard: Boolean = false
 )
 
 /**
@@ -208,10 +214,10 @@ object PhoneNfcOperations {
         val gone = error is CardGone || error is TagLostException || error is SecurityException
         return PhoneNfcOpResult(
             ok = false,
-            headline = if (gone) "Card moved off the antenna. Hold it steady and retry." else "NFC Error",
+            headline = if (gone) "Card moved off the antenna. Hold it steady and retry." else "The phone could not talk to the tag",
             logText = "[-] ${error.message ?: error::class.java.simpleName}\n",
             tagLost = gone,
-            nextStep = HOLD_STILL
+            nextStep = if (gone) HOLD_STILL else "$HOLD_STILL If it keeps failing, turn NFC off and on."
         )
     }
 
@@ -462,6 +468,9 @@ object PhoneNfcOperations {
                 logText = "[-] Target tag does not support Android MifareClassic writes.\n",
                 scan = scan
             )
+        if (!task.allowSameCard && sameCard(classicSourceUid(task.dumpBytes, task.unknown), tag.id)) {
+            return sameCardOutcome(scan)
+        }
         val dictDir = File(pm3Dir, "dictionaries").apply { mkdirs() }
         val plan = ClassicWritePlan(
             dump = task.dumpBytes,
@@ -480,6 +489,28 @@ object PhoneNfcOperations {
 
         return classicWriteOutcome(scan, task, report)
     }
+
+    /** The UID block 0 of a MIFARE Classic dump holds, or null when it was not read. */
+    internal fun classicSourceUid(dump: ByteArray, unknown: Set<Int>): ByteArray? =
+        if (dump.size < 16 || (0 until 8).any { it in unknown }) null
+        else dev.proxmark.pocket.tools.DumpInspector.mifareIdentity(dump.copyOf(16))?.uid
+
+    /** The 7-byte UID in pages 0..1 of an Ultralight / NTAG dump, without the check byte. */
+    internal fun type2SourceUid(pages: ByteArray, unknown: Set<Int>): ByteArray? =
+        if (pages.size < 8 || (0 until 8).any { it in unknown }) null
+        else pages.copyOfRange(0, 3) + pages.copyOfRange(4, 8)
+
+    internal fun sameCard(source: ByteArray?, target: ByteArray): Boolean =
+        source != null && source.any { it.toInt() != 0 } && source.contentEquals(target)
+
+    internal fun sameCardOutcome(scan: PhoneNfcScanResult) = PhoneNfcOpResult(
+        ok = false,
+        headline = "This tag has the same UID as the source. Nothing was written.",
+        logText = "[!] Target UID ${scan.uidHex} is the source's UID: it is the original, or a copy made earlier.\n",
+        scan = scan,
+        nextStep = "To make a new copy, use a blank one. To change this very tag, choose Write over it anyway.",
+        sameCard = true
+    )
 
     internal fun classicWriteOutcome(
         scan: PhoneNfcScanResult,
@@ -665,9 +696,11 @@ object PhoneNfcOperations {
                 )
         }
         val header = DumpInterop.mfuHeaderLength(task.dumpBytes)
+        val pages = task.dumpBytes.copyOfRange(header, task.dumpBytes.size)
+        if (!task.allowSameCard && sameCard(type2SourceUid(pages, task.unknown), tag.id)) return sameCardOutcome(scan)
         val mfuHeader = task.mfuHeader ?: task.dumpBytes.copyOf(header).takeIf { header > 0 }
         val plan = Type2WritePlan(
-            dump = task.dumpBytes.copyOfRange(header, task.dumpBytes.size),
+            dump = pages,
             unknown = task.unknown,
             password = password,
             includeConfigPages = task.includeConfigPages,

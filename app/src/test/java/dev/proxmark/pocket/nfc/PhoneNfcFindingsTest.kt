@@ -260,4 +260,25 @@ class PhoneNfcFindingsTest {
         val failed = PhoneNfcOperations.ndefWriteFailed(scan, java.io.IOException(), true, formatting = 600)
         assertTrue(failed.nextStep.orEmpty(), failed.nextStep.orEmpty().let { "600 bytes" in it && "NTAG216" in it })
     }
+
+    @Test
+    fun theOriginalCardIsNotSilentlyWrittenOver() {
+        val data = dump()
+        assertTrue(PhoneNfcOperations.sameCard(PhoneNfcOperations.classicSourceUid(data, emptySet()), hex("CAFEBABE")))
+        assertFalse(PhoneNfcOperations.sameCard(PhoneNfcOperations.classicSourceUid(data, emptySet()), hex("DEADBEEF")))
+        assertFalse(PhoneNfcOperations.sameCard(PhoneNfcOperations.classicSourceUid(data, setOf(0)), hex("CAFEBABE")))
+        val pages = FakeType2Card().memory
+        val uid = PhoneNfcOperations.type2SourceUid(pages, emptySet())
+        assertTrue(PhoneNfcOperations.sameCard(uid, hex("04112233445566")))
+        val outcome = PhoneNfcOperations.sameCardOutcome(scan)
+        assertFalse(outcome.ok)
+        assertTrue(outcome.sameCard)
+    }
+
+    @Test
+    fun anUnexpectedErrorSaysWhatToDo() {
+        val result = PhoneNfcOperations.failed(java.io.IOException("Transceive failed"))
+        assertFalse(result.headline, result.headline.contains("NFC Error"))
+        assertTrue(result.nextStep.orEmpty(), result.nextStep.orEmpty().contains("NFC off and on"))
+    }
 }

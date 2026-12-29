@@ -6,6 +6,10 @@ import dev.proxmark.pocket.ui.CheckRow
 import android.Manifest
 import android.app.Activity
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.net.Uri
+import dev.proxmark.pocket.PhoneNfcScanResult
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -523,11 +527,12 @@ fun HceActiveBanner() {
     Surface(Modifier.fillMaxWidth(), color = colorScheme.primaryContainer) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "This phone is emulating a tag: ${PocketHceEngine.payloadLabel}",
+                "This phone is emulating a tag: ${PocketHceEngine.payloadLabel}. " +
+                    "Hold the back of this phone against the other phone or reader.",
                 Modifier.weight(1f),
                 style = typography.bodyMedium,
                 color = colorScheme.onPrimaryContainer,
-                maxLines = 2,
+                maxLines = 5,
                 overflow = TextOverflow.Ellipsis
             )
             TextButton(onClick = PocketHceEngine::stop) { Text("Stop emulating") }
@@ -752,7 +757,14 @@ internal fun PhoneNfcTaskSheet(
                             )
                         }
                     } else {
-                        if (running) {
+                        if (!running) {
+                            Text(
+                                "Hold the card flat against the back of the phone and move it slowly. Nothing happening? " +
+                                    "Many key fobs and door cards are 125 kHz, which no phone can read: use a Proxmark.",
+                                style = typography.bodySmall,
+                                color = colorScheme.onSurfaceVariant
+                            )
+                        } else {
                             Text(
                                 "Keep the card on the phone until this finishes. Lifting it stops the job.",
                                 style = typography.bodySmall,
@@ -826,6 +838,22 @@ internal fun PhoneNfcTaskSheet(
                             )
                         }
                     }
+                    if (res.sameCard) {
+                        val task = activeTask
+                        OutlinedButton(
+                            onClick = {
+                                sheet.restart(when (task) {
+                                    is PhoneNfcTask.WriteMifareClassic -> task.copy(allowSameCard = true)
+                                    is PhoneNfcTask.WriteNtagUltralight -> task.copy(allowSameCard = true)
+                                    else -> task
+                                })
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Write over it anyway") }
+                    }
+                    if (activeTask == PhoneNfcTask.Identify && res.ok && res.scan != null) {
+                        ReadActions(res.scan, model)
+                    }
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -841,7 +869,7 @@ internal fun PhoneNfcTaskSheet(
                             ) { Text("Inspect Dump") }
                         }
                         // A refused password is not offered again: each try can bring the tag closer to locking.
-                        if (!res.passwordRejected) {
+                        if (!res.passwordRejected && !res.sameCard) {
                             val again = currentDumpTask?.copy(resumeState = null) ?: activeTask
                             OutlinedButton(
                                 onClick = { sheet.restart(again) },
@@ -881,6 +909,33 @@ private fun DictionaryChoice(dictionaries: List<String>, selected: String?, sele
     Select(dictionaries, current, { it.removeSuffix(".dic") }, select = select)
 }
 
+/** What can be done with a tag that was just read: keep it, and use the text stored on it. */
+@Composable
+private fun ReadActions(scan: PhoneNfcScanResult, model: PocketModel) {
+    val context = LocalContext.current
+    var saved by remember(scan) { mutableStateOf(false) }
+    scan.ndefPreview?.let { text ->
+        Text(text, style = typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = {
+                context.getSystemService(ClipboardManager::class.java)
+                    ?.setPrimaryClip(ClipData.newPlainText("Tag text", text))
+            }) { Text("Copy text") }
+            // What a tag holds is anyone's: only a web address is opened.
+            if (Regex("(?i)https?://\\S+").matches(text)) {
+                OutlinedButton(onClick = {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(text))) }
+                }) { Text("Open link") }
+            }
+        }
+    }
+    OutlinedButton(
+        onClick = { saved = model.saveCurrentTagToWallet("${scan.cardTypeHint} (${scan.uidHex})") != null },
+        enabled = !saved && !model.busy && model.workflow.detectedTag != null,
+        modifier = Modifier.fillMaxWidth()
+    ) { Text(if (saved) "Saved to Cards" else "Save to Cards") }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun MfcDumpConfigSheet(
@@ -896,7 +951,7 @@ private fun MfcDumpConfigSheet(
         ) {
             Text("MIFARE Classic Dictionary Dump", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text(
-                "Tests `custom_keys.dic` + your chosen dictionary against every sector, dumps all readable sectors, and saves a `*-key.bin` keyfile.",
+                "Tries your custom_keys and the chosen dictionary on every sector, saves every sector that opens, and writes a key file.",
                 style = typography.bodySmall,
                 color = colorScheme.onSurfaceVariant
             )
@@ -1103,7 +1158,7 @@ private fun NdefWriterConfigSheet(
     onStart: (PhoneNfcTask.WriteNdef) -> Unit
 ) {
     var kind by rememberSaveable { mutableStateOf(NdefDraftKind.URL) }
-    var primary by rememberSaveable { mutableStateOf("https://proxmark.org") }
+    var primary by rememberSaveable { mutableStateOf("https://") }
     var secondary by rememberSaveable { mutableStateOf("") }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -1117,8 +1172,10 @@ private fun NdefWriterConfigSheet(
                     FilterChip(
                         selected = kind == opt,
                         onClick = {
-                            kind = opt
-                            primary = if (opt == NdefDraftKind.URL) "https://" else ""
+                            if (kind != opt) {
+                                kind = opt
+                                primary = if (opt == NdefDraftKind.URL) "https://" else ""
+                            }
                         },
                         label = { Text(opt.label, fontSize = 12.sp) }
                     )
@@ -1141,7 +1198,9 @@ private fun NdefWriterConfigSheet(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-            val problem = PhoneNfcProtocol.draftProblem(kind, primary, secondary).takeIf { primary.isNotBlank() }
+            // An untouched address field is not yet a mistake to point out.
+            val untouched = kind == NdefDraftKind.URL && primary == "https://"
+            val problem = PhoneNfcProtocol.draftProblem(kind, primary, secondary).takeIf { primary.isNotBlank() && !untouched }
             if (problem != null) {
                 Text(problem, style = typography.bodySmall, color = colorScheme.error)
             }
@@ -1159,7 +1218,7 @@ private fun NdefWriterConfigSheet(
                     val value = if (kind == NdefDraftKind.URL) PhoneNfcProtocol.normalizeUrl(primary) else primary.trim()
                     onStart(PhoneNfcTask.WriteNdef(kind, value, secondary))
                 },
-                enabled = primary.isNotBlank() && problem == null,
+                enabled = primary.isNotBlank() && !untouched && problem == null,
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Continue") }
         }
@@ -1235,7 +1294,7 @@ internal fun HceConfigSheet(onDismiss: () -> Unit) {
         ) {
             Text("Phone HCE Emulator & HF Reader Probe", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text(
-                "Emulates an NFC Forum Type 4 NDEF Tag (`AID D2760000850101`) from your Android phone. Tap another phone or a 13.56 MHz ISO-DEP wall reader to transfer the payload & count live reader polls (UID is Android-randomized; fixed UID or LF 125 kHz emulation requires a Proxmark).",
+                "Emulates an NFC Forum Type 4 NDEF Tag (AID D2760000850101) from your Android phone. Tap another phone or a 13.56 MHz ISO-DEP wall reader to transfer the payload & count live reader polls (UID is Android-randomized; fixed UID or LF 125 kHz emulation requires a Proxmark).",
                 style = typography.bodySmall,
                 color = colorScheme.onSurfaceVariant
             )
