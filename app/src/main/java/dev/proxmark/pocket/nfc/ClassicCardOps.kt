@@ -9,6 +9,9 @@ private const val KEY = 6
 
 private fun hexOf(key: ByteArray) = PhoneNfcProtocol.bytesToCompactHex(key)
 
+/** How many keys are tried between two progress messages, so that a long search is seen to move. */
+private const val PROGRESS_EVERY = 32
+
 /** Key B can be read back (and so cannot be used to authenticate) under these trailer conditions. */
 private fun keyBReadable(trailer: ByteArray) =
     MifareAccess.hasValidComplement(trailer) && MifareAccess.condition(trailer, 3) in setOf(0b000, 0b001, 0b010)
@@ -141,7 +144,9 @@ object ClassicWriter {
                     else plan.dump.copyOfRange(start, start + KEY)
                 }
                 val candidates = (dumpKeys + discovered.values + plan.keys).distinctBy(::hexOf)
-                val session = SectorSession(card, sector, candidates)
+                val session = SectorSession(card, sector, candidates) { tried ->
+                    progress("Writing sector ${position + 1}/${order.size} · trying key $tried of ${candidates.size}…")
+                }
                 if (!session.open()) {
                     targets.forEach { failed += BlockIssue(it, "no known key opens sector $sector") }
                     if (0 in targets) block0 = "failed: no known key opens sector 0"
@@ -199,7 +204,8 @@ object ClassicWriter {
     private class SectorSession(
         private val card: ClassicCard,
         private val sector: Int,
-        private val candidates: List<ByteArray>
+        private val candidates: List<ByteArray>,
+        private val searching: (Int) -> Unit = {}
     ) {
         private val keys = arrayOfNulls<ByteArray>(2)
         /** Key types for which no candidate worked, so that the next refused block does not try them all again. */
@@ -210,7 +216,8 @@ object ClassicWriter {
 
         fun open(): Boolean {
             keys[side]?.let { if (card.authenticate(sector, it, side == 1)) return true }
-            for (key in candidates) {
+            for ((index, key) in candidates.withIndex()) {
+                if (index > 0 && index % PROGRESS_EVERY == 0) searching(index)
                 // Key A first: under the transport configuration Key B authenticates but may not write.
                 for (candidateSide in 0..1) {
                     if (card.authenticate(sector, key, candidateSide == 1)) {
@@ -263,6 +270,7 @@ class ClassicDumpResult(
     val log: List<String>
 ) {
     val sectorsRead: Int get() = completed.count { it }
+    val keysMissing: Int get() = keysA.count { it == null } + keysB.count { it == null }
     val anythingRead: Boolean get() = unknown.size < bytes.size
 
     /** The client's `*-key.bin` layout: every Key A, then every Key B, `FF` for keys not recovered. */
@@ -329,13 +337,17 @@ object ClassicDumper {
         var sector = 0
         try {
             while (sector < sectors) {
-                if (completed[sector]) {
+                // A sector whose data is in is opened again only to look for a key it still lacks.
+                if (completed[sector] && !(exhaustiveKeyB && (keysA[sector] == null || keysB[sector] == null))) {
                     log += line(sector, " (resumed)")
                     sector++
                     continue
                 }
-                progress("Sector ${sector + 1}/$sectors · Found ${discovered.size} key(s)…")
-                readSector(card, sector, dictionary, exhaustiveKeyB, bytes, known, keysA, keysB, discovered)
+                val status = "Sector ${sector + 1}/$sectors · Found ${discovered.size} key(s)"
+                progress("$status…")
+                readSector(card, sector, dictionary, exhaustiveKeyB, bytes, known, keysA, keysB, discovered) { tried, of ->
+                    progress("$status · trying key $tried of $of…")
+                }
                 val first = card.firstBlock(sector)
                 val trailer = first + card.blocksIn(sector) - 1
                 completed[sector] = (first * BLOCK until trailer * BLOCK).all { known[it] } &&
@@ -360,7 +372,8 @@ object ClassicDumper {
         known: BooleanArray,
         keysA: MutableList<ByteArray?>,
         keysB: MutableList<ByteArray?>,
-        discovered: LinkedHashSet<String>
+        discovered: LinkedHashSet<String>,
+        searching: (Int, Int) -> Unit
     ) {
         val first = card.firstBlock(sector)
         val trailer = first + card.blocksIn(sector) - 1
@@ -416,7 +429,8 @@ object ClassicDumper {
 
         try {
             if (keysA[sector] == null && keysB[sector] == null) {
-                search@ for (candidate in candidates) {
+                search@ for ((index, candidate) in candidates.withIndex()) {
+                    if (index > 0 && index % PROGRESS_EVERY == 0) searching(index, candidates.size)
                     for (keyB in listOf(false, true)) {
                         if (card.authenticate(sector, candidate, keyB)) {
                             remember(candidate, keyB)
@@ -444,7 +458,13 @@ object ClassicDumper {
                     // blocks are still waiting for, is looked for in the whole dictionary.
                     val needed = !missingB || (first until trailer).any { !blockDone(it) }
                     val search = if (exhaustiveKeyB || needed) (fast + candidates).distinctBy(::hexOf) else fast
-                    search.firstOrNull { card.authenticate(sector, it, missingB) }?.let { remember(it, missingB) }
+                    for ((index, key) in search.withIndex()) {
+                        if (index > 0 && index % PROGRESS_EVERY == 0) searching(index, search.size)
+                        if (card.authenticate(sector, key, missingB)) {
+                            remember(key, missingB)
+                            break
+                        }
+                    }
                 }
             }
 

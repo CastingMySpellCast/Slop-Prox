@@ -621,7 +621,9 @@ data class PartialMfcDumpState(
     val unknown: Set<Int> = emptySet()
 ) {
     val completedCount: Int get() = completedSectors.count { it }
-    val isComplete: Boolean get() = completedSectors.isNotEmpty() && completedSectors.all { it }
+    /** Every sector's data is in; some keys may still be missing. */
+    val allSectorsRead: Boolean get() = completedSectors.isNotEmpty() && completedSectors.all { it }
+    val isComplete: Boolean get() = allSectorsRead && unknown.isEmpty()
     val nextRemainingSector: Int get() = completedSectors.indexOfFirst { !it }.let { if (it < 0) sectorCount else it }
 
     fun canResumeFor(uid: String, sectors: Int, totalBytes: Int): Boolean =
