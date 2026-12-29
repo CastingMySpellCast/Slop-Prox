@@ -108,6 +108,7 @@ class Profile:
         self.corrupt_write = 0      # a byte of this packet lands wrong in flash
         self.late_write_error = 0   # ACKed, then programming fails: told on the next command
         self.nack_start = False     # CMD_START_FLASH is refused
+        self.mute = None            # this bootloader command never gets an answer
         # Proxmark5 extras
         self.bwm = False            # firmware built with BWM
         self.bwm_version = "v0.0.1"
@@ -434,7 +435,9 @@ class Reader:
 
     def _bootrom(self, conn, cmd, data, args):
         a0, a1, a2 = (a & 0xFFFFFFFF for a in args)
-        if cmd == CMD_DEVICE_INFO:
+        if cmd == self.profile.mute:
+            self.event("muted", cmd=cmd)
+        elif cmd == CMD_DEVICE_INFO:
             self._send_old(conn, cmd, self._flags(), 1, 921600 if self.profile.bwm_bootrom else 2)
         elif cmd == CMD_CHIP_INFO:
             # AT91SAM7S512 / 256, or an AT32F435RMT7

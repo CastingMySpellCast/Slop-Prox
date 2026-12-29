@@ -1,0 +1,80 @@
+flasher: a bootrom job that fails stays in the bootloader, and nothing printed
+while flashing asks for a button press, which would reset it
+
+diff --git a/client/src/comms.c b/client/src/comms.c
+index 55d17f1..a035826 100644
+--- a/client/src/comms.c
++++ b/client/src/comms.c
+@@ -1173,6 +1173,7 @@ bool OpenProxmark(pm3_device_t **dev, const char *port, bool wait_for_port, int
+         }
+         g_conn.run = true;
+         g_conn.block_after_ACK = flash_mode;
++        g_conn.flash_mode = flash_mode;
+         // Flags to tell where to add CRC on sent replies
+         g_conn.send_with_crc_on_usb = false;
+         g_conn.send_with_crc_on_fpc = true;
+@@ -1532,7 +1533,7 @@ bool WaitForResponseTimeoutW(uint32_t cmd, PacketResponseNG *response, size_t ms
+             break;
+         }
+ 
+-        if (msclock() - tmp_clk > 3000 && show_warning) {
++        if (msclock() - tmp_clk > 3000 && show_warning && (g_conn.flash_mode == false)) {
+             // 3 seconds elapsed (but this doesn't mean the timeout was exceeded)
+             PrintAndLogEx(INFO, "You can cancel this operation by pressing the pm3 button");
+             show_warning = false;
+@@ -1849,7 +1850,9 @@ static bool dl_it(uint8_t *dest, uint32_t bytes, PacketResponseNG *response, siz
+         if (msclock() - tmp_clk > 3000 && show_warning) {
+             // 3 seconds elapsed (but this doesn't mean the timeout was exceeded)
+             PrintAndLogEx(INFO, "Waiting for a response from the Proxmark3...");
+-            PrintAndLogEx(INFO, "You can cancel this operation by pressing the pm3 button");
++            if (g_conn.flash_mode == false) {
++                PrintAndLogEx(INFO, "You can cancel this operation by pressing the pm3 button");
++            }
+             show_warning = false;
+         }
+     }
+diff --git a/client/src/comms.h b/client/src/comms.h
+index bf698eb..e914bbe 100644
+--- a/client/src/comms.h
++++ b/client/src/comms.h
+@@ -68,6 +68,8 @@ typedef enum {
+ typedef struct {
+     bool run;
+     bool block_after_ACK;
++    // opened by the flasher: a button press would reset the bootloader
++    bool flash_mode;
+     bool send_with_crc_on_usb;
+     bool send_with_crc_on_fpc;
+     bool send_via_fpc_usart;
+diff --git a/client/src/flash.c b/client/src/flash.c
+index e7c9630..9163343 100644
+--- a/client/src/flash.c
++++ b/client/src/flash.c
+@@ -547,8 +547,7 @@ static int get_proxmark_state(uint32_t *state, const char *serial_port_name, boo
+         } else {
+             PrintAndLogEx(ERR, "No reply from bootloader.");
+         }
+-        // the reset that follows likely won't get through either
+-        PrintAndLogEx(INFO, "Nothing was written. Short-press the button if it stays in flash mode.");
++        PrintAndLogEx(INFO, "Nothing was written.");
+         return PM3_ETIMEOUT;
+     }
+ 
+diff --git a/client/src/proxmark3.c b/client/src/proxmark3.c
+index fea0714..96a7714 100644
+--- a/client/src/proxmark3.c
++++ b/client/src/proxmark3.c
+@@ -1325,6 +1325,13 @@ finish:
+         PrintAndLogEx(WARNING, "The flashing procedure failed, follow the suggested steps!");
+     }
+ 
++    // A bootrom job that fails may be the repair of a half written bootrom, even when it
++    // wrote nothing itself. A reset would boot that one, and only JTAG gets it back
++    if ((ret != PM3_SUCCESS) && can_write_bl && (keep_bootloader == false)) {
++        PrintAndLogEx(WARNING, "Not resetting the Proxmark3. If it is in the bootloader, keep it powered and rerun the flash");
++        keep_bootloader = true;
++    }
++
+     // the reset must not hide the error that ended the flashing
+     int stop_ret = keep_bootloader ? PM3_SUCCESS : flash_stop_flashing();
+     if (ret == PM3_SUCCESS) {
