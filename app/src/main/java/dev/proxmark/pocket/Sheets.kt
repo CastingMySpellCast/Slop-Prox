@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.proxmark.pocket.transport.UsbAdapters
 import dev.proxmark.pocket.transport.UsbReaderDevice
+import dev.proxmark.pocket.ui.Select
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,10 +87,17 @@ private fun ColumnScope.ClassicPickerBody(
         else -> if (model.paired.isEmpty()) "No paired Bluetooth Classic devices. Pair your reader in Android settings first."
         else "Choose your reader. Blue Shark usually appears as PM3_RDV4.0."
     }
+    val pairing = model.picker == Picker.OFF || model.picker == Picker.PAIRED
     Text(title, style = typography.titleMedium, fontWeight = FontWeight.SemiBold)
     Text(
         description,
         Modifier.padding(top = 6.dp, bottom = 14.dp),
+        style = typography.bodyMedium,
+        color = colorScheme.onSurfaceVariant
+    )
+    if (pairing) Text(
+        "If Android asks for a pairing code, a Blue Shark’s is 1234.",
+        Modifier.padding(bottom = 14.dp),
         style = typography.bodyMedium,
         color = colorScheme.onSurfaceVariant
     )
@@ -157,7 +165,7 @@ private fun ColumnScope.UsbPickerBody(
             color = colorScheme.surfaceContainerLowest
         ) {
             Text(
-                "No USB serial device detected. Plug in your Proxmark or a serial adapter and tap Refresh.",
+                usbHelp(model.usbHostSupported, model.unknownUsbDevices),
                 Modifier.padding(16.dp),
                 style = typography.bodyMedium,
                 color = colorScheme.onSurfaceVariant
@@ -188,16 +196,12 @@ private fun ColumnScope.UsbPickerBody(
     }
     if (devices.any { it.adapter != null }) {
         Text("Serial adapter baud rate", Modifier.padding(top = 12.dp), style = typography.titleSmall)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-            UsbAdapters.BAUD_RATES.forEach { rate ->
-                FilterChip(
-                    selected = model.adapterBaud == rate,
-                    onClick = { model.selectAdapterBaud(rate) },
-                    label = { Text(rate.toString()) },
-                    modifier = Modifier.padding(end = 8.dp)
-                )
-            }
-        }
+        // a list with the choice in plain sight: in a row of chips the chosen one was off the screen
+        Select(
+            UsbAdapters.BAUD_RATES, model.adapterBaud,
+            { if (it == UsbAdapters.DEFAULT_BAUD) "$it (standard)" else it.toString() },
+            Modifier.padding(top = 6.dp), select = model::selectAdapterBaud
+        )
     }
     Spacer(Modifier.height(10.dp))
     TextButton(
@@ -232,6 +236,17 @@ private fun ColumnScope.BlePickerBody(
         TextButton(onClick = permissions, modifier = Modifier.align(Alignment.CenterHorizontally)) {
             Text("App permissions")
         }
+        return
+    }
+    if (model.bluetoothOff) {
+        Text("Bluetooth is off", style = typography.titleSmall)
+        Text(
+            "Turn it on, and the search for readers starts by itself.",
+            Modifier.padding(top = 4.dp, bottom = 12.dp),
+            style = typography.bodyMedium,
+            color = colorScheme.onSurfaceVariant
+        )
+        Action("Bluetooth settings", R.drawable.ic_bluetooth, bluetooth)
         return
     }
     if (model.bleScanning) {
@@ -289,4 +304,19 @@ private fun ColumnScope.TcpPickerBody(model: PocketModel) {
     Text("Wi-Fi / TCP Endpoint", style = typography.titleMedium, fontWeight = FontWeight.SemiBold)
     Spacer(Modifier.height(8.dp))
     NetworkPickerFields(model)
+}
+
+/** What to try when no reader shows up, told by what Android itself can see. */
+private fun usbHelp(host: Boolean, unknown: List<String>): String = if (!host) {
+    "This phone cannot act as a USB host (OTG), so it cannot use a reader over USB. Use Bluetooth or Wi-Fi."
+} else buildString {
+    append(
+        if (unknown.isEmpty()) "No reader found. Android sees no USB device at all. Check:"
+        else "No reader found. Android sees a USB device (${unknown.joinToString()}) that is not a reader " +
+            "or serial adapter this app knows. Check:"
+    )
+    append("\n• The cable carries data. Many are charge-only, so try another one.")
+    append("\n• It is plugged in through USB-C or an OTG adapter, and the reader’s lights come on.")
+    append("\n• Some phones need OTG switched on in Android settings (search for “OTG”).")
+    append("\nThen tap Refresh USB. If Android asks to allow access, tap OK.")
 }
