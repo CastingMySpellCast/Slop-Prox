@@ -652,6 +652,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             result.savedDumpFile?.let { f ->
                 nextWf = nextWf.copy(
                     lastDumpFile = f.name,
+                    ev1Dump = f.name.takeIf { f.length() == 1152L },
                     lastHfDump = nextWf.detectedTag?.let { dt ->
                         dev.proxmark.pocket.tools.HfDumpArtifact(
                             family = dt.family,
