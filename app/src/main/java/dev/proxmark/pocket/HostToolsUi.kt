@@ -104,7 +104,8 @@ internal fun HostToolRunSheet(model: PocketModel, tool: HostTool, onDismiss: () 
     var values by rememberSaveable(tool.binary) {
         mutableStateOf(tool.params.associate { it.id to "" } + ("args" to ""))
     }
-    var choosing by remember { mutableStateOf<String?>(null) }
+    // kept, or a file picked while the activity was recreated has nowhere to go
+    var choosing by rememberSaveable(tool.binary) { mutableStateOf<String?>(null) }
     // A total-chars snapshot, not a plain string-length index: the terminal buffer truncates from
     // the front once it grows past TERMINAL_MAX_CHARS, which would silently invalidate a plain
     // index (model.output.substring(oldLength) can end up slicing the wrong run's output, or
