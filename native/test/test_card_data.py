@@ -33,7 +33,7 @@ sys.dont_write_bytecode = True
 
 from pm3sim import core  # noqa: E402
 import pm3sim.mifare  # noqa: E402,F401  the ISO 14443-A select
-from pm3sim import ultralight  # noqa: E402
+from pm3sim import iclass, ultralight  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "app/build/pm3-host"
@@ -336,8 +336,10 @@ class UltralightWrites(Base):
         number = core.C["CMD_HF_MIFARE_READBL_EX"]
         self.assertNotIn(number, core.HANDLERS)
         core.HANDLERS[number] = no_back_door
-        self.addCleanup(core.HANDLERS.pop, number)
-        code, output, _ = self.client("-p", serve_card(self, tag), "-c", command)
+        try:
+            code, output, _ = self.client("-p", serve_card(self, tag), "-c", command)
+        finally:
+            del core.HANDLERS[number]
         self.assertSurvived(code, output)
         return output
 
@@ -359,6 +361,18 @@ class UltralightWrites(Base):
         self.dump(tag)
         output = self.run_on(tag, "hf mfu restore -f dump.bin -k 01020304")
         self.assertEqual(tag.attempts, [], output)  # each try counts against a limited tag
+
+    def test_restore_stops_at_the_end_of_a_short_dump(self):
+        for pages in (4, 8):
+            with self.subTest(pages=pages):
+                tag = self.tag()
+                self.dump(tag)
+                whole = (self.home / "dump.bin").read_bytes()
+                short = bytearray(whole[:56 + pages * 4])
+                short[11] = pages - 1
+                (self.home / "dump.bin").write_bytes(short)
+                output = self.run_on(tag, "hf mfu restore -f dump.bin")
+                self.assertEqual(list(range(4, pages)), tag.written, output[-1500:])
 
     def test_wipe_leaves_the_tag_writable(self):
         tag = self.tag()
@@ -1020,6 +1034,81 @@ class TearOff(Base):
         self.assertIn("write", seen, output[-2000:])
         self.assertIn("on", seen, output[-2000:])
         self.assertEqual("off", seen[-1], f"{seen}")
+
+
+class Scripts(Base):
+    def test_ntag_3d_writes_its_template(self):
+        class AnyPassword:
+            """The script derives it from the UID; the tag here takes it."""
+
+            def __eq__(self, other):
+                return True
+
+        class Tag(ultralight.Ultralight):
+            password = property(lambda self: AnyPassword(), lambda self, value: None)
+
+        tag = Tag(45, "0004040201000f03", "e1101200")
+        written, write = [], tag.write
+        tag.write = lambda page, data: written.append(page) or write(page, data)
+        code, output, _ = self.client(
+            "-p", serve_card(self, tag), "-c",
+            "script run hf_ntag_3d -u 04112233445566 -c 46 -m 50 -p 5448 -s 4555 -l 200")
+        self.assertSurvived(code, output)
+        self.assertNotIn("invalid option", output, output[-2000:])
+        self.assertEqual([*range(8, 24), 42, 41, 40], written, output[-3000:])
+
+    def legic(self, status):
+        offsets = []
+
+        def info(dev, packet):
+            # a MIM256 is on the antenna
+            dev.reply(packet.cmd, struct.pack("<4sIBBH", b"\x9a\x0b\x0c\x0d", 1, 6, 8, 256))
+
+        def write(dev, packet):
+            offsets.append(struct.unpack_from("<H", packet.data)[0])
+            dev.reply(packet.cmd, status=status)
+
+        port = serve(self, {"CMD_HF_LEGIC_INFO": info, "CMD_HF_LEGIC_WRITER": write})
+        code, output, _ = self.client("-p", port, "-c", "script run hf_legic_buffer2card")
+        self.assertSurvived(code, output)
+        return offsets, output
+
+    def test_legic_buffer2card_writes_the_offsets_it_means(self):
+        offsets, output = self.legic("PM3_SUCCESS")
+        self.assertEqual(list(range(7, 256)), offsets, output[-2000:])
+
+    def test_legic_buffer2card_stops_when_a_write_fails(self):
+        offsets, output = self.legic("PM3_EFAILED")
+        self.assertEqual([7], offsets, output[-2000:])
+        self.assertIn("stopping", output)
+
+
+class IclassDump(Base):
+    def test_a_reply_that_claims_more_blocks_than_a_card_has(self):
+        def dump(dev, packet):
+            dev.bigbuf[4096:4096 + 2048] = bytes(2048)
+            dev.reply(packet.cmd, struct.pack("<?HI", True, 0xFFFF, 4096))
+
+        number = core.C["CMD_HF_ICLASS_DUMP"]
+        real = core.HANDLERS[number]
+        core.HANDLERS[number] = dump
+        self.addCleanup(core.HANDLERS.__setitem__, number, real)
+        code, output, _ = self.client("-p", serve_card(self, iclass.IClass()), "-c",
+                                      "hf iclass dump --ki 0 -f out")
+        self.assertSurvived(code, output)
+        self.assertIn("data exceeded buffer size", output, output[-2000:])
+
+
+class ShadowedLibraries(Base):
+    """A file in the current directory named like a script library is not loaded in its place."""
+
+    def test_lua(self):
+        for name in ("getopt.lua", "ansicolors.lua", "utils.lua"):
+            (self.home / name).write_text("print('SHADOWED')\n")
+        code, output, _ = self.client("-c", "script run hf_legic_buffer2card -h")
+        self.assertSurvived(code, output)
+        self.assertNotIn("SHADOWED", output)
+        self.assertIn("This is a script which writes value", output)
 
 
 class OnlineCases(unittest.TestCase):

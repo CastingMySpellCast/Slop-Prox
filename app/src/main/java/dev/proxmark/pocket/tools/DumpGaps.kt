@@ -10,6 +10,8 @@ import java.security.MessageDigest
  * is kept beside the file, tied to its contents, so that a later restore or clone can say so.
  */
 object DumpGaps {
+    private const val CUT_SHORT = "partial"
+    private const val CARD_BYTES = 4096
     // cmdhfmf.c mf_print_ecfill_result, the AES sectors of autopwn, and mfc_read_tag
     private val noKey = Regex("""Sector\s+(\d+)\.\.\. (?:no working key|AES key unknown)""")
     private val listed = Regex("""Sector\s+\d+\.\.\. blocks?((?: \d+)+) (?:denied by access bits|read failed)""")
@@ -48,32 +50,49 @@ object DumpGaps {
 
     /** Remembers the gaps of each dump that [output] says it saved. Does file work. */
     fun record(output: String) {
-        val gaps = blocks(output)
-        if (gaps.isEmpty()) return
-        AnsiParser.stripAnsi(output).lineSequence()
+        val text = AnsiParser.stripAnsi(output)
+        // `hf mfu dump` saves a shorter file when pages could not be read
+        val cutShort = "Partial dump created" in text
+        val offsets = blocks(text).flatMapTo(HashSet()) { (it * 16 until it * 16 + 16).toList() }
+        if (offsets.isEmpty() && !cutShort) return
+        text.lineSequence()
             .mapNotNull { line -> saved.firstNotNullOfOrNull { it.find(line) }?.groupValues?.get(1)?.trim() }
             .map(::File)
             .filter { it.isFile && !it.name.contains("-key") }
-            .forEach { file ->
-                runCatching { mark(file).writeText(digest(file) + "\n" + gaps.joinToString(",")) }
-            }
+            .forEach { mark(it, offsets, cutShort) }
+    }
+
+    /** Keeps beside [file] that the bytes at [offsets] were never read. */
+    fun mark(file: File, offsets: Set<Int>, cutShort: Boolean = false) {
+        runCatching {
+            sidecar(file).writeText(
+                listOf(digest(file), DumpInterop.formatRanges(offsets), if (cutShort) CUT_SHORT else "")
+                    .joinToString("\n")
+            )
+        }
     }
 
     /** The offsets of [file] that were never read, when its read said so and it has not changed since. */
-    fun unread(file: File): Set<Int> = runCatching {
-        val mark = mark(file)
-        if (!mark.isFile) return emptySet()
-        val (hash, blocks) = mark.readLines()
-        if (hash != digest(file)) return emptySet()
-        val size = file.length()
-        blocks.split(',').mapNotNull { it.toIntOrNull() }
-            .flatMap { block -> (block * 16 until block * 16 + 16).toList() }
-            // a JSON file is longer than the card it describes
-            .filter { it < if (file.extension.equals("json", ignoreCase = true)) 4096 else size.toInt() }
-            .toSet()
-    }.getOrDefault(emptySet())
+    fun unread(file: File): Set<Int> =
+        entry(file)?.getOrNull(1)?.let { DumpInterop.parseRanges(it, CARD_BYTES) }.orEmpty()
 
-    private fun mark(file: File) = File(file.absoluteFile.parentFile, ".${file.name}.unread")
+    /** True when the read that saved [file] said it stopped before the end of the tag. */
+    fun cutShort(file: File): Boolean = entry(file)?.getOrNull(2) == CUT_SHORT
+
+    /** Takes the record along when [from] is renamed to [to]. */
+    fun moved(from: File, to: File) {
+        sidecar(from).takeIf { it.isFile }?.renameTo(sidecar(to))
+    }
+
+    fun forget(file: File) {
+        sidecar(file).delete()
+    }
+
+    private fun entry(file: File): List<String>? = runCatching {
+        sidecar(file).takeIf { it.isFile }?.readLines()?.takeIf { it.firstOrNull() == digest(file) }
+    }.getOrNull()
+
+    private fun sidecar(file: File) = File(file.absoluteFile.parentFile, ".${file.name}.unread")
 
     private fun digest(file: File) =
         MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }

@@ -328,8 +328,8 @@ internal fun CreateDictionarySheet(
 internal fun KeyDictionaryEditorSheet(
     summary: KeyDictionarySummary,
     onDismiss: () -> Unit,
-    onAddKeys: (String) -> Pair<Int, List<String>>?,
-    onRemoveKey: (String) -> Unit,
+    onAddKeys: (String, (Pair<Int, List<String>>?) -> Unit) -> Unit,
+    onRemoveKey: (String, () -> Unit) -> Unit,
     onUseWithAutopwn: () -> Unit
 ) {
     var addInput by rememberSaveable(summary.file.absolutePath) { mutableStateOf("") }
@@ -415,14 +415,16 @@ internal fun KeyDictionaryEditorSheet(
                 )
                 Button(
                     onClick = {
-                        val result = onAddKeys(addInput)
-                        reloadNonce++
-                        // what could not be saved stays in the field
-                        feedback = if (result == null) "Could not save to ${summary.file.name}." else {
-                            val (added, rejected) = result
-                            addInput = ""
-                            "Added $added key(s)." +
-                                if (rejected.isEmpty()) "" else " Skipped invalid: ${rejected.take(3).joinToString()}"
+                        val typed = addInput
+                        onAddKeys(typed) { result ->
+                            reloadNonce++
+                            // what could not be saved stays in the field
+                            feedback = if (result == null) "Could not save to ${summary.file.name}." else {
+                                val (added, rejected) = result
+                                if (addInput == typed) addInput = ""
+                                "Added $added key(s)." +
+                                    if (rejected.isEmpty()) "" else " Skipped invalid: ${rejected.take(3).joinToString()}"
+                            }
                         }
                     },
                     enabled = addInput.isNotBlank()
@@ -498,8 +500,7 @@ internal fun KeyDictionaryEditorSheet(
                     confirm = "Remove", dismiss = "Keep", onDismiss = { removing = null }
                 ) {
                     removing = null
-                    onRemoveKey(key)
-                    reloadNonce++
+                    onRemoveKey(key) { reloadNonce++ }
                 }
             }
         }

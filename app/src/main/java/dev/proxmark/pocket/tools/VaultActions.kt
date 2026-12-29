@@ -166,18 +166,18 @@ object VaultActions {
             val width = if (blocks) 16 else 4
             val rows = vault.unknown.map { it / width }.distinct().sorted()
             val listed = rows.take(12).joinToString() + if (rows.size > 12) " and ${rows.size - 12} more" else ""
-            val standIns = bytes != null && vault.zeroFilled.any { it < bytes.size && bytes[it] != 0.toByte() }
-            val effect = if (standIns) {
-                "The file holds stand-in values there (zeros or factory keys), and they are used as they are."
-            } else if (ClientFormat.of(vault.file) != ClientFormat.JSON ||
-                vault.jsonStopsAt == null && vault.zeroFilled.containsAll(vault.unknown)
-            ) {
-                "The client takes them as 00."
-            } else if (vault.jsonStopsAt != null) {
+            val json = ClientFormat.of(vault.file) == ClientFormat.JSON
+            val effect = if (json && vault.jsonStopsAt != null) {
                 "The client reads a JSON dump only up to the first of them: nothing from " +
                     "${if (blocks) "block" else "page"} ${vault.jsonStopsAt} on is loaded."
-            } else {
+            } else if (json && blocks && vault.zeroFilled.isEmpty() &&
+                vault.unknown.all { DumpInterop.isMifareKeyOffset(it) }
+            ) {
                 "They are keys the file holds as FFFFFFFFFFFF, so the whole card is loaded with those."
+            } else if (json || bytes != null && vault.unknown.any { it < bytes.size && bytes[it] != 0.toByte() }) {
+                "The file holds stand-in values there (zeros or factory keys), and they are used as they are."
+            } else {
+                "The client takes them as 00."
             }
             warnings += "${vault.unknown.size} bytes of this file were never read " +
                 "(${if (blocks) "blocks" else "pages"} $listed). $effect"
@@ -199,8 +199,10 @@ object VaultActions {
             warnings += "Writing the password, key or configuration pages can lock a Hitag tag for good. " +
                 "Use a tag you can afford to lose unless you are sure of the dump."
         }
-        if (action.writesCard && vault.unknown.isEmpty() && "-partial" in vault.file.name) {
-            warnings += "This file is named partial: the tag was not read to the end, so the copy will be incomplete."
+        if (action.writesCard && vault.unknown.isEmpty() &&
+            ("-partial" in vault.file.name || DumpGaps.cutShort(vault.file))
+        ) {
+            warnings += "This is a partial dump: the tag was not read to the end, so the copy will be incomplete."
         }
         if (action.writesCard && vault.identity.isGuess) {
             warnings += "Only the file size suggests this is a ${kind.label} dump."
@@ -672,8 +674,9 @@ object VaultActions {
                     ActionInput.Toggle("pwd", "Set the tag password from the dump (needs version/signature)", "-r")
                 ),
                 note = if (type == 13) {
-                    "On Ultralight C this also writes the lock bytes (page 40), the counter (page 41) and AUTH0 " +
-                        "(page 42) from the dump. Lock and counter writes cannot be undone."
+                    "By default only user pages are written. With \"Also write UID, lock, OTP and config pages\", " +
+                        "Ultralight C also gets AUTH1, AUTH0 and the lock bytes from the dump, which cannot be " +
+                        "undone. The counter is never written."
                 } else {
                     "By default only user pages are written."
                 }

@@ -102,6 +102,12 @@ class DumpDocument(
     fun export(format: DumpExportFormat): ByteArray? {
         if (format !in formats) return null
         val data = filledBytes()
+        // an all zero trailer standing in for an unread one would lock its sector when written
+        if (isMifare) {
+            for (access in zeroFilled.filter { isAccessStart(it) && it + 4 <= data.size }) {
+                if ((access until access + 4).all { data[it] == 0.toByte() }) FACTORY_ACCESS.copyInto(data, access)
+            }
+        }
         return when (format) {
             DumpExportFormat.BIN -> mfuHeader?.let { headerFor(it, data) + data } ?: data
             DumpExportFormat.EML -> DumpInspector.toEmlString(data, rowWidth).toByteArray(Charsets.UTF_8)
@@ -112,13 +118,21 @@ class DumpDocument(
         }
     }
 
+    private fun isAccessStart(offset: Int): Boolean {
+        val block = offset / 16
+        val trailer = if (block < 128) block % 4 == 3 else block % 16 == 15
+        return trailer && offset % 16 == 6
+    }
+
     private fun headerFor(header: ByteArray, data: ByteArray): ByteArray =
         header.copyOf().also { it[11] = (data.size / 4 - 1).toByte() }
 
     private fun toJson(data: ByteArray): String? {
         val original = json?.let { runCatching { JSONObject(it) }.getOrNull() }
         if (original == null) {
-            return DumpInterop.toIcemanJson(data, mfuHeader.takeIf { isUltralight }, unknown, kind = kind)
+            return DumpInterop.toIcemanJson(
+                data, mfuHeader.takeIf { isUltralight }, unknown, kind = kind, standIns = zeroFilled
+            )
         }
         if (unknown.isEmpty()) original.remove(DumpInterop.UNREAD_FIELD)
         else original.put(DumpInterop.UNREAD_FIELD, DumpInterop.formatRanges(unknown))
@@ -176,7 +190,7 @@ class DumpDocument(
 
     /** Hex for the JSON, keeping `??` on bytes that are still unread. */
     private fun row(data: ByteArray, offset: Int, length: Int): String = (offset until offset + length).joinToString("") {
-        if (it in unknown && !(isMifare && DumpInterop.isMifareKeyOffset(it))) "??" else hex(data, it, 1)
+        if (it in unknown && it !in zeroFilled && !(isMifare && DumpInterop.isMifareKeyOffset(it))) "??" else hex(data, it, 1)
     }
 
     private fun changed(data: ByteArray, before: ByteArray, offset: Int, length: Int): Boolean =
@@ -267,6 +281,8 @@ class DumpDocument(
                 header.takeIf { resolved == DumpKind.MIFARE_ULTRALIGHT }, json, parsed.unknown + zeros, zeros
             )
         }
+
+        private val FACTORY_ACCESS = byteArrayOf(0xFF.toByte(), 0x07, 0x80.toByte(), 0x69)
 
         private fun mfuHeaderFromJson(text: String, size: Int): ByteArray? {
             val root = runCatching { JSONObject(text) }.getOrNull() ?: return null

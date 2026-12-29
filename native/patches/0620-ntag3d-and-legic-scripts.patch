@@ -1,0 +1,66 @@
+hf_ntag_3d writes its tag again (option name, and the length is a number by then);
+hf_legic_buffer2card passes offsets in decimal and stops at the first write that fails
+
+diff --git a/client/luascripts/hf_legic_buffer2card.lua b/client/luascripts/hf_legic_buffer2card.lua
+index b6eee9f..0ea16e0 100644
+--- a/client/luascripts/hf_legic_buffer2card.lua
++++ b/client/luascripts/hf_legic_buffer2card.lua
+@@ -55,10 +55,13 @@ function main()
+     local cmd = ''
+     local i
+     for i = 7, 255 do
+-        cmd = ('hf legic wrbl -o %02x -d 01'):format(i)
++        cmd = ('hf legic wrbl -o %d -d 01'):format(i)
+         print(cmd)
+         core.clearCommandBuffer()
+-        core.console(cmd)
++        local output = core.console(cmd, true)
++        if not output:find('Wrote chunk', 1, true) then
++            return oops(('nothing written at offset %d, stopping'):format(i))
++        end
+ 
+         -- got a 'cmd-buffer overflow' on my mac - so just wait a little
+         -- works without that pause on my linux-box
+diff --git a/client/luascripts/hf_ntag_3d.lua b/client/luascripts/hf_ntag_3d.lua
+index 1ee21fe..4a0e917 100644
+--- a/client/luascripts/hf_ntag_3d.lua
++++ b/client/luascripts/hf_ntag_3d.lua
+@@ -196,16 +196,16 @@ local function write_tag(uid, t)
+     local pwd, pack = core.keygen_algo_d(uid)
+ 
+     for i= 8, 23 do
+-        cmd = ('hf mfu wrbl --blk %02d -d %s -k %08X'):format(i, t[i], pwd)
++        cmd = ('hf mfu wrbl -b %02d -d %s -k %08X'):format(i, t[i], pwd)
+         core.console(cmd)
+     end
+ 
+     --cfg1
+-    core.console(('hf mfu wrbl --blk 42 -d %s -k %08X'):format(t[42], pwd))
++    core.console(('hf mfu wrbl -b 42 -d %s -k %08X'):format(t[42], pwd))
+     --cfg0
+-    core.console(('hf mfu wrbl --blk 41 -d %s -k %08X'):format(t[41], pwd))
++    core.console(('hf mfu wrbl -b 41 -d %s -k %08X'):format(t[41], pwd))
+     --dynamic
+-    core.console(('hf mfu wrbl --blk 40 -d %s -k %08X'):format(t[40], pwd))
++    core.console(('hf mfu wrbl -b 40 -d %s -k %08X'):format(t[40], pwd))
+ 
+     core.console('hw dbg -1')
+     utils.Sleep(0.5)
+@@ -258,7 +258,7 @@ end
+ local function template_NTAG213(uid, material, color, length, manufacture, sales)
+     local pwd, pack = core.keygen_algo_d(uid)
+ 
+-    local m = tonumber(length, 10) * 1000
++    local m = length * 1000
+     local m_str = nwo(m)
+ 
+     local t = {}
+@@ -357,6 +357,8 @@ local function main(args)
+     sales = find(_sales, sales)
+     if not sales then list(_sales, 'Regions Sales'); return oops('\n\nNo valid sales region') end
+ 
++    if not length then return oops('\n\nNot valid spool length') end
++
+     if length > 300 then
+         return oops('\n\nNot valid spool length. Must be lesser than 300')
+     end

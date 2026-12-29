@@ -1,7 +1,9 @@
 package dev.proxmark.pocket
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import androidx.activity.result.ActivityResultLauncher
 
 /**
  * Starts the system chooser for [intent] in a task of its own. Android takes the Recents snapshot
@@ -10,6 +12,21 @@ import android.content.Intent
  */
 internal fun Context.startChooser(intent: Intent, title: String) {
     startActivity(Intent.createChooser(intent, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+internal const val NO_FILE_PICKER =
+    "This phone has no file picker. Turn on the Files app in Android Settings, or install one, then try again."
+
+/**
+ * Opens a file picker or another app for [input]. A phone can lack one, or have it turned off, and
+ * [ActivityResultLauncher.launch] then throws: [missing] says so instead of ending the app.
+ */
+internal fun <I> ActivityResultLauncher<I>.launchOr(input: I, missing: () -> Unit) {
+    try {
+        launch(input)
+    } catch (_: ActivityNotFoundException) {
+        missing()
+    }
 }
 
 private const val MAX_TRANSFER_CHARS = 100_000

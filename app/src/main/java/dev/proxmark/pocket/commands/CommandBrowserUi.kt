@@ -36,10 +36,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.proxmark.pocket.FileStaging
+import dev.proxmark.pocket.NO_FILE_PICKER
 import dev.proxmark.pocket.Page
 import dev.proxmark.pocket.PocketModel
 import dev.proxmark.pocket.R
 import dev.proxmark.pocket.Symbol
+import dev.proxmark.pocket.launchOr
 import dev.proxmark.pocket.nativebridge.Pm3Resources
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -586,7 +588,7 @@ private fun FilePickerDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { importer.launch(arrayOf("*/*")) }) { Text("Import…") } },
+        confirmButton = { TextButton(onClick = { importer.launchOr(arrayOf("*/*")) { failure = NO_FILE_PICKER } }) { Text("Import…") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }

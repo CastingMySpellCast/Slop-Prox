@@ -193,6 +193,7 @@ class CardVault(root: File) {
         val target = SafeFiles.uniqueFile(source.parentFile!!, name, own = source)
         if (target == source) return source
         Files.move(source.toPath(), target.toPath())
+        DumpGaps.moved(source, target)
         return target
     }
 
@@ -201,6 +202,7 @@ class CardVault(root: File) {
         val target = file.absoluteFile
         if (!target.exists() || !isInside(target) || target.canonicalFile == root) return false
         // Walking does not follow links, so nothing outside the folder can go with it.
+        if (target.isFile) DumpGaps.forget(target)
         return runCatching {
             Files.walk(target.toPath()).use { paths ->
                 paths.sorted(Comparator.reverseOrder()).forEach { Files.delete(it) }

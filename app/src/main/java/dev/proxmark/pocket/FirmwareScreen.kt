@@ -676,6 +676,7 @@ private fun OwnImagesSection(
 ) {
     val scope = rememberCoroutineScope()
     var staged by remember { mutableStateOf<StagedImages?>(null) }
+    var noPicker by remember { mutableStateOf(false) }
     val kept by rememberUpdatedState(keep)
     val picker = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
         if (uris.isNullOrEmpty()) return@rememberLauncherForActivityResult
@@ -687,14 +688,16 @@ private fun OwnImagesSection(
         }
     }
     // [pick] counts the taps elsewhere on the screen that ask for other images
-    LaunchedEffect(pick) { if (pick > 0) picker.launch(arrayOf("*/*")) }
+    val choose = { picker.launchOr(arrayOf("*/*")) { noPicker = true } }
+    LaunchedEffect(pick) { if (pick > 0) choose() }
     Section("Your own images") {
         Note("bootrom.elf and fullimage.elf of any build. Up to 8 MiB each.")
         OutlinedButton(
-            onClick = { picker.launch(arrayOf("*/*")) },
+            onClick = choose,
             enabled = enabled,
             modifier = Modifier.fillMaxWidth()
         ) { Text("Choose .elf files") }
+        if (noPicker) Warning(NO_FILE_PICKER)
         staged?.let { images ->
             images.error?.let { Warning(it) }
             if (images.error == null && images.files.isNotEmpty()) {
