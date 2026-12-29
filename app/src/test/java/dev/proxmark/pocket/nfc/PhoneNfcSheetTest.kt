@@ -138,11 +138,11 @@ class PhoneNfcSheetTest {
     }
 
     @Test fun theHceSheetOpensOnWhatIsBeingServed() {
-        PocketHceEngine.configureAndStart(NdefDraftKind.WIFI, "net", "pw")
+        PocketHceEngine.configureAndStart(NdefDraftKind.WIFI, "net", "password1")
         ui.runOnUiThread { ui.activity.setContent { MaterialTheme { HceConfigSheet(onDismiss = {}) } } }
         ui.onNodeWithText(NdefDraftKind.WIFI.label).assertIsSelected()
         ui.onNodeWithText("net").assertExists()
-        ui.onNodeWithText("pw").assertExists()
+        ui.onNodeWithText("password1").assertExists()
         // Another kind starts blank, and coming back shows what is served again.
         ui.onNodeWithText(NdefDraftKind.TEXT.label).performClick()
         ui.onNodeWithText("net").assertDoesNotExist()

@@ -7,6 +7,7 @@ import android.nfc.NdefMessage
 import android.nfc.NdefRecord
 import android.nfc.NfcAdapter
 import android.nfc.Tag
+import android.nfc.TagLostException
 import android.nfc.tech.IsoDep
 import android.nfc.tech.MifareClassic
 import android.nfc.tech.MifareUltralight
@@ -166,13 +167,7 @@ object PhoneNfcOperations {
                     val postProgress: (String) -> Unit = { msg -> activity.runOnUiThread { onProgress(msg) } }
                     val result = runCatching {
                         executeOnTag(tag, task, pm3Dir, postProgress)
-                    }.getOrElse { err ->
-                        PhoneNfcOpResult(
-                            ok = false,
-                            headline = "NFC Error",
-                            logText = "[-] ${err.message ?: err::class.java.simpleName}\n"
-                        )
-                    }
+                    }.getOrElse(::failed)
                     activity.runOnUiThread { onComplete(result) }
                 },
                 flags,
@@ -180,6 +175,17 @@ object PhoneNfcOperations {
             )
         }
         return { runCatching { adapter.disableReaderMode(activity) } }
+    }
+
+    /** What an attempt that threw is reported as. */
+    internal fun failed(error: Throwable): PhoneNfcOpResult {
+        val gone = error is CardGone || error is TagLostException || error is SecurityException
+        return PhoneNfcOpResult(
+            ok = false,
+            headline = if (gone) "Card moved off the antenna. Hold it steady and retry." else "NFC Error",
+            logText = "[-] ${error.message ?: error::class.java.simpleName}\n",
+            tagLost = gone
+        )
     }
 
     /**
@@ -251,7 +257,7 @@ object PhoneNfcOperations {
                 IsoDep.get(tag)?.use { iso ->
                     iso.connect()
                     iso.timeout = 1200
-                    val df = probeDesfireOnOpenIsoDep(iso)
+                    val df = probeDesfireOnOpenIsoDep(iso::transceive)
                     if (df != null) {
                         scan = scan.copy(cardTypeHint = df.first.chipName)
                         sb.appendLine("[+] ${df.first.chipName} (HW ${df.first.hwVersion}, SW ${df.first.swVersion}, ${df.first.productionInfo})")
@@ -440,6 +446,20 @@ object PhoneNfcOperations {
         return null
     }
 
+    /**
+     * A MIFARE Classic, DESFire or bank card also speaks ISO 14443-A, and would pass for an old Ultralight
+     * that refuses everything. Every Ultralight and NTAG answers selection with SAK 00.
+     */
+    internal fun notType2(scan: PhoneNfcScanResult): PhoneNfcOpResult? {
+        if (scan.sakHex == null || scan.sakHex == "00") return null
+        return PhoneNfcOpResult(
+            ok = false,
+            headline = "Not an NTAG or Ultralight: ${scan.cardTypeHint}",
+            logText = "[-] ${scan.cardTypeHint} (SAK ${scan.sakHex}) is not an NTAG / Ultralight. Nothing was read or written.\n",
+            scan = scan
+        )
+    }
+
     private fun runDumpNtag(
         tag: Tag,
         passwordHex: String?,
@@ -447,6 +467,7 @@ object PhoneNfcOperations {
         onProgress: (String) -> Unit
     ): PhoneNfcOpResult {
         val scan = PhoneNfcScanner.parseTag(tag)
+        notType2(scan)?.let { return it }
         val (tech, card) = type2Card(tag)
             ?: return PhoneNfcOpResult(
                 ok = false,
@@ -504,6 +525,7 @@ object PhoneNfcOperations {
         onProgress: (String) -> Unit
     ): PhoneNfcOpResult {
         val scan = PhoneNfcScanner.parseTag(tag)
+        notType2(scan)?.let { return it }
         val (tech, card) = type2Card(tag)
             ?: return PhoneNfcOpResult(
                 ok = false,
@@ -595,28 +617,35 @@ object PhoneNfcOperations {
         val msg = NdefMessage(arrayOf(record))
         val msgBytes = msg.toByteArray()
 
+        // Set once the tag may have been changed, so that a failure after it is not reported as harmless.
+        var writing = false
         val ndef = Ndef.get(tag)
         if (ndef != null) {
-            ndef.use { n ->
-                n.connect()
-                if (!n.isWritable) {
-                    return PhoneNfcOpResult(
-                        ok = false,
-                        headline = "Tag is Read-Only",
-                        logText = "[-] Tag ${scan.uidHex} is permanently write-protected.\n",
-                        scan = scan
-                    )
+            try {
+                ndef.use { n ->
+                    n.connect()
+                    if (!n.isWritable) {
+                        return PhoneNfcOpResult(
+                            ok = false,
+                            headline = "Tag is Read-Only",
+                            logText = "[-] Tag ${scan.uidHex} is write-protected. Nothing was written.\n",
+                            scan = scan
+                        )
+                    }
+                    if (msgBytes.size > n.maxSize) {
+                        return PhoneNfcOpResult(
+                            ok = false,
+                            headline = "Payload Too Large",
+                            logText = "[-] NDEF payload is ${msgBytes.size} bytes but tag capacity is ${n.maxSize} bytes.\n",
+                            scan = scan
+                        )
+                    }
+                    onProgress("Writing ${msgBytes.size} bytes NDEF…")
+                    writing = true
+                    n.writeNdefMessage(msg)
                 }
-                if (msgBytes.size > n.maxSize) {
-                    return PhoneNfcOpResult(
-                        ok = false,
-                        headline = "Payload Too Large",
-                        logText = "[-] NDEF payload is ${msgBytes.size} bytes but tag capacity is ${n.maxSize} bytes.\n",
-                        scan = scan
-                    )
-                }
-                onProgress("Writing ${msgBytes.size} bytes NDEF…")
-                n.writeNdefMessage(msg)
+            } catch (e: Exception) {
+                return ndefWriteFailed(scan, e, writing)
             }
             return PhoneNfcOpResult(
                 ok = true,
@@ -628,10 +657,15 @@ object PhoneNfcOperations {
 
         val formattable = NdefFormatable.get(tag)
         if (formattable != null) {
-            formattable.use { f ->
-                f.connect()
-                onProgress("Formatting & writing NDEF…")
-                f.format(msg)
+            try {
+                formattable.use { f ->
+                    f.connect()
+                    onProgress("Formatting & writing NDEF…")
+                    writing = true
+                    f.format(msg)
+                }
+            } catch (e: Exception) {
+                return ndefWriteFailed(scan, e, writing)
             }
             return PhoneNfcOpResult(
                 ok = true,
@@ -649,14 +683,32 @@ object PhoneNfcOperations {
         )
     }
 
-    private fun probeDesfireOnOpenIsoDep(iso: IsoDep): Pair<DesfireVersionInfo, List<String>>? {
+    /** A failed NDEF write or format. [writing] says whether the tag may already have been changed. */
+    internal fun ndefWriteFailed(scan: PhoneNfcScanResult, error: Exception, writing: Boolean): PhoneNfcOpResult {
+        val gone = error is TagLostException || error is SecurityException
+        val cause = when {
+            gone -> "The tag moved off the antenna"
+            else -> "The tag refused the write"
+        }
+        val state = if (writing) "it may now hold part of the message, or none" else "nothing was written"
+        val next = if (writing) "Hold it steady and write again." else "Hold it steady and retry."
+        return PhoneNfcOpResult(
+            ok = false,
+            headline = if (writing) "NDEF write did not finish. Write again." else "Nothing written: $cause",
+            logText = "[-] $cause (${error.message ?: error::class.java.simpleName}); $state. $next\n",
+            scan = scan,
+            tagLost = gone
+        )
+    }
+
+    private fun probeDesfireOnOpenIsoDep(transceive: (ByteArray) -> ByteArray): Pair<DesfireVersionInfo, List<String>>? {
         // The NDEF check can leave a DESFire application selected, and the AID list is read at card level.
-        runCatching { iso.transceive(PhoneNfcProtocol.DESFIRE_SELECT_PICC) }
-        val r1 = runCatching { iso.transceive(PhoneNfcProtocol.DESFIRE_GET_VERSION_1) }.getOrNull() ?: return null
+        runCatching { transceive(PhoneNfcProtocol.DESFIRE_SELECT_PICC) }
+        val r1 = runCatching { transceive(PhoneNfcProtocol.DESFIRE_GET_VERSION_1) }.getOrNull() ?: return null
         if (r1.size < 9 || (r1[r1.size - 2].toInt() and 0xFF) != 0x91 || (r1[r1.size - 1].toInt() and 0xFF) != 0xAF) return null
-        val r2 = runCatching { iso.transceive(PhoneNfcProtocol.DESFIRE_MORE) }.getOrNull() ?: return null
+        val r2 = runCatching { transceive(PhoneNfcProtocol.DESFIRE_MORE) }.getOrNull() ?: return null
         if (r2.size < 9) return null
-        val r3 = runCatching { iso.transceive(PhoneNfcProtocol.DESFIRE_MORE) }.getOrNull() ?: return null
+        val r3 = runCatching { transceive(PhoneNfcProtocol.DESFIRE_MORE) }.getOrNull() ?: return null
         if (r3.size < 16) return null
         val info = PhoneNfcProtocol.parseDesfireVersion(
             r1.copyOf(r1.size - 2),
@@ -665,7 +717,7 @@ object PhoneNfcOperations {
         ) ?: return null
 
         val aids = mutableListOf<String>()
-        val aidResp = runCatching { iso.transceive(PhoneNfcProtocol.DESFIRE_GET_AIDS) }.getOrNull()
+        val aidResp = runCatching { transceive(PhoneNfcProtocol.DESFIRE_GET_AIDS) }.getOrNull()
         if (aidResp != null && aidResp.size >= 2 && (aidResp[aidResp.size - 2].toInt() and 0xFF) == 0x91) {
             aids += PhoneNfcProtocol.parseDesfireAids(aidResp.copyOf(aidResp.size - 2))
         }
@@ -681,59 +733,85 @@ object PhoneNfcOperations {
                 logText = "[-] Tag ${scan.uidHex} does not expose IsoDep (techs: ${scan.techNames.joinToString()}).\n",
                 scan = scan
             )
+        return iso.use { card ->
+            card.connect()
+            card.timeout = 2000
+            probeDesfireEmv(scan, onProgress, card::transceive)
+        }
+    }
+
+    /** A card that leaves part way gives a report that says so, not one that reads as complete. */
+    internal fun probeDesfireEmv(
+        scan: PhoneNfcScanResult,
+        onProgress: (String) -> Unit,
+        transceive: (ByteArray) -> ByteArray
+    ): PhoneNfcOpResult {
+        var lost = false
+        val send: (ByteArray) -> ByteArray = { command ->
+            try {
+                if (lost) throw TagLostException()
+                transceive(command)
+            } catch (e: Exception) {
+                if (e is TagLostException || e is SecurityException) lost = true
+                throw e
+            }
+        }
         val sb = StringBuilder()
         sb.appendLine("[=] ISO-DEP Deep Probe · UID ${scan.uidHex}")
         var headline = "ISO-DEP Card (${scan.uidHex})"
 
-        iso.use { card ->
-            card.connect()
-            card.timeout = 2000
-            onProgress("Checking MIFARE DESFire…")
-            val df = probeDesfireOnOpenIsoDep(card)
-            if (df != null) {
-                headline = df.first.chipName
-                sb.appendLine("[+] Chip: ${df.first.chipName}")
-                sb.appendLine("[+] HW ${df.first.hwVersion} · SW ${df.first.swVersion} · ${df.first.productionInfo}")
-                sb.appendLine("[+] 7-byte UID: ${df.first.uidHex}")
-                sb.appendLine("[+] Applications (${df.second.size}): ${if (df.second.isEmpty()) "(none / PICC master only)" else df.second.joinToString(", ")}")
-            }
+        onProgress("Checking MIFARE DESFire…")
+        val df = probeDesfireOnOpenIsoDep(send)
+        if (df != null) {
+            headline = df.first.chipName
+            sb.appendLine("[+] Chip: ${df.first.chipName}")
+            sb.appendLine("[+] HW ${df.first.hwVersion} · SW ${df.first.swVersion} · ${df.first.productionInfo}")
+            sb.appendLine("[+] 7-byte UID: ${df.first.uidHex}")
+            sb.appendLine("[+] Applications (${df.second.size}): ${if (df.second.isEmpty()) "(none / PICC master only)" else df.second.joinToString(", ")}")
+        }
 
-            onProgress("Checking EMV Contactless PPSE…")
-            val ppse = runCatching { card.transceive(PhoneNfcProtocol.EMV_SELECT_PPSE) }.getOrNull()
-            if (ppse != null && ppse.size >= 2 && (ppse[ppse.size - 2].toInt() and 0xFF) == 0x90) {
-                val payloads = mutableListOf(ppse.copyOf(ppse.size - 2))
-                val initial = PhoneNfcProtocol.extractEmvSummary(payloads)
-                for (app in initial.apps.take(3)) {
-                    val aidBytes = PhoneNfcProtocol.hexToBytes(app.aidHex) ?: continue
-                    val selectApp = byteArrayOf(0x00, 0xA4.toByte(), 0x04, 0x00, aidBytes.size.toByte()) + aidBytes + byteArrayOf(0x00)
-                    val selResp = runCatching { card.transceive(selectApp) }.getOrNull()
-                    if (selResp != null && selResp.size > 2) payloads += selResp.copyOf(selResp.size - 2)
-                    // Try GPO with empty PDOL + standard READ RECORD SFI 1..3, Rec 1..4
-                    runCatching {
-                        val gpo = card.transceive(PhoneNfcProtocol.hexToBytes("80A8000002830000")!!)
-                        if (gpo.size > 2) payloads += gpo.copyOf(gpo.size - 2)
-                    }
-                    for (sfi in 1..3) {
-                        for (rec in 1..4) {
-                            val p2 = ((sfi shl 3) or 0x04).toByte()
-                            val rr = runCatching { card.transceive(byteArrayOf(0x00, 0xB2.toByte(), rec.toByte(), p2, 0x00)) }.getOrNull()
-                            if (rr != null && rr.size > 2 && (rr[rr.size - 2].toInt() and 0xFF) == 0x90) {
-                                payloads += rr.copyOf(rr.size - 2)
-                            }
+        onProgress("Checking EMV Contactless PPSE…")
+        val ppse = runCatching { send(PhoneNfcProtocol.EMV_SELECT_PPSE) }.getOrNull()
+        if (ppse != null && ppse.size >= 2 && (ppse[ppse.size - 2].toInt() and 0xFF) == 0x90) {
+            val payloads = mutableListOf(ppse.copyOf(ppse.size - 2))
+            val initial = PhoneNfcProtocol.extractEmvSummary(payloads)
+            for (app in initial.apps.take(3)) {
+                val aidBytes = PhoneNfcProtocol.hexToBytes(app.aidHex) ?: continue
+                val selectApp = byteArrayOf(0x00, 0xA4.toByte(), 0x04, 0x00, aidBytes.size.toByte()) + aidBytes + byteArrayOf(0x00)
+                val selResp = runCatching { send(selectApp) }.getOrNull()
+                if (selResp != null && selResp.size > 2) payloads += selResp.copyOf(selResp.size - 2)
+                // Try GPO with empty PDOL + standard READ RECORD SFI 1..3, Rec 1..4
+                runCatching {
+                    val gpo = send(PhoneNfcProtocol.hexToBytes("80A8000002830000")!!)
+                    if (gpo.size > 2) payloads += gpo.copyOf(gpo.size - 2)
+                }
+                for (sfi in 1..3) {
+                    for (rec in 1..4) {
+                        val p2 = ((sfi shl 3) or 0x04).toByte()
+                        val rr = runCatching { send(byteArrayOf(0x00, 0xB2.toByte(), rec.toByte(), p2, 0x00)) }.getOrNull()
+                        if (rr != null && rr.size > 2 && (rr[rr.size - 2].toInt() and 0xFF) == 0x90) {
+                            payloads += rr.copyOf(rr.size - 2)
                         }
                     }
                 }
-                val emv = PhoneNfcProtocol.extractEmvSummary(payloads)
-                if (emv.apps.isNotEmpty()) {
-                    headline = "EMV: ${emv.apps.first().label}"
-                    emv.apps.forEach { sb.appendLine("[+] EMV App: ${it.label}  AID=${it.aidHex}") }
-                    emv.panMasked?.let { sb.appendLine("[+] PAN (masked): $it") }
-                    emv.expiry?.let { sb.appendLine("[+] Expiry: $it") }
-                    emv.cardholderName?.let { sb.appendLine("[+] Holder: $it") }
-                }
+            }
+            val emv = PhoneNfcProtocol.extractEmvSummary(payloads)
+            if (emv.apps.isNotEmpty()) {
+                headline = "EMV: ${emv.apps.first().label}"
+                emv.apps.forEach { sb.appendLine("[+] EMV App: ${it.label}  AID=${it.aidHex}") }
+                emv.panMasked?.let { sb.appendLine("[+] PAN (masked): $it") }
+                emv.expiry?.let { sb.appendLine("[+] Expiry: $it") }
+                emv.cardholderName?.let { sb.appendLine("[+] Holder: $it") }
             }
         }
-        return PhoneNfcOpResult(ok = true, headline = headline, logText = sb.toString(), scan = scan)
+        if (lost) sb.appendLine("[!] The card moved off the antenna, so this report is incomplete. Hold it steady and retry.")
+        return PhoneNfcOpResult(
+            ok = !lost,
+            headline = if (lost) "Card moved off the antenna. The probe is incomplete." else headline,
+            logText = sb.toString(),
+            scan = scan,
+            tagLost = lost
+        )
     }
 
     private fun runDumpIso15693(tag: Tag, pm3Dir: File, onProgress: (String) -> Unit): PhoneNfcOpResult {

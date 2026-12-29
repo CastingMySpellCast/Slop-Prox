@@ -18,6 +18,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,10 +46,13 @@ internal fun ProxmarkLiveDeck(
         border = BorderStroke(1.5.dp, extras.statusConnected.copy(alpha = 0.65f))
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            CappedTextScale(1.3f) {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // the pill takes what the buttons leave, or large text pushes them off the card
+                Box(Modifier.weight(1f).padding(end = 6.dp)) {
                 Surface(shape = CircleShape, color = colorScheme.surface.copy(alpha = 0.85f)) {
                     Row(
                         Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -65,7 +69,7 @@ internal fun ProxmarkLiveDeck(
                         )
                     }
                 }
-                Spacer(Modifier.weight(1f))
+                }
                 FilledTonalButton(
                     onClick = explore3d,
                     enabled = model.canOpen(Page.VIEWER),
@@ -76,14 +80,13 @@ internal fun ProxmarkLiveDeck(
                     Spacer(Modifier.width(4.dp))
                     Text("3D", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Spacer(Modifier.width(6.dp))
                 IconButton(
                     onClick = { model.runTerminalCommand("hw status", switchToTerminal = false) },
-                    enabled = !model.busy,
-                    modifier = Modifier.size(34.dp)
+                    enabled = !model.busy
                 ) {
                     Symbol(R.drawable.ic_refresh, "Refresh hardware status", modifier = Modifier.size(18.dp))
                 }
+            }
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -116,7 +119,7 @@ internal fun ProxmarkLiveDeck(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         color = colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                        maxLines = 1,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -147,20 +150,22 @@ internal fun ProxmarkLiveDeck(
             ) {
                 Button(
                     onClick = { model.setFieldMode(true) },
-                    modifier = Modifier.weight(1.4f).heightIn(min = 44.dp),
-                    shape = RoundedCornerShape(14.dp)
+                    modifier = Modifier.weight(1.4f).heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
                 ) {
                     Symbol(R.drawable.ic_sensors, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Open Field Cockpit", fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        textAlign = TextAlign.Center)
                 }
                 OutlinedButton(
                     onClick = model::disconnect,
-                    modifier = Modifier.weight(0.9f).heightIn(min = 44.dp),
-                    shape = RoundedCornerShape(14.dp)
+                    modifier = Modifier.weight(0.9f).heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
                 ) {
-                    Text("Disconnect", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Disconnect", fontSize = 13.sp, textAlign = TextAlign.Center)
                 }
             }
             }
@@ -177,6 +182,8 @@ internal fun ProxmarkLiveDeck(
         border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = extras.cardBorderAlpha))
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // capped, or the title breaks mid-word beside its button
+            CappedTextScale(1.3f) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Symbol(R.drawable.ic_equalizer, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
@@ -186,6 +193,7 @@ internal fun ProxmarkLiveDeck(
                     enabled = !model.busy,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                 ) { Text("Tune Both", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+            }
             }
 
             AntennaBarRow(
