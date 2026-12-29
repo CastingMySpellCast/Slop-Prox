@@ -546,6 +546,7 @@ fun ColumnScope.ToolsScreen(
             },
             onSyncKeysToDictionary = { file -> model.syncKeysFromFileToDictionary(file) },
             busy = model.busy,
+            edits = model.previewEdits,
             onWriteViaPhoneNfc = { name, bytes, structured, unknown, mfuHeader ->
                 model.closePreview()
                 model.activePhoneNfcTask = when (structured) {

@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import dev.proxmark.pocket.tools.CardVault
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PendingIntent
@@ -55,10 +56,7 @@ internal object FileStaging {
             ?.substringAfterLast('\\')
             ?.trim()
             .orEmpty()
-        val cleaned = base
-            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            .trimStart('.')
-            .take(128)
+        val cleaned = CardVault.shortened(base.replace(Regex("[^a-zA-Z0-9._-]"), "_").trimStart('.'), 128)
         return if (cleaned.isBlank() || cleaned == "." || cleaned == "..") fallback else cleaned
     }
 

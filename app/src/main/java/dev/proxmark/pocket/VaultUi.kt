@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
@@ -245,7 +246,7 @@ internal fun CreateDictionarySheet(
     existingNames: Set<String> = emptySet(),
     onCreate: (name: String, initialKeys: String) -> Unit
 ) {
-    var name by remember {
+    var name by rememberSaveable {
         mutableStateOf(
             generateSequence(1) { it + 1 }
                 .map { if (it == 1) "custom_keys" else "custom_keys_$it" }
@@ -255,7 +256,7 @@ internal fun CreateDictionarySheet(
     val fileName = KeyDictionaryStore.sanitizeDictionaryName(name)
     val unusable = name.isNotBlank() && fileName.isEmpty()
     val taken = fileName in existingNames
-    var keys by remember { mutableStateOf("FFFFFFFFFFFF\nA0A1A2A3A4A5\nD3F7D3F7D3F7") }
+    var keys by rememberSaveable { mutableStateOf("FFFFFFFFFFFF\nA0A1A2A3A4A5\nD3F7D3F7D3F7") }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -321,7 +322,7 @@ internal fun KeyDictionaryEditorSheet(
     onRemoveKey: (String) -> Unit,
     onUseWithAutopwn: () -> Unit
 ) {
-    var addInput by remember(summary.file.absolutePath) { mutableStateOf("") }
+    var addInput by rememberSaveable(summary.file.absolutePath) { mutableStateOf("") }
     var filter by remember(summary.file.absolutePath) { mutableStateOf("") }
     var feedback by remember(summary.file.absolutePath) { mutableStateOf<String?>(null) }
     var reloadNonce by remember(summary.file.absolutePath) { mutableIntStateOf(0) }

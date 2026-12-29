@@ -78,12 +78,27 @@ internal object FileViewerKind {
     /** Re-indents JSON for readability; returns the original text unchanged if it does not parse. */
     fun prettyJson(text: String): String = runCatching {
         val trimmed = text.trim()
+        // the indented form of deeply nested JSON grows with the square of the depth
+        if (nesting(trimmed) > MAX_NESTING) return text
         when {
             trimmed.startsWith("[") -> JSONArray(trimmed).toString(2)
             trimmed.startsWith("{") -> JSONObject(trimmed).toString(2)
             else -> text
         }
     }.getOrDefault(text)
+
+    private const val MAX_NESTING = 64
+
+    /** The most brackets open at once, counting those inside strings too. */
+    private fun nesting(text: String): Int {
+        var open = 0
+        var most = 0
+        for (c in text) {
+            if (c == '{' || c == '[') most = maxOf(most, ++open)
+            else if (c == '}' || c == ']') open--
+        }
+        return most
+    }
 }
 
 /**

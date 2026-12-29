@@ -31,6 +31,7 @@ import dev.proxmark.pocket.tools.DumpType
 import dev.proxmark.pocket.tools.MifareAccess
 import dev.proxmark.pocket.tools.MifareDumpSummary
 import dev.proxmark.pocket.tools.StructuredDump
+import dev.proxmark.pocket.tools.VaultActions
 import dev.proxmark.pocket.tools.VaultFile
 import dev.proxmark.pocket.ui.Confirm
 import java.io.File
@@ -43,6 +44,12 @@ private enum class InspectorTab(val label: String) {
     EDIT("Edit"),
     DIFF("Diff"),
     RAW("Raw")
+}
+
+/** What the open inspector has changed but not saved. */
+internal class InspectorEdits {
+    var document by mutableStateOf<DumpDocument?>(null)
+    var dirty by mutableStateOf(false)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,6 +69,7 @@ internal fun WorkspaceInspectorSheet(
         name: String, bytes: ByteArray, structured: StructuredDump, unknown: Set<Int>, mfuHeader: ByteArray?
     ) -> Unit = { _, _, _, _, _ -> },
     busy: Boolean = false,
+    edits: InspectorEdits = remember(entry.file.absolutePath) { InspectorEdits() },
     onRunCommand: (String) -> Unit
 ) {
     val ext = entry.file.extension.lowercase()
@@ -76,8 +84,8 @@ internal fun WorkspaceInspectorSheet(
                 .getOrNull()
         }
     }
-    var editedDocument by remember(entry.file.absolutePath) { mutableStateOf<DumpDocument?>(null) }
-    var dirty by remember(entry.file.absolutePath) { mutableStateOf(false) }
+    var editedDocument by edits::document
+    var dirty by edits::dirty
     // The file on disk stays as it was, saved copy or not: whatever names it does not get the edits.
     val edited = editedDocument != null
     var confirmDiscard by remember(entry.file.absolutePath) { mutableStateOf(false) }
@@ -229,7 +237,9 @@ internal fun WorkspaceInspectorSheet(
                         label = { Text("Sync keys → .dic") }
                     )
                 }
-                if (!edited && ext in listOf("bin", "eml", "json", "mfd")) {
+                // a name the client would split into two commands is not sent to it
+                val sendable = VaultActions.unsendableReason(entry.file, DumpKind.UNKNOWN) == null
+                if (!edited && sendable && ext in listOf("bin", "eml", "json", "mfd")) {
                     AssistChip(
                         onClick = { onRunCommand("hf mf view -f $safePath") },
                         label = { Text("hf mf view") }
@@ -239,13 +249,15 @@ internal fun WorkspaceInspectorSheet(
                         label = { Text("nfc decode") }
                     )
                 }
-                if (!edited && ext == "trace") {
+                if (!edited && sendable && ext == "trace") {
                     AssistChip(
                         onClick = { onRunCommand("trace load -f $safePath") },
                         label = { Text("trace load") }
                     )
                 }
-                if (!edited && (ext == "lua" || ext == "cmd")) {
+                if (!edited && (ext == "lua" || ext == "cmd") &&
+                    VaultActions.unsendableReason(entry.file, DumpKind.SCRIPT) == null
+                ) {
                     AssistChip(
                         onClick = { onRunCommand("script run $scriptRunPath") },
                         label = { Text("script run") }
@@ -647,7 +659,7 @@ private fun MifareDumpEditor(
                     )
                     OutlinedTextField(
                         value = atqaInput,
-                        onValueChange = { atqaInput = it.uppercase().take(4) },
+                        onValueChange = { atqaInput = it.uppercase().take(5) },
                         label = { Text("ATQA") },
                         singleLine = true,
                         modifier = Modifier.weight(1.2f),
@@ -731,7 +743,7 @@ private fun MifareDumpEditor(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = keyAInput,
-                    onValueChange = { keyAInput = it.uppercase().take(12) },
+                    onValueChange = { keyAInput = it.uppercase().take(17) },
                     label = { Text("Key A (12 hex)") },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
@@ -739,7 +751,7 @@ private fun MifareDumpEditor(
                 )
                 OutlinedTextField(
                     value = keyBInput,
-                    onValueChange = { keyBInput = it.uppercase().take(12) },
+                    onValueChange = { keyBInput = it.uppercase().take(17) },
                     label = { Text("Key B (12 hex)") },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
