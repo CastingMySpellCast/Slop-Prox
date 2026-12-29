@@ -31,6 +31,7 @@ import dev.proxmark.pocket.tools.MifareDumpSummary
 import dev.proxmark.pocket.tools.NtagDumpSummary
 import dev.proxmark.pocket.tools.T55xxDumpSummary
 import java.io.File
+import java.util.Locale
 
 @Composable
 internal fun MifareInspectView(
@@ -183,7 +184,7 @@ internal fun NtagInspectView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "P%03d".format(page.index),
+                        "P%03d".format(Locale.US, page.index),
                         Modifier.width(42.dp),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,

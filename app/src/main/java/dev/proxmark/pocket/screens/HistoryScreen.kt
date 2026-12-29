@@ -27,12 +27,14 @@ fun HistoryScreen(app: AppScope) {
 @Composable
 fun HistoryActions(app: AppScope) {
     if (!app.model.canClearHistory) return
-    var clearing by rememberSaveable { mutableStateOf(false) }
-    IconButton(onClick = { clearing = true }) { Symbol(R.drawable.ic_delete_outline, "Clear history") }
+    // Which list was asked about, the sample one or the saved one. Android can bring the app back without
+    // demo mode, and a yes meant for the samples must not then clear the saved reports.
+    var clearingDemo by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    IconButton(onClick = { clearingDemo = app.model.demo }) { Symbol(R.drawable.ic_delete_outline, "Clear history") }
     // the warning names what is kept: entries this version can't read
-    if (clearing) Confirm("Clear history?", app.model.clearHistoryWarning(),
-        confirm = "Clear", dismiss = "Cancel", danger = true, onDismiss = { clearing = false }) {
-        clearing = false
+    if (clearingDemo == app.model.demo) Confirm("Clear history?", app.model.clearHistoryWarning(),
+        confirm = "Clear", dismiss = "Cancel", danger = true, onDismiss = { clearingDemo = null }) {
+        clearingDemo = null
         app.model.clearHistory()
     }
 }

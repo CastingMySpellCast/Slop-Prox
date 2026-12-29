@@ -131,6 +131,7 @@ class TagWalletStore(private val prefs: SharedPreferences) {
         val stored = prefs.getString(KEY_WALLET, null)
         val previous = stored?.let { runCatching { JSONArray(it) }.getOrNull() }
         val arr = JSONArray()
+        var unwritable = false
         tags.filterNot { it.demo }.forEach { tag ->
             arr.put(JSONObject().apply {
                 put("id", tag.id)
@@ -160,12 +161,14 @@ class TagWalletStore(private val prefs: SharedPreferences) {
         }
         if (previous != null) {
             for (i in 0 until previous.length()) {
-                val item = previous.optJSONObject(i) ?: continue
-                if (parseItem(item) == null) arr.put(item)
+                val item = previous.get(i)
+                if (item is JSONObject && parseItem(item) != null) continue
+                // org.json reads a number such as 1e999 but cannot write it, and would write nothing at all
+                if (JSONArray().put(item).toString() as String? != null) arr.put(item) else unwritable = true
             }
         }
         val editor = prefs.edit()
-        if (stored != null && previous == null) editor.putString(KEY_UNREADABLE, stored)
+        if (stored != null && (previous == null || unwritable)) editor.putString(KEY_UNREADABLE, stored)
         editor.putString(KEY_WALLET, arr.toString()).apply()
     }
 

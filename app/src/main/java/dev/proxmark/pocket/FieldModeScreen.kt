@@ -34,6 +34,7 @@ import dev.proxmark.pocket.tools.DetectedTag
 import dev.proxmark.pocket.tools.NextStepAction
 import dev.proxmark.pocket.tools.SavedTag
 import dev.proxmark.pocket.tools.TagFamily
+import java.util.Locale
 
 /**
  * Focused, one-handed Field Mode cockpit that adapts dynamically:
@@ -445,8 +446,8 @@ private fun FieldTopBar(
                     }
                     if (model.connected && (tel.lf125Mv != null || tel.hfMv != null)) {
                         val vText = listOfNotNull(
-                            tel.lf125Mv?.let { "LF%.0fV".format(it / 1000.0) },
-                            tel.hfMv?.let { "HF%.0fV".format(it / 1000.0) }
+                            tel.lf125Mv?.let { "LF%.0fV".format(Locale.US, it / 1000.0) },
+                            tel.hfMv?.let { "HF%.0fV".format(Locale.US, it / 1000.0) }
                         ).joinToString(" ")
                         Text(
                             vText,

@@ -9,7 +9,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -81,21 +83,30 @@ private val shapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
+// The app is in English. On a phone set to Arabic, Hebrew or Persian, text without letters is
+// otherwise laid out right to left, and "04 12 34 56" reads "56 34 12 04".
+private fun TextStyle.ltr() = copy(textDirection = TextDirection.ContentOrLtr)
+
 private val type = Typography().run {
     copy(
+        displayLarge = displayLarge.ltr(),
+        displayMedium = displayMedium.ltr(),
+        displaySmall = displaySmall.ltr(),
+        headlineLarge = headlineLarge.ltr(),
         headlineMedium = headlineMedium.copy(fontSize = 26.sp, lineHeight = 34.sp,
-            fontWeight = FontWeight.SemiBold, letterSpacing = (-.4).sp),
+            fontWeight = FontWeight.SemiBold, letterSpacing = (-.4).sp).ltr(),
         headlineSmall = headlineSmall.copy(fontSize = 22.sp, lineHeight = 28.sp,
-            fontWeight = FontWeight.SemiBold, letterSpacing = (-.3).sp),
-        titleLarge = titleLarge.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.2).sp),
-        titleMedium = titleMedium.copy(letterSpacing = 0.sp),
-        titleSmall = titleSmall.copy(letterSpacing = 0.sp),
-        bodyLarge = bodyLarge.copy(letterSpacing = 0.sp),
-        bodyMedium = bodyMedium.copy(letterSpacing = 0.sp),
-        bodySmall = bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp),
-        labelLarge = labelLarge.copy(letterSpacing = 0.sp),
-        labelMedium = labelMedium.copy(letterSpacing = 0.sp),
-        labelSmall = labelSmall.copy(letterSpacing = 0.sp)
+            fontWeight = FontWeight.SemiBold, letterSpacing = (-.3).sp).ltr(),
+        titleLarge = titleLarge.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-.2).sp).ltr(),
+        titleMedium = titleMedium.copy(letterSpacing = 0.sp).ltr(),
+        titleSmall = titleSmall.copy(letterSpacing = 0.sp).ltr(),
+        bodyLarge = bodyLarge.copy(letterSpacing = 0.sp).ltr(),
+        bodyMedium = bodyMedium.copy(letterSpacing = 0.sp).ltr(),
+        bodySmall = bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp).ltr(),
+        labelLarge = labelLarge.copy(letterSpacing = 0.sp).ltr(),
+        labelMedium = labelMedium.copy(letterSpacing = 0.sp).ltr(),
+        labelSmall = labelSmall.copy(letterSpacing = 0.sp).ltr()
     )
 }
 

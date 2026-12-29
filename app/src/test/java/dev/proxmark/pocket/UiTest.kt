@@ -13,7 +13,9 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsOff
@@ -31,6 +33,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.core.view.drawToBitmap
 import androidx.lifecycle.ViewModelProvider
 import dev.proxmark.pocket.firmware.ElfImage
@@ -84,6 +88,22 @@ class UiTest {
     }
 
     private val model get() = ViewModelProvider(ui.activity)[PocketModel::class.java]
+
+    /** The texts on screen that are laid out right to left, where digit groups swap places. */
+    private fun rightToLeftTexts(): List<String> {
+        ui.waitForIdle()
+        return ui.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true)
+            .fetchSemanticsNodes()
+            .mapNotNull { node ->
+                val results = mutableListOf<TextLayoutResult>()
+                ui.runOnIdle { node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(results) }
+                results.firstOrNull()?.takeIf { layout ->
+                    (0 until layout.lineCount).any {
+                        layout.getParagraphDirection(layout.getLineStart(it)) == ResolvedTextDirection.Rtl
+                    }
+                }?.layoutInput?.text?.text
+            }
+    }
     private fun inMenu(page: Page) = ui.onNode(hasText(page.title) and hasClickAction())
 
     @Before fun reset() = ui.runOnIdle {
@@ -477,5 +497,21 @@ class UiTest {
         ui.onNodeWithText("BarChart").assertIsDisplayed()
         ui.onNodeWithText("wifi").assertIsDisplayed() // the last icon
         screen("ui-kit")
+    }
+
+    // The app is in English. Mirrored for a right-to-left language, it drew "04 12 34 56" as "56 34 12 04".
+    @Config(qualifiers = "ar-rEG-ldrtl-w412dp-h892dp-xxhdpi")
+    @Test fun textStaysLeftToRightOnARightToLeftPhone() {
+        assertEquals("not mirrored", View.LAYOUT_DIRECTION_LTR, ui.activity.window.decorView.layoutDirection)
+        ui.runOnIdle { model.startDemo() }
+        for (page in Page.entries) {
+            ui.runOnIdle {
+                model.navigate(Page.start)
+                model.navigate(page)
+            }
+            assertEquals(page.name, emptyList<String>(), rightToLeftTexts())
+        }
+        ui.runOnIdle { model.showDevices(null) }
+        assertEquals("device picker", emptyList<String>(), rightToLeftTexts())
     }
 }

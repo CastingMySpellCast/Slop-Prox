@@ -2,6 +2,7 @@ package dev.proxmark.pocket.nfc
 
 import dev.proxmark.pocket.tools.DumpInspector
 import dev.proxmark.pocket.tools.MifareAccess
+import java.util.Locale
 
 private const val BLOCK = 16
 private const val KEY = 6
@@ -303,6 +304,7 @@ object ClassicDumper {
         }
 
         fun line(sector: Int, note: String = "") = "  Sec %02d: KeyA=%-12s KeyB=%-12s%s".format(
+            Locale.US,
             sector,
             keysA[sector]?.let(::hexOf) ?: "------------",
             keysB[sector]?.let(::hexOf) ?: "------------",
