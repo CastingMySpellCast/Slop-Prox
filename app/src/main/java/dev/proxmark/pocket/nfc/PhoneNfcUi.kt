@@ -950,9 +950,18 @@ private fun NdefWriterConfigSheet(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+            val problem = PhoneNfcProtocol.draftProblem(kind, primary, secondary).takeIf { primary.isNotBlank() }
+            if (problem != null) {
+                Text(problem, style = typography.bodySmall, color = colorScheme.error)
+            }
+            Text(
+                "A blank tag is formatted for NDEF first. On most tags that cannot be undone.",
+                style = typography.bodySmall,
+                color = colorScheme.onSurfaceVariant
+            )
             Button(
                 onClick = { onStart(PhoneNfcTask.WriteNdef(kind, primary.trim(), secondary)) },
-                enabled = primary.isNotBlank(),
+                enabled = primary.isNotBlank() && problem == null,
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Tap Tag to Write NDEF") }
         }
@@ -1065,6 +1074,10 @@ internal fun HceConfigSheet(onDismiss: () -> Unit) {
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+            val problem = PhoneNfcProtocol.emulationProblem(kind, primary, secondary).takeIf { primary.isNotBlank() }
+            if (problem != null) {
+                Text(problem, style = typography.bodySmall, color = colorScheme.error)
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (PocketHceEngine.active) {
                     OutlinedButton(
@@ -1080,7 +1093,7 @@ internal fun HceConfigSheet(onDismiss: () -> Unit) {
                         PocketHceEngine.configureAndStart(kind, primary.trim(), secondary)
                         onDismiss()
                     },
-                    enabled = primary.isNotBlank(),
+                    enabled = primary.isNotBlank() && problem == null,
                     modifier = Modifier.weight(1f)
                 ) { Text(if (PocketHceEngine.active) "Update Live HCE" else "Start HCE Emulation") }
             }
