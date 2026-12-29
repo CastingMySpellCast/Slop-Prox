@@ -456,6 +456,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         refreshResourcesState(force = true)
     }
 
+    fun setUsbConnectHandler(handler: ((UsbReaderDevice) -> Unit)?) {
+        controller.onConnectUsb = handler
+    }
+
     fun setUsbBootloaderPermissionHandler(handler: ((UsbDevice) -> Unit)?) {
         controller.onRequestUsbPermission = handler
     }
