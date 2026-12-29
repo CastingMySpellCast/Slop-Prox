@@ -669,6 +669,24 @@ class Jpeg2000(Base):
                 self.assertEqual(struct.unpack_from("<ii", pictures[0].read_bytes(), 18), (240, -320)
                                  if struct.unpack_from("<i", pictures[0].read_bytes(), 22)[0] < 0 else (240, 320))
 
+    def test_the_picture_is_the_right_way_round_and_in_its_colours(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow is needed to make a real image")
+        image = Image.new("RGB", (64, 64), (255, 255, 255))
+        corners = {(0, 0): (255, 0, 0), (32, 0): (0, 255, 0), (0, 32): (0, 0, 255)}
+        for (x, y), colour in corners.items():
+            image.paste(colour, (x, y, x + 32, y + 32))
+        image.save(self.home / "corners.jp2")
+        output, _, pictures = self.decode((self.home / "corners.jp2").read_bytes())
+        self.assertEqual(len(pictures), 1, output)
+        with Image.open(pictures[0]) as shown:
+            shown = shown.convert("RGB")
+            for (x, y), colour in {**corners, (32, 32): (255, 255, 255)}.items():
+                got = shown.getpixel((x + 16, y + 16))
+                self.assertTrue(all(abs(a - b) < 8 for a, b in zip(got, colour)), f"at {x},{y}: {got}")
+
     def test_bombs_are_refused_before_decoding(self):
         small = siz(16, 16)
         for name, image in {

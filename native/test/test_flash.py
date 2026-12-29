@@ -131,6 +131,7 @@ class FlashTest(unittest.TestCase):
     # -------------------------------------------------------------- assertions
 
     def assertFlashed(self, path):
+        self.assertEqual([], self.reader.named("wrong_offset"))
         for address, data in segments(path):
             offset = address - self.reader.flash_start
             actual = bytes(self.reader.flash[offset:offset + len(data)])
@@ -303,6 +304,19 @@ class Proxmark3(FlashTest):
         self.assertOk(code, client)
         self.assertFlashed(image("rdv4", "bootrom"))
 
+    def test_programming_that_fails_after_the_ack(self):
+        self.start()
+        code, client = self.flash(image("rdv4", "fullimage"))
+        self.assertOk(code, client)
+        # in the middle, and the last packet, which only the closing CMD_START_FLASH can report
+        for failing in (40, self.reader.writes):
+            with self.subTest(failing=failing):
+                self.name += "x"
+                self.start(late_write_error=failing)
+                code, client = self.flash(image("rdv4", "fullimage"))
+                self.assertStayedInBootloader(code, client)
+                self.assertIn("Lock Error", client.output)
+
     def test_start_refused(self):
         self.start(nack_start=True)
         code, client = self.flash(image("rdv4", "fullimage"))
@@ -462,6 +476,18 @@ class Proxmark5(FlashTest):
 
     def pm5(self, **profile):
         return self.start(chip="at32", bwm=True, bwm_new_version=self.module_version, **profile)
+
+    def test_lost_ack_is_retried(self):
+        for wireless in (False, True):
+            with self.subTest(wireless=wireless):
+                self.name += "x"
+                # one packet per ACK: with several in flight nothing says which ACK is missing
+                self.pm5(silent_write=10, bwm_bootrom=wireless, pipeline=False)
+                code, client = self.flash(image("pm5-bwm", "fullimage"),
+                                          env={"PM3_WIRELESS_LINK": "1"} if wireless else {})
+                self.assertOk(code, client)
+                self.assertIn("retrying block", client.output)
+                self.assertFlashed(image("pm5-bwm", "fullimage"))
 
     def test_bootrom_and_fullimage(self):
         self.pm5()
