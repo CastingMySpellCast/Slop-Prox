@@ -180,6 +180,11 @@ object KeyDictionaryStore {
             .flatMap { it.substringBefore('#').splitToSequence(',', ';') }
             .map { it.trim() }
             .filter { it.isNotEmpty() }
+            // several whole keys on one line are several keys; spaced bytes or groups are one
+            .flatMap { entry ->
+                val words = entry.split(Regex("\\s+"))
+                if (words.size > 1 && words.all { normalizeKey(it) != null }) words.asSequence() else sequenceOf(entry)
+            }
             .forEach { entry ->
                 val norm = normalizeKey(entry)
                 if (norm == null) {

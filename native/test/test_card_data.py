@@ -12,6 +12,7 @@ checks of other fixes the client carries (Thinfilm, MQTT, T55xx, scripts, `!`).
 
 import argparse
 import itertools
+import json
 import os
 import re
 import signal
@@ -198,6 +199,37 @@ def serve(test, handlers):
     return f"tcp:127.0.0.1:{server.getsockname()[1]}"
 
 
+class Fudan(core.Card):
+    """An FM11RF008M: 64 blocks of 4 bytes, read without authentication."""
+    uid = bytes.fromhex("A1B2C3D4")
+    atqa = (0x08, 0x00)
+    sak = 0x0A
+    memory = bytes((i * 7) & 0xFF for i in range(256))
+
+    def raw(self, command):
+        if command[:1] != b"\x30":
+            return b""
+        return self.memory[command[1] * 4:command[1] * 4 + 4]
+
+
+def serve_card(test, card):
+    """The simulator on a free port with this card on the antenna."""
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    test.addCleanup(server.close)
+
+    def run():
+        try:
+            conn, _ = server.accept()
+        except OSError:
+            return
+        core.serve(core.Device(hf=card, log=False), conn)
+
+    threading.Thread(target=run, daemon=True).start()
+    return f"tcp:127.0.0.1:{server.getsockname()[1]}"
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         home = tempfile.TemporaryDirectory()
@@ -222,6 +254,49 @@ class Base(unittest.TestCase):
 
     def assertSurvived(self, code, output):
         self.assertGreaterEqual(code, 0, f"client killed by signal {-code}\n{output[-2000:]}")
+
+
+class FudanDump(Base):
+    """`hf fudan`: a whole card to a file and back."""
+
+    def run_on_card(self, command):
+        code, output, _ = self.client("-p", serve_card(self, Fudan()), "-c", command)
+        self.assertSurvived(code, output)
+        return output
+
+    def test_dump_saves_the_blocks_in_both_files(self):
+        output = self.run_on_card("hf fudan dump -f card")
+        self.assertEqual((self.home / "card.bin").read_bytes(), Fudan.memory, output)
+        saved = json.loads((self.home / "card.json").read_text())
+        self.assertEqual(saved["Card"]["UID"], "A1B2C3D4")
+        self.assertEqual(saved["Card"]["SAK"], "0A")
+        self.assertEqual(len(saved["blocks"]), 64)
+        self.assertEqual("".join(saved["blocks"][str(i)] for i in range(64)), Fudan.memory.hex().upper())
+
+    def test_a_full_json_dump_opens_and_shows_every_block(self):
+        blocks = {str(i): Fudan.memory[i * 4:i * 4 + 4].hex() for i in range(64)}
+        (self.home / "full.json").write_text(json.dumps({"FileType": "fudan", "blocks": blocks}))
+        code, output, _ = self.client("-c", "hf fudan view -f full.json")
+        self.assertSurvived(code, output)
+        self.assertNotIn("exceeded", output)
+        self.assertRegex(output, r" 63 \| " + " ".join(f"{b:02X}" for b in Fudan.memory[252:]))
+
+    def test_a_json_dump_with_too_many_blocks_is_refused(self):
+        blocks = {str(i): "00112233" for i in range(65)}
+        (self.home / "long.json").write_text(json.dumps({"FileType": "fudan", "blocks": blocks}))
+        code, output, _ = self.client("-c", "hf fudan view -f long.json")
+        self.assertSurvived(code, output)
+        self.assertIn("exceeded", output)
+
+
+class IclassView(Base):
+    def test_a_dump_of_256_blocks_shows_all_of_them(self):
+        data = bytearray((i // 8) & 0xFF for i in range(2048))
+        data[13] = 0x80  # 255 blocks of application memory
+        (self.home / "ic.bin").write_bytes(data)
+        code, output, _ = self.client("-c", "hf iclass view -f ic.bin")
+        self.assertSurvived(code, output)
+        self.assertRegex(output, r"254/0xFE \| FE FE")
 
 
 class LiveChip(Base):

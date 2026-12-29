@@ -49,9 +49,8 @@ data class NetworkEndpoint(
             bind: String = ""
         ): NetworkEndpoint {
             var typed = host.trim()
-            if (NetworkProtocol.entries.any { typed.startsWith(it.scheme, ignoreCase = true) }) {
-                return requireNotNull(fromPortSpec(typed)) { "\"$typed\" is not a valid network port." }
-            }
+            val named = NetworkProtocol.entries.firstOrNull { typed.startsWith(it.scheme, ignoreCase = true) }
+            if (named != null) return parseSpec(named, typed, protocol, port, path, bind)
             var route = path.trim()
             if (protocol == NetworkProtocol.WEBSOCKET && '/' in typed) {
                 if (route.isEmpty()) route = typed.substring(typed.indexOf('/'))
@@ -69,6 +68,22 @@ data class NetworkEndpoint(
                 require(PATH.matches(route)) { "The path cannot contain spaces, quotes, commas or semicolons." }
             }
             return NetworkEndpoint(protocol, name, number, route, parseBind(bind.trim()))
+        }
+
+        // a whole port spec in the host field: what it says goes, the other fields fill what it leaves out
+        private fun parseSpec(
+            named: NetworkProtocol, spec: String, chosen: NetworkProtocol, port: String, path: String, bind: String
+        ): NetworkEndpoint {
+            val invalid = "\"$spec\" is not a valid network port."
+            val text = spec.substring(named.scheme.length)
+            val rest = text.substringBefore(",bind=")
+            // a second scheme would send this round again
+            require(NetworkProtocol.entries.none { rest.startsWith(it.scheme, ignoreCase = true) }) { invalid }
+            // the default the field was filled with belongs to the other protocol
+            val fieldPort = port.takeUnless { named != chosen && it.trim() == chosen.defaultPort.toString() }.orEmpty()
+            return parse(
+                named, rest, fieldPort, if ('/' in rest) "" else path, text.substringAfter(",bind=", "").ifEmpty { bind }
+            )
         }
 
         /** Reads a port spec, or returns null when it is not a usable network one. */

@@ -212,14 +212,7 @@ object BleScanner {
                 val name = rawName?.trim().orEmpty()
                 if (name.isEmpty()) return
                 found[dev.address] = BleDeviceInfo(name, dev.address, result.rssi)
-                val sorted = found.values.sortedWith(
-                    compareBy<BleDeviceInfo>(
-                        { !likelyBleProxmark.containsMatchIn(it.name) },
-                        { -it.rssi },
-                        { it.name.lowercase() }
-                    )
-                )
-                onFound(sorted)
+                onFound(rows(found.values))
             }
         }
 
@@ -231,6 +224,13 @@ object BleScanner {
         }
         return { runCatching { scanner.stopScan(callback) } }
     }
+
+    /**
+     * Likely readers first, each group in the order found. Never by signal: that changes with every
+     * advertisement, and a row that moves under a finger connects the app to its neighbour.
+     */
+    internal fun rows(found: Collection<BleDeviceInfo>): List<BleDeviceInfo> =
+        found.sortedBy { !likelyBleProxmark.containsMatchIn(it.name) }
 
     fun connect(context: Context, address: String, label: String): BleLink {
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
@@ -364,11 +364,11 @@ class BleLink private constructor(
                                 Thread.sleep(GATT_133_RETRY_DELAY_MS)
                             } catch (_: InterruptedException) {
                                 Thread.currentThread().interrupt()
-                                throw IOException(outcome.message)
+                                throw IOException(BleHandshakePolicy.explain(outcome.message, label))
                             }
                             continue
                         }
-                        throw IOException(outcome.message)
+                        throw IOException(BleHandshakePolicy.explain(outcome.message, label))
                     }
                 }
             }
@@ -559,6 +559,15 @@ class BleLink private constructor(
  * - Ensures `discoverServices()` runs exactly once even if a peripheral ignores `requestMtu(517)`.
  */
 internal object BleHandshakePolicy {
+    /** What to do about [failure], which is kept at the end for whoever has to look it up. */
+    fun explain(failure: String, label: String): String =
+        if ("characteristics" in failure) {
+            "$label has no serial link a Proxmark uses. Choose your Proxmark in the list. ($failure)"
+        } else {
+            "Could not connect to $label over Bluetooth. Check that it is on and close to the phone, " +
+                "and that no other phone or app is connected to it, then try again. ($failure)"
+        }
+
     fun shouldRetryGattStatus(status: Int?, attempt: Int, maxRetries: Int = 1): Boolean =
         status == BleLink.GATT_STATUS_133 && attempt < maxRetries
 }

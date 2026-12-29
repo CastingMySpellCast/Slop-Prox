@@ -42,7 +42,7 @@ data class MfuLayout(val pages: Int, val userLast: Int, val name: String) {
             MfuLayout(48, 39, "Ultralight C"),
             MfuLayout(56, 39, "Ultralight AES"),
             MfuLayout(60, 39, "NTAG223 DNA"),
-            MfuLayout(76, 39, "NTAG224 DNA"),
+            MfuLayout(76, 55, "NTAG224 DNA"),
             MfuLayout(135, 129, "NTAG215"),
             MfuLayout(231, 225, "NTAG216"),
             MfuLayout(234, 225, "NTAG I2C")

@@ -6,6 +6,4 @@
     <usb-device vendor-id="11565" product-id="20557"/>
     <!-- Alternate Proxmark3 (VID 0x502D PID 0x502D) -->
     <usb-device vendor-id="20525" product-id="20525"/>
-    <!-- Generic USB CDC-ACM serial devices (class 2 = Communications) -->
-    <usb-device class="2"/>
 </resources>
