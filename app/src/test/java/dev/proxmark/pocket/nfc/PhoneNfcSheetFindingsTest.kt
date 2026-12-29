@@ -343,4 +343,63 @@ class PhoneNfcSheetFindingsTest {
         ui.waitForIdle()
         assertEquals(null, preferred())
     }
+
+    @Test fun backOnAndroid13LeavesAWorkingSheetInView() {
+        open(PhoneNfcTask.Identify)
+        ui.runOnIdle { model.phoneNfcSheet!!.progress = "Reading sector 3" }
+        ui.waitForIdle()
+        ui.runOnIdle { systemBack() }
+        ui.waitForIdle()
+        ui.onNodeWithText("Reading sector 3").assertIsDisplayed()
+    }
+
+    /** What Android 13+ calls: the callback the sheet's own window registered when it was created. */
+    private fun systemBack() {
+        fun find(view: View): View? = if (view.javaClass.simpleName == "ModalBottomSheetDialogLayout") view
+        else (view as? ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it)) } }
+        val layout = find(org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView)!!
+        val field = layout.javaClass.getDeclaredField("backCallback").apply { isAccessible = true }
+        (field.get(layout) as android.window.OnBackInvokedCallback).onBackInvoked()
+    }
+
+    @Test fun savingAReadTagSavesThatTagNotTheOneOnScreen() {
+        fun scan(uid: String) = dev.proxmark.pocket.PhoneNfcScanResult(
+            uid.chunked(2).joinToString(" "), uid, "00 44", "00", listOf("NfcA"), "NTAG215", null
+        )
+        open(PhoneNfcTask.Identify)
+        ui.runOnIdle {
+            model.ingestPhoneNfcOpResult(
+                PhoneNfcOpResult(ok = true, headline = "other", logText = "", scan = scan("04AAAAAAAAAAAA")),
+                PhoneNfcTask.Identify
+            )
+        }
+        // Read while a command ran: the card on screen stayed the other one.
+        finish(PhoneNfcOpResult(ok = true, headline = "NTAG215", logText = "[+] read\n", scan = scan("04112233445566")))
+        press("Save to Cards")
+        ui.runOnIdle {
+            val uids = model.savedTags.map { it.uidOrId.replace(" ", "") }
+            assertTrue(uids.toString(), "04112233445566" in uids)
+            assertFalse(uids.toString(), "04AAAAAAAAAAAA" in uids)
+        }
+    }
+
+    @Test fun theScreenStaysOnWhileEmulatingAndSaysSo() {
+        suite()
+        assertFalse(screenKeptOn)
+        press("Use this phone as a tag")
+        press("Start HCE Emulation")
+        ui.waitForIdle()
+        assertTrue(screenKeptOn)
+        assertTrue(exists("screen stays on"))
+        ui.onNodeWithText("Stop emulating").performClick()
+        ui.waitForIdle()
+        assertFalse(screenKeptOn)
+    }
+
+    @Test fun aCompleteDumpCanBeScannedAgainWithoutTheRefusedPassword() {
+        open(PhoneNfcTask.DumpNtagUltralight("FFFFFFFF"))
+        finish(PhoneNfcOpResult(ok = true, headline = "Dumped", logText = "[+] dumped\n", passwordRejected = true))
+        press("Scan Again")
+        assertEquals(null, (ui.runOnIdle { model.phoneNfcSheet!!.task } as PhoneNfcTask.DumpNtagUltralight).passwordHex)
+    }
 }

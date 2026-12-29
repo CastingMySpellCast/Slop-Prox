@@ -83,6 +83,7 @@ internal fun folderOf(record: File): File =
 internal const val OWN_FOLDERS = "passports"
 
 private val COM = Regex("EF_COM(-\\d+)?(\\.(bin|BIN|Bin))?")
+// group 1 is the mark of the EF_COM the picture goes with
 private val PICTURE = Regex("EF_DG\\d+(-\\d+)?-picture\\.\\w+")
 private val COPY = Regex("-(\\d+)(?=\\.|$)")
 
@@ -106,13 +107,23 @@ private fun passports(folder: File): List<Pair<File?, List<File>>> {
         when {
             COM.matches(file.name) -> file
             // made by the viewer later, and named after the dump it came from
-            PICTURE.matches(file.name) -> starts.firstOrNull { copyMark(it.name) == copyMark(file.name) } ?: starts.first()
+            PICTURE.matches(file.name) -> {
+                val mark = PICTURE.matchEntire(file.name)!!.groupValues[1]
+                starts.firstOrNull { copyMark(it.name) == mark } ?: starts.first()
+            }
             // read before the dump begins
             file.name.startsWith("EF_Card") -> starts.firstOrNull { it.lastModified() >= time } ?: starts.last()
             else -> starts.lastOrNull { it.lastModified() <= time } ?: starts.first()
         }
     }
     return starts.map { it to owner[it].orEmpty() }
+}
+
+/** The mark of [record]'s own EF_COM, which the first record, named by its folder, has too. */
+internal fun comMark(record: File): String {
+    val com = if (record != folderOf(record)) record
+        else runCatching { passports(record).firstOrNull()?.first }.getOrNull()
+    return com?.let { copyMark(it.name) }.orEmpty()
 }
 
 /** One name for every passport in [folder], oldest first. */

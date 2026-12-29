@@ -18,9 +18,12 @@ export function bindGestures(canvas, {rotate, magnify, reset, pick, stop}) {
     if (!last) return;
     if (contacts.size === 1) {
       const dx = event.clientX-last.clientX, dy = event.clientY-last.clientY;
-      if (!moved && Math.hypot(dx,dy) < 4) return;
-      moved = true;
-      rotate(dx * .012, dy * .012);
+      if (!moved) {
+        // A fingertip wobbles by several pixels during a tap. Turning starts from where
+        // that is left behind, so the model does not jump.
+        if (Math.hypot(dx,dy) < 9) return;
+        moved = true;
+      } else rotate(dx * .012, dy * .012);
     } else if (contacts.size === 2) {
       const old = distance();
       contacts.set(event.pointerId,event);

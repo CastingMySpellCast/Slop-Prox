@@ -7,7 +7,8 @@ const license = readFileSync('../../notices/three-LICENSE.txt','utf8');
 await build({
   entryPoints:['main.js'],
   format:'iife',
-  target:'chrome90',
+  // old enough for a phone whose WebView is not updated
+  target:'chrome69',
   minify:true,
   bundle:true,
   // the bundle is the app's own code (GPL) with three.js (MIT) inside

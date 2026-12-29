@@ -108,7 +108,9 @@ object Type2Ops {
 
     private fun layoutOf(pages: Int): Type2Identity {
         val layout = MfuLayout.forPageCount(pages)
-        return Type2Identity(layout?.name ?: "Type 2 tag", layout, null)
+        // The card page knows these by their full name.
+        val name = layout?.name?.let { if (it.startsWith("Ultralight")) "MIFARE $it" else it }
+        return Type2Identity(name ?: "Type 2 tag", layout, null)
     }
 
     /** Sends PWD_AUTH; returns the PACK, or null when the tag rejected the password. */

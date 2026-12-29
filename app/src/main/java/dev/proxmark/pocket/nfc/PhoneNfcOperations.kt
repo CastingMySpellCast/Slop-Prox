@@ -142,7 +142,9 @@ data class PhoneNfcOpResult(
     /** The tag refused the password, so the same attempt must not be offered again. */
     val passwordRejected: Boolean = false,
     /** Nothing was written because the tag already has the source's UID; the person may insist. */
-    val sameCard: Boolean = false
+    val sameCard: Boolean = false,
+    /** The write put the source's UID on the target, so writing it again is not writing over the original. */
+    val tookSourceUid: Boolean = false
 )
 
 /**
@@ -319,11 +321,13 @@ object PhoneNfcOperations {
         )
     }
 
-    private fun identifyNextStep(scan: PhoneNfcScanResult): String {
+    internal fun identifyNextStep(scan: PhoneNfcScanResult): String {
         val kind = scan.cardTypeHint
         return when {
             "Classic" in kind -> "To back it up or copy it, choose Back up a key card."
-            "DESFire" in kind || "EMV" in kind || "424" in kind || "Plus" in kind ->
+            "DESFire" in kind || "EMV" in kind || "424" in kind || "Plus" in kind ||
+                // Some smartcards call themselves NTAG (413 DNA) but are not the page tags a phone can copy.
+                ("IsoDep" in scan.techNames && scan.sakHex != "00") ->
                 "Check a bank or transit card shows more. A card of this kind cannot be copied."
             "NTAG" in kind || "Ultralight" in kind -> "To back it up or copy it, choose Back up a sticker or ticket."
             "NfcV" in scan.techNames -> "To back it up, choose Back up a library tag or ski pass."
@@ -399,8 +403,10 @@ object PhoneNfcOperations {
         val canSearch = keysOnly && task?.exhaustiveKeyB != true
         val sb = StringBuilder()
         result.log.forEach { sb.appendLine(it) }
+        // With every sector read, what the sheet offers is the search for keys, not a resume.
+        val goOn = if (keysOnly) "Find the missing keys (slower)" else "Resume"
         if (goneAt != null) {
-            sb.appendLine("[!] The card moved off the antenna at sector ${goneAt + 1}/$sectorCount. Hold it steady and tap Resume.")
+            sb.appendLine("[!] The card moved off the antenna at sector ${goneAt + 1}/$sectorCount. Hold it steady and tap $goOn.")
         }
         if (saved.dump != null) {
             sb.appendLine("[+] Read $sectorsRead / $sectorCount sectors via Phone NFC")
@@ -413,7 +419,7 @@ object PhoneNfcOperations {
         }
 
         val headline = when {
-            goneAt != null && saved.dump != null -> "Card moved at sector ${goneAt + 1}/$sectorCount. Tap Resume to finish."
+            goneAt != null && saved.dump != null -> "Card moved at sector ${goneAt + 1}/$sectorCount. Tap $goOn to finish."
             goneAt != null -> "Card moved off the antenna. Hold it steady and retry."
             saved.complete -> "Dumped all $sectorCount sectors to ${saved.dump?.name}"
             saved.dump != null && keysOnly ->
@@ -547,6 +553,7 @@ object PhoneNfcOperations {
                 (if (report.skipped.isEmpty()) "" else ", ${report.skipped.size} skipped") +
                 (if (missed.isEmpty()) "" else ". $missed")
         }
+        val tookUid = task.writeBlock0Cuid && 0 in report.written
         val next = when {
             report.refusal != null -> "Use another card, or another dump."
             report.cardGone -> HOLD_STILL
@@ -564,7 +571,8 @@ object PhoneNfcOperations {
             logText = sb.toString(),
             scan = scan,
             tagLost = report.cardGone,
-            nextStep = next
+            nextStep = if (tookUid && !report.ok) "$next Use the same copy, not the original." else next,
+            tookSourceUid = tookUid
         )
     }
 
@@ -643,8 +651,10 @@ object PhoneNfcOperations {
                 sb.appendLine("[=] Protected pages need the tag's password.")
             }
         }
+        // A dump that is complete did not need the password, so there is nothing to warn about.
+        val rejected = result.passwordRejected && !result.complete
         val next = when {
-            result.passwordRejected -> "Check the password before trying again: wrong attempts can lock a tag for good."
+            rejected -> "Check the password before trying again: wrong attempts can lock a tag for good."
             result.cardGone -> HOLD_STILL
             result.complete -> "Tap Inspect Dump to look at it. To copy it, choose Copy a backup onto a sticker."
             total == null && file != null ->

@@ -25,6 +25,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.robolectric.RuntimeEnvironment
+import dev.proxmark.pocket.nativebridge.Pm3SessionManager
+import dev.proxmark.pocket.transport.ReconnectableSocketBridge
+import kotlinx.coroutines.runBlocking
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -82,6 +86,32 @@ class NativeFirmwareHostTest {
             assertEquals(result.output, 0, result.status)
             assertTrue(reader.commands.toString(), CMD_START_FLASH in reader.commands)
             assertTrue(reader.inBootloader)
+        }
+    }
+
+    // verified after everything is written, so the last range printed is the full image's
+    @Test
+    fun aBootromThatLandedWrongIsSaidToBeAtRisk() {
+        val images = listOf(
+            image("bootrom.elf", firmwareElf(0x0010_0000L)),
+            image("fullimage.elf", firmwareElf(0x0010_2000L))
+        )
+        // through the USB path: over TCP the client treats the link as wireless
+        val manager = Pm3SessionManager(
+            context = RuntimeEnvironment.getApplication(),
+            nativeEngine = engine,
+            resourceExtractor = { root },
+            flashBridgeFactory = { provider ->
+                ReconnectableSocketBridge(provider, "slop_risk_" + root.name, ::RelayBridgeServer, true)
+            }
+        )
+        FlashableReader("""{"start_mode": "boot", "corrupt_write": 1, "pipeline": false}""").use { reader ->
+            val output = StringBuffer()
+            val request = Pm3FlashRequest("", images, unlockBootloader = true, force = true)
+            val result = runBlocking { manager.flashOverUsb({ reader.open() }, request) { output.append(it) } }
+            assertTrue(output.toString(), !result.ok)
+            val advice = FirmwareDiagnosis.explain(result.output)!!
+            assertTrue(result.output + advice.message, "Do not unplug" in advice.message)
         }
     }
 

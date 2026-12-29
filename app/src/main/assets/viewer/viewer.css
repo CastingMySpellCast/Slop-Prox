@@ -14,18 +14,18 @@ button{appearance:none;font-family:inherit;font-size:0.875rem;font-weight:550;cu
   color:inherit;border:0;background:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation;transition:background .16s,transform .15s}
 button:active{transform:scale(.96)}
 button:focus-visible,canvas:focus-visible{outline:3px solid var(--brand);outline-offset:-3px}
-#spin[aria-pressed=true]:focus-visible,#retry:focus-visible{outline-color:var(--onBrand);outline-offset:-5px}
+#spin.on:focus-visible,#retry:focus-visible{outline-color:var(--onBrand);outline-offset:-5px}
 button:disabled,button[aria-disabled=true]{opacity:.42;cursor:default}
 button,canvas{-webkit-user-select:none;user-select:none}
-#stage{height:clamp(282px,42vh,452px);height:clamp(282px,42dvh,452px);border-radius:16px;overflow:hidden;position:relative;background:var(--panel);isolation:isolate}
+#stage{height:360px;height:clamp(282px,42vh,452px);height:clamp(282px,42dvh,452px);border-radius:16px;overflow:hidden;position:relative;background:var(--panel);isolation:isolate}
 #shadow{position:absolute;bottom:14%;left:18%;right:18%;height:13%;border-radius:50%;background:radial-gradient(ellipse,#00000030,transparent 70%);filter:blur(5px);pointer-events:none}
-canvas#model{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
+canvas#model{position:absolute;top:0;left:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
 #model:active{cursor:grabbing}
-#loading{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;text-align:center;padding:24px;color:var(--sub);font-size:0.875rem}
+#loading{position:absolute;top:0;right:0;bottom:0;left:0;display:grid;place-items:center;pointer-events:none;text-align:center;padding:24px;color:var(--sub);font-size:0.875rem}
 .round,#zoom,#selection{position:absolute;min-height:48px;border-radius:12px;background:var(--raised);color:var(--text)}
 #spin{left:12px;top:12px;padding:0 15px 0 11px;gap:6px}
 #spin svg{width:26px;height:26px}
-#spin[aria-pressed=true]{background:var(--brand);color:var(--onBrand)}
+#spin.on{background:var(--brand);color:var(--onBrand)}
 #resetView{right:12px;top:12px;width:48px}
 #zoom{right:12px;bottom:12px;display:flex;align-items:center}
 #zoom button{width:48px;height:48px;border-radius:12px}
@@ -57,7 +57,7 @@ small{display:block;color:var(--sub);font-size:0.8125rem;font-weight:400;line-he
 [aria-checked=true] .track{background:var(--brand);border-color:var(--brand)}
 [aria-checked=true] i{background:var(--onBrand);color:var(--brand);transform:translateX(16px);width:24px;height:24px}
 [aria-checked=true] i svg{display:block}
-#choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(max(48px,3.1rem),1fr));gap:6px;margin-top:12px}
+#choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(3.1rem,1fr));grid-template-columns:repeat(auto-fit,minmax(max(48px,3.1rem),1fr));gap:6px;margin-top:12px}
 #choices button{min-height:75px;padding:6px 0;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:12px;font-size:0.75rem;font-weight:500}
 #choices button[aria-pressed=true]{border-color:var(--brand);box-shadow:inset 0 0 0 1px var(--brand);font-weight:600}
 #choices svg{height:36px;width:44px;stroke:none}
@@ -70,6 +70,8 @@ small{display:block;color:var(--sub);font-size:0.8125rem;font-weight:400;line-he
 #guide{background:var(--panel);padding:18px 20px;border-radius:16px}
 #guide p{font-size:.9375rem;line-height:1.45;margin:6px 0 14px}
 #retry{border-radius:12px;min-height:48px;padding:0 20px;color:var(--onBrand);background:var(--brand)}
+/* Split screen: the model takes swipes, so leave room around it to scroll the page. */
+@media(max-height:520px){#stage{height:200px;height:clamp(160px,55vh,282px)}}
 @media(max-width:375px){
   main{padding:4px 14px 20px}
   #modes button{gap:4px;font-size:0.75rem}

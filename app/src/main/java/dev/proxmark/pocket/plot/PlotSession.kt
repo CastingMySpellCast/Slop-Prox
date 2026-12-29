@@ -32,6 +32,8 @@ interface PlotClient {
 
     /** The client ended: asking it anything would start an empty one. */
     val stopped: Boolean get() = false
+    /** The graph that was last received, for showing while no client has one. */
+    val lastGraph: Pm3Graph? get() = null
 }
 
 data class PlotMessage(val text: String, val error: Boolean)
@@ -99,8 +101,11 @@ class PlotSession(
     fun open() {
         message = null
         isOpen = true
-        // the window then shows the trace it still holds
-        if (client.stopped) return
+        // the window then shows the trace that was last received
+        if (client.stopped) {
+            client.lastGraph?.let(::accept)
+            return
+        }
         if (client.demo) {
             scope.launch { client.export()?.let(::accept) }
         } else {
@@ -155,7 +160,11 @@ class PlotSession(
         return lost
     }
 
-    fun onGraph(fresh: Pm3Graph) = accept(fresh)
+    fun onGraph(fresh: Pm3Graph) {
+        // the client reporting our own edit under way, which is read back once it has ended
+        if (sending?.changesData == true) return
+        accept(fresh)
+    }
 
     fun reset() {
         queue.clear()
@@ -440,7 +449,7 @@ class PlotSession(
             if (edit.changesData && started == clients && result.status != Pm3Client.EXITED) {
                 fresh = client.export()
             }
-            if (fresh != null && started == clients) accept(fresh, edit)
+            if (fresh != null && started == clients) accept(fresh, own = true)
             sending = null
             recompute()
         }
@@ -462,15 +471,12 @@ class PlotSession(
         }
     }
 
-    /** [made] is the edit of ours that [fresh] is the result of. */
-    private fun accept(fresh: Pm3Graph, made: PlotEdit? = null) {
+    /** [own] when [fresh] is what an edit of ours made, which is no new capture. */
+    private fun accept(fresh: Pm3Graph, own: Boolean = false) {
         val before = base
-        if (before != null) {
-            val expected = made?.preview(before) ?: before
-            // edits by sample number were meant for the capture that was on screen
-            if (!fresh.samples.contentEquals(expected.samples) && queue.removeAll { it.actsOnSamples }) {
-                message = PlotMessage("The capture changed while a command ran, so the waiting edits were dropped.", true)
-            }
+        // edits by sample number were meant for the capture that was on screen
+        if (!own && before != null && !fresh.samples.contentEquals(before.samples) && queue.removeAll { it.actsOnSamples }) {
+            message = PlotMessage("The capture changed while a command ran, so the waiting edits were dropped.", true)
         }
         val previous = graph
         if (previous != null) {

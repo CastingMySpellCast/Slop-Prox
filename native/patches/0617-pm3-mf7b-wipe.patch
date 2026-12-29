@@ -1,0 +1,51 @@
+tools/mfc/pm3_mf7b_wipe.py starts the pm3 on the PATH, gets the reader for it,
+and reads the result of each write the way the client prints it
+
+diff --git a/client/src/cmdparser.c b/client/src/cmdparser.c
+index daa3bfe..12669ec 100644
+--- a/client/src/cmdparser.c
++++ b/client/src/cmdparser.c
+@@ -340,7 +340,7 @@ static int execute_system_command(const char *command) {
+ // one of the tools that start pm3 themselves
+ static bool starts_a_client(const char *command) {
+ 
+-    const char *starters[] = { "pm3-clone", "pm3_tears_for_fears.py", "pm3_online_check.py" };
++    const char *starters[] = { "pm3-clone", "pm3_tears_for_fears.py", "pm3_online_check.py", "pm3_mf7b_wipe.py" };
+     for (size_t i = 0; i < sizeof(starters) / sizeof(starters[0]); i++) {
+         if (strstr(command, starters[i]) != NULL) {
+             return true;
+diff --git a/tools/mfc/pm3_mf7b_wipe.py b/tools/mfc/pm3_mf7b_wipe.py
+index a295eeb..80ef9a4 100755
+--- a/tools/mfc/pm3_mf7b_wipe.py
++++ b/tools/mfc/pm3_mf7b_wipe.py
+@@ -73,12 +73,14 @@
+ #
+ #
+ 
++import os
++import re
+ import subprocess
+ 
+ # EML data var te get keys of
+ EML_FILE_DATA = """PLACE RAW hf-mf-CARD_UID-dump.eml FILE CONTENT OF CURRENTLY LOADED CARD HERE"""
+ # Change your device name here if it differs from the default Proxmark3 RDV4.0
+-PROXMARK_BIN_EXEC_STRING = './pm3 -c "%s"'
++PROXMARK_BIN_EXEC_STRING = ('./pm3' if os.path.exists('./pm3') else 'pm3') + ' -c "%s"'
+ # Constants
+ DEFAULT_ACCESS_BLOCK = "FFFFFFFFFFFFFF078000FFFFFFFFFFFF"
+ F12_KEY = "FFFFFFFFFFFF"
+@@ -91,9 +93,11 @@ def exec_proxmark_cmd(command, retry = 2, input=""):
+         rst = subprocess.run(sh_command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, input=input.encode("utf-8"))
+ 
+         proxmark_reply = rst.stdout.decode("utf-8")
+-        proxmark_status = proxmark_reply.splitlines()[-1:][0].strip()
+-        if proxmark_status == "ok":
+-            return True, "Success: " + proxmark_status
++        # a hint follows the result, and the result is coloured on a terminal
++        plain = re.sub(r"\x1b\[[0-9;]*m", "", proxmark_reply)
++        proxmark_status = plain.strip().splitlines()[-1:]
++        if "Write ( ok )" in plain:
++            return True, "Success: ok"
+         retry_c += 1
+     return False, "Error: %s , status %s" % (proxmark_reply.splitlines()[-2:][0], proxmark_status)
+ 

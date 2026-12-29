@@ -18,6 +18,8 @@ internal object SecurityInfos {
         "$BSI.5" to "Restricted Identification"
     )
 
+    private val DOMAIN = Regex("${Regex.escape(BSI)}\\.[34]\\.\\d+")
+
     private val PROTOCOLS: Map<String, String> = buildMap {
         put("$BSI.1.1", "Chip Authentication public key (DH)")
         put("$BSI.1.2", "Chip Authentication public key (ECDH)")
@@ -79,8 +81,18 @@ internal object SecurityInfos {
             val id = oid(member.children.first { it.tag == 0x06 }.value)
             val integers = member.children.filter { it.tag == 0x02 }.map { BigInteger(1, it.value).toInt() }
             val pace = id.startsWith("$BSI.4.")
+            // one arc short of a protocol: PACEDomainParameterInfo and ChipAuthenticationDomainParameterInfo
+            val domain = DOMAIN.matches(id)
             buildString {
                 append(name(id))
+                if (domain) {
+                    append(" domain parameters")
+                    // PACE's number names a curve or group, the other's the key it belongs to
+                    integers.firstOrNull()?.let {
+                        append(if (pace) " · " + (PARAMETERS[it] ?: "parameters $it") else " · key $it")
+                    }
+                    return@buildString
+                }
                 val parameter = integers.getOrNull(1)
                 if (pace && parameter != null) {
                     append(" · ").append(PARAMETERS[parameter] ?: "parameters $parameter")

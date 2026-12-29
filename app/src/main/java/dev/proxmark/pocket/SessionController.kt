@@ -242,7 +242,7 @@ class SessionController(
     /** The client's plot window, as far as it has been exported. */
     var plotGraph by mutableStateOf<Pm3Graph?>(null)
     /** The picture window. */
-    internal val gallery = PictureGallery(guiDir)
+    internal val gallery = PictureGallery(guiDir) { startOptions.incognito }
     /** The full plot window. */
     internal val plot = PlotSession(scope, SessionPlotClient(this))
     var flashPercent by mutableStateOf<Int?>(null)
@@ -286,6 +286,12 @@ class SessionController(
     }
 
     // the port named by a typed `hw connect`, empty when it names none
+    // any protocol but TCP keeps its scheme, so that no firmware job takes it for a TCP reader
+    private fun remembered(endpoint: NetworkEndpoint) = LastConnection(
+        TransportKind.WIFI_TCP, endpoint.label,
+        if (endpoint.protocol == NetworkProtocol.TCP) endpoint.host else endpoint.portSpec, endpoint.port
+    )
+
     private fun typedPort(command: String) =
         command.substringAfter(" -p ", command.substringAfter(" --port ", "")).trim().substringBefore(' ')
 
@@ -322,6 +328,7 @@ class SessionController(
     var unlinkedError by mutableStateOf<String?>(null)
         private set
     private var stopEndedClient = false
+    private var commandStartChars = 0L
     /** The post-connect `hw version` has reached the client, so a command has to wait for it. */
     private var probeSent = false
 
@@ -349,6 +356,8 @@ class SessionController(
     }
 
     private fun newAttempt() {
+        // the address belongs to the attempt that named it, not to a later reader
+        attemptedConnection = null
         attempt = null
         failedAttempt = null
         firmwareReminder = null
@@ -545,7 +554,10 @@ class SessionController(
             is Pm3Event.Plot -> when (event.action) {
                 "show" -> {
                     // a scan that finds nothing and the antenna test plot on the way; nobody asked
-                    val scanning = activeCommandLabel?.let { (runningCommand ?: it).trim().startsWith("auto") }
+                    val scanning = activeCommandLabel?.let { label ->
+                        val running = (runningCommand ?: label).trim().lowercase()
+                        running.startsWith("auto") || running.startsWith("hw tune")
+                    }
                     if (scanning ?: (progress != null)) refreshPlot() else {
                         showWaveformPlot = true
                         plot.onClientShow()
@@ -612,6 +624,7 @@ class SessionController(
             // `--wait` turns the address around: the reader connected to the phone
             listenLink = connects && command.split(' ').any { it == "--wait" || it == "-w" }
             networkEndpoint = endpoint?.takeUnless { listenLink }
+            attemptedConnection = networkEndpoint?.let(::remembered)
             activeDeviceLabel = when {
                 listenLink && endpoint != null -> listenLabel(endpoint.port)
                 else -> endpoint?.label ?: port.ifEmpty { "Proxmark" }
@@ -806,6 +819,7 @@ class SessionController(
         val keyFile = known.keyFile?.name ?: derived
         workflow = workflow.copy(
             lastDumpFile = known.dumpFile.name,
+            ev1Dump = known.dumpFile.name.takeIf { known.dumpFile.length() == 1152L },
             lastKeyFile = keyFile ?: workflow.lastKeyFile,
             lastHfDump = dev.proxmark.pocket.tools.HfDumpArtifact(
                 family = tag.family,
@@ -894,6 +908,8 @@ class SessionController(
     }
 
     private fun syncConnectedCapabilities(fromNative: Boolean = session.hasNativeEngine) {
+        // the firmware answered, so the reader started: it is not half written
+        if (fromNative) bootromAtRisk = false
         val nativeFlash = fromNative && session.hasFlash()
         val nativeSmart = fromNative && session.hasSmartcard()
         val nativeRdv4Fw = fromNative && session.isRdv4Fw()
@@ -1154,7 +1170,7 @@ class SessionController(
         activeDeviceLabel = endpoint.label
         transport = TransportKind.WIFI_TCP
         firmwareWarning = null
-        attemptedConnection = LastConnection(TransportKind.WIFI_TCP, endpoint.label, endpoint.host, endpoint.port)
+        attemptedConnection = remembered(endpoint)
         connecting = true
         launchAction(onLog) {
             awaitPendingDisconnect()
@@ -1414,9 +1430,10 @@ class SessionController(
             if (cancelRequested) return
             cancelRequested = true
             val running = (runningCommand ?: activeCommandLabel.orEmpty()).trim().lowercase()
-            if (!demo && running.startsWith("script run ")) {
+            val script = scriptName(running)
+            if (!demo && script != null) {
                 // Enter ends only the line a command file is at, and the next ones go on writing
-                if (running.split(Regex("\\s+")).any { it.endsWith(".cmd") }) {
+                if (isCommandFile(script)) {
                     endScript()
                     return
                 }
@@ -1425,19 +1442,24 @@ class SessionController(
             if (!demo && onlyTheButtonStops(running)) onOutcome?.invoke(
                 "This command only ends with the button on the reader. Press it there."
             )
-            val unanswered = session.enterAnswers()
-            session.cancel()
+            // a shell program reads no Enter either, so both are ended with the client
+            val shell = running.startsWith("!")
+            val ends = !demo && (shell || session.enterAnswers())
             announce(
-                if (unanswered) {
+                if (ends) {
                     stopEndedClient = hardwareConnected
-                    "\n\u001B[33m[^C] This command asks questions, so it was ended without pressing Enter, " +
-                        "which would answer one. " +
+                    "\n\u001B[33m[^C] " +
+                        (if (shell) "A shell program cannot be asked to stop, so the client was ended. "
+                        else "This command asks questions, so it was ended without pressing Enter, " +
+                            "which would answer one. ") +
                         (if (hardwareConnected) "That closes the connection: connect again to go on."
                         else "The client starts again with the next command.") + "\u001B[0m\n"
                 } else {
                     "\n\u001B[33m[^C] Stop requested… (tap Force Reset if the reader is stuck)\u001B[0m\n"
                 }
             )
+            // last: a client that has to be ended reports it, and disconnects, before this returns
+            session.cancel()
             if (demo) {
                 task?.cancel()
                 toolRun = null
@@ -1485,9 +1507,25 @@ class SessionController(
     }
 
     private fun onlyTheButtonStops(command: String): Boolean =
-        BUTTON_ONLY.any(command::startsWith) || lineBuffer.plainText().takeLast(1500).let { recent ->
-            "pressing the pm3 button" in recent || "press button to interrupt" in recent
-        }
+        BUTTON_ONLY.any(command::startsWith) ||
+            BUTTON_ONLY_HINT.containsMatchIn(dev.proxmark.pocket.terminal.AnsiParser.stripAnsi(outputSliceFrom(commandStartChars)))
+
+    /** The script a `script run` names, also as the client takes it shortened, such as `sc r`. */
+    private fun scriptName(command: String): String? {
+        val words = command.split(Regex("\\s+"))
+        val runs = words.size > 2 && words[0].length > 1 && "script".startsWith(words[0]) && "run".startsWith(words[1])
+        return words.getOrNull(2)?.takeIf { runs }
+    }
+
+    // without an extension the client looks for a Lua script, then Python, and takes a .cmd last
+    private fun isCommandFile(name: String): Boolean {
+        if (name.endsWith(".cmd")) return true
+        if (name.endsWith(".lua") || name.endsWith(".py")) return false
+        fun listed(files: List<String>, extension: String) = files.any { it.equals("$name.$extension", ignoreCase = true) }
+        return !listed(Pm3Resources.listLuaScripts(appContext), "lua") &&
+            !listed(Pm3Resources.listPyScripts(appContext), "py") &&
+            (listed(Pm3Resources.listCmdScripts(appContext), "cmd") || File("$name.cmd").isFile)
+    }
 
     /**
      * Runs a screen's own client work as the running command: the reader counts as busy, the
@@ -1646,9 +1684,11 @@ class SessionController(
     }
 
     fun refreshWaveform(autoShow: Boolean = true) {
+        // asking a client that has ended would start an empty one, and wipe the trace on the card
+        if (clientStopped) return
         scope.launch {
             val graph = runCatching { session.graph() }.getOrNull()
-            if (graph != null) {
+            if (graph != null && graph.samples.isNotEmpty()) {
                 showGraph(graph)
             } else {
                 waveformSamples = IntArray(0)
@@ -1689,6 +1729,7 @@ class SessionController(
         if (probeFirst) probe?.cancel()
         clientStopped = false
         val gen = ++execGeneration
+        commandStartChars = outputTotalChars
         val header = "\u001B[1;36m[$promptTag] pm3 -->\u001B[0m $cmd\n"
         appendNotice(header)
         setGuidedOutput(header)
@@ -1888,7 +1929,8 @@ class SessionController(
                         } catch (_: Exception) {
                             null
                         }
-                        fetched?.let { graph ->
+                        // a client that was restarted has an empty buffer, which says nothing about the card's trace
+                        fetched?.takeIf { it.samples.isNotEmpty() || showWaveformPlot }?.let { graph ->
                             showGraph(graph)
                             if (graph.samples.isNotEmpty() &&
                                 (lowerLast.startsWith("lf read") || lowerLast.startsWith("data load") ||
@@ -2276,10 +2318,16 @@ class SessionController(
             is FirmwareTarget.Ble ->
                 ReaderRoute.Wireless(target.address) { openBleLink(BleDeviceInfo(target.name, target.address, 0)) }
             is FirmwareTarget.Tcp -> {
-                if (target.host.isBlank() || target.port !in 1..65535) {
-                    throw IOException("Enter a valid host and TCP port (1–65535).")
+                // the field takes what the connect screen takes, "[v6]" and "host:port" included
+                val typed = try {
+                    NetworkEndpoint.parse(NetworkProtocol.TCP, target.host, target.port.toString())
+                } catch (e: IllegalArgumentException) {
+                    throw IOException(e.message ?: "Enter a valid host and TCP port (1–65535).")
                 }
-                ReaderRoute.Tcp(target.host, target.port)
+                if (typed.protocol != NetworkProtocol.TCP) {
+                    throw IOException("Firmware jobs cannot run over ${typed.protocol.shortLabel}. Use TCP, or USB.")
+                }
+                ReaderRoute.Tcp(typed.host, typed.port)
             }
         }
         // the reader in use may be reached over its UART, where its bootloader never answers
@@ -2326,6 +2374,8 @@ class SessionController(
     }
 
     private var firmwareStopped = false
+    // the bootrom was left half written, and nothing has shown since that it is whole
+    private var bootromAtRisk = false
     // counts flash, reboot and dump runs
     @Volatile private var readerJobs = 0
 
@@ -2413,6 +2463,16 @@ class SessionController(
                         next = outcome.next + NextStep.CONNECT
                     )
                 }
+                if (finished && outcome.ok && operation == null) bootromAtRisk = false
+                val warning = FirmwareDiagnosis.BOOTROM_INTERRUPTED.message
+                if (outcome.message == warning) bootromAtRisk = true
+                // whatever the next try ran into, pulling the cable is still not the answer
+                if (bootromAtRisk && !outcome.ok && outcome.message != warning) {
+                    // without the sentences that send people to the cable
+                    val again = outcome.message.split(". ").filterNot { "replug" in it.lowercase() }
+                        .joinToString(". ").removeSuffix(".") + "."
+                    outcome = FirmwareStatus.Outcome(false, "$warning The last try: $again", next = listOf(NextStep.RETRY))
+                }
                 flushPendingOutput()
                 appendFirmware(
                     if (outcome.ok) "\u001B[32m[+] ${outcome.message}\u001B[0m\n"
@@ -2479,6 +2539,18 @@ class SessionController(
                 syncForegroundService()
             }
         }
+    }
+
+    /** Something that failed without a connection having ended, so the dialog must not say one did. */
+    fun notDone(message: String) {
+        error = message
+        unlinkedError = message
+    }
+
+    /** Android's USB question was answered no; [retry] leads back to where it is asked. */
+    fun usbRefused(message: String, retry: () -> Unit) {
+        connectFailed(message)
+        failedAttempt = ConnectAttempt(TransportKind.USB_OTG, firmwareHelp = false, retry = retry)
     }
 
     fun connectFailed(message: String) {
@@ -2631,7 +2703,14 @@ class SessionController(
     companion object {
         private const val SCRIPT_STOP_GRACE_MS = 3_000L
         private const val DEMO_HAS_NO_TOOLS = "Host tools are not part of the demo. Leave the demo, then run it again."
-        private val BUTTON_ONLY = listOf("hf 15 sniff", "lf em 4x50 brute")
+        private val BUTTON_ONLY = listOf(
+            "hf 15 sniff", "hf iclass sniff", "hf cryptorf sniff", "hf sniff", "lf em 4x50 brute"
+        )
+        // the client's ways of saying that Enter does nothing
+        private val BUTTON_ONLY_HINT = Regex(
+            "press(ing)? (the )?`?(pm3 )?button`? to (abort|quit|interrupt|stop|exit)|by pressing the pm3 button",
+            RegexOption.IGNORE_CASE
+        )
         private const val TERMINAL_MAX_CHARS = 65_536
         private const val GUIDED_MAX_CHARS = 16_384
         private const val GUIDED_MAX_LINES = 64

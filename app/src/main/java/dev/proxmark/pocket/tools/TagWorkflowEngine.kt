@@ -72,6 +72,9 @@ object TagWorkflowEngine {
         val foundKey = savedKey?.takeIf { TagParser.mayBeFrom(it, card) && VaultActions.mayBeKeyFile(it) }
         if (cmd.startsWith("hf iclass sim")) next = next.copy(lastMacCapture = capture)
         if (foundDump != null) next = next.copy(lastDumpFile = foundDump)
+        ev1SavedRe.find(AnsiParser.stripAnsi(rawOutput))?.let {
+            next = next.copy(ev1Dump = it.groupValues[1].substringAfterLast('/'))
+        }
         if (foundKey != null) next = next.copy(lastKeyFile = foundKey)
 
         if (TagParser.isWriteCommand(cmd) && (status == null || status == 0) &&
@@ -1134,8 +1137,27 @@ object TagWorkflowEngine {
             }
         }
 
-        return steps
+        return ctx.ev1Dump?.let { forEv1(steps, it) } ?: steps
     }
+
+    private val ev1SavedRe = Regex("""Saved 1152 bytes to binary file `(.+?)`""")
+
+    /**
+     * An EV1 1K dump has two sectors more than a 1K card: `cload` refuses the file (fileutils.c,
+     * load_dump_check_len), `gload` needs `--1k+` and the emulator the 2K size, as in the vault.
+     */
+    private fun forEv1(steps: List<NextStepAction>, name: String): List<NextStepAction> =
+        steps.filterNot { it.command.startsWith("hf mf cload ") && name in it.command }.map { step ->
+            if (name !in step.command) step else step.copy(
+                command = step.command
+                    .replace(Regex("^hf mf gload --1k "), "hf mf gload --1k+ ")
+                    .replace(Regex("^hf mf eload "), "hf mf eload --2k -q 72 ")
+                    .replace("; hf mf sim --1k ", "; hf mf sim --2k "),
+                subtitle = if (step.command.startsWith("hf mf restore ")) {
+                    step.subtitle + " Sectors 16 and 17 of this EV1 dump are not restored."
+                } else step.subtitle
+            )
+        }
 
     private fun viewStep(id: String, command: String, primary: Boolean = false) = NextStepAction(
         id = id,

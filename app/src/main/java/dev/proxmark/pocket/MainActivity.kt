@@ -155,14 +155,27 @@ class MainActivity : ComponentActivity() {
         var live = java.lang.ref.WeakReference<MainActivity>(null)
     }
 
+    /** Whether Android would have explained the permission last asked for, before it was asked. */
+    private var explaining = false
+    private val scanPermission
+        get() = if (Build.VERSION.SDK_INT >= 31) Manifest.permission.BLUETOOTH_SCAN
+        else Manifest.permission.ACCESS_FINE_LOCATION
+
     private val nearby = registerForActivityResult(RequestPermission()) { granted ->
         model.showDevices(PickerTab.CLASSIC)
-        if (!granted && Build.VERSION.SDK_INT >= 31) settingsIfRefusedForGood(Manifest.permission.BLUETOOTH_CONNECT)
+        if (!granted && Build.VERSION.SDK_INT >= 31) settingsIfRefusedForGood(Manifest.permission.BLUETOOTH_CONNECT, explaining)
     }
 
-    // Android stops asking after two refusals, and the button would then seem to do nothing
-    private fun settingsIfRefusedForGood(permission: String) {
-        if (shouldShowRequestPermissionRationale(permission)) return
+    // Android stops asking after two refusals, and the button would then seem to do nothing. A first
+    // question that was only dismissed looks the same afterwards, so a real refusal is remembered.
+    internal fun settingsIfRefusedForGood(permission: String, wasExplaining: Boolean) {
+        val prefs = getSharedPreferences("permissions", MODE_PRIVATE)
+        if (shouldShowRequestPermissionRationale(permission)) {
+            prefs.edit().putBoolean(permission, true).apply()
+            return
+        }
+        // only when Android showed no question at all: it was already refused for good
+        if (wasExplaining || !prefs.getBoolean(permission, false)) return
         settings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
     }
 
@@ -172,10 +185,7 @@ class MainActivity : ComponentActivity() {
         if (model.bleScanPermitted()) {
             model.startBleScanning()
         } else {
-            settingsIfRefusedForGood(
-                if (Build.VERSION.SDK_INT >= 31) Manifest.permission.BLUETOOTH_SCAN
-                else Manifest.permission.ACCESS_FINE_LOCATION
-            )
+            settingsIfRefusedForGood(scanPermission, explaining)
         }
     }
 
@@ -249,7 +259,7 @@ class MainActivity : ComponentActivity() {
             val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
             if (model.flashing) {
                 if (!granted) {
-                    model.error = "Bootloader USB permission was denied — firmware flash cannot continue."
+                    model.notDone("Bootloader USB permission was denied — firmware flash cannot continue.")
                 }
                 // SessionController.openBootloaderUsbLink polls UsbSerialFinder.hasPermission() and resumes.
                 return
@@ -263,7 +273,7 @@ class MainActivity : ComponentActivity() {
             if (granted && UsbSerialFinder.hasPermission(context, target.device)) {
                 model.connectUsb(target)
             } else {
-                model.connectFailed("USB permission was denied for ${target.name}.")
+                model.usbRefused(target.name)
             }
         }
     }
@@ -314,12 +324,14 @@ class MainActivity : ComponentActivity() {
             },
             requestBluetoothPermission = {
                 if (Build.VERSION.SDK_INT >= 31) {
+                    explaining = shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT)
                     nearby.launch(Manifest.permission.BLUETOOTH_CONNECT)
                 } else {
                     model.showDevices(PickerTab.CLASSIC)
                 }
             },
             requestBleScanPermission = {
+                explaining = shouldShowRequestPermissionRationale(scanPermission)
                 if (Build.VERSION.SDK_INT >= 31) {
                     blePermissions.launch(
                         arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT))
