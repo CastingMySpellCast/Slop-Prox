@@ -1,5 +1,6 @@
 package dev.proxmark.pocket.nativebridge
 
+import java.util.Locale
 import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
@@ -122,7 +123,7 @@ internal object Pm3Migration {
         var n = 1
         while (target.exists()) {
             val suffix = if (to.extension.isEmpty()) "" else ".${to.extension}"
-            target = File(to.parentFile, "${to.nameWithoutExtension}-${"%03d".format(n++)}$suffix")
+            target = File(to.parentFile, "${to.nameWithoutExtension}-${"%03d".format(Locale.US, n++)}$suffix")
         }
         if (!from.renameTo(target)) {
             from.copyTo(target)
