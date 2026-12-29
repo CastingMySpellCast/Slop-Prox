@@ -50,6 +50,10 @@ class DumpDocument(
             else -> DumpExportFormat.BIN
         }
 
+    /** Flipper has no EV1 type, so an 18 sector dump goes out as a 1K. */
+    fun cutsSectors(format: DumpExportFormat): Boolean =
+        isMifare && bytes.size == 1152 && format == DumpExportFormat.FLIPPER_NFC
+
     /** True when [format] has no way to say that a byte was not read. */
     fun hidesUnknown(format: DumpExportFormat): Boolean =
         unknown.isNotEmpty() && format != DumpExportFormat.ICEMAN_JSON &&

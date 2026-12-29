@@ -150,6 +150,8 @@ internal fun WorkspaceInspectorSheet(
     fun leavingDraftsOut(action: () -> Unit) {
         if (edits.drafts.isEmpty()) action() else withoutDrafts = action
     }
+    // a command closes the sheet
+    val runFromSheet: (String) -> Unit = { command -> leavingDraftsOut { onRunCommand(command) } }
     var savedCopy by remember(entry.file.absolutePath) { mutableStateOf<File?>(null) }
     // The file on disk stays as it was, saved copy or not: whatever names it does not get the edits.
     val edited = editedDocument != null
@@ -328,25 +330,25 @@ internal fun WorkspaceInspectorSheet(
                 val viewable = !edited && nameable && ext in listOf("bin", "eml", "json", "mfd")
                 if (viewable && kind == DumpKind.MIFARE_CLASSIC) {
                     AssistChip(
-                        onClick = { onRunCommand("hf mf view -f $safePath") },
+                        onClick = { runFromSheet("hf mf view -f $safePath") },
                         label = { Text("hf mf view") }
                     )
                 }
                 if (viewable && kind in setOf(DumpKind.MIFARE_CLASSIC, DumpKind.MIFARE_ULTRALIGHT, DumpKind.NDEF)) {
                     AssistChip(
-                        onClick = { onRunCommand("nfc decode -f $safePath") },
+                        onClick = { runFromSheet("nfc decode -f $safePath") },
                         label = { Text("nfc decode") }
                     )
                 }
                 if (!edited && nameable && ext == "trace") {
                     AssistChip(
-                        onClick = { onRunCommand("trace load -f $safePath") },
+                        onClick = { runFromSheet("trace load -f $safePath") },
                         label = { Text("trace load") }
                     )
                 }
                 if (!edited && nameable && (ext == "lua" || ext == "cmd") && scriptRunPath.none { it.isWhitespace() }) {
                     AssistChip(
-                        onClick = { onRunCommand("script run $scriptRunPath") },
+                        onClick = { runFromSheet("script run $scriptRunPath") },
                         label = { Text("script run") }
                     )
                 }
@@ -361,7 +363,7 @@ internal fun WorkspaceInspectorSheet(
                     color = colorScheme.onSurfaceVariant
                 )
             } else loaded?.first?.let { vault ->
-                VaultActionsBar(vault, busy, onRunCommand) { statusMessage = it }
+                VaultActionsBar(vault, busy, runFromSheet) { statusMessage = it }
             }
 
             document?.unknownRows?.takeIf { it.isNotEmpty() }?.let { rows ->
@@ -389,7 +391,7 @@ internal fun WorkspaceInspectorSheet(
                         AssistChip(
                             onClick = {
                                 leavingDraftsOut {
-                                    if (document.hidesUnknown(fmt)) pendingExport = fmt else saveAs(fmt, document)
+                                    if (document.hidesUnknown(fmt) || document.cutsSectors(fmt)) pendingExport = fmt else saveAs(fmt, document)
                                 }
                             },
                             label = { Text(fmt.label, fontSize = 11.sp) }
@@ -592,7 +594,7 @@ internal fun WorkspaceInspectorSheet(
                             Button(
                                 onClick = {
                                     leavingDraftsOut {
-                                        if (document.hidesUnknown(format)) pendingExport = format else saveAs(format, document)
+                                        if (document.hidesUnknown(format) || document.cutsSectors(format)) pendingExport = format else saveAs(format, document)
                                     }
                                 },
                                 modifier = Modifier.weight(1f),
@@ -697,12 +699,16 @@ internal fun WorkspaceInspectorSheet(
         val source = document ?: return@let
         AlertDialog(
             onDismissRequest = { pendingExport = null },
-            title = { Text("Save with unread bytes?") },
+            title = { Text(if (source.cutsSectors(format)) "Leave out two sectors?" else "Save with unread bytes?") },
             text = {
                 Text(
-                    "${source.unknown.size} bytes were never read. ${format.label} cannot mark them, so they are " +
-                        "written as 00 (unread MIFARE keys as FFFFFFFFFFFF) in a file named ...-partial. " +
-                        "Flipper .nfc and MCT .mct keep them marked."
+                    listOfNotNull(
+                        ("Flipper has no 1K EV1 card type. The file is saved as a 1K card, without sectors 16 " +
+                            "and 17.").takeIf { source.cutsSectors(format) },
+                        ("${source.unknown.size} bytes were never read. ${format.label} cannot mark them, so they " +
+                            "are written as 00 (unread MIFARE keys as FFFFFFFFFFFF) in a file named ...-partial. " +
+                            "Iceman .json and MCT .mct keep them marked.").takeIf { source.hidesUnknown(format) }
+                    ).joinToString("\n\n")
                 )
             },
             confirmButton = {
