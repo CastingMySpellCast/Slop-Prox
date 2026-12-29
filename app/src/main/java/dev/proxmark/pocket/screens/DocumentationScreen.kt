@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.LruCache
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
@@ -97,17 +98,23 @@ internal fun DocsBrowser(library: DocLibrary) {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
     }
 
+    // kept while a result is read, so that coming back finds the list as it was left
+    val hits by produceState<List<DocHit>?>(null, query, library) {
+        value = null
+        value = library.find(query)
+    }
+    val pictures = remember { Pictures() }
+
     val current = history.current
     // on the index, Back belongs to the shell
     BackHandler(current != null) { history.back() }
 
     if (current == null) {
         Column(Modifier.fillMaxSize()) {
-            Body { Field(query, "Search all documents", Modifier.testTag("docs_search"), R.drawable.ic_search) { query = it } }
-            val hits by produceState<List<DocHit>?>(null, query, library) {
-                value = null
-                value = library.find(query)
-            }
+            Body { Field(query, "Search all documents", Modifier.testTag("docs_search"), R.drawable.ic_search) {
+                query = it
+                index.requestScrollToItem(0)
+            } }
             LazyColumn(Modifier.fillMaxSize().testTag("docs_index"), index, PaddingValues(bottom = Space.section)) {
                 if (query.isBlank()) {
                     for ((section, entries) in library.sections) {
@@ -118,7 +125,9 @@ internal fun DocsBrowser(library: DocLibrary) {
                     }
                 } else {
                     val found = hits
-                    if (found != null && found.isEmpty()) {
+                    if (library.tooShort(query)) {
+                        item { Body { Note("Type at least two letters.") } }
+                    } else if (found != null && found.isEmpty()) {
                         item { Body { Note("Nothing found. Try fewer words.") } }
                     }
                     items(found.orEmpty()) { hit ->
@@ -155,7 +164,9 @@ internal fun DocsBrowser(library: DocLibrary) {
                         verticalArrangement = Arrangement.spacedBy(Space.gap)
                     ) {
                         itemsIndexed(document?.blocks.orEmpty()) { _, block ->
-                            Block(block, library, current.path, open)
+                            CompositionLocalProvider(LocalPictures provides pictures) {
+                                Block(block, library, current.path, open)
+                            }
                         }
                     }
                 }
@@ -265,11 +276,23 @@ private fun MarkdownTable(table: MdBlock.Table, open: (String) -> Unit) {
     }
 }
 
-private fun decode(file: File): Bitmap? {
+/** Decoded pictures, so that one already shown is there at once on the way back. */
+private class Pictures : LruCache<File, Bitmap>(24 * 1024 * 1024) {
+    override fun sizeOf(key: File, value: Bitmap) = value.allocationByteCount
+}
+
+private val LocalPictures = staticCompositionLocalOf { Pictures() }
+
+/** Width and height from the header alone; null when [file] is no picture Android reads. */
+private fun pictureSize(file: File): Pair<Int, Int>? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.path, bounds)
+    return (bounds.outWidth to bounds.outHeight).takeIf { bounds.outWidth > 0 && bounds.outHeight > 0 }
+}
+
+private fun decode(file: File, width: Int): Bitmap? {
     var sample = 1
-    while (bounds.outWidth / sample > 1600) sample *= 2
+    while (width / sample > 1600) sample *= 2
     return BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
 }
 
@@ -278,22 +301,23 @@ private fun Picture(image: MdBlock.Image, library: DocLibrary, path: String, ope
     val file = remember(image.source, path) {
         (library.resolve(path, image.source) as? DocTarget.Document)?.let { library.file(it.path) }
     }
-    val bitmap by produceState<Bitmap?>(null, file) {
-        value = withContext(Dispatchers.IO) { file?.let { decode(it) } }
+    // the header is read at once: the picture has its height before it is decoded, so the text below stays put
+    val size = remember(file) { file?.let(::pictureSize) }
+    if (file == null || size == null) {
+        // badges and other pictures on the web are not fetched
+        Text(annotated(image.asText, open), style = typography.bodySmall)
+        return
     }
+    val pictures = LocalPictures.current
+    val bitmap by produceState(pictures.get(file), file) {
+        if (value == null) value = withContext(Dispatchers.IO) { decode(file, size.first) }?.also { pictures.put(file, it) }
+    }
+    val box = Modifier.fillMaxWidth().aspectRatio(size.first.toFloat() / size.second)
+        .then(image.link?.let { link -> Modifier.clickable { open(link) } } ?: Modifier)
     val shown = bitmap
     if (shown != null) {
-        Image(
-            shown.asImageBitmap(), image.alt.ifEmpty { "Picture" },
-            Modifier.fillMaxWidth().aspectRatio(shown.width.toFloat() / shown.height)
-                .then(image.link?.let { link -> Modifier.clickable { open(link) } } ?: Modifier),
-            contentScale = ContentScale.Fit
-        )
-    } else if (file == null) {
-        // badges and other pictures on the web are not fetched
-        Text(
-            annotated(image.asText, open),
-            style = typography.bodySmall
-        )
+        Image(shown.asImageBitmap(), image.alt.ifEmpty { "Picture" }, box, contentScale = ContentScale.Fit)
+    } else {
+        Box(box)
     }
 }

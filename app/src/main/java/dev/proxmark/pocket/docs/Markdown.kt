@@ -93,6 +93,8 @@ private val ITEM = Regex("^(\\s*)([-*+]|\\d{1,3}[.)])(?:\\s+(.*))?$")
 private val RULE = Regex("^ {0,3}([-*_])(\\s*\\1){2,}\\s*$")
 private val TABLE_DIVIDER = Regex("^\\s*\\|?\\s*:?-+:?\\s*(\\|\\s*:?-+:?\\s*)*\\|?\\s*$")
 private val REFERENCE = Regex("^ {0,3}\\[([^\\]]+)]:\\s*<?([^\\s>]+)>?.*$")
+private val FOOTNOTE = Regex("^ {0,3}\\[\\^([^\\]\\s]+)]:\\s*(.*)$", RegexOption.MULTILINE)
+private val FOOTNOTE_MARK = Regex("\\[\\^([^\\]\\s]+)]")
 private val COMMENT = Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL)
 private val OPEN_COMMENT = Regex("<!--.*")
 private val SHORT_REFERENCE = Regex("\\[((?:!\\[[^\\]\\[]*]\\([^()]*\\)|[^\\]\\[])+)](?:\\[([^\\]]*)])?(?![(:])")
@@ -186,6 +188,9 @@ internal fun parseMarkdown(source: String): MdDocument {
     val lines = ArrayList<String>()
     // comments and link definitions are removed outside code only
     var comment = false
+    // a note would be taken for a link definition and vanish; it is written out instead
+    val notes = FOOTNOTE.findAll(text).map { it.groupValues[1] }.toSet()
+    var inNote = false
     for (raw in text.split('\n')) {
         if (!comment && FENCE.matches(raw)) fenced = !fenced
         if (fenced || !comment && FENCE.matches(raw)) {
@@ -203,6 +208,21 @@ internal fun parseMarkdown(source: String): MdDocument {
         line = replaceOutsideCode(line, OPEN_COMMENT) {
             comment = true
             ""
+        }
+        val note = FOOTNOTE.matchEntire(line)
+        // indented lines go on with the note above
+        if (inNote && note == null) {
+            if (line.isNotBlank() && line.startsWith("  ")) line = line.trimStart() else inNote = false
+        }
+        if (notes.isNotEmpty()) {
+            if (note != null) {
+                line = "Note ${note.groupValues[1]}: ${note.groupValues[2]}"
+                lines.add("")
+                inNote = true
+            }
+            line = replaceOutsideCode(line, FOOTNOTE_MARK) {
+                if (it.groupValues[1] in notes) "[note ${it.groupValues[1]}]" else it.value
+            }
         }
         val reference = REFERENCE.matchEntire(line)
         if (reference != null) {
