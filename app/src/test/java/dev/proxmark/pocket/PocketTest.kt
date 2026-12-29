@@ -185,7 +185,7 @@ class PocketTest {
         ui.onNodeWithText("Phone NFC Standalone").assertIsDisplayed()
         screen("home")
         // Home's shortcuts lead to the pages Tools lists
-        open("All")
+        open("All NFC tools")
         assertEquals(Page.PHONE_NFC, model.page)
         back()
         tap("Tools")
@@ -617,7 +617,7 @@ class PocketTest {
 
         ui.onNodeWithText("lf read").performScrollTo().performClick()
         ui.waitUntil(5000) {
-            ui.onAllNodesWithText("LF Waveform Plot (GraphBuffer)").fetchSemanticsNodes().isNotEmpty()
+            ui.onAllNodesWithText("Captured signal").fetchSemanticsNodes().isNotEmpty()
         }
         ui.onNodeWithText("4096 samples", substring = true).assertIsDisplayed()
         ui.onNodeWithText("Cursor A").performScrollTo().assertIsDisplayed()

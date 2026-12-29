@@ -351,6 +351,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     // Tools, Wallet, Scripts & Workspace Vault state
     var toolCategory by mutableStateOf(ToolCategory.HF)
     var toolSearch by mutableStateOf("")
+    /** A trace loaded from a file is in the client's buffer, so listing it must not fetch the reader's. */
+    var traceFromFile by mutableStateOf(false)
+        private set
     var showAllHardwareTools by mutableStateOf(false)
     var savedTags by mutableStateOf(walletStore.load())
         private set
@@ -936,7 +939,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         show(Page.HOME)
     }
 
-    private fun vaultPath(name: String): File =
+    internal fun vaultPath(name: String): File =
         File(name).takeIf { it.isAbsolute } ?: File(Pm3Resources.pm3Dir(getApplication()), name)
 
     fun deleteSavedTag(id: String) {
@@ -1471,6 +1474,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val lowerCmd = cmd.lowercase()
+        if (lowerCmd.startsWith("trace load")) traceFromFile = true
+        else if (lowerCmd.startsWith("hf ") || lowerCmd.startsWith("lf ")) traceFromFile = false
         consoleHistory.record(cmd)
         commandHistory = consoleHistory.entries
         terminalRuns++
