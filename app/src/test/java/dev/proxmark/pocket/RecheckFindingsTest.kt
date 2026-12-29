@@ -182,11 +182,18 @@ class RecheckFindingsTest {
     }
 
     @Test
-    fun theTuneCommandDoesNotPopThePlot() {
-        client.plotDuring = "hw tune"
-        run("hw tune")
+    fun theAntennaTestLeavesThePlotAndTheCardTraceAlone() {
+        run("lf read")
+        controller.showWaveformPlot = false
+        client.samples = intArrayOf(7, 7)
+        // a diagnostic holds the reader without a command of its own
+        controller.progress = "Measuring antennas…"
+        client.observer!!.onEvent(Pm3Event.Plot("show", 2))
+        repeat(40) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(10) }
         assertFalse(controller.showWaveformPlot)
         assertFalse(controller.plot.isOpen)
+        assertEquals(listOf(1, 2, 3), controller.waveformSamples.toList())
+        controller.progress = null
     }
 
     @Test

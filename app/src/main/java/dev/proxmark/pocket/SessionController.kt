@@ -554,11 +554,10 @@ class SessionController(
             is Pm3Event.Plot -> when (event.action) {
                 "show" -> {
                     // a scan that finds nothing and the antenna test plot on the way; nobody asked
-                    val scanning = activeCommandLabel?.let { label ->
-                        val running = (runningCommand ?: label).trim().lowercase()
-                        running.startsWith("auto") || running.startsWith("hw tune")
-                    }
-                    if (scanning ?: (progress != null)) refreshPlot() else {
+                    val scanning = activeCommandLabel?.let { (runningCommand ?: it).trim().startsWith("auto") }
+                    // the antenna test's sweep is not fetched at all: it would take the card's trace's place
+                    if (scanning == null && progress != null) return
+                    if (scanning == true) refreshPlot() else {
                         showWaveformPlot = true
                         plot.onClientShow()
                         refreshPlot()
