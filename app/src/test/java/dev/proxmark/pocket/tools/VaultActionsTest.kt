@@ -225,10 +225,10 @@ class VaultActionsTest {
     @Test
     fun restoreWritesTheKeyFileItNeedsBesideTheDumpWithoutReplacingAny() {
         val dump = file("hf-mf-04112233-dump.bin", classic(1024))
-        val existing = file("hf-mf-04112233-dump-key.bin", ByteArray(192) { 1 })
+        val existing = file("hf-mf-04112233-restore-key.bin", ByteArray(192) { 1 })
         val command = command(dump, "restore", mapOf("keys" to VaultActions.KEYS_FROM_DUMP))!!
-        assertTrue(command, command.startsWith("hf mf restore --1k -k ${root.canonicalPath}/hf-mf-04112233-dump-key-001.bin"))
-        assertEquals(192, File(root, "hf-mf-04112233-dump-key-001.bin").length().toInt())
+        assertTrue(command, command.startsWith("hf mf restore --1k -k ${root.canonicalPath}/hf-mf-04112233-restore-key-001.bin"))
+        assertEquals(192, File(root, "hf-mf-04112233-restore-key-001.bin").length().toInt())
         assertTrue(existing.readBytes().all { it == 1.toByte() })
     }
 

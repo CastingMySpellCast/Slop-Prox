@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.proxmark.pocket.AppScope
+import dev.proxmark.pocket.ConfirmDisconnect
 import dev.proxmark.pocket.ConfirmWriteDialog
 import dev.proxmark.pocket.GuidedWorkflowSection
 import dev.proxmark.pocket.Page
@@ -35,7 +36,7 @@ fun HomeScreen(app: AppScope) {
             model = model,
             connect = app.connect,
             onRunStep = { step ->
-                if (step.isDestructive && step.phoneNfcKind == null) {
+                if (step.isDestructive) {
                     pendingWrite = PendingWrite(
                         title = step.title,
                         command = step.command,
@@ -61,6 +62,8 @@ fun HomeScreen(app: AppScope) {
 @Composable
 private fun Connection(app: AppScope) {
     val model = app.model
+    var disconnecting by remember { mutableStateOf(false) }
+    if (disconnecting) ConfirmDisconnect(model) { disconnecting = false }
     Text(if (model.connected) model.deviceName else "Proxmark Reader",
         Modifier.padding(bottom = 4.dp).semantics { heading() }, style = typography.headlineSmall,
         maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -79,7 +82,9 @@ private fun Connection(app: AppScope) {
         Signal.On -> Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(Space.gap)) {
             Action("Reader bench", Modifier.weight(1f).fillMaxHeight(), quiet = true,
                 enabled = model.canOpen(Page.READER)) { app.open(Page.READER) }
-            Action("Disconnect", Modifier.weight(1f).fillMaxHeight(), quiet = true, onClick = model::disconnect)
+            Action("Disconnect", Modifier.weight(1f).fillMaxHeight(), quiet = true) {
+                if (model.busy) disconnecting = true else model.disconnect()
+            }
         }
         Signal.Off -> Disconnected(app)
     }

@@ -35,7 +35,7 @@ object AutopwnHudParser {
     private val attackTitles = setOf("Smart Autopwn", "Darkside Attack", "Nested Attack", "StaticNested Attack")
     // the real per-block read progress while dumping a card, e.g. "Sector...  3 block... 12 ( ok )"
     // (cmdhfmf.c); loose enough to survive the column padding the client varies by sector number.
-    private val sectorProgressRe = Regex("""sector\.\.\.\s*(\d+)""", RegexOption.IGNORE_CASE)
+    private val sectorProgressRe = Regex("""sector\.\.\.\s*(\d+)\s+block""", RegexOption.IGNORE_CASE)
     // the client's own announcement on entering a sub-attack, e.g. "--- Enter hardnested key
     // recovery mode ---" or "--- Enter dictionary recovery mode ---" (cmdhfmf.c). A word that
     // merely appears elsewhere -- the final key table's legend ("N:Nested", "H:Hardnested") or a
@@ -90,7 +90,8 @@ object AutopwnHudParser {
 
     // Without -v the client prints no banner for an attack, only what the attack itself reports.
     private fun attackOf(state: AutopwnStageState, line: String, lower: String): String? {
-        if (state.commandTitle !in attackTitles) return null
+        // a dictionary key that fits hardnested's nonces is reported in the words a nested hit uses
+        if (state.commandTitle !in attackTitles || "( dictionary )" in lower) return null
         return when {
             "running darkside" in lower -> "darkside"
             "nested attack failed" in lower && "hardnested" in lower -> "hardnested"
@@ -119,7 +120,7 @@ object AutopwnHudParser {
                 cpuCores = threads,
                 simdLabel = simd,
                 stageLabel = "Hardnested ($threads cores · $simd)",
-                detail = "Bitsliced Crypto1 state-space reduction running on phone CPU",
+                detail = "Working out a key on the phone. This can take many minutes.",
                 rank = RANK_ATTACK
             )
         }

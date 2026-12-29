@@ -121,6 +121,13 @@ internal object TagParser {
         cloneTarget = cloneTarget
     )
 
+    /**
+     * What `lf jablotron clone|sim --cn` takes: the 40 data bits of the 64-bit frame, between the FFFF preamble
+     * and the checksum (cmdlfjablotron.c getJablotronBits). Null unless [raw] is a whole frame.
+     */
+    internal fun jablotronData(raw: String): String? =
+        raw.takeIf { it.length == 16 && it.startsWith("FFFF", ignoreCase = true) }?.substring(4, 14)?.uppercase()
+
     private val hidNameRe = Regex("""^\[([A-Za-z0-9_-]{2,16}) *] """)
 
     private val lfRules: List<LfRule> = listOf(
@@ -355,8 +362,8 @@ internal object TagParser {
             )
         },
         LfRule(Regex("""^Jablotron - Card: ([0-9A-Fa-f]+), Raw: ([0-9A-Fa-f]+)""")) { m, ctx ->
-            // printed with "%PRIx64" (no zero-padding); the client's own `clone --cn` usage example
-            // pads to whole bytes ("01b669"), and an odd hex-digit count is otherwise ambiguous.
+            // "Card:" is the client's decimal reading of the data, printed in hex (printed with "%PRIx64"): the
+            // identifier to show, but not what `--cn` takes
             val card = m.groupValues[1].uppercase().let { if (it.length % 2 == 1) "0$it" else it }
             val printed = ctx.next(Regex("""^Printed: (\S+)"""))?.groupValues?.get(1)
             lf(
@@ -366,8 +373,8 @@ internal object TagParser {
                     printed?.let { add("Printed" to it) }
                     add("Raw Hex" to m.groupValues[2].uppercase())
                 },
-                clone = "lf jablotron clone --cn $card",
-                sim = "lf jablotron sim --cn $card",
+                clone = jablotronData(m.groupValues[2])?.let { "lf jablotron clone --cn $it" },
+                sim = jablotronData(m.groupValues[2])?.let { "lf jablotron sim --cn $it" },
                 raw = m.groupValues[2].uppercase()
             )
         },
@@ -1344,6 +1351,9 @@ internal object TagParser {
      * neither names a card nor tells two cards apart.
      */
     fun isRandomId(uid: String): Boolean = uid.length == 8 && uid.startsWith("08")
+
+    /** The UID in the name the client gave a file it read off a card. */
+    fun namedUid(path: String): String? = namedUidRe.find(baseName(path))?.groupValues?.get(1)?.uppercase()
 
     /** False when the name of the file at [path] says it was not read off [card]. */
     fun mayBeFrom(path: String, card: DetectedTag?): Boolean {

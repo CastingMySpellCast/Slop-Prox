@@ -219,10 +219,13 @@ object DumpType {
         return identifyBinary(bytes)
     }
 
-    /** `hf-mf-<UID>-key.bin`, `-key-001.bin`, and the `-key-<suffix>.bin` of `autopwn --suffix`. */
+    /**
+     * `hf-mf-<UID>-key.bin`, `-key-001.bin`, and the `-key-<suffix>.bin` of `autopwn --suffix`. A name ending
+     * in `-key` is a key file whatever came before it: earlier versions wrote `-dump-key.bin`.
+     */
     fun isKeyFileName(lower: String): Boolean {
         val stem = lower.substringBeforeLast('.')
-        return "dump" !in stem && Regex("""(^|[-_])keys?([-_][a-z0-9]+)?$""").containsMatchIn(stem)
+        return Regex("""(^|[-_])keys?([-_](?!dump)[a-z0-9]+)?$""").containsMatchIn(stem)
     }
 
     fun jsonFileType(text: String): String? =

@@ -309,7 +309,7 @@ class SessionController(
     // the last wireless job that failed and where it went, so that trying that one again gets there
     private var failedRoute: Pair<Any, ReaderRoute>? = null
     // the readers that were plugged in next to the one a job was aimed at
-    private val besideAimed = mutableMapOf<Int, Set<Int>>()
+    private val besideAimed = mutableMapOf<String, Set<String>>()
     /** The [error] that says a working connection ended. */
     var lostError by mutableStateOf<String?>(null)
         private set
@@ -749,24 +749,27 @@ class SessionController(
     /** Loads a previously saved Vault dump for the currently scanned UID straight into Guided Flow. */
     fun loadKnownVaultDump(known: dev.proxmark.pocket.tools.KnownVaultCard) {
         val tag = workflow.detectedTag
+        // the banner can outlive its card: its dump belongs to that UID only
+        if (tag == null || !known.isOf(tag)) {
+            knownVaultCard = null
+            return
+        }
         // as after a scan: `hf mf restore` needs a key file, which `csave` and imports do not leave
-        val derived = if (known.keyFile == null && tag?.family == dev.proxmark.pocket.tools.TagFamily.MIFARE_CLASSIC) {
+        val derived = if (known.keyFile == null && tag.family == dev.proxmark.pocket.tools.TagFamily.MIFARE_CLASSIC) {
             dev.proxmark.pocket.tools.VaultActions.keyFileBeside(known.dumpFile.absolutePath, tag.uidOrId)
         } else null
         val keyFile = known.keyFile?.name ?: derived
         workflow = workflow.copy(
             lastDumpFile = known.dumpFile.name,
             lastKeyFile = keyFile ?: workflow.lastKeyFile,
-            lastHfDump = if (tag != null) {
-                dev.proxmark.pocket.tools.HfDumpArtifact(
-                    family = tag.family,
-                    title = tag.title,
-                    uidOrId = tag.uidOrId,
-                    dumpFile = known.dumpFile.name,
-                    keyFile = keyFile,
-                    mifareSizeFlag = tag.mifareSizeFlag
-                )
-            } else workflow.lastHfDump
+            lastHfDump = dev.proxmark.pocket.tools.HfDumpArtifact(
+                family = tag.family,
+                title = tag.title,
+                uidOrId = tag.uidOrId,
+                dumpFile = known.dumpFile.name,
+                keyFile = keyFile,
+                mifareSizeFlag = tag.mifareSizeFlag
+            )
         )
         knownVaultCard = null
         analyzeDumpFileAsync(known.dumpFile)
@@ -780,7 +783,8 @@ class SessionController(
         }
         scope.launch {
             val report = withContext(Dispatchers.IO) { dev.proxmark.pocket.tools.DumpIntelligence.analyzeFile(file) }
-            lastDumpIntel = report
+            // another card or dump may have taken its place meanwhile
+            if (workflow.lastDumpFile?.let { java.io.File(it).name } == file.name) lastDumpIntel = report
         }
     }
 
@@ -2170,9 +2174,10 @@ class SessionController(
     // the reader a job was aimed at, which is a new device to Android after a restart or replug
     private fun pluggedIn(device: UsbDevice): UsbDevice {
         val present = UsbSerialFinder.connectedDevices(appContext)
-        if (present.any { it.device.deviceId == device.deviceId }) return device
-        val beside = besideAimed[device.deviceId].orEmpty()
-        return present.filter { it.isKnownProxmark && it.device.deviceId !in beside }.singleOrNull()?.device
+        // by path, which like the id is new each time a device enumerates
+        present.firstOrNull { it.device.deviceName == device.deviceName }?.let { return it.device }
+        val beside = besideAimed[device.deviceName].orEmpty()
+        return present.filter { it.isKnownProxmark && it.device.deviceName !in beside }.singleOrNull()?.device
             ?: throw IOException("That reader is no longer plugged in. Plug it in by itself and try again.")
     }
 
@@ -2244,7 +2249,10 @@ class SessionController(
             try {
                 awaitPendingDisconnect()
                 val route = readerRoute(target, tcpHost, tcpPort, attempt)
-                if (route is ReaderRoute.Usb) besideAimed[route.device.deviceId] = readersBeside(route.device)
+                if (route is ReaderRoute.Usb) {
+                    val name = route.device.deviceName
+                    besideAimed[name] = UsbSerialFinder.connectedDevices(appContext).map { it.device.deviceName }.toSet() - name
+                }
                 outcome = run(route, output)
                 finished = true
                 failedRoute = attempt?.takeIf { !outcome.ok && (route is ReaderRoute.Tcp || route is ReaderRoute.Wireless) }

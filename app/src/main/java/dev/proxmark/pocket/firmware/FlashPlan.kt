@@ -143,6 +143,9 @@ object FirmwarePlanner {
         }
         val warnings = buildList {
             platform?.let { addAll(PlatformAdvisor.warnings(it, traits)) }
+            if (source is FlashSource.Standalone) {
+                platform?.standalone?.firstOrNull { it.name == source.mode }?.warning?.let(::add)
+            }
             if (source is FlashSource.Files && traits.connected) {
                 val own = if (traits.isPm5) ElfImage.Chip.AT32 else ElfImage.Chip.AT91
                 source.images.filter { it.elf.chip != null && it.elf.chip != own }.forEach {

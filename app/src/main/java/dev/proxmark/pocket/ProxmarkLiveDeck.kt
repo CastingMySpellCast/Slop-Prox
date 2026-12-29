@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -36,6 +37,8 @@ internal fun ProxmarkLiveDeck(
     model: PocketModel,
     explore3d: () -> Unit
 ) {
+    var disconnecting by remember { mutableStateOf(false) }
+    if (disconnecting) ConfirmDisconnect(model) { disconnecting = false }
     val extras = LocalPocketExtras.current
     val tel = model.telemetry
 
@@ -161,7 +164,7 @@ internal fun ProxmarkLiveDeck(
                         textAlign = TextAlign.Center)
                 }
                 OutlinedButton(
-                    onClick = model::disconnect,
+                    onClick = { if (model.busy) disconnecting = true else model.disconnect() },
                     modifier = Modifier.weight(0.9f).heightIn(min = 48.dp),
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)

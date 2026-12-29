@@ -45,7 +45,8 @@ class FirmwareDiagnosisTest {
             "[-] Aborted by user")!!
         assertEquals(listOf(NextStep.USE_USB, NextStep.FLASH_BOOTROM), old.next)
         val silent = explain("[!!] No reply from bootloader. Wireless bootrom is not talking BWM.")!!
-        assertEquals(old.next, silent.next)
+        // flash.c prints this for any wireless timeout, so it does not send anyone to the bootrom
+        assertEquals(listOf(NextStep.RETRY, NextStep.USE_USB), silent.next)
     }
 
     @Test

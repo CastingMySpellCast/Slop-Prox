@@ -161,6 +161,19 @@ private fun displayName(resolver: ContentResolver, uri: Uri): String? = runCatch
     } ?: uri.lastPathSegment?.substringAfterLast('/')
 }.getOrNull()
 
+/**
+ * A new directory below [root] for picked images. Earlier ones are removed, except those
+ * holding [keep]: the files the last job would flash again on "Try again".
+ */
+internal fun newStagingDirectory(root: File, keep: List<File>): File {
+    root.listFiles()?.forEach { old ->
+        if (keep.none { it.startsWith(old) }) old.deleteRecursively()
+    }
+    var number = 1
+    while (File(root, "screen-$number").exists()) number++
+    return File(root, "screen-$number").apply { mkdirs() }
+}
+
 /** Decimal or 0x hex, optionally with a K or M suffix. */
 fun parseByteCount(text: String): Long? {
     val trimmed = text.trim()

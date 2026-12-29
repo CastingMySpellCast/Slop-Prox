@@ -291,9 +291,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     val liveTune get() = controller.liveTune
     val hapticRadarEnabled get() = controller.hapticRadarEnabled
     val autopwnStage get() = controller.autopwnStage
-    val lastDumpIntel get() = controller.lastDumpIntel
+    val lastDumpIntel get() = controller.lastDumpIntel?.takeIf { workflow.lastDumpFile != null }
     val lastAutoHarvestCount get() = controller.lastAutoHarvestCount
-    val knownVaultCard get() = controller.knownVaultCard
+    /** Only for the card on screen: a saved dump of any other must not be offered for this one. */
+    val knownVaultCard get() = controller.knownVaultCard?.takeIf { it.isOf(workflow.detectedTag) }
     val waveformSamples get() = controller.waveformSamples
     val waveformDemodBits get() = controller.waveformDemodBits
     var showWaveformPlot: Boolean
@@ -318,12 +319,16 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         set(task) { phoneNfcSheet = task?.let { dev.proxmark.pocket.nfc.PhoneNfcSheetState(it) } }
 
     // Terminal UI preferences & history
-    var terminalWordWrap by mutableStateOf(true)
+    var terminalWordWrap by mutableStateOf(prefs.getBoolean("term_wrap", true))
+        private set
     var terminalFontSizeSp by mutableStateOf(prefs.getInt("term_font_sp", 12).coerceIn(10, 18))
         private set
     var terminalMacros by mutableStateOf(macroStore.load())
         private set
     var terminalInput by mutableStateOf("")
+    /** Counts the commands run from the app, so the console shows each one's output. */
+    var terminalRuns by mutableStateOf(0)
+        private set
     // an incognito client neither reads nor keeps history
     private val consoleHistory = CommandHistory(prefs) { !controller.startOptions.incognito }
     var commandHistory by mutableStateOf(consoleHistory.entries)
@@ -808,9 +813,19 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadSavedTagIntoWorkflow(saved: SavedTag) {
+        // the running command reads or writes the card on screen, not the one tapped now
+        if (busy) {
+            actionFailed("Wait for the running command to finish, or stop it, before switching to another card.")
+            return
+        }
+        controller.clearWorkflowTag()
         controller.workflow = saved.toWorkflowContext(controller.workflow.capabilities)
+        saved.dumpFile?.let { controller.analyzeDumpFileAsync(vaultPath(it)) }
         show(Page.HOME)
     }
+
+    private fun vaultPath(name: String): File =
+        File(name).takeIf { it.isAbsolute } ?: File(Pm3Resources.pm3Dir(getApplication()), name)
 
     fun deleteSavedTag(id: String) {
         if (demo) {
@@ -1253,6 +1268,11 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }.getOrNull()
     }
 
+    fun toggleTerminalWrap() {
+        terminalWordWrap = !terminalWordWrap
+        prefs.edit().putBoolean("term_wrap", terminalWordWrap).apply()
+    }
+
     fun increaseTerminalFont() {
         val next = (terminalFontSizeSp + 1).coerceAtMost(18)
         terminalFontSizeSp = next
@@ -1270,7 +1290,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val cleanCmd = command.trim()
         if (cleanLabel.isEmpty() || cleanCmd.isEmpty()) return
         val macro = TerminalMacro(UUID.randomUUID().toString(), cleanLabel, cleanCmd)
-        val next = (listOf(macro) + terminalMacros).take(TerminalMacroStore.LIMIT)
+        // a full list is left as it is rather than losing its oldest one unasked
+        if (terminalMacros.size >= TerminalMacroStore.LIMIT) return
+        val next = listOf(macro) + terminalMacros
         terminalMacros = next
         macroStore.save(next)
     }
@@ -1306,6 +1328,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val lowerCmd = cmd.lowercase()
         consoleHistory.record(cmd)
         commandHistory = consoleHistory.entries
+        terminalRuns++
         terminalInput = ""
 
         // Legacy Radio Diagnostics fallback (JVM tests without native .so)

@@ -139,8 +139,36 @@ data class NextStepAction(
     val phoneNfcKind: PhoneNfcStepKind? = null,
     val fileArg: String? = null,
     /** The risk the confirmation names, for a step that is not a plain write. */
-    val warning: String? = null
-)
+    val warning: String? = null,
+    /** The card on the antenna has to be taken off and another one put there first. */
+    val swapsCard: Boolean = false
+) {
+    /** What the button that writes says. It asks for a swap only where one is needed. */
+    val writeLabel: String
+        get() = when {
+            phoneNfcKind != null -> "Tap Card to Write"
+            id == "t55_chk_pwd" -> "Check Passwords"
+            swapsCard -> "Swap Card & Write"
+            "wipe" in id -> "Erase This Card"
+            else -> "Write to This Card"
+        }
+
+    /** False for a step that works on a saved file or a captured signal. */
+    val needsReader: Boolean
+        get() = phoneNfcKind == null && offlineCommands.none { command.startsWith(it) }
+
+    private companion object {
+        val offlineCommands = listOf(
+            "data ", "wiegand ", "nfc decode", "hf mf view", "hf 15 view", "hf iclass view", "hf legic view",
+            "hf topaz view", "hf iclass loclass", "lf search -1", "trace "
+        )
+    }
+}
+
+enum class VerifyOutcome { MATCH, MISMATCH, NOTHING_READ }
+
+/** [wrote] was written, and reading the card back gave [read], or nothing. */
+data class VerifyResult(val outcome: VerifyOutcome, val wrote: String, val read: String? = null)
 
 /** What the client says about trying passwords on a T55x7. */
 const val T55XX_CHK_WARNING = "Trying passwords can brick a T55x7 that has no password set."
@@ -166,7 +194,15 @@ data class WorkflowContext(
     val hasRawLfSamples: Boolean = false,
     val lastWriteSucceeded: Boolean = false,
     val lastCommand: String? = null,
-    val capabilities: DeviceCapabilities = DeviceCapabilities()
+    val capabilities: DeviceCapabilities = DeviceCapabilities(),
+    /** The card a write copied, kept until the copy has been read back and compared with it. */
+    val expected: DetectedTag? = null,
+    /** How the last read-back compared, and what it read. */
+    val verify: VerifyResult? = null,
+    /** The last scan found no card, so none is shown as being on the antenna. */
+    val scanMissed: Boolean = false,
+    /** A read saved files of another card than the one shown, which was then dropped. */
+    val otherCardUid: String? = null
     // A found T55xx password lives on DetectedTag.t55xxPassword instead of here: it is set fresh
     // on every parse, so it can never go stale the way a separate field tracked across turns would.
 ) {
