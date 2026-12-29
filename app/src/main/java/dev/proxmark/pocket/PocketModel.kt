@@ -567,8 +567,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
         when (phoneKind) {
             dev.proxmark.pocket.tools.PhoneNfcStepKind.IDENTIFY_VERIFY -> {
-                phoneVerify = true
                 activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.Identify
+                phoneNfcSheet?.verify = true
             }
             dev.proxmark.pocket.tools.PhoneNfcStepKind.DUMP_MIFARE_CLASSIC -> {
                 activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.DumpMifareClassic(null)
@@ -639,9 +639,6 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /** The next phone read was asked for by a Verify step. */
-    private var phoneVerify = false
-
     fun ingestPhoneNfcOpResult(
         result: dev.proxmark.pocket.nfc.PhoneNfcOpResult,
         task: dev.proxmark.pocket.nfc.PhoneNfcTask? = null
@@ -661,9 +658,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         result.scan?.takeIf { written == null && !busy }?.let { scan ->
             val synthetic = PhoneNfcScanner.toSyntheticScanOutput(scan.copy(ndefPreview = null))
             var nextWf = TagWorkflowEngine.ingest(
-                controller.workflow, "hf 14a info", synthetic, verifyRead = phoneVerify
+                controller.workflow, "hf 14a info", synthetic, verifyRead = phoneNfcSheet?.verify == true
             )
-            phoneVerify = false
             result.savedDumpFile?.let { f ->
                 nextWf = nextWf.copy(
                     lastDumpFile = f.name,

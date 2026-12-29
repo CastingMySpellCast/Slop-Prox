@@ -435,6 +435,8 @@ private fun NfcActionGroup(items: List<NfcToolRow>) {
  * the same attempt instead of arming the reader again for the task as it was first asked for.
  */
 internal class PhoneNfcSheetState(val request: PhoneNfcTask) {
+    /** A Verify step opened this sheet: what it reads is the copy being checked, on a retry too. */
+    var verify = false
     /** [request] with the options chosen on the sheet. */
     var task by mutableStateOf(request)
     var progress by mutableStateOf<String?>(null)
