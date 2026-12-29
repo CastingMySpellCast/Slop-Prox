@@ -9,6 +9,12 @@ import dev.proxmark.pocket.nativebridge.Pm3SessionManager
  * terminal output survive Activity recreation and ViewModel lifecycle teardown.
  */
 class PocketApplication : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        // Emulation ends with the process; a notification left over from before must not claim otherwise.
+        dev.proxmark.pocket.nfc.HceNotice.cancel(this)
+    }
+
     val sessionController: SessionController by lazy {
         SessionController(applicationContext)
     }

@@ -76,6 +76,11 @@
                 android:resource="@xml/hce_aid_list"/>
         </service>
 
+        <!-- "Stop" on the notification shown while the phone emulates a tag -->
+        <receiver
+            android:name=".nfc.HceStopReceiver"
+            android:exported="false"/>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

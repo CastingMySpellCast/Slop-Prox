@@ -356,6 +356,13 @@ class PocketTest {
         tap("Tools")
         ui.onNodeWithText("Try demo").assertDoesNotExist()
 
+        // Emulation is offered only by a phone that can do it, with NFC on
+        ui.runOnIdle {
+            val packages = shadowOf(ui.activity.packageManager)
+            packages.setSystemFeature(android.content.pm.PackageManager.FEATURE_NFC, true)
+            packages.setSystemFeature(android.content.pm.PackageManager.FEATURE_NFC_HOST_CARD_EMULATION, true)
+            shadowOf(android.nfc.NfcAdapter.getDefaultAdapter(ui.activity)).setEnabled(true)
+        }
         // The Phone NFC page exposes the full native Android NFC suite + HCE live toggle
         open("Phone NFC")
         ui.onNodeWithText("MIFARE Classic Dict Dump").performScrollTo().assertIsDisplayed()
