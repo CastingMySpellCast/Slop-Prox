@@ -1,0 +1,182 @@
+Upstream firmware fixes after the pin (RRG/Iceman):
+3e8eb00c ignore noise while a 14a card is working (slow signing and writes)
+f738dfda smart raw works when the trace is full      eb0e738b RDV4 i2c timing that does not lose the SIM module
+1ed95955 PM5 mem wipe erases the page asked for      3d8798ac SPIFFS finds files when not mounted
+
+diff --git a/armsrc/iso14443a.c b/armsrc/iso14443a.c
+index a23d19dcc..3e98f73b1 100644
+--- a/armsrc/iso14443a.c
++++ b/armsrc/iso14443a.c
+@@ -4971,6 +4971,33 @@ static bool iso14_block_valid(const uint8_t *data, uint16_t len) {
+     return (len >= 3 && CheckCrc14A(data, len));
+ }
+ 
++// Receive a block.  Anything shorter than one is noise while the PICC is still
++// busy, and a frame sent to it then can kill its answer.  Keep listening for
++// the rest of the waiting time.
++static uint16_t iso14_receive(uint8_t *data, uint16_t data_len) {
++
++    const uint32_t fwt = iso14a_get_timeout();
++    const uint32_t start = GetTickCount();
++    uint16_t len;
++
++    while (true) {
++        len = ReaderReceive(data, data_len, parity_array);
++        if (len == 0 || len >= 3) {
++            break;
++        }
++
++        uint32_t waited = GetTickCountDelta(start) * 106; // ms to 128/fc
++        if (waited >= fwt) {
++            len = 0;
++            break;
++        }
++        iso14a_set_timeout(fwt - waited);
++    }
++
++    iso14a_set_timeout(fwt);
++    return len;
++}
++
+ // Is this block an answer to the block we just sent?  The PICC echoes our
+ // block number, so a mismatch is a frame from another step of the exchange and
+ // must not be handed to the caller as data.  S-blocks carry no block number.
+@@ -5011,14 +5038,14 @@ static int iso14_recover(const uint8_t *block, uint16_t block_len, uint8_t *data
+         AddCrc14A(nak, 1);
+         ReaderTransmit(nak, sizeof(nak), NULL);
+ 
+-        uint16_t len = ReaderReceive(data, data_len, parity_array);
++        uint16_t len = iso14_receive(data, data_len);
+         if (iso14_answer_valid(data, len)) {
+             return len;
+         }
+ 
+         ReaderTransmit(block, block_len, NULL);
+ 
+-        len = ReaderReceive(data, data_len, parity_array);
++        len = iso14_receive(data, data_len);
+         if (iso14_answer_valid(data, len)) {
+             return len;
+         }
+@@ -5062,7 +5089,7 @@ int iso14_apdu(uint8_t *cmd, uint16_t cmd_len, bool send_chaining, void *data, u
+     }
+ 
+     uint8_t *data_bytes = (uint8_t *) data;
+-    uint16_t len = ReaderReceive(data, data_len, parity_array);
++    uint16_t len = iso14_receive(data_bytes, data_len);
+ 
+     if (iso14_block_valid(data_bytes, len) == false) {
+         int rc = iso14_recover(real_cmd, real_cmd_len, data_bytes, data_len);
+@@ -5099,7 +5126,7 @@ int iso14_apdu(uint8_t *cmd, uint16_t cmd_len, bool send_chaining, void *data, u
+         ReaderTransmit(data_bytes, len, NULL);
+ 
+         // retrieve the result again (with increased timeout)
+-        len = ReaderReceive(data_bytes, data_len, parity_array);
++        len = iso14_receive(data_bytes, data_len);
+ 
+         if (iso14_block_valid(data_bytes, len) == false) {
+             int rc = iso14_recover(real_cmd, real_cmd_len, data_bytes, data_len);
+diff --git a/armsrc/smartcard.c b/armsrc/smartcard.c
+index 7cf1c88d7..fe4603f6e 100644
+--- a/armsrc/smartcard.c
++++ b/armsrc/smartcard.c
+@@ -430,6 +430,12 @@ void SmartCardRaw(const smart_card_raw_t *p) {
+     // SC_CONNECT does not reset the adapter.
+     StartTicks();
+ 
++    smartcard_command_t flags = p->flags;
++
++    // before the allocation, a full trace leaves no room for it
++    if ((flags & SC_CLEARLOG) == SC_CLEARLOG)
++        clear_trace();
++
+     uint16_t len = 0;
+     uint8_t *resp = BigBuf_calloc(ISO7816_MAX_FRAME);
+     if (resp == NULL) {
+@@ -437,10 +443,6 @@ void SmartCardRaw(const smart_card_raw_t *p) {
+         LEDsoff();
+         return;
+     }
+-    smartcard_command_t flags = p->flags;
+-
+-    if ((flags & SC_CLEARLOG) == SC_CLEARLOG)
+-        clear_trace();
+ 
+     if ((flags & SC_LOG) == SC_LOG)
+         set_tracing(true);
+diff --git a/armsrc/spiffs.c b/armsrc/spiffs.c
+index 1f8e8b6e4..6a2c55b04 100644
+--- a/armsrc/spiffs.c
++++ b/armsrc/spiffs.c
+@@ -410,8 +410,13 @@ static void remove_from_spiffs(const char *filename) {
+ uint32_t size_in_spiffs(const char *filename) {
+     spiffs_close_cached();
+     spiffs_stat s;
+-    if (SPIFFS_stat(&fs, filename, &s) < 0) {
+-        Dbprintf("spiffs stat `%s` failed, errno %i", filename, SPIFFS_errno(&fs));
++    // an upload leaves the file system unmounted
++    int changed = rdv40_spiffs_lazy_mount();
++    int rc = SPIFFS_stat(&fs, filename, &s);
++    int err = SPIFFS_errno(&fs);
++    rdv40_spiffs_lazy_mount_rollback(changed);
++    if (rc < 0) {
++        Dbprintf("spiffs stat `%s` failed, errno %i", filename, err);
+         return 0;
+     }
+     return s.size;
+@@ -439,7 +444,9 @@ static rdv40_spiffs_fsinfo info_of_spiffs(void) {
+ int exists_in_spiffs(const char *filename) {
+     spiffs_close_cached();
+     spiffs_stat stat;
++    int changed = rdv40_spiffs_lazy_mount();
+     int rc = SPIFFS_stat(&fs, filename, &stat);
++    rdv40_spiffs_lazy_mount_rollback(changed);
+     return (rc == SPIFFS_OK);
+ }
+ 
+diff --git a/client/src/cmdsmartcard.c b/client/src/cmdsmartcard.c
+index 4b9c501cf..dbf4043f0 100644
+--- a/client/src/cmdsmartcard.c
++++ b/client/src/cmdsmartcard.c
+@@ -1892,7 +1892,7 @@ int ExchangeAPDUSC(bool verbose, uint8_t *datain, int datainlen, bool activateCa
+     }
+     payload->flags = (s_sc_protocol | SC_LOG);
+     if (activateCard) {
+-        payload->flags |= (SC_SELECT | SC_CONNECT);
++        payload->flags |= (SC_SELECT | SC_CONNECT | SC_CLEARLOG);
+     }
+     payload->len = datainlen;
+     payload->wait_delay = 0;
+diff --git a/common_arm/flash_data/flashmem_hw_at32.c b/common_arm/flash_data/flashmem_hw_at32.c
+index 6fa65b441..73a7d0b54 100644
+--- a/common_arm/flash_data/flashmem_hw_at32.c
++++ b/common_arm/flash_data/flashmem_hw_at32.c
+@@ -486,7 +486,7 @@ bool Flash_Erase64k(uint8_t block) {
+     w25q_cmd_config.instruction_code = BLOCK64ERASE;
+     w25q_cmd_config.instruction_length = QSPI_CMD_INSLEN_1_BYTE;
+ 
+-    w25q_cmd_config.address_code = block;
++    w25q_cmd_config.address_code = (uint32_t)block << 16;
+     w25q_cmd_config.address_length = QSPI_CMD_ADRLEN_3_BYTE;
+ 
+     w25q_cmd_config.data_counter = 0;
+diff --git a/common_arm/i2c/i2c_hw_at91.h b/common_arm/i2c/i2c_hw_at91.h
+index 1af12604d..ba9287d6f 100644
+--- a/common_arm/i2c/i2c_hw_at91.h
++++ b/common_arm/i2c/i2c_hw_at91.h
+@@ -12,10 +12,10 @@
+ // period is 2 * 1CLK + 2CLK, 62 us or about 16 kHz. Every timeout below derives
+ // from these, so they are the only two numbers to change.
+ //
+-//Old value was 20/22 (16 kHz) - increased to 4/2 (100 kHz) and seems to be working reliably.
+-//It was previously reported that 5/7 (59 kHz) was too fast, but this was before SIM module firmware updates.
+-//Values above 4/2 (100 kHz) have been tested to work successfully, but they seem to run slower than 4/2.
+-#define I2C_DELAY_1CLK_US       4
+-#define I2C_DELAY_2CLK_US       2
++// 4/2 (100 kHz) is too fast: about one in eight module version reads fails, also
++// with SIM module firmware v4.67. 20/22 had none in 120. 5/7 (59 kHz) was reported
++// too fast earlier.
++#define I2C_DELAY_1CLK_US       20
++#define I2C_DELAY_2CLK_US       22
+ 
+ #endif //I2C_HW_AT91_H

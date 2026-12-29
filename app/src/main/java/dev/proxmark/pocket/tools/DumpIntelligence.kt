@@ -133,11 +133,14 @@ object DumpIntelligence {
                 "Not all of this card was read ($unreadBlocks of ${bytes.size / 16} blocks have gaps), so a copy " +
                     "would be incomplete. Read it again with all its keys before cloning."
             uidBytes == 7 ->
-                "7-byte UID detected — use a 7-byte Gen2/CUID or Gen4 Ultimate blank (standard 4-byte Gen1A cannot match a 7-byte UID)."
+                "This card has a 7-byte ID. A copy needs a \"magic\" blank card that takes a 7-byte ID, sold as " +
+                    "Gen2/CUID or Gen4. The common Gen1A blank only takes 4-byte IDs."
             customSectors > 0 ->
-                "4-byte UID with $customSectors custom-key sector(s) — best on Gen1A (`hf mf cload`) or Gen2/CUID with Sector Trailers enabled."
+                "A copy needs a \"magic\" blank card, whose ID can be changed (sold as Gen1A or Gen2/CUID). " +
+                    "$customSectors sector(s) of this card use their own keys, which are copied too."
             else ->
-                "Standard 4-byte UID with default keys — clones cleanly onto Gen1A (`cload`), Gen2/CUID (Proxmark or Phone NFC), or Proxmark emulator."
+                "A copy needs a \"magic\" blank card, whose ID can be changed (sold as Gen1A or Gen2/CUID). " +
+                    "This card uses the usual factory keys."
         }
 
         val findings = buildList {

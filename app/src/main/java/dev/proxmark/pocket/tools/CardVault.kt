@@ -92,6 +92,7 @@ class CardVault(root: File) {
             identity = identity,
             cardBytes = document?.bytes ?: DumpInspector.readDumpBytes(file),
             unknown = document?.unknown.orEmpty(),
+            zeroFilled = document?.zeroFilled.orEmpty(),
             keyFiles = if (identity.kind == DumpKind.MIFARE_CLASSIC) keyFiles(file) else emptyList(),
             keyLengths = keyLengths,
             flipperKey = flipper,

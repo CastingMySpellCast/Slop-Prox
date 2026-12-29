@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import dev.proxmark.pocket.nativebridge.FirmwareMismatch
+import dev.proxmark.pocket.transport.TransportKind
 import dev.proxmark.pocket.plot.PlotWindows
 import dev.proxmark.pocket.screens.CheckScreen
 import dev.proxmark.pocket.screens.cramped
@@ -107,7 +108,7 @@ fun PocketApp(app: AppScope) {
                 model.forceDisconnect()
             }
         } else Confirm("Stop the command?",
-            if (model.activeCommandLabel != null) "Sends a stop signal (Ctrl+C) to the running Iceman command."
+            if (model.activeCommandLabel != null) "Asks the running command to stop. Some only end with the button on the reader."
             else "Stopping closes the connection. A measurement in progress may finish on the reader.",
             confirm = "Stop", dismiss = "Keep running", danger = true, onDismiss = { stopping = false }) {
             stopping = false
@@ -147,14 +148,60 @@ fun PocketApp(app: AppScope) {
             unlinked -> "Not done"
             else -> "Connection ended"
         }
-        // the guide is for a reader that is gone, and cannot be opened over a host tool that runs on
-        if (!model.connected && !unlinked && model.canOpen(Page.GUIDE)) {
-            Confirm(title, message, confirm = "Pairing guide", dismiss = "Close", onDismiss = close) {
+        if (model.connected || unlinked) {
+            Confirm(title, message, confirm = "Close", dismiss = null, onDismiss = close, onConfirm = close)
+        } else {
+            val failedConnect = message == model.connectError
+            val attempt = model.failedAttempt.takeIf { failedConnect }
+            // the guide covers a paired Bluetooth reader, and cannot be opened over a host tool that runs on
+            val kind = if (failedConnect) attempt?.kind else model.lastConnection?.kind
+            val guide = model.canOpen(Page.GUIDE) && (kind == null || kind == TransportKind.BLUETOOTH_CLASSIC)
+            val again: (() -> Unit)? = when {
+                failedConnect -> attempt?.retry
+                model.busy || model.lastConnection == null -> null
+                else -> { { model.reconnectLast(app.requestBluetoothPermission) } }
+            }
+            val firmware = attempt?.firmwareHelp == true
+            val openGuide = {
                 close()
                 model.setFieldMode(false)
                 app.open(Page.GUIDE)
             }
-        } else Confirm(title, message, confirm = "Close", dismiss = null, onDismiss = close, onConfirm = close)
+            val confirm = when {
+                again != null -> if (failedConnect) "Try again" else "Reconnect"
+                guide -> "Pairing guide"
+                else -> "Close"
+            }
+            Confirm(
+                title,
+                if (!firmware) message else "$message\n\nAn interrupted update or very old firmware can leave a " +
+                    "reader unable to answer. Open Firmware to flash it.",
+                confirm = confirm,
+                dismiss = "Close".takeIf { confirm != "Close" },
+                other = when {
+                    firmware -> "Open Firmware"
+                    again != null && guide -> "Pairing guide"
+                    else -> null
+                },
+                onOther = {
+                    if (!firmware) openGuide() else {
+                        close()
+                        model.setFieldMode(false)
+                        model.firmwareScreen = true
+                    }
+                },
+                onDismiss = close
+            ) {
+                when {
+                    again != null -> {
+                        close()
+                        again()
+                    }
+                    guide -> openGuide()
+                    else -> close()
+                }
+            }
+        }
     }
 }
 
@@ -194,6 +241,11 @@ private fun Shell(app: AppScope, pageStates: SaveableStateHolder, back: () -> Un
                                 }
                             } else {
                                 if (page.status) ConnectionChip(app, cramped)
+                                if (model.connected && model.firmwareReminder != null) {
+                                    IconButton(onClick = model::showFirmwareReminder) {
+                                        Symbol(R.drawable.ic_warning, "Firmware does not match the app")
+                                    }
+                                }
                                 if (!nested) TextButton(onClick = { model.setFieldMode(true) }) { Text("Field") }
                                 page.actions(app)
                                 if (!nested) IconButton(onClick = { app.open(Page.SETTINGS) }) {

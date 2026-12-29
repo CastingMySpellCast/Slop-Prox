@@ -159,7 +159,7 @@ internal fun PhoneNfcSuiteSection(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "HCE Active · HF Reader Probe Live",
+                        "This phone is acting as a tag",
                         style = typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = colorScheme.onPrimaryContainer
@@ -198,32 +198,32 @@ internal fun PhoneNfcSuiteSection(
     NfcActionGroup(
         items = listOf(
             NfcToolRow(
-                title = "Quick Identify Tag",
-                subtitle = "UID, ATQA, SAK, NTAG GET_VERSION, NDEF, DESFire/EMV → Guided & Wallet",
+                title = "Identify a tag",
+                subtitle = "See what it is and what can be done: UID, ATQA, SAK, NDEF",
                 badge = "READ",
                 onClick = { onStartTask(PhoneNfcTask.Identify) }
             ),
             NfcToolRow(
-                title = "MIFARE Classic Dict Dump",
-                subtitle = "Back up a MIFARE Classic card: try your key lists, then save every sector they open",
+                title = "Back up a key card",
+                subtitle = "MIFARE Classic dictionary dump: try your key lists, save every sector they open",
                 badge = "MFC",
                 onClick = { showMfcDumpConfig = true }
             ),
             NfcToolRow(
-                title = "NTAG / Ultralight Full Dump",
-                subtitle = "Back up a sticker or ticket tag to a .bin file; a password is optional (PWD_AUTH)",
+                title = "Back up a sticker or ticket",
+                subtitle = "NTAG / Ultralight full dump to a .bin file; a password is optional",
                 badge = "NTAG",
                 onClick = { showNtagDumpConfig = true }
             ),
             NfcToolRow(
-                title = "DESFire & EMV Deep Probe",
-                subtitle = "Read DESFire HW/SW/UID/AIDs and EMV contactless PPSE/AID/masked PAN",
+                title = "Check a bank or transit card",
+                subtitle = "DESFire and EMV probe: versions, applications, masked card number",
                 badge = "ISO-DEP",
                 onClick = { onStartTask(PhoneNfcTask.ProbeDesfireEmv) }
             ),
             NfcToolRow(
-                title = "ISO 15693 (NfcV) Full Dump",
-                subtitle = "Read ICODE SLIX / ST25TV / Tag-it system info and memory blocks → dump",
+                title = "Back up a library tag or ski pass",
+                subtitle = "ISO 15693 (NfcV) full dump: ICODE SLIX, ST25TV, Tag-it",
                 badge = "15693",
                 onClick = { onStartTask(PhoneNfcTask.DumpIso15693) }
             )
@@ -235,22 +235,22 @@ internal fun PhoneNfcSuiteSection(
     NfcActionGroup(
         items = listOf(
             NfcToolRow(
-                title = "Clone MIFARE → Gen2 / CUID",
-                subtitle = "Write a saved dump (.bin/.json/.nfc/.mct) + optional Block 0 UID & trailers",
+                title = "Copy a backup onto a card",
+                subtitle = "MIFARE Classic clone, with UID and keys on Gen2 / CUID blanks",
                 badge = "WRITE",
                 isWrite = true,
                 onClick = { showMfcWriteConfig = true }
             ),
             NfcToolRow(
-                title = "Write NTAG / Ultralight Dump",
-                subtitle = "Flash user pages from a saved NTAG dump onto a blank or unlocked tag",
+                title = "Copy a backup onto a sticker",
+                subtitle = "Write an NTAG / Ultralight dump to a blank or unlocked tag",
                 badge = "WRITE",
                 isWrite = true,
                 onClick = { showNtagWriteConfig = true }
             ),
             NfcToolRow(
-                title = "Write NDEF Tag (URL / Text / Wi-Fi)",
-                subtitle = "Encode & write URLs, plain text, or tap-to-join Wi-Fi credentials",
+                title = "Put a link, text or Wi-Fi on a tag",
+                subtitle = "NDEF: a tap opens the link, shows the text or joins the Wi-Fi",
                 badge = "NDEF",
                 isWrite = true,
                 onClick = { showNdefWriter = true }
@@ -263,14 +263,14 @@ internal fun PhoneNfcSuiteSection(
     NfcActionGroup(
         items = listOf(
             NfcToolRow(
-                title = "Phone HCE Tag & HF Reader Probe",
-                subtitle = "Let your phone act as a link, text or Wi-Fi tag (HCE), and see readers that poll it",
+                title = "Use this phone as a tag",
+                subtitle = "Card emulation (HCE) of a link, text or Wi-Fi tag, and see who reads it",
                 badge = if (PocketHceEngine.active) "LIVE" else "HCE",
                 onClick = { showHceConfig = true }
             ),
             NfcToolRow(
-                title = "Raw ISO-DEP APDU Console",
-                subtitle = "Expert: send hex commands to a smartcard and read the status words",
+                title = "Send raw commands (expert)",
+                subtitle = "ISO-DEP APDU console: hex commands and status words",
                 badge = "APDU",
                 onClick = { showApduRunner = true }
             )
@@ -973,7 +973,7 @@ private fun MfcDumpConfigSheet(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("MIFARE Classic Dictionary Dump", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text("Back up a key card", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text(
                 "Tries your custom_keys and the chosen dictionary on every sector, saves every sector that opens, and writes a key file.",
                 style = typography.bodySmall,
@@ -1013,7 +1013,7 @@ private fun MfcWriteConfigSheet(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Clone MIFARE Classic via Phone NFC", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text("Copy a backup onto a card", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
             if (loaded == null) {
                 Progress("Reading your saved dumps…")
             } else if (mfcFiles.isEmpty()) {
@@ -1078,7 +1078,7 @@ private fun NtagDumpConfigSheet(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Dump NTAG / Ultralight", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text("Back up a sticker or ticket", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
             OutlinedTextField(
                 value = pwd,
                 onValueChange = { pwd = it.filter { ch -> ch.isLetterOrDigit() || ch == ' ' }.take(11) },
@@ -1121,7 +1121,7 @@ private fun NtagWriteConfigSheet(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Write NTAG / Ultralight Dump", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text("Copy a backup onto a sticker", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
             if (loaded == null) {
                 Progress("Reading your saved dumps…")
             } else if (ntagFiles.isEmpty()) {
@@ -1190,7 +1190,7 @@ private fun NdefWriterConfigSheet(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Write NDEF Tag", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text("Put a link, text or Wi-Fi on a tag", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 NdefDraftKind.entries.forEach { opt ->
                     FilterChip(
@@ -1268,7 +1268,7 @@ internal fun ApduConsoleSheet(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Raw ISO-DEP APDU Runner", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text("Send raw commands (expert)", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1316,7 +1316,7 @@ internal fun HceConfigSheet(onDismiss: () -> Unit) {
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Phone HCE Emulator & HF Reader Probe", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text("Use this phone as a tag", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text(
                 "Emulates an NFC Forum Type 4 NDEF Tag (AID D2760000850101) from your Android phone. Tap another phone or a 13.56 MHz ISO-DEP wall reader to transfer the payload & count live reader polls (UID is Android-randomized; fixed UID or LF 125 kHz emulation requires a Proxmark).",
                 style = typography.bodySmall,
