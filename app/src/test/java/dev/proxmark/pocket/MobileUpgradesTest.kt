@@ -85,7 +85,9 @@ class MobileUpgradesTest {
         // Restoring saved tag back to WorkflowContext immediately offers Step 2 Clone/Restore commands!
         val restoredCtx = reloaded[0].toWorkflowContext(DeviceCapabilities(detected = true))
         val steps = restoredCtx.nextSteps()
-        assertEquals("hf mf cload -f hf-mf-04A1B2C3-dump.bin", steps.first().command)
+        // the blank is checked first, since which write works depends on it
+        assertEquals("hf mf info", steps.first().command)
+        assertEquals("hf mf cload -f hf-mf-04A1B2C3-dump.bin", steps.first { it.id == "mf_step2_cload" }.command)
     }
 
     @Test fun dumpInspectorDecodesMifare1kBinaryAndEmlWithAccessBitValidation() {
