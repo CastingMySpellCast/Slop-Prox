@@ -8,6 +8,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelProvider
 import dev.proxmark.pocket.nativebridge.Pm3Resources
+import dev.proxmark.pocket.nfc.PhoneNfcTask
 import dev.proxmark.pocket.tools.HfDumpArtifact
 import dev.proxmark.pocket.tools.KnownVaultCard
 import dev.proxmark.pocket.tools.MagicCardType
@@ -70,17 +71,21 @@ class CardSafetyUiTest {
 
     private fun present(text: String) = ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
 
-    private fun phoneWriteAsksFirst(field: Boolean) {
+    // The Phone NFC sheet says what it will overwrite and waits for "Start writing"
+    // (PhoneNfcSheetTest); a second dialog in front of it is not wanted.
+    private fun phoneWriteGoesToItsSheet(field: Boolean) {
+        dumpFile("hf-mf-04A1B2C3-dump.bin")
         load(card("04A1B2C3"))
         ui.runOnIdle { model.setFieldMode(field) }
         ui.onNodeWithText("Tap Card to Write").performScrollTo().performClick()
-        ui.onNodeWithText("Confirm ", substring = true).assertIsDisplayed()
-        assertNull(model.activePhoneNfcTask)
+        ui.waitUntil(5000) { model.activePhoneNfcTask is PhoneNfcTask.WriteMifareClassic }
+        assertTrue(!present("Confirm Write Saved Dump with Phone NFC?"))
+        ui.runOnIdle { model.activePhoneNfcTask = null }
     }
 
-    @Test fun homeAsksBeforeAPhoneWrite() = phoneWriteAsksFirst(field = false)
+    @Test fun aPhoneWriteOnHomeIsAskedOnce() = phoneWriteGoesToItsSheet(field = false)
 
-    @Test fun fieldModeAsksBeforeAPhoneWrite() = phoneWriteAsksFirst(field = true)
+    @Test fun aPhoneWriteInFieldModeIsAskedOnce() = phoneWriteGoesToItsSheet(field = true)
 
     @Test fun fieldModeNamesAWriteThatKeepsTheCardInPlace() {
         usbReader()

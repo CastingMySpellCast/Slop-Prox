@@ -1,9 +1,6 @@
 package dev.proxmark.pocket
 
-import android.app.Activity
-import android.content.Context
 import android.nfc.NdefMessage
-import android.nfc.NfcAdapter
 import android.nfc.Tag
 import android.nfc.tech.MifareClassic
 import android.nfc.tech.MifareUltralight
@@ -21,46 +18,8 @@ data class PhoneNfcScanResult(
     val ndefPreview: String?
 )
 
-/**
- * Optional Android built-in NFC reader helper (`NfcAdapter.enableReaderMode`).
- *
- * Lets users quickly identify ISO 14443-A / MIFARE / NTAG / NDEF cards against the back of
- * the phone—even while the Proxmark reader is disconnected—and feed the UID/ATQA/SAK directly
- * into Guided Workflow & Tag Wallet.
- */
+/** What a tag read by the phone says, and the client-style text the card state is built from. */
 object PhoneNfcScanner {
-    fun isAvailable(context: Context): Boolean =
-        runCatching { NfcAdapter.getDefaultAdapter(context) != null }.getOrDefault(false)
-
-    fun isEnabled(context: Context): Boolean =
-        runCatching { NfcAdapter.getDefaultAdapter(context)?.isEnabled == true }.getOrDefault(false)
-
-    fun enableReaderMode(
-        activity: Activity,
-        onTag: (PhoneNfcScanResult) -> Unit
-    ): () -> Unit {
-        val adapter = runCatching { NfcAdapter.getDefaultAdapter(activity) }.getOrNull() ?: return {}
-        if (!adapter.isEnabled) return {}
-        val flags = NfcAdapter.FLAG_READER_NFC_A or
-            NfcAdapter.FLAG_READER_NFC_B or
-            NfcAdapter.FLAG_READER_NFC_F or
-            NfcAdapter.FLAG_READER_NFC_V
-        runCatching {
-            adapter.enableReaderMode(
-                activity,
-                { tag ->
-                    val parsed = parseTag(tag)
-                    activity.runOnUiThread { onTag(parsed) }
-                },
-                flags,
-                null
-            )
-        }
-        return {
-            runCatching { adapter.disableReaderMode(activity) }
-        }
-    }
-
     fun parseTag(tag: Tag): PhoneNfcScanResult {
         val techs = tag.techList.orEmpty().map { it.substringAfterLast('.') }
         val raw = tag.id ?: ByteArray(0)
