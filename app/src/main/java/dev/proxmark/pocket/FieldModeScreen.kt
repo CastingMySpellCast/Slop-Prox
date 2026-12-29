@@ -377,11 +377,18 @@ private fun FieldTopBar(
             }
             val statusText = when {
                 model.connected -> "PM3 · ${model.linkLabel}" + (model.latency?.let { " · ${it}ms" } ?: "")
+                model.listening != null -> "Waiting for a reader · Stop"
                 model.connecting -> "Connecting…"
                 else -> "Phone NFC · Connect PM3"
             }
             Surface(
-                onClick = { if (model.connected) disconnecting = true else connect() },
+                onClick = {
+                    when {
+                        model.connected -> disconnecting = true
+                        model.listening != null -> model.cancelListen()
+                        else -> connect()
+                    }
+                },
                 shape = CircleShape,
                 color = colorScheme.surfaceContainerLowest,
                 border = BorderStroke(
