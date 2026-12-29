@@ -186,6 +186,8 @@ class PocketHceService : HostApduService() {
 object HceNotice {
     private const val CHANNEL = "hce"
     const val ID = 4711
+    /** Whether this process asked for [HceTaskService]. Only then is it asked to stop. */
+    private var watching = false
 
     fun show(context: Context) {
         val app = context.applicationContext
@@ -213,11 +215,16 @@ object HceNotice {
         runCatching { manager.notify(ID, notification) }
         // Hears of the app being swiped away. Only allowed while the app is in front, which is when it matters.
         runCatching { app.startService(Intent(app, HceTaskService::class.java)) }
+            .onSuccess { watching = true }
     }
 
     fun cancel(context: Context) {
         context.getSystemService(NotificationManager::class.java)?.cancel(ID)
-        runCatching { context.stopService(Intent(context, HceTaskService::class.java)) }
+        // Every start of the app comes through here, and there is then no service of this process to stop.
+        if (watching) {
+            watching = false
+            runCatching { context.stopService(Intent(context, HceTaskService::class.java)) }
+        }
     }
 }
 
