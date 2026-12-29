@@ -178,6 +178,8 @@ android {
             all {
                 // CI logs then show why a test failed, not only where
                 testLogging { exceptionFormat = 'full' }
+                // saved passport reads are labelled in local time, which the tests expect to be UTC
+                systemProperty 'user.timezone', 'UTC'
                 systemProperty 'pm3.host', pm3HostOut.asFile.absolutePath
                 systemProperty 'pm3.repository', rootProject.projectDir.absolutePath
                 // -Pscreens=build/screens saves a picture of every screen.
