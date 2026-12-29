@@ -1,0 +1,238 @@
+pm3-clone: stop on a partly read tag or missing keys, name the blocks that
+failed, and clone Mini, 2K and 4K cards at their size instead of only 1K
+
+diff --git a/tools/pm3-clone.sh b/tools/pm3-clone.sh
+index 13dcd80..1eb5aa8 100755
+--- a/tools/pm3-clone.sh
++++ b/tools/pm3-clone.sh
+@@ -75,18 +75,39 @@ get_uid() {
+     | awk '/UID:/{gsub(/\033\[[0-9;]*m/,""); sub(/.*UID:/,""); sub(/[^0-9A-Fa-f \t].*/,""); gsub(/[^0-9A-Fa-f]/,""); if (length($0)>0){print toupper($0); exit}}'
+ }
+ 
+-detect_tag_family() {
+-  local output=""
++tag_info() {
+   if command -v timeout >/dev/null 2>&1; then
+-    output="$(timeout "${PM3_TIMEOUT}s" $PM3_BIN -c "hf 14a info; quit" 2>&1)" || true
++    timeout "${PM3_TIMEOUT}s" $PM3_BIN -c "hf 14a info; quit" 2>&1 || true
++  else
++    $PM3_BIN -c "hf 14a info; quit" 2>&1 || true
++  fi
++}
++
++# how the client's Classic commands are told the size of the card
++classic_size() {
++  local output=""
++  output="$(tag_info)"
++  if printf "%s" "$output" | grep -qiE "Classic 1k"; then
++    echo "--1k"
++  elif printf "%s" "$output" | grep -qiE "Classic 4k|S70"; then
++    echo "--4k"
++  elif printf "%s" "$output" | grep -qiE "Classic 2k"; then
++    echo "--2k"
++  elif printf "%s" "$output" | grep -qiE "MIFARE Mini|S20"; then
++    echo "--mini"
+   else
+-    output="$($PM3_BIN -c "hf 14a info; quit" 2>&1)" || true
++    echo "--1k"
+   fi
++}
++
++detect_tag_family() {
++  local output=""
++  output="$(tag_info)"
+   if printf "%s" "$output" | grep -qiE "Ultralight|NTAG"; then
+     echo "mfu"
+     return 0
+   fi
+-  if printf "%s" "$output" | grep -qiE "MIFARE Classic|Classic 1k|Classic 4k|S50|S70"; then
++  if printf "%s" "$output" | grep -qiE "MIFARE Classic|MIFARE Mini|Classic 1k|Classic 4k|S50|S70"; then
+     echo "mf"
+     return 0
+   fi
+@@ -113,6 +134,20 @@ ensure_mfu_read_ok() {
+     echo "[!] Read failed for Ultralight/NTAG. Provide MFU_KEY if needed."
+     exit 1
+   fi
++  # "Partial dump created. (N of M blocks)": the tag holds more than was read
++  local partial="" got="" all=""
++  partial="$(awk '/Partial dump created/ { sub(/.*\(/, ""); print $1, $3; exit }' "$log_file")"
++  if [ -n "$partial" ]; then
++    got="${partial% *}"
++    all="${partial#* }"
++    # Ultralight C and AES never give their keys away, those are the last 4 blocks
++    if [ $((all - got)) -eq 4 ] && grep -qE "TYPE: .*Ultralight (C |AES)" "$log_file"; then
++      echo "[*] Note: the tag's keys cannot be read and are not copied"
++    else
++      echo "[!] Only $got of $all blocks were read. Provide MFU_KEY if needed."
++      exit 1
++    fi
++  fi
+   if grep -qiE "read failed|authentication failed|can't authenticate" "$log_file"; then
+     local bad_pages=""
+     bad_pages="$(awk '
+@@ -139,23 +174,29 @@ ensure_mfu_read_ok() {
+ 
+ ensure_autopwn_keys_ok() {
+   local log_file="$1"
+-  local bad=0
++  local bad=""
++  # a row of the key table is "[+]  000 | 003 | key A | result | key B | result", result 0: not found
+   bad="$(awk -F'|' '
+-    $1 ~ /[0-9]/ {
++    NF >= 6 && $2 ~ /^[ \t]*[0-9]+[ \t]*$/ {
+       sec=$1
++      sub(/^.*\]/, "", sec)
++      gsub(/[^0-9]/, "", sec)
+       resA=$4
+       resB=$6
+-      gsub(/[[:space:]]+/,"",sec)
+-      gsub(/[[:space:]]+/,"",resA)
+-      gsub(/[[:space:]]+/,"",resB)
+-      if (sec != "" && sec+0 > 0 && (resA=="0" || resB=="0")) {print 1; exit}
++      gsub(/\033\[[0-9;]*m/, "", resA)
++      gsub(/\033\[[0-9;]*m/, "", resB)
++      sub(/\(.*/, "", resB)
++      gsub(/[[:space:]]+/, "", resA)
++      gsub(/[[:space:]]+/, "", resB)
++      if (sec != "" && (resA == "0" || resB == "0")) printf "%d ", sec
+     }
+   ' "$log_file")"
+-  if [ "$bad" = "1" ]; then
+-    echo "[!] Autopwn did not recover keys for some sectors (>0). Provide a keyfile."
++  if [ -n "$bad" ]; then
++    echo "[!] Autopwn did not recover the keys of sectors: ${bad}Provide a keyfile."
+     exit 1
+   fi
+ }
++
+ run_pm3_cmd() {
+   local desc="$1"
+   local cmd="$2"
+@@ -179,15 +220,21 @@ run_pm3_cmd() {
+ ensure_read_ok_classic() {
+   local log_file="$1"
+   local bad=""
+-  bad="$(awk -F'|' '
+-    /\( fail \)/ {
+-      blk=$1
+-      gsub(/[^0-9]/,"",blk)
+-      if (blk != "" && blk+0 > 0) {print blk}
++  # "Sector...  1 Block...  2 ( fail )" and "Timeout reading sector...  1  block...  2",
++  # where the block is counted within the sector
++  bad="$(awk '
++    /\( fail \)/ || /Timeout reading sector/ {
++      line=tolower($0)
++      if (match(line, /sector\.\.\. *[0-9]+ +block\.\.\. *[0-9]+/)) {
++        line=substr(line, RSTART, RLENGTH)
++        gsub(/[^0-9]+/, " ", line)
++        split(line, number, " ")
++        printf "sector %d block %d, ", number[1], number[2]
++      }
+     }
+-  ' "$log_file" | sort -n | uniq | tr '\n' ' ')"
++  ' "$log_file")"
+   if [ -n "$bad" ]; then
+-    echo "[!] Read failed for blocks: ${bad}Provide a keyfile."
++    echo "[!] Read failed for ${bad%, }. Provide a keyfile."
+     exit 1
+   fi
+ }
+@@ -312,6 +359,11 @@ if [ "$TAG_FAMILY" = "unknown" ]; then
+   exit 1
+ fi
+ echo "[*] Detected tag family: $TAG_FAMILY"
++SIZE=""
++if [ "$TAG_FAMILY" = "mf" ]; then
++  SIZE="$(classic_size)"
++  echo "[*] Card size: ${SIZE#--}"
++fi
+ 
+ if [ "$TAG_FAMILY" = "mfu" ]; then
+   if [ -n "$SRC_KEYFILE" ] || [ -n "$DST_KEYFILE" ]; then
+@@ -334,28 +386,28 @@ else
+     KEYFILE="$SRC_KEYFILE"
+   else
+     echo "[*] Step 1: autopwn source card/tag"
+-    run_pm3_cmd "autopwn source card/tag" "hf mf autopwn" "$LOGDIR/autopwn.log"
++    run_pm3_cmd "autopwn source card/tag" "hf mf autopwn $SIZE" "$LOGDIR/autopwn.log"
+     ensure_autopwn_keys_ok "$LOGDIR/autopwn.log"
+   fi
+ 
+   if [ -n "$SRC_KEYFILE" ]; then
+     KEYFILE="$SRC_KEYFILE"
+     DUMPFILE="$WORKDIR/src-${SRC_UID}-dump.bin"
+-    run_pm3_cmd "dump source card/tag" "hf mf dump -f $DUMPFILE -k $KEYFILE" "$LOGDIR/dump.log"
++    run_pm3_cmd "dump source card/tag" "hf mf dump $SIZE -f $DUMPFILE -k $KEYFILE" "$LOGDIR/dump.log"
+     DUMPFILE="$(saved_dump "$LOGDIR/dump.log")"
+-    run_pm3_cmd "verify readable sectors" "hf mf dump -f $WORKDIR/src-${SRC_UID}-readcheck.bin -k $KEYFILE" "$LOGDIR/readcheck.log"
++    run_pm3_cmd "verify readable sectors" "hf mf dump $SIZE -f $WORKDIR/src-${SRC_UID}-readcheck.bin -k $KEYFILE" "$LOGDIR/readcheck.log"
+     ensure_read_ok_classic "$LOGDIR/readcheck.log"
+   else
+     KEYFILE="$(awk -F'`' '/Found keys have been dumped to/{print $2; exit}' "$LOGDIR/autopwn.log")"
+-    # 1152 bytes: EV1 / QL88, autopwn includes the two extra sectors
+-    DUMPFILE="$(awk -F'`' '/Saved (1024|1152) bytes to binary file/{print $2; exit}' "$LOGDIR/autopwn.log")"
++    # 1152 bytes: EV1 / QL88, autopwn includes the two extra sectors. 320, 2048, 4096: other sizes
++    DUMPFILE="$(awk -F'`' '/Saved (320|1024|1152|2048|4096) bytes to binary file/{print $2; exit}' "$LOGDIR/autopwn.log")"
+   fi
+ 
+   if [ -z "$KEYFILE" ] || [ ! -f "$KEYFILE" ]; then
+     echo "[!] Keyfile not found: $KEYFILE"
+     exit 1
+   fi
+-  run_pm3_cmd "verify readable sectors" "hf mf dump -f $WORKDIR/src-${SRC_UID}-readcheck.bin -k $KEYFILE" "$LOGDIR/readcheck.log"
++  run_pm3_cmd "verify readable sectors" "hf mf dump $SIZE -f $WORKDIR/src-${SRC_UID}-readcheck.bin -k $KEYFILE" "$LOGDIR/readcheck.log"
+   ensure_read_ok_classic "$LOGDIR/readcheck.log"
+ fi
+ 
+@@ -396,6 +448,12 @@ while true; do
+     PREV_TGT_UID="$TGT_UID"
+     continue
+   fi
++  if [ "$TAG_FAMILY" = "mf" ] && [ "$(classic_size)" != "$SIZE" ]; then
++    echo "[!] The destination card is not the size of the source (${SIZE#--})."
++    echo "[!] Replace destination card/tag."
++    PREV_TGT_UID="$TGT_UID"
++    continue
++  fi
+ 
+   if [ "$TAG_FAMILY" = "mfu" ]; then
+     # 4. Restore (Ultralight/NTAG)
+@@ -425,7 +483,7 @@ while true; do
+       KEYFILE_DST="$DST_KEYFILE"
+     else
+       echo "[*] Step 3: autopwn destination card/tag"
+-      run_pm3_cmd "autopwn destination card/tag" "hf mf autopwn" "$LOGDIR/autopwn-dst.log"
++      run_pm3_cmd "autopwn destination card/tag" "hf mf autopwn $SIZE" "$LOGDIR/autopwn-dst.log"
+       ensure_autopwn_keys_ok "$LOGDIR/autopwn-dst.log"
+       KEYFILE_DST="$(awk -F'`' '/Found keys have been dumped to/{print $2; exit}' "$LOGDIR/autopwn-dst.log")"
+     fi
+@@ -451,7 +509,7 @@ while true; do
+     fi
+     # --ka signs in with the destination's keys and writes the source's, which the dump holds.
+     # Without it the client writes the -k keys into the sector trailers
+-    run_pm3_cmd "restore destination card/tag" "hf mf restore -f $DUMPFILE -k $KEYFILE_DST --ka $RESTORE_FORCE" "$LOGDIR/restore.log"
++    run_pm3_cmd "restore destination card/tag" "hf mf restore $SIZE -f $DUMPFILE -k $KEYFILE_DST --ka $RESTORE_FORCE" "$LOGDIR/restore.log"
+     if [ -z "$DST_KEYFILE" ]; then
+       ensure_restore_ok_classic "$LOGDIR/restore.log" "${ALLOW_BLOCK0_WRITE:-0}"
+     fi
+@@ -460,7 +518,7 @@ while true; do
+     echo "[*] Step 5: final verification (dump + compare)"
+     DEST_DUMP="$WORKDIR/dst-${TGT_UID}-dump.bin"
+     # the destination has the source's keys now
+-    run_pm3_cmd "verify destination card/tag" "hf mf dump -f $DEST_DUMP -k $KEYFILE" "$LOGDIR/verify.log"
++    run_pm3_cmd "verify destination card/tag" "hf mf dump $SIZE -f $DEST_DUMP -k $KEYFILE" "$LOGDIR/verify.log"
+     DEST_DUMP="$(saved_dump "$LOGDIR/verify.log")"
+   fi
+ 
+@@ -501,8 +559,8 @@ while true; do
+     fi
+     EXEMPT=$((TO - CONFIG_PAGES * 4))
+   else
+-    # restore and dump only handle the 16 standard sectors of a Classic
+-    if [ "$TO" -gt 1024 ]; then
++    # of a 1K, restore and dump only handle the 16 standard sectors
++    if [ "$SIZE" = "--1k" ] && [ "$TO" -gt 1024 ]; then
+       TO=1024
+     fi
+     FROM=0
