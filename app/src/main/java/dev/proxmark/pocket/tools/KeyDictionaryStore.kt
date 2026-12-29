@@ -173,6 +173,7 @@ object KeyDictionaryStore {
     /** Appends the keys [file] does not have yet, leaving its existing lines untouched. */
     fun addKeys(file: File, rawInput: String): Pair<Int, List<String>> = locked(file) {
         val merged = LinkedHashSet(read(file).keys)
+        val lengths = merged.mapTo(HashSet()) { it.length }
         val additions = ArrayList<String>()
         val rejected = mutableListOf<String>()
         // a comment runs to the end of its line, commas and all
@@ -183,7 +184,14 @@ object KeyDictionaryStore {
             // several whole keys on one line are several keys; spaced bytes or groups are one
             .flatMap { entry ->
                 val words = entry.split(Regex("\\s+"))
-                if (words.size > 1 && words.all { normalizeKey(it) != null }) words.asSequence() else sequenceOf(entry)
+                val keys = words.map { normalizeKey(it) }
+                // 'AABBCCDD EEFF0011' is one iCLASS key in groups unless this list holds 8 digit keys;
+                // 12 digit words are whole MIFARE keys unless it holds the long ones
+                val separate = words.size > 1 && keys.all { it != null } && (
+                    keys.all { it!!.length in lengths } ||
+                        keys.all { it!!.length == 12 } && lengths.none { it >= 24 }
+                    )
+                if (separate) words.asSequence() else sequenceOf(entry)
             }
             .forEach { entry ->
                 val norm = normalizeKey(entry)
