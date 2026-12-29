@@ -1,0 +1,126 @@
+pm3-clone: verify without head -c, compare only what an Ultralight restore writes, read only the UID bytes
+
+diff --git a/tools/pm3-clone.sh b/tools/pm3-clone.sh
+index d5f930e..e3e3737 100755
+--- a/tools/pm3-clone.sh
++++ b/tools/pm3-clone.sh
+@@ -70,8 +70,9 @@ check_pm3() {
+ 
+ 
+ get_uid() {
++  # only the bytes: the line can go on with a note such as "( ONUID, re-used )"
+   $PM3_BIN -c "hf 14a info; quit" 2>/dev/null \
+-    | awk '/UID:/{sub(/.*UID:/,""); gsub(/[^0-9A-Fa-f]/,"",$0); if (length($0)>0){print toupper($0); exit}}'
++    | awk '/UID:/{gsub(/\033\[[0-9;]*m/,""); sub(/.*UID:/,""); sub(/[^0-9A-Fa-f \t].*/,""); gsub(/[^0-9A-Fa-f]/,""); if (length($0)>0){print toupper($0); exit}}'
+ }
+ 
+ detect_tag_family() {
+@@ -469,52 +470,71 @@ while true; do
+   fi
+   compare_dump_sizes "$DUMPFILE" "$DEST_DUMP"
+ 
+-  # the source's length is compared, a larger destination keeps the rest. Restore and
+-  # dump only handle the 16 standard sectors of a Classic. Android's cmp has no -n
+-  LIMIT="$(stat -c '%s' "$DUMPFILE")"
+-  if [ "$TAG_FAMILY" != "mfu" ] && [ "$LIMIT" -gt 1024 ]; then
+-    LIMIT=1024
++  # what is compared, as offsets into the dump files: FROM up to TO must match, except
++  # that EXEMPT up to TO holds pages the restore does not write. Only cmp, stat and awk
++  # are used, Android 8 has no head -c and no cmp -n
++  SRC_SIZE="$(stat -c '%s' "$DUMPFILE")"
++  DST_SIZE="$(stat -c '%s' "$DEST_DUMP")"
++  TO="$SRC_SIZE"
++  if [ "$TAG_FAMILY" = "mfu" ]; then
++    # a 56 byte header (version, signature, counters: each tag's own), then 4 byte pages.
++    # Pages 0-2 hold the UID and lock bytes of the chip
++    FROM=56
++    if [ "${ALLOW_UID_WRITE:-0}" != "1" ]; then
++      FROM=68
++    fi
++    # lock and configuration pages at the end, by the size of the tags that have them
++    case $(((SRC_SIZE - 56) / 4)) in
++      20) CONFIG_PAGES=4 ;;
++      41|45|135|231) CONFIG_PAGES=5 ;;
++      *) CONFIG_PAGES=0 ;;
++    esac
++    # with -s only the password and its answer stay unwritten
++    if [ "${ALLOW_UID_WRITE:-0}" = "1" ] && [ "$CONFIG_PAGES" -gt 0 ]; then
++      CONFIG_PAGES=2
++    fi
++    EXEMPT=$((TO - CONFIG_PAGES * 4))
++  else
++    # restore and dump only handle the 16 standard sectors of a Classic
++    if [ "$TO" -gt 1024 ]; then
++      TO=1024
++    fi
++    FROM=0
++    if [ "${ALLOW_BLOCK0_WRITE:-0}" != "1" ]; then
++      FROM=16
++    fi
++    EXEMPT="$TO"
+   fi
+-  head -c "$LIMIT" "$DUMPFILE" > "$WORKDIR/compare-src.bin"
+-  head -c "$LIMIT" "$DEST_DUMP" > "$WORKDIR/compare-dst.bin"
+-  if [ "$LIMIT" -eq 0 ] || [ "$(stat -c '%s' "$WORKDIR/compare-dst.bin")" -ne "$LIMIT" ]; then
++  if [ "$TO" -le "$FROM" ] || [ "$DST_SIZE" -lt "$TO" ]; then
+     echo "[!] Verification failed: the destination holds less than the source"
+     exit 1
+   fi
+   CMP_STATUS=0
+-  cmp -s "$WORKDIR/compare-src.bin" "$WORKDIR/compare-dst.bin" || CMP_STATUS=$?
+-  if [ "$CMP_STATUS" -ne 0 ]; then
++  cmp -l "$DUMPFILE" "$DEST_DUMP" > "$LOGDIR/verify-diff.raw" 2>/dev/null || CMP_STATUS=$?
++  if [ "$CMP_STATUS" -gt 1 ] || { [ "$CMP_STATUS" -eq 1 ] && [ "$SRC_SIZE" -eq "$DST_SIZE" ] && [ ! -s "$LOGDIR/verify-diff.raw" ]; }; then
++    echo "[!] Verification failed: the dumps could not be compared"
++    exit 1
++  fi
++  awk -v from="$FROM" -v to="$EXEMPT" '$1-1>=from && $1-1<to' "$LOGDIR/verify-diff.raw" > "$LOGDIR/verify-diff.bad"
++  if [ -s "$LOGDIR/verify-diff.bad" ]; then
+     echo "[!] Verification mismatch: destination dump differs from source"
+-    cmp -l "$WORKDIR/compare-src.bin" "$WORKDIR/compare-dst.bin" > "$LOGDIR/verify-diff.raw" || true
+-    if [ "$CMP_STATUS" -ne 1 ] || [ ! -s "$LOGDIR/verify-diff.raw" ]; then
+-      echo "[!] The dumps could not be compared"
+-      exit 1
+-    fi
+-    echo "[*] Showing all differing bytes (offset -> block: src != dst)"
+-    awk '{off=$1-1; blk=int(off/16); printf "  offset %d (block %d): %03o != %03o\n", off, blk, $2, $3}' \
+-      "$LOGDIR/verify-diff.raw" | tee "$LOGDIR/verify-diff.log"
+-
++    echo "[*] Showing all differing bytes (src != dst)"
+     if [ "$TAG_FAMILY" = "mfu" ]; then
+-      if [ "${ALLOW_UID_WRITE:-0}" != "1" ]; then
+-        if awk '{off=$1-1; if (off>=12) {exit 1}}' "$LOGDIR/verify-diff.raw"; then
+-          echo "[*] Differences are only in UID pages and ALLOW_UID_WRITE is not set; treating as OK"
+-        else
+-          exit 1
+-        fi
+-      else
+-        exit 1
+-      fi
++      awk '{off=$1-57; printf "  page %d byte %d: %s != %s (octal)\n", int(off/4), off%4, $2, $3}' \
++        "$LOGDIR/verify-diff.bad" > "$LOGDIR/verify-diff.log"
+     else
+-      if [ "${ALLOW_BLOCK0_WRITE:-0}" != "1" ]; then
+-        if awk '{off=$1-1; blk=int(off/16); if (blk!=0) {exit 1}}' "$LOGDIR/verify-diff.raw"; then
+-          echo "[*] Differences are only in block 0 and ALLOW_BLOCK0_WRITE is not set; treating as OK"
+-        else
+-          exit 1
+-        fi
+-      else
+-        exit 1
+-      fi
++      awk '{off=$1-1; printf "  offset %d (block %d): %s != %s (octal)\n", off, int(off/16), $2, $3}' \
++        "$LOGDIR/verify-diff.bad" > "$LOGDIR/verify-diff.log"
++    fi
++    cat "$LOGDIR/verify-diff.log"
++    exit 1
++  fi
++  if [ "$TAG_FAMILY" = "mfu" ]; then
++    if [ -n "$(awk -v from="$EXEMPT" -v to="$TO" '$1-1>=from && $1-1<to' "$LOGDIR/verify-diff.raw")" ]; then
++      echo "[*] Note: the lock and configuration pages differ, they were not copied"
+     fi
++  elif [ -n "$(awk -v to="$FROM" '$1-1<to' "$LOGDIR/verify-diff.raw")" ]; then
++    echo "[*] Differences are only in block 0 and ALLOW_BLOCK0_WRITE is not set; treating as OK"
+   fi
+ 
+   echo
