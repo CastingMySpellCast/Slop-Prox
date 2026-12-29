@@ -33,7 +33,7 @@ sys.dont_write_bytecode = True
 
 from pm3sim import core  # noqa: E402
 import pm3sim.mifare  # noqa: E402,F401  the ISO 14443-A select
-from pm3sim import ultralight  # noqa: E402
+from pm3sim import iclass, ultralight  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "app/build/pm3-host"
@@ -1067,6 +1067,22 @@ class Scripts(Base):
         offsets, output = self.legic("PM3_EFAILED")
         self.assertEqual([7], offsets, output[-2000:])
         self.assertIn("stopping", output)
+
+
+class IclassDump(Base):
+    def test_a_reply_that_claims_more_blocks_than_a_card_has(self):
+        def dump(dev, packet):
+            dev.bigbuf[4096:4096 + 2048] = bytes(2048)
+            dev.reply(packet.cmd, struct.pack("<?HI", True, 0xFFFF, 4096))
+
+        number = core.C["CMD_HF_ICLASS_DUMP"]
+        real = core.HANDLERS[number]
+        core.HANDLERS[number] = dump
+        self.addCleanup(core.HANDLERS.__setitem__, number, real)
+        code, output, _ = self.client("-p", serve_card(self, iclass.IClass()), "-c",
+                                      "hf iclass dump --ki 0 -f out")
+        self.assertSurvived(code, output)
+        self.assertIn("data exceeded buffer size", output, output[-2000:])
 
 
 class OnlineCases(unittest.TestCase):

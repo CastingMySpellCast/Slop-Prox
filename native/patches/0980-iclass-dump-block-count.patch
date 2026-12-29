@@ -1,0 +1,32 @@
+hf iclass dump: the reply's block count stays inside the 2048 byte buffers
+
+diff --git a/client/src/cmdhficlass.c b/client/src/cmdhficlass.c
+index 78650b3..7eba18c 100644
+--- a/client/src/cmdhficlass.c
++++ b/client/src/cmdhficlass.c
+@@ -2869,6 +2869,12 @@ static int iclass_dump_non_secure(bool shallow_mod, uint8_t *tag_data, uint16_t
+         return PM3_ETIMEOUT;
+     }
+ 
++    // the count is the reply's own claim, a card has 256 blocks at most
++    if (blocks_read > (sizeof(tempbuf) / PICOPASS_BLOCK_SIZE) - 3) {
++        PrintAndLogEx(WARNING, "data exceeded buffer size! ");
++        blocks_read = (sizeof(tempbuf) / PICOPASS_BLOCK_SIZE) - 3;
++    }
++
+     memcpy(tag_data + (PICOPASS_BLOCK_SIZE * 3),
+            tempbuf  + (PICOPASS_BLOCK_SIZE * 3),
+            blocks_read * PICOPASS_BLOCK_SIZE);
+@@ -3166,6 +3172,12 @@ static int CmdHFiClassDump(const char *Cmd) {
+             memcpy(tag_data + (PICOPASS_BLOCK_SIZE * 3),
+                    tempbuf + (PICOPASS_BLOCK_SIZE * 3), PICOPASS_BLOCK_SIZE);
+         }
++        // the count is the reply's own claim
++        if (blocks_read > (sizeof(tag_data) / PICOPASS_BLOCK_SIZE) - payload.start_block) {
++            PrintAndLogEx(WARNING, "data exceeded buffer size! ");
++            blocks_read = (sizeof(tag_data) / PICOPASS_BLOCK_SIZE) - payload.start_block;
++        }
++
+         // all memory available
+         memcpy(tag_data + (PICOPASS_BLOCK_SIZE * payload.start_block),
+                tempbuf + (PICOPASS_BLOCK_SIZE * payload.start_block),
