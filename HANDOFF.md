@@ -58,6 +58,9 @@ are not part of that. `online.py` and `online_cases.py` are a draft that was nev
 - The release audit (F01-F18), the first batch of the code review and the three findings named here
   before (a Vault dump becoming the clone source, a decoder's "UID" line, the tune meter) are fixed.
   The full list of the other review findings is not in the repository.
+- Connecting to a reader that makes its own Wi-Fi network (no internet) is untested on a device.
+  With mobile data on, Android may send the client's traffic over mobile data, as the app binds no
+  network. A failed TCP, UDP or WebSocket connect only tells the user to turn mobile data off.
 - `native/test/audit-findings.md` lists the parity findings still open in its first table. Fuzzing also
   left loads of invalid `bool` values in upstream's `mifarehost.c`, `cmdhficlass.c` and
   `cmdlft55xx.c`, and a few simulator cases that run into its 40 s limit. Neither was looked into.

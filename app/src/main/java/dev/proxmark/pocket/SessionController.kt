@@ -327,7 +327,13 @@ class SessionController(
 
     // what an earlier attempt left to report or to retry no longer applies
     /** A way into a reader, kept so that a failed one can be offered again. */
-    class ConnectAttempt(val kind: TransportKind, val firmwareHelp: Boolean, val retry: () -> Unit)
+    class ConnectAttempt(
+        val kind: TransportKind,
+        val firmwareHelp: Boolean,
+        /** The phone called out to an address, which may be on a Wi-Fi without internet. */
+        val byAddress: Boolean = false,
+        val retry: () -> Unit
+    )
 
     private var attempt: ConnectAttempt? = null
     /** What [connectError] is about, when it came from a connect. */
@@ -1141,7 +1147,7 @@ class SessionController(
         if (busy || connected) return
         probeJob?.cancel()
         newAttempt()
-        attempt = ConnectAttempt(TransportKind.WIFI_TCP, false) { connectNetwork(endpoint, onLog) }
+        attempt = ConnectAttempt(TransportKind.WIFI_TCP, false, byAddress = true) { connectNetwork(endpoint, onLog) }
         clearOutput()
         networkEndpoint = endpoint
         linkedAddress = null

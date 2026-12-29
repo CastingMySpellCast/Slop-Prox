@@ -61,6 +61,17 @@ class ConnectRecoveryTest {
     }
 
     @Test
+    fun aNetworkThatCannotBeReachedMentionsMobileData() {
+        ui.waitUntil(10_000) { !model.busy }
+        ui.runOnIdle { model.connectTcp("192.168.4.1", "18888") }
+        ui.waitUntil(30_000) {
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            model.error != null
+        }
+        ui.onNodeWithText("turn mobile data off", substring = true).assertIsDisplayed()
+    }
+
+    @Test
     fun theFirstConnectWithNothingPairedAsksForTheCable() {
         shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_USB_HOST, true)
         ui.runOnIdle {

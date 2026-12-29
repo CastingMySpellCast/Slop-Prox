@@ -174,8 +174,13 @@ fun PocketApp(app: AppScope) {
             }
             Confirm(
                 title,
-                if (!firmware) message else "$message\n\nAn interrupted update or very old firmware can leave a " +
-                    "reader unable to answer. Open Firmware to flash it.",
+                when {
+                    firmware -> "$message\n\nAn interrupted update or very old firmware can leave a reader " +
+                        "unable to answer. Open Firmware to flash it."
+                    attempt?.byAddress == true -> "$message\n\nIf the reader makes its own Wi-Fi network, turn " +
+                        "mobile data off, or choose to stay on that Wi-Fi when Android asks."
+                    else -> message
+                },
                 confirm = confirm,
                 dismiss = "Close".takeIf { confirm != "Close" },
                 other = when {
