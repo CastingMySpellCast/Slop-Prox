@@ -72,4 +72,5 @@ fun ConnectionHelp() = Body {
     Note("Close other Proxmark clients and check cables or adapter power. On Bluetooth Classic, a solid blue light means the serial link is open. For USB OTG, some phones limit OTG power and work best with a powered hub or a short USB-C cable. When flashing firmware over USB OTG, approve the bootloader USB permission dialog if Android asks after the reboot. If the connection check still fails, confirm the reader runs RRG/Iceman firmware.")
     SectionTitle("After an interrupted update")
     Note("A reader that no longer starts after a firmware update stopped halfway can usually be flashed again. Unplug it, hold its button while you plug it in with a USB cable, and keep holding while you open Tools → Firmware and flash it again, until that has finished.")
+    Note("Not if the app says writing the start-up code (bootrom) did not finish. Then leave the reader plugged in, keep off its button, and tap Repair start-up code on the Firmware page.")
 }

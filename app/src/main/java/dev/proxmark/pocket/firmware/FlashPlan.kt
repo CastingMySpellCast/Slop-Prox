@@ -119,7 +119,8 @@ data class FlashPlan(
 object FirmwarePlanner {
     const val BOOTROM_UNFINISHED_BLOCKER =
         "Writing the start-up code (bootrom) did not finish. Repair it before anything else: " +
-            "keep the reader plugged in and tap Repair start-up code on the Firmware page."
+            "keep the reader plugged in and tap Repair start-up code on the Firmware page. " +
+            "If this is another reader, tap This is another reader there."
 
     /** flash.h FLASH_MAX_FILES */
     const val MAX_FILES = 4
