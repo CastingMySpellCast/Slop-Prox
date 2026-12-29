@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
+import dev.proxmark.pocket.nativebridge.Pm3OneShot
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -395,6 +396,20 @@ class FlashPathTest {
         assertNull(refusal(image("reason.elf", "network not found, BWM is 2.4 GHz only")))
         assertNull(refusal(image("tag.elf", "[bwm-wifi] join timed out")))
         assertNotNull(refusal(image("neither.elf", "[bwm-wi\u0001jo]")))
+    }
+
+    @Test
+    fun aWirelessRebootDoesNotForgetWhatTheReaderIs() {
+        pm5()
+        connect()
+        runBlocking { manager.oneShotOverBridge({ null }, Pm3OneShot.RebootToBootloader, true) {} }
+        // the app goes offline after the job, and again whenever it is left
+        runBlocking { manager.openOffline() }
+        runBlocking { manager.openOffline() }
+
+        assertNull(manager.flashRefusal(request(pm5Image("fullimage")).copy(wireless = true)))
+        // a cable needs none of this
+        assertNull(manager.flashRefusal(request(pm5Image("fullimage"))))
     }
 
     @Test

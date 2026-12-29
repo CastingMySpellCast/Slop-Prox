@@ -75,12 +75,17 @@ internal fun FirmwareFlashCard(
             )
             // Each box stays with its label; the second pair moves down when there isn't room.
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                CheckRow("Unlock bootloader (-b)", unlockBootloader, onUnlockChanged)
-                CheckRow("Force", forceFlash, onForceChanged)
+                CheckRow("Allow replacing the start-up code", unlockBootloader, onUnlockChanged)
+                CheckRow("Flash even if versions differ", forceFlash, onForceChanged)
             }
             OutlinedButton(onClick = onPickAndFlash, enabled = !model.busy, modifier = Modifier.fillMaxWidth()) {
-                Text("Select .elf Firmware & Flash", textAlign = TextAlign.Center)
+                Text("Choose firmware files and flash", textAlign = TextAlign.Center)
             }
+            Text(
+                ".elf files · Unlock bootloader (-b) · Force (--force)",
+                style = typography.labelSmall,
+                color = colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+            )
         }
     }
 }
