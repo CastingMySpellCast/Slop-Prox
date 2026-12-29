@@ -110,7 +110,7 @@ internal fun PhoneNfcSuiteSection(
                 CapabilityPill("HCE Emulation", caps.hasHce)
             }
             Text(
-                "Standalone HF suite — dumps save directly to Vault for editing, diffing, and cloning. LF 125 kHz & Crypto1 cracking require a Proxmark.",
+                "Standalone HF suite — dumps save straight to Dumps and keys for editing, diffing, and cloning. LF 125 kHz & Crypto1 cracking require a Proxmark.",
                 style = typography.bodySmall,
                 color = colorScheme.onSurfaceVariant
             )
@@ -161,7 +161,7 @@ internal fun PhoneNfcSuiteSection(
     }
 
     Spacer(Modifier.height(12.dp))
-    NfcSectionHeading("Read & Dump → Vault")
+    NfcSectionHeading("Read & Dump")
     NfcActionGroup(
         items = listOf(
             NfcToolRow(
@@ -172,13 +172,13 @@ internal fun PhoneNfcSuiteSection(
             ),
             NfcToolRow(
                 title = "MIFARE Classic Dict Dump",
-                subtitle = "Check keys from custom_keys.dic & bundled .dic files, dump sectors → Vault",
+                subtitle = "Check keys from custom_keys.dic & bundled .dic files, then save the sectors",
                 badge = "MFC",
                 onClick = { showMfcDumpConfig = true }
             ),
             NfcToolRow(
                 title = "NTAG / Ultralight Full Dump",
-                subtitle = "Auto-size via GET_VERSION + optional 4B PWD_AUTH → Vault .bin",
+                subtitle = "Auto-size via GET_VERSION + optional 4B PWD_AUTH → .bin dump",
                 badge = "NTAG",
                 onClick = { showNtagDumpConfig = true }
             ),
@@ -190,7 +190,7 @@ internal fun PhoneNfcSuiteSection(
             ),
             NfcToolRow(
                 title = "ISO 15693 (NfcV) Full Dump",
-                subtitle = "Read ICODE SLIX / ST25TV / Tag-it system info and memory blocks → Vault",
+                subtitle = "Read ICODE SLIX / ST25TV / Tag-it system info and memory blocks → dump",
                 badge = "15693",
                 onClick = { onStartTask(PhoneNfcTask.DumpIso15693) }
             )
@@ -203,14 +203,14 @@ internal fun PhoneNfcSuiteSection(
         items = listOf(
             NfcToolRow(
                 title = "Clone MIFARE → Gen2 / CUID",
-                subtitle = "Write a Vault dump (.bin/.json/.nfc/.mct) + optional Block 0 UID & trailers",
+                subtitle = "Write a saved dump (.bin/.json/.nfc/.mct) + optional Block 0 UID & trailers",
                 badge = "WRITE",
                 isWrite = true,
                 onClick = { showMfcWriteConfig = true }
             ),
             NfcToolRow(
                 title = "Write NTAG / Ultralight Dump",
-                subtitle = "Flash user pages from a Vault NTAG dump onto a blank or unlocked tag",
+                subtitle = "Flash user pages from a saved NTAG dump onto a blank or unlocked tag",
                 badge = "WRITE",
                 isWrite = true,
                 onClick = { showNtagWriteConfig = true }
@@ -701,7 +701,7 @@ private fun MfcDumpConfigSheet(
         ) {
             Text("MIFARE Classic Dictionary Dump", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text(
-                "Tests `custom_keys.dic` + your chosen dictionary against every sector, dumps all readable sectors to Vault, and saves a `*-key.bin` keyfile.",
+                "Tests `custom_keys.dic` + your chosen dictionary against every sector, dumps all readable sectors, and saves a `*-key.bin` keyfile.",
                 style = typography.bodySmall,
                 color = colorScheme.onSurfaceVariant
             )
@@ -753,7 +753,7 @@ private fun MfcWriteConfigSheet(
             Text("Clone MIFARE Classic via Phone NFC", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
             if (mfcFiles.isEmpty()) {
                 Text(
-                    "No MIFARE Classic dumps found in Vault yet. Dump a card first or import a .bin/.json/.nfc/.mct file under Cards → Dumps and keys.",
+                    "No MIFARE Classic dumps yet. Dump a card first or import a .bin/.json/.nfc/.mct file under Cards → Dumps and keys.",
                     style = typography.bodyMedium,
                     color = colorScheme.onSurfaceVariant
                 )
@@ -849,7 +849,7 @@ private fun NtagWriteConfigSheet(
             Text("Write NTAG / Ultralight Dump", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
             if (ntagFiles.isEmpty()) {
                 Text(
-                    "No NTAG / Ultralight dumps found in Vault yet. Dump an NTAG first or import a .bin/.json/.nfc file in Vault.",
+                    "No NTAG / Ultralight dumps yet. Dump an NTAG first or import a .bin/.json/.nfc file under Cards → Dumps and keys.",
                     style = typography.bodyMedium,
                     color = colorScheme.onSurfaceVariant
                 )

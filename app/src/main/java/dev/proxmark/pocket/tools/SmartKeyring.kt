@@ -73,7 +73,7 @@ object SmartKeyring {
         setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE)
     )
     private val validHex12 = Regex("""^[0-9A-F]{12}$""")
-    private const val SMART_HEADER = "# Proxmark Pocket auto-merged smart keyring (personal + Vault + defaults)"
+    private const val SMART_HEADER = "# Proxmark Pocket auto-merged smart keyring (personal + saved dumps + defaults)"
 
     @Volatile private var lastSignature: String = ""
     @Volatile private var lastResult: SmartDictBuildResult? = null

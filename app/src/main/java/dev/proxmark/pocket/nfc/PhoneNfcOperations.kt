@@ -76,7 +76,7 @@ sealed interface PhoneNfcTask {
 
     data class DumpNtagUltralight(val passwordHex: String?) : PhoneNfcTask {
         override val title = "Dump NTAG / Ultralight"
-        override val instruction = "Hold the NTAG21x or MIFARE Ultralight tag against the back of your phone to dump all pages into Vault."
+        override val instruction = "Hold the NTAG21x or MIFARE Ultralight tag against the back of your phone to save all its pages."
     }
 
     data class WriteNtagUltralight(

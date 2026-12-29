@@ -1569,7 +1569,7 @@ class SessionController(
                             runCatching { dev.proxmark.pocket.tools.SmartKeyring.buildSmartDictionary(pm3Dir) }.getOrNull()
                         }
                         if (built != null && built.totalKeys > 0) {
-                            val note = "\u001B[36m[brain] Smart keyring ready: ${built.totalKeys} keys (${built.personalKeys} from your Vault/history tested first)\u001B[0m\n"
+                            val note = "\u001B[36m[brain] Smart keyring ready: ${built.totalKeys} keys (${built.personalKeys} from your dumps and history tested first)\u001B[0m\n"
                             appendNotice(note)
                             appendGuidedOutput(note)
                             rawSub

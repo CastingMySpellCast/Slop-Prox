@@ -1234,7 +1234,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             file.writeText(samples.joinToString("\n") + "\n", Charsets.UTF_8)
             resourcesDirty = true
             refreshResourcesState(force = true)
-            appendOutput("\u001B[32m[+] Saved ${samples.size} LF samples to Vault: ${file.name}\u001B[0m\n")
+            appendOutput("\u001B[32m[+] Saved ${samples.size} LF samples to Dumps and keys: ${file.name}\u001B[0m\n")
             file
         }.getOrNull()
     }
