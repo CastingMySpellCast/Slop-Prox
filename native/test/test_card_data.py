@@ -306,7 +306,7 @@ class UltralightWrites(Base):
 
     def tag(self, pages=45, version="0004040201000f03"):
         tag = ultralight.Ultralight(pages, version, "e1101200")
-        tag.written = []
+        tag.written, tag.attempts = [], []
         write = tag.write
 
         def record(page, data):
@@ -343,7 +343,7 @@ class UltralightWrites(Base):
         tag = self.tag()
         self.dump(tag)
         output = self.run_on(tag, "hf mfu restore -f dump.bin -k 01020304")
-        self.assertEqual(tag.written, [], output)
+        self.assertEqual(tag.attempts, [], output)  # each try counts against a limited tag
 
     def test_wipe_leaves_the_tag_writable(self):
         tag = self.tag()
