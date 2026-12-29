@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import androidx.compose.ui.text.TextLayoutResult
 import android.view.ViewGroup
 import android.view.View
 import androidx.activity.ComponentActivity
@@ -131,6 +132,16 @@ class DumpEditorFindingsTest {
         ui.onNodeWithText("Discard your edits?").assertExists()
         ui.onNodeWithText("Keep editing").performClick()
         field("4-byte UID").assert(hasText("0A0B0C0D"))
+    }
+
+    @Test @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun aBlockStaysOnOneLineOnASmallPhone() {
+        open(file("hf-mf-04112233-dump.bin", classic()))
+        val layouts = mutableListOf<TextLayoutResult>()
+        ui.onNode(hasText("  1: 00", substring = true)).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(layouts)
+        }
+        assertEquals(1, layouts.single().lineCount)
     }
 
     /** What Android 13+ calls: the callback the sheet's own window registered when it was created. */
