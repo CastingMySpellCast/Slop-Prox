@@ -1345,6 +1345,9 @@ internal object TagParser {
      */
     fun isRandomId(uid: String): Boolean = uid.length == 8 && uid.startsWith("08")
 
+    /** The UID in the name the client gave a file it read off a card. */
+    fun namedUid(path: String): String? = namedUidRe.find(baseName(path))?.groupValues?.get(1)?.uppercase()
+
     /** False when the name of the file at [path] says it was not read off [card]. */
     fun mayBeFrom(path: String, card: DetectedTag?): Boolean {
         if (card == null) return true
