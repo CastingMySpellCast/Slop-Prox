@@ -325,4 +325,22 @@ class PhoneNfcSheetFindingsTest {
         press("Save to Cards")
         ui.runOnIdle { assertTrue(model.savedTags.any { it.uidOrId.replace(" ", "") == "04112233445566" }) }
     }
+
+    @Test fun thePocketServiceIsPreferredOnlyWhileEmulatingInFront() {
+        fun preferred() = org.robolectric.shadows.ShadowCardEmulation.getPreferredService()?.className
+        val ours = PocketHceService::class.java.name
+        suite()
+        press("Phone HCE Tag & HF Reader Probe")
+        press("Start HCE Emulation")
+        ui.waitForIdle()
+        assertEquals(ours, preferred())
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        assertEquals(null, preferred())
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        ui.waitForIdle()
+        assertEquals(ours, preferred())
+        ui.onNodeWithText("Stop emulating").performClick()
+        ui.waitForIdle()
+        assertEquals(null, preferred())
+    }
 }
