@@ -380,4 +380,33 @@ class PhoneNfcFindingsTest {
     fun aTypeBCardIsCalledTypeB() {
         assertEquals("ISO 14443-B", dev.proxmark.pocket.PhoneNfcScanner.inferCardType(null, listOf("NfcB", "IsoDep"), null, null))
     }
+
+    @Test
+    fun aCardThatKeptItsUidIsNotToldToHoldStillAndWriteAgain() {
+        val task = PhoneNfcTask.WriteMifareClassic("a.bin", dump(), true, true, null)
+        val report = ClassicWriter.write(FakeClassicCard(), plan(dump(), true, false))
+        assertEquals(listOf(0), report.failed.map { it.block })
+        val outcome = PhoneNfcOperations.classicWriteOutcome(scan, task, report)
+        assertTrue(outcome.headline, outcome.headline.contains("UID"))
+        assertTrue(outcome.nextStep.orEmpty(), outcome.nextStep.orEmpty().contains("Gen2 / CUID"))
+        assertFalse(outcome.nextStep.orEmpty(), outcome.nextStep.orEmpty().contains("held still"))
+    }
+
+    @Test
+    fun aStickerCopySaysTheTagKeepsItsOwnUid() {
+        val report = Type2WriteReport("NTAG213", listOf(4, 5), emptyList(), emptyList(), emptyList())
+        val outcome = PhoneNfcOperations.type2WriteOutcome(
+            scan, PhoneNfcTask.WriteNtagUltralight("a.bin", ByteArray(180), null, false), report
+        )
+        assertTrue(outcome.nextStep.orEmpty(), outcome.nextStep.orEmpty().contains("own UID"))
+    }
+
+    @Test
+    fun aStickerReadAsClassicIsSentToTheRightReader() {
+        val outcome = PhoneNfcOperations.classicUnsupported(scan)
+        assertTrue(outcome.headline, outcome.headline.contains("NTAG"))
+        assertTrue(outcome.nextStep.orEmpty(), outcome.nextStep.orEmpty().contains("Read NTAG"))
+        val other = PhoneNfcOperations.classicUnsupported(scan.copy(sakHex = "08"))
+        assertTrue(other.nextStep.orEmpty(), other.nextStep.orEmpty().contains("Proxmark"))
+    }
 }

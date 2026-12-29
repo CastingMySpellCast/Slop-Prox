@@ -473,7 +473,7 @@ private fun startSummary(task: PhoneNfcTask): String = when (task) {
             "What is on that card is replaced." + partial(task.unknown)
     is PhoneNfcTask.WriteNtagUltralight ->
         "Writes ${task.sourceName} to the NTAG / Ultralight tag you hold to the phone next. " +
-            "What is on that tag is replaced." + partial(task.unknown)
+            "What is on that tag is replaced. The tag keeps its own UID." + partial(task.unknown)
     is PhoneNfcTask.WriteNdef ->
         "Writes “${task.primaryValue}” to the tag you hold to the phone next. It replaces what the tag holds, " +
             "and a blank tag is formatted, which on most tags cannot be undone."
@@ -877,6 +877,25 @@ internal fun PhoneNfcTaskSheet(
                                 else "Resume from Sector ${partial.nextRemainingSector + 1} (${partial.completedCount}/${partial.sectorCount} saved)"
                             )
                         }
+                    }
+                    // A protected tag can be read again with its password without leaving this sheet.
+                    val ntagRead = activeTask as? PhoneNfcTask.DumpNtagUltralight
+                    if (ntagRead != null && !res.ok && !res.tagLost) {
+                        var typed by rememberSaveable { mutableStateOf("") }
+                        OutlinedTextField(
+                            value = typed,
+                            onValueChange = { typed = it },
+                            label = { Text("Password (8 hex digits, if the tag has one)") },
+                            isError = passwordProblem(typed) != null,
+                            supportingText = passwordProblem(typed)?.let { { Text(it) } },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedButton(
+                            onClick = { sheet.restart(ntagRead.copy(passwordHex = typed.trim())) },
+                            enabled = typed.isNotBlank() && passwordProblem(typed) == null,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Read with password") }
                     }
                     if (res.sameCard) {
                         val task = activeTask
@@ -1343,8 +1362,15 @@ internal fun HceConfigSheet(onDismiss: () -> Unit) {
         ) {
             Text("Use this phone as a tag", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text(
-                "Emulates an NFC Forum Type 4 NDEF Tag (AID D2760000850101) from your Android phone. Tap another phone or a 13.56 MHz ISO-DEP wall reader to transfer the payload & count live reader polls (UID is Android-randomized; fixed UID or LF 125 kHz emulation requires a Proxmark).",
+                "Your phone acts as a tag that holds a link, text or Wi-Fi details: tap another phone on it to pass " +
+                    "them on. It cannot act as a card you have read, so door and ticket readers will not accept it. " +
+                    "For that, use a Proxmark.",
                 style = typography.bodySmall,
+                color = colorScheme.onSurfaceVariant
+            )
+            Text(
+                "NFC Forum Type 4 NDEF tag, AID D2760000850101, random UID.",
+                style = typography.labelSmall,
                 color = colorScheme.onSurfaceVariant
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

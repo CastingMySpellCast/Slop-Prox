@@ -1688,7 +1688,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         )
         val wireless = FirmwareTargets.currentIsWireless(activeUsbDevice != null, transport)
         // the user's own files need neither the bundled images nor the iCopy-X client
-        val plan = FirmwarePlanner.plan(job, null, controller.readerTraits, wireless, icopyxBundled = false)
+        val plan = FirmwarePlanner.plan(job, null, controller.readerTraits, wireless,
+            icopyxBundled = false, bootromAtRisk = controller.bootromAtRisk)
         if (plan.blocker == null) {
             quickFlash = plan
             quickFlashReader = controller.readerKey
