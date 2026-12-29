@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.IBinder
+import android.app.Service
 import android.graphics.drawable.Icon
 import android.nfc.cardemulation.HostApduService
 import android.os.Bundle
@@ -203,16 +205,32 @@ object HceNotice {
             .setSmallIcon(R.drawable.ic_nfc)
             .setContentTitle("This phone is emulating a tag")
             // The payload is left out: it can be a Wi-Fi name, and this shows on the lock screen.
-            .setContentText("Readers can read it, also while the phone is locked.")
+            .setContentText("Readers can read it, also with the phone locked. Closing Pocket ends it.")
             .setContentIntent(open)
             .setOngoing(true)
             .addAction(Notification.Action.Builder(Icon.createWithResource(app, R.drawable.ic_stop), "Stop", stop).build())
             .build()
         runCatching { manager.notify(ID, notification) }
+        // Hears of the app being swiped away. Only allowed while the app is in front, which is when it matters.
+        runCatching { app.startService(Intent(app, HceTaskService::class.java)) }
     }
 
     fun cancel(context: Context) {
         context.getSystemService(NotificationManager::class.java)?.cancel(ID)
+        runCatching { context.stopService(Intent(context, HceTaskService::class.java)) }
+    }
+}
+
+/** Ends emulation when the app is swiped away, so that nothing goes on saying it is still on. */
+class HceTaskService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        PocketHceEngine.stop()
+        HceNotice.cancel(this)
+        stopSelf()
     }
 }
 

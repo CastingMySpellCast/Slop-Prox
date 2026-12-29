@@ -279,7 +279,8 @@ object SmartKeyring {
             .firstOrNull() ?: return null
 
         val matchingKey = files
-            .filter { kinds[it] == DumpKind.MIFARE_KEY_FILE }
+            // a restore's own key file holds the keys of the (maybe edited) copy it writes, not the card's
+            .filter { kinds[it] == DumpKind.MIFARE_KEY_FILE && !it.nameWithoutExtension.endsWith("-restore-key") }
             .maxByOrNull { it.lastModified() }
 
         return KnownVaultCard(

@@ -14,7 +14,9 @@ import java.io.File
  */
 class PictureGallery(
     /** Where the client writes them. */
-    private val directory: File
+    private val directory: File,
+    /** Incognito: a picture, which can be a passport's face, is gone once it has been looked at. */
+    private val private: () -> Boolean = { false }
 ) {
     var pictures by mutableStateOf<List<Pm3Picture>>(emptyList())
         private set
@@ -30,6 +32,7 @@ class PictureGallery(
     fun onEvent(event: Pm3Event.Picture) {
         when (event.action) {
             "add" -> add(event.file, event.title)
+            // the files stay: the client may already have written the next pictures under these names
             "clear" -> {
                 pictures = emptyList()
                 selected = 0
@@ -46,6 +49,7 @@ class PictureGallery(
 
     fun close() {
         shown = false
+        if (private()) discard()
     }
 
     fun select(index: Int) {
@@ -54,9 +58,15 @@ class PictureGallery(
 
     /** The client stopped, or the demo started: the window and its pictures are gone. */
     fun reset() {
+        discard()
+        shown = false
+    }
+
+    /** Forgets the pictures and deletes the client's files of them. */
+    private fun discard() {
         pictures = emptyList()
         selected = 0
-        shown = false
+        directory.listFiles().orEmpty().filter { CLIENT_FILE.matches(it.name) }.forEach { it.delete() }
     }
 
     private fun add(file: String, title: String) {

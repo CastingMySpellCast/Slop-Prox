@@ -95,6 +95,38 @@ class PassportNoviceTest {
         ui.runOnIdle { release.complete(Unit) }
     }
 
+    @Test fun theSecurityTabLeadsWithWhatIsNotChecked() {
+        saved()
+        show()
+        ui.waitUntil(10_000) { ui.onAllNodesWithText("ERIKSSON, ANNA MARIA").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("ERIKSSON, ANNA MARIA").performScrollTo().performClick()
+        ui.waitUntil(10_000) { ui.onAllNodesWithText("Security").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Security").performClick()
+        val warning = ui.onNodeWithText("does not show the passport is genuine", substring = true).fetchSemanticsNode()
+        val hashes = ui.onNodeWithText("hash-matched", substring = true).fetchSemanticsNode()
+        assertTrue(warning.positionInRoot.y < hashes.positionInRoot.y)
+    }
+
+    @Test fun aPhotoComesWithAdviceBeforeAndAfter() {
+        val controller = show()
+        ui.onNodeWithText("without glare", substring = true).assertExists()
+        ui.runOnIdle { controller.fill(MrzText.Result(null, false, "No MRZ found in the photo.")) }
+        ui.onNodeWithText("Take it again", substring = true).assertExists()
+    }
+
+    @Test fun domainParametersAreNotGivenAVersion() {
+        fun tlv(tag: Int, vararg value: Byte) = byteArrayOf(tag.toByte(), value.size.toByte(), *value)
+        // id-PACE-ECDH-GM, an algorithm identifier, parameter id 13
+        val oid = tlv(0x06, 0x04, 0, 0x7F, 0, 7, 2, 2, 4, 2)
+        val algorithm = tlv(0x30, *tlv(0x06, 0x2A))
+        val set = tlv(0x31, *tlv(0x30, *(oid + algorithm + tlv(0x02, 13))))
+        val line = SecurityInfos.describe(set).single()
+        assertTrue(line, "domain parameters" in line && "v13" !in line && "BrainpoolP256r1" in line)
+        val ca = tlv(0x31, *tlv(0x30, *(tlv(0x06, 0x04, 0, 0x7F, 0, 7, 2, 2, 3, 2) + algorithm + tlv(0x02, 5))))
+        val chip = SecurityInfos.describe(ca).single()
+        assertTrue(chip, "domain parameters" in chip && "key 5" in chip && "v5" !in chip)
+    }
+
     @Test fun aCameraScanCanBeCancelled() {
         val controller = show(io = Dispatchers.IO)
         val photo = File(root, "photo.jpg").apply { writeText("x") }

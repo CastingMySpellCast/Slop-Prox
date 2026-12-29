@@ -9,6 +9,7 @@
 import argparse
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,8 @@ FAKE_PM3 = textwrap.dedent('''\
     state = pathlib.Path(os.environ["FAKE_STATE"])
     command = sys.argv[sys.argv.index("-c") + 1].split(";")[0]
     words = command.split()
+    with open(state / "commands", "a") as log:
+        log.write(command + "\\n")
 
     def save(name, data):
         path = pathlib.Path(name)
@@ -49,18 +52,26 @@ FAKE_PM3 = textwrap.dedent('''\
             (state / "dumped").touch()
             name = words[words.index("-f") + 1]
             save(name, (state / "target.bin").read_bytes() if restored.exists() else content)
+            if os.environ.get("FAKE_PARTIAL") and not restored.exists():
+                got, total, tag = os.environ["FAKE_PARTIAL"].split(" ", 2)
+                print(f"[+]       TYPE: {tag}")
+                print(f"[!] Partial dump created. ({got} of {total} blocks)")
         elif command.startswith("hf mfu restore"):
             restored.touch()
     elif command.startswith("hf 14a info"):
         done = (state / "autopwns").exists()
         note = os.environ.get("FAKE_UID_NOTE", "")
         print(f"[+]  UID: {'11 22 33 44' if done else 'AA BB CC DD'} {note}")
-        print("[+] MIFARE Classic 1K")
+        print(f"[+]    {os.environ.get('FAKE_TARGET_CARD' if done else 'FAKE_CARD', 'MIFARE Classic 1K')}")
     elif command.startswith("hf mf autopwn"):
         with open(state / "autopwns", "a") as log:
             log.write("x")
         key = state / f"hf-mf-key{len((state / 'autopwns').read_text())}.bin"
         key.write_bytes(bytes(192))
+        for row in os.environ.get("FAKE_KEYS", "000 1 1").split(","):
+            sector, a, b = row.split()
+            print(f"[+]  {sector} | 003 | FFFFFFFFFFFF | {a} | FFFFFFFFFFFF | {b} ")
+        print("[+] ( 0:Failed / 1:Success )")
         print(f"[+] Found keys have been dumped to `{key}`")
         save(state / "hf-mf-auto-dump.bin", content)
     elif command.startswith("hf mf restore"):
@@ -84,6 +95,8 @@ FAKE_PM3 = textwrap.dedent('''\
                 sys.exit(0)
         else:
             data = content
+            if "readcheck" in name and os.environ.get("FAKE_UNREADABLE"):
+                print(os.environ["FAKE_UNREADABLE"])
         save(name, bytes(data))
 ''')
 
@@ -205,6 +218,54 @@ class Clone(unittest.TestCase):
         self.assertRefused(self.clone(self.differs_at(100)))
         self.assertEqual(earlier.read_bytes(), CONTENT)
 
+    def test_a_partly_read_ultralight_is_not_cloned(self):
+        for read in ("10 45 NTAG 213 144bytes (NT2H1311G0DU)", "41 45 NTAG 213 144bytes (NT2H1311G0DU)",
+                     "20 48 MIFARE Ultralight C (MF0ULC)"):
+            with self.subTest(read=read):
+                shutil.rmtree(self.state)
+                self.state.mkdir()
+                result = self.ntag(FAKE_PARTIAL=read)
+                self.assertRefused(result)
+                self.assertIn(f"Only {read.split()[0]} of {read.split()[1]} blocks were read", result[1])
+
+    def test_ultralight_c_keys_are_never_read(self):
+        result = self.ntag(FAKE_PARTIAL="44 48 MIFARE Ultralight C (MF0ULC)")
+        self.assertCloned(result)
+        self.assertIn("keys cannot be read", result[1])
+
+    def test_a_missing_key_stops_in_any_sector(self):
+        for keys, named in (("000 0 1", "0 "), ("000 1 1,007 1 0", "7 ")):
+            with self.subTest(keys=keys):
+                shutil.rmtree(self.state)
+                self.state.mkdir()
+                (self.state / "source.bin").write_bytes(CONTENT)
+                result = self.clone(FAKE_KEYS=keys)
+                self.assertRefused(result)
+                self.assertIn(f"keys of sectors: {named}", result[1])
+
+    def test_unreadable_classic_blocks_are_named(self):
+        result = self.clone(FAKE_UNREADABLE="[-] Sector...  1 Block...  2 ( fail )\n"
+                                            "[!] Timeout reading sector... 12  block...  0")
+        self.assertRefused(result)
+        self.assertIn("Read failed for sector 1 block 2, sector 12 block 0.", result[1])
+
+    def test_a_4k_card_is_cloned_whole(self):
+        content = CONTENT * 4
+        (self.state / "source.bin").write_bytes(content)
+        four = {"FAKE_CARD": "MIFARE Classic 4K", "FAKE_TARGET_CARD": "MIFARE Classic 4K"}
+        self.assertCloned(self.clone(content, **four))
+        for command in (self.state / "commands").read_text().splitlines():
+            if command.startswith("hf mf "):
+                self.assertIn(" --4k", command)
+
+    def test_a_4k_copy_that_differs_past_the_first_kilobyte(self):
+        content = CONTENT * 4
+        (self.state / "source.bin").write_bytes(content)
+        target = bytearray(content)
+        target[3000] ^= 0xFF
+        self.assertRefused(self.clone(bytes(target), FAKE_CARD="MIFARE Classic 4K",
+                                      FAKE_TARGET_CARD="MIFARE Classic 4K"))
+
     def test_unreadable_ultralight_pages_are_named(self):
         script = (BUILD / "src/tools/pm3-clone.sh").read_text()
         check = script[script.index("ensure_mfu_read_ok() {"):]
@@ -219,6 +280,24 @@ class Clone(unittest.TestCase):
         run = subprocess.run(["bash", "-c", check + 'ensure_mfu_read_ok "$1"', "bash", str(log)], env=env,
                              capture_output=True, text=True, timeout=60)
         self.assertIn("Read failed for pages: 5 9", run.stdout + run.stderr)
+
+    def test_a_4k_source_is_not_written_to_a_1k_card(self):
+        content = CONTENT * 4
+        (self.state / "source.bin").write_bytes(content)
+        (self.state / "target.bin").write_bytes(content)
+        env = {**os.environ, "PATH": f"{self.tools}{os.pathsep}{os.environ['PATH']}", "TMPDIR": str(self.home / "tmp"),
+               "FAKE_STATE": str(self.state), "PM3_CLIENT": "/app/libpm3.so", "PM3_PORT": "socket:test",
+               "FAKE_CARD": "MIFARE Classic 4K"}
+        run = subprocess.Popen(["bash", str(BUILD / "src/tools/pm3-clone.sh")], env=env, cwd=self.home, text=True,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        # it waits for another card for good
+        try:
+            output = run.communicate(timeout=8)[0]
+        except subprocess.TimeoutExpired:
+            os.killpg(run.pid, signal.SIGKILL)
+            output = run.communicate()[0]
+        self.assertIn("not the size of the source (4k)", output)
+        self.assertNotIn("hf mf restore", (self.state / "commands").read_text())
 
     def test_the_console_must_be_connected(self):
         code, output = self.clone(port="")

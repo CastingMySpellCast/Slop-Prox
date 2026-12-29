@@ -928,8 +928,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun importWorkspaceFile(name: String, bytes: ByteArray): File? {
         val safeName = CardVault.safeName(name, "imported.bin")
         // a key list imported at the top belongs where Key Dictionaries looks
-        val folder = if (workspacePath.isEmpty() && safeName.endsWith(".dic", ignoreCase = true)) "dictionaries"
-            else workspacePath
+        val folder = if (safeName.endsWith(".dic", ignoreCase = true) && !workspacePath.startsWith("dictionaries")) {
+            "dictionaries"
+        } else workspacePath
         return runCatching {
             if (folder != workspacePath) File(Pm3Resources.pm3Dir(getApplication()), folder).mkdirs()
             cardVault().import(folder, name, bytes)

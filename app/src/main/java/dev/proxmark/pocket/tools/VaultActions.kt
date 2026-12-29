@@ -199,6 +199,9 @@ object VaultActions {
             warnings += "Writing the password, key or configuration pages can lock a Hitag tag for good. " +
                 "Use a tag you can afford to lose unless you are sure of the dump."
         }
+        if (action.writesCard && vault.unknown.isEmpty() && "-partial" in vault.file.name) {
+            warnings += "This file is named partial: the tag was not read to the end, so the copy will be incomplete."
+        }
         if (action.writesCard && vault.identity.isGuess) {
             warnings += "Only the file size suggests this is a ${kind.label} dump."
         }

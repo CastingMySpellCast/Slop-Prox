@@ -242,7 +242,7 @@ class SessionController(
     /** The client's plot window, as far as it has been exported. */
     var plotGraph by mutableStateOf<Pm3Graph?>(null)
     /** The picture window. */
-    internal val gallery = PictureGallery(guiDir)
+    internal val gallery = PictureGallery(guiDir) { startOptions.incognito }
     /** The full plot window. */
     internal val plot = PlotSession(scope, SessionPlotClient(this))
     var flashPercent by mutableStateOf<Int?>(null)
@@ -907,6 +907,8 @@ class SessionController(
     }
 
     private fun syncConnectedCapabilities(fromNative: Boolean = session.hasNativeEngine) {
+        // the firmware answered, so the reader started: it is not half written
+        if (fromNative) bootromAtRisk = false
         val nativeFlash = fromNative && session.hasFlash()
         val nativeSmart = fromNative && session.hasSmartcard()
         val nativeRdv4Fw = fromNative && session.isRdv4Fw()
@@ -2371,6 +2373,8 @@ class SessionController(
     }
 
     private var firmwareStopped = false
+    // the bootrom was left half written, and nothing has shown since that it is whole
+    private var bootromAtRisk = false
     // counts flash, reboot and dump runs
     @Volatile private var readerJobs = 0
 
@@ -2457,6 +2461,16 @@ class SessionController(
                         message = outcome.message + " The reader was disconnected for this, connect it again to go on.",
                         next = outcome.next + NextStep.CONNECT
                     )
+                }
+                if (finished && outcome.ok && operation == null) bootromAtRisk = false
+                val warning = FirmwareDiagnosis.BOOTROM_INTERRUPTED.message
+                if (outcome.message == warning) bootromAtRisk = true
+                // whatever the next try ran into, pulling the cable is still not the answer
+                if (bootromAtRisk && !outcome.ok && outcome.message != warning) {
+                    // without the sentences that send people to the cable
+                    val again = outcome.message.split(". ").filterNot { "replug" in it.lowercase() }
+                        .joinToString(". ").removeSuffix(".") + "."
+                    outcome = FirmwareStatus.Outcome(false, "$warning The last try: $again", next = listOf(NextStep.RETRY))
                 }
                 flushPendingOutput()
                 appendFirmware(

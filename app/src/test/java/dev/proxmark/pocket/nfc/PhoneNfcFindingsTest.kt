@@ -312,4 +312,61 @@ class PhoneNfcFindingsTest {
         ) { progress += it }
         assertTrue(progress.toString(), progress.any { "trying key 64" in it })
     }
+
+    @Test
+    fun aCompleteDumpDoesNotWarnAboutAPasswordItDidNotNeed() {
+        val card = FakeType2Card().also { it.password = hex("01020304") }
+        val result = Type2Ops.dump(card, hex("FFFFFFFF")).let {
+            Type2DumpResult(it.identity, it.pages, it.header, true, it.notes, false, passwordRejected = true)
+        }
+        val outcome = PhoneNfcOperations.type2DumpOutcome(scan, result, File(root, "x.bin"), true)
+        assertFalse(outcome.nextStep.orEmpty(), outcome.nextStep.orEmpty().contains("lock"))
+    }
+
+    @Test
+    fun anIsoDepNtagIsNotSentToTheStickerBackup() {
+        val dna = scan.copy(sakHex = "20", techNames = listOf("NfcA", "IsoDep"), cardTypeHint = "NTAG 413 DNA 1K")
+        val next = PhoneNfcOperations.identifyNextStep(dna)
+        assertTrue(next, next.startsWith("Check a bank or transit card"))
+        val sticker = PhoneNfcOperations.identifyNextStep(scan.copy(cardTypeHint = "NTAG223 DNA"))
+        assertTrue(sticker, sticker.contains("Back up a sticker"))
+    }
+
+    @Test
+    fun aKeySearchCutShortNamesTheButtonThatIsThere() {
+        val card = FakeClassicCard()
+        card.setTrailer(9, "FFFFFFFFFFFF", "78778869", "BA9876543210")
+        val keys = listOf(hex("FFFFFFFFFFFF"))
+        val state = PhoneNfcOperations.resumeAfter(null, "DEADBEEF", ClassicDumper.dump(card, keys, false))!!
+        card.leaveAfter = 1
+        val cut = ClassicDumper.dump(card, keys, true, state)
+        assertEquals(16, cut.sectorsRead)
+        val outcome = PhoneNfcOperations.classicDumpOutcome(scan, null, cut, PhoneDumpFiles.Saved(File("d"), null, false), 0)
+        assertTrue(outcome.headline, outcome.headline.contains("Find the missing keys"))
+        assertFalse(outcome.logText, outcome.logText.contains("Resume"))
+    }
+
+    @Test
+    fun emulationSaysItEndsWithTheApp() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        HceNotice.show(app)
+        val posted = org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+            .getNotification(HceNotice.ID)
+        val text = posted.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString()
+        assertTrue(text, text.contains("Closing Pocket ends it"))
+        HceNotice.cancel(app)
+    }
+
+    @Test
+    fun swipingTheAppAwayEndsEmulationAndItsNotice() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        PocketHceEngine.configureAndStart(NdefDraftKind.TEXT, "badge", "")
+        HceNotice.show(app)
+        val shadow = org.robolectric.Shadows.shadowOf(app)
+        assertEquals(HceTaskService::class.java.name, shadow.nextStartedService.component!!.className)
+        org.robolectric.Robolectric.buildService(HceTaskService::class.java).create().get().onTaskRemoved(null)
+        assertFalse(PocketHceEngine.active)
+        val manager = app.getSystemService(android.app.NotificationManager::class.java)
+        assertEquals(null, org.robolectric.Shadows.shadowOf(manager).getNotification(HceNotice.ID))
+    }
 }

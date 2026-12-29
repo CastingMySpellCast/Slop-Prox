@@ -1,0 +1,70 @@
+hf emrtd: past 32767 a plain read uses READ BINARY B1 and a protected one fails,
+instead of a P1 that the chip takes for a short file id
+
+diff --git a/client/src/cmdhfemrtd.c b/client/src/cmdhfemrtd.c
+index 217dc2f..56ea0ad 100644
+--- a/client/src/cmdhfemrtd.c
++++ b/client/src/cmdhfemrtd.c
+@@ -327,6 +327,37 @@ static int _emrtd_read_binary(int offset, int bytes_to_read, uint8_t *dataout, s
+     return emrtd_exchange_commands((sAPDU_t) {0, ISO7816_READ_BINARY, offset >> 8, offset & 0xFF, 0, NULL}, true, bytes_to_read, dataout, maxdataoutlen, dataoutlen, false, true);
+ }
+ 
++// READ BINARY can carry no offset past this one: the top bit of P1 means a short file id
++#define EMRTD_MAX_SHORT_OFFSET 0x7FFF
++
++// ICAO 9303-10: further than that the offset goes in DO'54' and the data comes back in DO'53'
++static bool _emrtd_read_binary_odd(int offset, int bytes_to_read, uint8_t *dataout, size_t maxdataoutlen, size_t *dataoutlen) {
++    uint8_t do54[5] = {0x54, 0x03, (uint8_t)(offset >> 16), (uint8_t)(offset >> 8), (uint8_t)offset};
++    size_t len = sizeof(do54);
++    if (offset <= 0xFFFF) {
++        do54[1] = 0x02;
++        do54[2] = (uint8_t)(offset >> 8);
++        do54[3] = (uint8_t)offset;
++        len = 4;
++    }
++
++    uint8_t response[256] = {0};
++    size_t resplen = 0;
++    // two bytes of tag and length, bytes_to_read stays below 128
++    if (emrtd_exchange_commands((sAPDU_t) {0, ISO7816_READ_BINARY + 1, 0, 0, len, do54}, true, bytes_to_read + 2, response, sizeof(response), &resplen, false, true) == false) {
++        return false;
++    }
++
++    if (resplen < 2 || response[0] != 0x53 || response[1] >= 0x80 || response[1] > resplen - 2 || response[1] > maxdataoutlen) {
++        PrintAndLogEx(ERR, "error (emrtd_read_binary_odd) unexpected response");
++        return false;
++    }
++
++    *dataoutlen = response[1];
++    memcpy(dataout, response + 2, response[1]);
++    return true;
++}
++
+ // Walks the secure messaging response DOs. Returns the offset of DO'8E' and,
+ // when present, the offset and length of the encrypted data object DO'87'.
+ static bool emrtd_sm_split_rapdu(const uint8_t *rapdu, size_t rapdulen, size_t *off8e,
+@@ -567,6 +598,12 @@ static int emrtd_read_file(uint8_t *dataout, size_t *dataoutlen, emrtd_session_t
+     int datalen = emrtd_get_asn1_data_length(response, resplen, 1);
+     int readlen = datalen - (offset - 1 - emrtd_get_asn1_field_length(response, resplen, 1));
+ 
++    // the same over secure messaging is not implemented: rather no file than a wrong one
++    if (use_secure && readlen > 0 && (offset + ((readlen - 1) / 118) * 118) > EMRTD_MAX_SHORT_OFFSET) {
++        PrintAndLogEx(ERR, "file is too large to read with secure messaging, %d bytes", offset + readlen);
++        return false;
++    }
++
+     uint8_t lnbreak = 32;
+     PrintAndLogEx(INFO, "." NOLF);
+     while (readlen > 0) {
+@@ -584,7 +621,10 @@ static int emrtd_read_file(uint8_t *dataout, size_t *dataoutlen, emrtd_session_t
+                 return false;
+             }
+         } else {
+-            if (_emrtd_read_binary(offset, toread, tempresponse, sizeof(tempresponse), &tempresplen) == false) {
++            bool ok = (offset > EMRTD_MAX_SHORT_OFFSET)
++                      ? _emrtd_read_binary_odd(offset, toread, tempresponse, sizeof(tempresponse), &tempresplen)
++                      : _emrtd_read_binary(offset, toread, tempresponse, sizeof(tempresponse), &tempresplen);
++            if (ok == false) {
+                 PrintAndLogEx(NORMAL, "");
+                 return false;
+             }

@@ -12,11 +12,13 @@ import org.junit.Test
 
 private class Client(var current: Pm3Graph?) : PlotClient {
     override var demo = false
+    var during: (String) -> Unit = {}
     override var busy = false
     val commands = mutableListOf<String>()
 
     override suspend fun execute(command: String): Pm3Result {
         commands.add(command)
+        during(command)
         return Pm3Result(0, "")
     }
 
@@ -62,6 +64,25 @@ class PlotSessionSafetyTest {
             client.busy = false
             settle { plot.idle }
             assertEquals(listOf("data gui trim 100 400"), client.commands)
+        }
+    }
+
+    @Test
+    fun theClientsNewsAboutOurOwnEditKeepsTheWaitingOnes() {
+        val client = Client(graph(samples = ramp(1000), markerA = 100, markerB = 400))
+        session(client) { plot ->
+            // the client rounds the poked value off, and says so before the command has ended
+            val clamped = ramp(1000).also { it[100] = 127 }
+            client.during = { command ->
+                if (command.startsWith("data gui poke")) {
+                    client.current = graph(samples = clamped, markerA = 100, markerB = 400, sequence = 2)
+                    plot.onGraph(client.current!!)
+                }
+            }
+            plot.perform(PlotShortcut(PlotAction.GRAPH_UP))
+            plot.save("after")
+            settle { plot.idle }
+            assertEquals(listOf("data gui poke graph 100 1", "data save -f after"), client.commands)
         }
     }
 
