@@ -12,6 +12,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -52,6 +53,15 @@ class ChaosLifecycleTest {
         assertNull(model.quickFlash)
         assertFalse(model.flashing)
         assertNull(model.controller.firmware.outcome)
+    }
+
+    @Test
+    fun aFlashFromToolsIsFollowedOnTheFirmwarePage() {
+        val model = PocketModel(app)
+        val image = StagedImage(File(app.cacheDir, "my.elf"), ElfImage(ElfImage.Chip.AT91, false))
+        assertNull(model.offerFlash(listOf(image), false, false))
+        model.confirmQuickFlash()
+        assertTrue(model.firmwareScreen)
     }
 
     @Test

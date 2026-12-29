@@ -4,6 +4,7 @@ import android.os.Looper
 import dev.proxmark.pocket.firmware.ElfImage
 import dev.proxmark.pocket.firmware.FirmwareDiagnosis
 import dev.proxmark.pocket.firmware.FirmwarePreferences
+import dev.proxmark.pocket.firmware.FlashParts
 import dev.proxmark.pocket.firmware.FirmwareStatus
 import dev.proxmark.pocket.firmware.FirmwareTarget
 import dev.proxmark.pocket.firmware.FlashJob
@@ -230,6 +231,26 @@ class SessionFirmwareTest {
         await("the connect") { restarted.hardwareConnected }
         assertFalse(restarted.bootromAtRisk || restarted.unfinishedBootrom)
         assertFalse(FirmwarePreferences.bootromAtRisk(context))
+    }
+
+    @Test
+    fun aBootromOnlyFlashSaysTheFirmwareIsStillToBeWritten() {
+        val bootrom = StagedImage(File(context.cacheDir, "bootrom.elf"), ElfImage(ElfImage.Chip.AT91, true))
+        controller.flashFirmware(FlashJob(FlashSource.Files(listOf(bootrom)), FlashOptions(true), network))
+        val outcome = finished()
+        assertTrue(outcome.message, "firmware itself has not been" in outcome.message)
+        assertEquals(NextStep.CHOOSE_IMAGE, outcome.next.first())
+        val bundled = FlashJob(FlashSource.Bundled("rdv4", FlashParts.BOOTROM), FlashOptions(true), network, "rdv4")
+        val full = bundled.after(NextStep.FLASH_FULLIMAGE)!!
+        assertEquals(FlashSource.Bundled("rdv4", FlashParts.FULLIMAGE), full.source)
+        assertFalse(full.options.unlockBootloader)
+    }
+
+    @Test
+    fun aReaderThatDoesNotShowUpIsSaidToNeedItsButtonHeld() {
+        controller.flashFirmware(FlashJob(FlashSource.Files(listOf(image))))
+        val outcome = finished()
+        assertTrue(outcome.message, "hold its button" in outcome.message)
     }
 
     @Test

@@ -12,6 +12,7 @@ import dev.proxmark.pocket.firmware.FirmwarePlanner
 import dev.proxmark.pocket.firmware.FirmwarePreferences
 import dev.proxmark.pocket.firmware.FirmwareStatus
 import dev.proxmark.pocket.firmware.FirmwareTarget
+import dev.proxmark.pocket.firmware.FlashParts
 import dev.proxmark.pocket.firmware.FlashBackups
 import dev.proxmark.pocket.firmware.FlashJob
 import dev.proxmark.pocket.firmware.FlashSource
@@ -2165,6 +2166,11 @@ class SessionController(
                 // this flash may be exactly what the warning (if any) was about
                 firmwareWarning = null
                 firmwareReminder = null
+                // only the start-up code went on: the firmware is still the old one, or none
+                val source = job?.source
+                val bootromOnly = (source as? FlashSource.Bundled)?.parts == FlashParts.BOOTROM ||
+                    (source as? FlashSource.Files)?.images?.all { it.elf.writesBootloader } == true
+                if (bootromOnly) return@readerJob bootromWritten(source is FlashSource.Bundled)
                 val next = listOfNotNull(
                     NextStep.CONNECT,
                     NextStep.START_STANDALONE.takeIf { job?.source is FlashSource.Standalone }
@@ -2178,6 +2184,13 @@ class SessionController(
             }
         }
     }
+
+    private fun bootromWritten(bundled: Boolean) = FirmwareStatus.Outcome(
+        true,
+        "The start-up code (bootrom) is written. The firmware itself has not been: " +
+            if (bundled) "flash it now to finish the update." else "now flash your fullimage.elf to finish the update.",
+        next = listOf(if (bundled) NextStep.FLASH_FULLIMAGE else NextStep.CHOOSE_IMAGE, NextStep.CONNECT)
+    )
 
     /** `--reboot-to-bootloader` or `--dumpmem` through [target]. */
     fun runOneShot(operation: Pm3OneShot, target: FirmwareTarget, tcpHost: String, tcpPort: Int) {
@@ -2358,7 +2371,7 @@ class SessionController(
                         } else if (UsbSerialFinder.connectedDevices(appContext).any { it.adapter != null }) {
                             UsbAdapters.FLASH_REFUSED
                         } else {
-                            "Plug the reader in by USB, or connect it first."
+                            "Plug the reader in by USB, or connect it first." + unseenReaderAdvice()
                         }
                     )
                 }
@@ -2413,6 +2426,11 @@ class SessionController(
         // reads the images
         withContext(Dispatchers.IO) { session.flashRefusal(request) }?.let { throw IOException(it) }
     }
+
+    // a reader whose update was cut off may not show up at all until its button is held while plugging in
+    private fun unseenReaderAdvice(): String = if (bootromAtRisk) "" else
+        " If it is plugged in and does not show up: unplug it, hold its button while you plug it back in, " +
+            "keep holding, and try again."
 
     // the flasher refuses other readers only after they rebooted into their bootloader
     private fun requireWirelessFlashing(target: FirmwareTarget) {

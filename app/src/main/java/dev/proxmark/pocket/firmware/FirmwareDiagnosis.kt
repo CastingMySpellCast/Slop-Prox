@@ -10,6 +10,7 @@ import dev.proxmark.pocket.terminal.AnsiParser
 enum class NextStep(val label: String) {
     CONNECT("Connect"),
     FLASH("Flash firmware"),
+    FLASH_FULLIMAGE("Flash the firmware now"),
     START_STANDALONE("Start the standalone mode"),
     SHARE_BACKUP("Share the backup"),
     RETRY("Try again"),

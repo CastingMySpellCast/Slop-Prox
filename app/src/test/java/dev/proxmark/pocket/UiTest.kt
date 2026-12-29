@@ -194,7 +194,11 @@ class UiTest {
         // no reader is there, so the job that the yes started ends by saying so
         ui.waitUntil(10_000) { model.error != null }
         ui.runOnIdle {
-            assertEquals("Plug the reader in by USB, or connect it first.", model.error)
+            assertEquals(
+                "Plug the reader in by USB, or connect it first. If it is plugged in and does not show up: " +
+                    "unplug it, hold its button while you plug it back in, keep holding, and try again.",
+                model.error
+            )
             model.error = null
         }
     }

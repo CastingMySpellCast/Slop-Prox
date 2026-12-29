@@ -77,7 +77,9 @@ private class Confirmation(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back: () -> Unit) {
-    BackHandler(onBack = back)
+    // Home shows nothing of a flash, so the page stays until the writing is over
+    val writing = model.controller.flashing && !model.controller.firmware.oneShot
+    BackHandler { if (!writing) back() }
     val app = LocalContext.current.applicationContext
     val controller = model.controller
 
@@ -266,6 +268,7 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                 }
             NextStep.FORCE, NextStep.UNLOCK_BOOTLOADER, NextStep.SKIP_UPGRADES ->
                 last.job?.after(step)?.let { job -> fun() { confirmAgain(job) } }
+            NextStep.FLASH_FULLIMAGE -> last.job?.after(step)?.let { job -> fun() { confirmAgain(job) } }
             NextStep.FLASH_BOOTROM -> last.job?.after(step)?.let { job -> fun() { confirmAgain(overUsb(job) ?: job) } }
             NextStep.USE_USB -> last.job?.after(step)?.let { job ->
                 fun() {
@@ -300,7 +303,7 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                 Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 8.dp, end = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = back) { Symbol(R.drawable.ic_arrow_back, "Back") }
+                IconButton(onClick = back, enabled = !writing) { Symbol(R.drawable.ic_arrow_back, "Back") }
                 Text("Firmware", style = typography.headlineSmall)
             }
             Column(
@@ -823,8 +826,8 @@ internal fun PlatformChoices(
     onSelect: (String) -> Unit
 ) {
     var others by rememberSaveable { mutableStateOf(false) }
-    if (!connected) Note("Connect your reader and the app picks this for you.")
-    Note("Or choose the board you have. The name is often printed on it, or in the seller's listing.")
+    if (!connected) Note("Connect your reader and the app picks this for you. If it will not connect, choose it here.")
+    Note("The name of your board is often printed on it, or in the seller's listing.")
     val shown = commonBoards.keys.mapNotNull { id -> platforms.firstOrNull { it.id == id } }
     // the one in use or proposed is never out of sight
     val (kept, rest) = platforms.filter { it !in shown }.partition { it.id == selected || it.id == suggested }

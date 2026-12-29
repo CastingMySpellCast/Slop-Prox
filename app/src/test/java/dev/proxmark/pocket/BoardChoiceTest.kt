@@ -48,7 +48,7 @@ class BoardChoiceTest {
 
     @Test fun theCommonBoardsComeFirstAndTheRestOnRequest() {
         show()
-        ui.onNodeWithText("Connect your reader and the app picks this for you.").assertExists()
+        ui.onNodeWithText("If it will not connect, choose it here.", substring = true).assertExists()
         ui.onNodeWithText("sold as Proxmark3 Easy", substring = true).assertExists()
         assertEquals(false, there("Board ultimate"))
         ui.onNodeWithText("Other boards").performScrollTo().performClick()

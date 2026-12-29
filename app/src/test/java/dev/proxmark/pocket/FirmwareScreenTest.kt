@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -69,6 +70,21 @@ class FirmwareScreenTest {
         ui.onNodeWithText(NextStep.CHOOSE_IMAGE.label).assertDoesNotExist()
         ui.onNodeWithText("Check the platform").performClick()
         ui.runOnIdle { assertNull(shadowOf(ui.activity).nextStartedActivity) }
+    }
+
+    @Test fun thePageStaysWhileFirmwareIsBeingWritten() {
+        open()
+        val setFlashing = SessionController::class.java
+            .getDeclaredMethod("setFlashing", Boolean::class.javaPrimitiveType)
+        ui.runOnIdle { setFlashing.invoke(model.controller, true) }
+        ui.onNodeWithContentDescription("Back").assertIsNotEnabled()
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.runOnIdle {
+            assertEquals(true, model.firmwareScreen)
+            setFlashing.invoke(model.controller, false)
+        }
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.runOnIdle { assertEquals(false, model.firmwareScreen) }
     }
 
     @Test fun theRebootQuestionNamesTheReader() {

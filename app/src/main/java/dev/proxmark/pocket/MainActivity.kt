@@ -435,6 +435,8 @@ class MainActivity : ComponentActivity() {
         if (!match.isKnownProxmark && match.adapter == null) return
         // a restarting reader attaches again while it is flashed
         if (model.flashing) return
+        // on the Firmware page a replugged reader is usually waiting in its bootloader, which cannot be connected
+        if (model.firmwareScreen) return
         when {
             model.demo -> model.notice = Notice("Reader plugged in. Leave the demo to connect it.", "Leave demo", model::disconnect)
             model.connected -> return

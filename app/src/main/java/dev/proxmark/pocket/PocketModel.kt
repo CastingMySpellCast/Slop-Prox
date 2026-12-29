@@ -1708,7 +1708,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             actionFailed(READER_CHANGED)
             return
         }
-        show(Page.COMMANDS)
+        // progress, the bootloader question and what to do next are on the Firmware page
+        firmwareScreen = true
         controller.flashFirmware(plan.job)
     }
 
