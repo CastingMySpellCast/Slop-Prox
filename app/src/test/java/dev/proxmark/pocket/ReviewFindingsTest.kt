@@ -1,6 +1,8 @@
 package dev.proxmark.pocket
 
 import dev.proxmark.pocket.commands.CommandCatalog
+import dev.proxmark.pocket.commands.CommandFiles
+import dev.proxmark.pocket.commands.FileKind
 import dev.proxmark.pocket.commands.CommandFormParser
 import dev.proxmark.pocket.commands.CommandLineBuilder
 import dev.proxmark.pocket.commands.CommandStop
@@ -13,6 +15,7 @@ import dev.proxmark.pocket.tools.HostToolCatalog
 import dev.proxmark.pocket.tools.VaultActions
 import dev.proxmark.pocket.tools.VaultFile
 import java.io.File
+import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -49,6 +52,27 @@ class ReviewFindingsTest {
         val tool = HostToolCatalog.forBinary("ht2crack5")
         val values = tool.params.associate { it.id to "1234567" }
         assertTrue(tool.problems(values).any { "exactly 8" in it })
+    }
+
+    @Test fun aPickedOrTypedScriptIsTheOneThatRuns() {
+        val root = Files.createTempDirectory("scripts").toFile()
+        val user = File(root, "user")
+        val share = File(root, "share")
+        fun file(path: String) = File(root, path).apply { parentFile!!.mkdirs(); writeText("x") }
+        val own = file("user/luascripts/wipe.lua")
+        file("share/luascripts/wipe.lua")
+        val bundled = file("share/cmdscripts/clone.cmd")
+        file("user/wipe.lua")
+
+        val choices = CommandFiles.list(user, share, FileKind.SCRIPT)
+        assertEquals(listOf("clone.cmd", "wipe.lua"), choices.map { it.label })
+        assertEquals(listOf(bundled.absolutePath, own.absolutePath), choices.map { it.argument })
+        fun run(line: String) = CommandFiles.withScriptPath(line, user, share)
+        assertEquals("script run ${own.absolutePath} -k \"a  b\"", run("script run wipe -k \"a  b\""))
+        assertEquals("script run ${own.absolutePath}", run("script run wipe.lua"))
+        assertEquals("script run ${bundled.absolutePath}", run("script run clone"))
+        assertEquals("script run nothing", run("script run nothing"))
+        root.deleteRecursively()
     }
 
     @Test fun revengIsInTheCommandList() {

@@ -235,7 +235,12 @@ private fun ColumnScope.CommandDetail(
     }
     val form = remember(doc) { CommandFormParser.parse(doc) }
     val values = state.values(form)
-    val built = state.line(form)
+    val scripts = LocalContext.current
+    val built = state.line(form).let { line ->
+        if (name != "script run" || !line.runnable) line else line.copy(
+            line = CommandFiles.withScriptPath(line.line, Pm3Resources.pm3Dir(scripts), Pm3Resources.shareDir(scripts))
+        )
+    }
     val context = LocalContext.current
     var confirm by remember(name) { mutableStateOf<String?>(null) }
     // by key, so that turning the phone or a trip to the system's file chooser keeps the picker
@@ -567,14 +572,14 @@ private fun FilePickerDialog(
                     keyboardOptions = plainKeyboard
                 )
                 failure?.let { Text(it, color = colorScheme.error, style = typography.bodySmall) }
-                val shown = files.filter { it.argument.contains(filter.trim(), ignoreCase = true) }
+                val shown = files.filter { it.label.contains(filter.trim(), ignoreCase = true) }
                 if (shown.isEmpty()) Text("No files. Import one from the phone.", style = typography.bodySmall)
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
                     items(shown) { choice ->
                         Column(Modifier.fillMaxWidth().clickable { onPick(choice.argument) }.padding(vertical = 8.dp)) {
-                            Text(File(choice.argument).name, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                            Text(File(choice.label).name, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
                             Text(
-                                if (choice.bundled) "Bundled with Iceman" else choice.argument,
+                                if (choice.bundled) "Bundled with Iceman" else choice.label,
                                 style = typography.labelSmall,
                                 color = colorScheme.onSurfaceVariant
                             )

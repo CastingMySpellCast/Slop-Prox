@@ -13,8 +13,11 @@ enum class FileKind(val title: String, val extensions: Set<String>) {
     ANY("Files", emptySet())
 }
 
-/** [argument] is what goes on the command line, relative to the client's working folder. */
-data class FileChoice(val argument: String, val bundled: Boolean)
+/**
+ * [argument] is what goes on the command line, relative to the client's working folder or
+ * absolute; [label] is the name shown for it.
+ */
+data class FileChoice(val argument: String, val bundled: Boolean, val label: String = argument)
 
 object CommandFiles {
     private val filePlaceholders = setOf("<fn>", "<file>", "<fn w/o ext>", "<path>")
@@ -77,11 +80,14 @@ object CommandFiles {
         if (kind == FileKind.SCRIPT) {
             fun scripts(base: File, bundled: Boolean) = scriptFolders.flatMap { folder ->
                 File(base, folder).walkTopDown().filter { it.isFile && matches(it) }
-                    .map { FileChoice(it.relativeTo(File(base, folder)).path, bundled) }
+                    .map {
+                        val name = it.relativeTo(File(base, folder)).path
+                        FileChoice(scriptArgument(it) ?: name, bundled, name)
+                    }
                     .toList()
             }
-            return (scripts(userDir, false) + scripts(shareDir, true)).distinctBy { it.argument }
-                .sortedBy { it.argument }
+            return (scripts(userDir, false) + scripts(shareDir, true)).distinctBy { it.label }
+                .sortedBy { it.label }
         }
         val own = userDir.walkTopDown()
             .maxDepth(USER_DEPTH)
@@ -103,6 +109,30 @@ object CommandFiles {
             .sortedBy { it.name.lowercase() }
             .map { FileChoice(if (pathOnly) it.absolutePath else it.name, bundled = true) }
         return own + bundled
+    }
+
+    // the client looks in the folder it runs in before the script folders, so a bare name can
+    // start another file of that name; the name token ends at the first space
+    private fun scriptArgument(file: File): String? = file.absolutePath.takeIf { path -> path.none { it.isWhitespace() } }
+
+    /**
+     * [line], a `script run`, with a script named as `script run` takes it replaced by its path
+     * in the script folders, the user's own first. Left as it is when there is no such script.
+     */
+    fun withScriptPath(line: String, userDir: File, shareDir: File): String {
+        val words = line.split(' ', limit = 4)
+        val name = words.getOrNull(2)
+        if (words.take(2) != listOf("script", "run") || name == null || name.startsWith("/") || name.startsWith("-")) {
+            return line
+        }
+        // in the order the client tries them
+        val kinds = listOf("lua" to "luascripts", "cmd" to "cmdscripts", "py" to "pyscripts")
+        val typed = kinds.firstOrNull { name.endsWith(".${it.first}", ignoreCase = true) }
+        val path = (typed?.let(::listOf) ?: kinds).firstNotNullOfOrNull { (extension, folder) ->
+            val fileName = if (typed != null) name else "$name.$extension"
+            listOf(userDir, shareDir).map { File(File(it, folder), fileName) }.firstOrNull { it.isFile }
+        }?.let(::scriptArgument) ?: return line
+        return (words.take(2) + path + words.drop(3)).joinToString(" ")
     }
 
     private fun misplaced(kind: FileKind, name: String): Boolean {

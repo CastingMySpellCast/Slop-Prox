@@ -321,7 +321,7 @@ class CommandBrowserTest {
             assertTrue("notes.txt" in names(FileKind.DUMP, everything = true))
             assertFalse("preferences.json" in names(FileKind.DUMP, everything = true))
             assertEquals(listOf("mfc_default_keys.dic"), names(FileKind.DICTIONARY))
-            assertEquals(listOf("hf_read.lua", "mine.cmd"), names(FileKind.SCRIPT))
+            assertEquals(listOf("hf_read.lua", "mine.cmd"), CommandFiles.list(user, share, FileKind.SCRIPT).map { it.label })
         } finally {
             root.deleteRecursively()
         }
