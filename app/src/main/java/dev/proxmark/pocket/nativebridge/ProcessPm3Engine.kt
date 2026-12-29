@@ -75,7 +75,7 @@ class ProcessPm3Engine(
         this.observer = observer
         client.listener = observer?.let { target ->
             object : Pm3Client.Listener {
-                private val idle = StreamingUtf8Collector(target::onIdleOutput)
+                private val idle = StreamingUtf8Collector(target::onIdleOutput).apply { keep = false }
                 override fun onEvent(event: Pm3Event) = target.onEvent(event)
                 override fun onIdleOutput(data: ByteArray) = idle.onOutputBytes(data, data.size)
                 override fun onExit(code: Int) = target.onClientExit(code)

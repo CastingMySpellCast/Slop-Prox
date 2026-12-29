@@ -430,7 +430,7 @@ class MainActivity : ComponentActivity() {
         when {
             model.demo -> model.notice = Notice("Reader plugged in. Leave the demo to connect it.", "Leave demo", model::disconnect)
             model.connected -> return
-            model.busy -> model.notice = Notice("Reader plugged in. Connect it when this command has finished.", null) {}
+            model.busy && model.listening == null -> model.notice = Notice("Reader plugged in. Connect it when this command has finished.", null) {}
             // the port and speed of a serial adapter are the user's choice, so only offer it
             match.adapter != null -> model.showDevices(PickerTab.USB)
             else -> requestAndConnectUsb(match)
