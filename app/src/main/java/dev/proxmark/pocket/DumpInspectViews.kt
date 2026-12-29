@@ -61,7 +61,11 @@ internal fun MifareInspectView(
             )
             Text(
                 "UID: ${summary.uidHex}  ·  SAK: ${summary.sakHex}  ·  ATQA: ${summary.atqaHex}" +
-                    if (summary.bccValid == true) "  ·  BCC OK" else "",
+                    when (summary.bccValid) {
+                        true -> "  ·  BCC OK"
+                        false -> "  ·  BCC WRONG"
+                        null -> ""
+                    },
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
                 color = Color(0xFFFFD43B)
@@ -77,6 +81,7 @@ internal fun MifareInspectView(
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .clickable { onEditSector(sector.index) },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -101,7 +106,8 @@ internal fun MifareInspectView(
                             Modifier
                                 .fillMaxWidth()
                                 .clickable { onEditBlock(blk) }
-                                .padding(vertical = 1.dp),
+                                .heightIn(min = 48.dp)
+                                .wrapContentHeight(),
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.sp,
                             color = Color(0xFFF4EEE8)
@@ -111,7 +117,9 @@ internal fun MifareInspectView(
                         "KeyA ${sector.keyA} | Acc ${sector.accessBytes} (${sector.userByte}) | KeyB ${sector.keyB}",
                         Modifier
                             .fillMaxWidth()
-                            .clickable { onEditSector(sector.index) },
+                            .clickable { onEditSector(sector.index) }
+                            .heightIn(min = 48.dp)
+                            .wrapContentHeight(),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
                         color = if (sector.accessValid) Color(0xFFFFB693) else Color(0xFFFF6B6B)
@@ -161,10 +169,12 @@ internal fun NtagInspectView(
                 color = Color(0xFFFFD43B)
             )
             Text(
-                "BCC0 ${if (summary.bcc0Valid) "OK" else "ERR"}  ·  BCC1 ${if (summary.bcc1Valid) "OK" else "ERR"}  ·  Lock: ${summary.staticLockHex}  ·  CC: ${summary.capabilityContainerHex}",
+                (if (summary.bccRead) {
+                    "BCC0 ${if (summary.bcc0Valid) "OK" else "ERR"}  ·  BCC1 ${if (summary.bcc1Valid) "OK" else "ERR"}"
+                } else "BCC not read") + "  ·  Lock: ${summary.staticLockHex}  ·  CC: ${summary.capabilityContainerHex}",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
-                color = if (summary.bcc0Valid && summary.bcc1Valid) Color(0xFF66D9E8) else Color(0xFFFF6B6B)
+                color = if (!summary.bccRead || summary.bcc0Valid && summary.bcc1Valid) Color(0xFF66D9E8) else Color(0xFFFF6B6B)
             )
             summary.ndefPreview?.let { preview ->
                 Text(
@@ -180,7 +190,7 @@ internal fun NtagInspectView(
                     Modifier
                         .fillMaxWidth()
                         .clickable { onEditPage(page.index) }
-                        .padding(vertical = 1.dp),
+                        .heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -270,7 +280,7 @@ internal fun T55xxInspectView(
                     Modifier
                         .fillMaxWidth()
                         .clickable { onEditBlock(blk.index) }
-                        .padding(vertical = 2.dp),
+                        .heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -375,7 +385,9 @@ internal fun DumpDiffView(
     onSelectTarget: (File) -> Unit,
     onlyChanged: Boolean,
     onToggleOnlyChanged: () -> Unit,
-    diff: DumpDiffResult?
+    diff: DumpDiffResult?,
+    /** The name of the chosen file when it holds no card the app can read. */
+    unreadable: String? = null
 ) {
     Text("Compare against:", style = typography.labelMedium, color = colorScheme.onSurfaceVariant)
     Spacer(Modifier.height(4.dp))
@@ -395,7 +407,12 @@ internal fun DumpDiffView(
     }
     Spacer(Modifier.height(8.dp))
     if (diff == null) {
-        Text("Select another dump file to diff.", style = typography.bodySmall, color = colorScheme.onSurfaceVariant)
+        Text(
+            unreadable?.let { "$it cannot be read as a card dump, so there is nothing to compare. Choose another file." }
+                ?: if (selectedTarget == null) "Choose a file to compare with." else "Comparing…",
+            style = typography.bodySmall,
+            color = if (unreadable != null) colorScheme.error else colorScheme.onSurfaceVariant
+        )
         return
     }
     Row(
@@ -408,8 +425,11 @@ internal fun DumpDiffView(
             color = if (diff.identical) Color(0xFF214A34) else colorScheme.errorContainer
         ) {
             Text(
-                if (diff.identical) "Identical (${diff.sizeA} B)"
-                else "${diff.differingBytes} B changed across ${diff.differingRows} rows",
+                when {
+                    diff.identical -> "Identical (${diff.sizeA} B)"
+                    diff.differingBytes == 0 && diff.sizeA == diff.sizeB -> "No difference in what was read"
+                    else -> "${diff.differingBytes} B changed across ${diff.differingRows} rows"
+                },
                 Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                 style = typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
@@ -422,6 +442,13 @@ internal fun DumpDiffView(
             label = { Text(if (onlyChanged) "Changed only" else "All rows", fontSize = 11.sp) }
         )
     }
+    Text(
+        "A = ${diff.nameA} (this file)\nB = ${diff.nameB}" +
+            if (diff.unreadBytes > 0) "\n${diff.unreadBytes} bytes marked ?? were never read and are not compared." else "",
+        Modifier.padding(top = 4.dp),
+        style = typography.labelSmall,
+        color = colorScheme.onSurfaceVariant
+    )
     if (diff.sizeA != diff.sizeB) {
         Text(
             "Size differs: ${diff.nameA} (${diff.sizeA} B) vs ${diff.nameB} (${diff.sizeB} B)",
@@ -465,12 +492,12 @@ internal fun DumpDiffView(
                             color = Color(0xFF66D9E8)
                         )
                         Text(
-                            highlightDiffBytes("A: ", row.bytesA, row.changedByteIndices, Color(0xFFFF8787)),
+                            highlightDiffBytes("A: ", row.bytesA, row.unreadA, row.changedByteIndices, Color(0xFFFF8787)),
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.sp
                         )
                         Text(
-                            highlightDiffBytes("B: ", row.bytesB, row.changedByteIndices, Color(0xFF69DB7C)),
+                            highlightDiffBytes("B: ", row.bytesB, row.unreadB, row.changedByteIndices, Color(0xFF69DB7C)),
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.sp
                         )
@@ -485,6 +512,7 @@ internal fun DumpDiffView(
 private fun highlightDiffBytes(
     prefix: String,
     bytes: ByteArray?,
+    unread: Set<Int>,
     changed: Set<Int>,
     accent: Color
 ) = buildAnnotatedString {
@@ -495,7 +523,7 @@ private fun highlightDiffBytes(
     }
     bytes.forEachIndexed { idx, b ->
         if (idx > 0) append(" ")
-        val hex = "%02X".format(b.toInt() and 0xFF)
+        val hex = if (idx in unread) "??" else "%02X".format(b.toInt() and 0xFF)
         if (idx in changed) {
             withStyle(SpanStyle(color = accent, fontWeight = FontWeight.Bold)) { append(hex) }
         } else {

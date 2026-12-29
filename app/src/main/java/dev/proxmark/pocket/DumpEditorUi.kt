@@ -27,6 +27,7 @@ import dev.proxmark.pocket.tools.DumpDiffResult
 import dev.proxmark.pocket.tools.DumpDocument
 import dev.proxmark.pocket.tools.DumpExportFormat
 import dev.proxmark.pocket.tools.DumpInspector
+import dev.proxmark.pocket.tools.DumpInterop
 import dev.proxmark.pocket.tools.DumpKind
 import dev.proxmark.pocket.tools.DumpType
 import dev.proxmark.pocket.tools.MifareAccess
@@ -51,6 +52,28 @@ private enum class InspectorTab(val label: String) {
 internal class InspectorEdits {
     var document by mutableStateOf<DumpDocument?>(null)
     var dirty by mutableStateOf(false)
+    /** What has been typed into a field and not applied yet, by field, so that moving on does not drop it. */
+    val drafts = mutableStateMapOf<String, String>()
+
+    fun text(field: String, shown: String): String = drafts[field] ?: shown
+
+    fun type(field: String, value: String, shown: String) {
+        if (value == shown) drafts.remove(field) else drafts[field] = value
+    }
+
+    fun applied(vararg fields: String) = fields.forEach { drafts.remove(it) }
+
+    /** Names the parts holding typed changes, or null when there are none. */
+    fun pending(): String? = drafts.keys.map { field ->
+        val part = field.substringBefore(':')
+        val index = field.substringAfter(':', "").substringBefore(':')
+        when (part) {
+            "uid" -> "the UID"
+            "t" -> "the sector $index trailer"
+            "b" -> "block $index"
+            else -> "page $index"
+        }
+    }.distinct().sorted().takeIf { it.isNotEmpty() }?.joinToString()
 }
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -70,6 +93,7 @@ internal fun WorkspaceInspectorSheet(
         name: String, bytes: ByteArray, structured: StructuredDump, unknown: Set<Int>, mfuHeader: ByteArray?
     ) -> Unit = { _, _, _, _, _ -> },
     busy: Boolean = false,
+    onOpenCopy: (File) -> Unit = {},
     edits: InspectorEdits = remember(entry.file.absolutePath) { InspectorEdits() },
     onRunCommand: (String) -> Unit
 ) {
@@ -87,6 +111,13 @@ internal fun WorkspaceInspectorSheet(
     }
     var editedDocument by edits::document
     var dirty by edits::dirty
+    val unsaved = dirty || edits.drafts.isNotEmpty()
+    // what to do once the user has agreed to leave typed but unapplied values out
+    var withoutDrafts by remember(entry.file.absolutePath) { mutableStateOf<(() -> Unit)?>(null) }
+    fun leavingDraftsOut(action: () -> Unit) {
+        if (edits.drafts.isEmpty()) action() else withoutDrafts = action
+    }
+    var savedCopy by remember(entry.file.absolutePath) { mutableStateOf<File?>(null) }
     // The file on disk stays as it was, saved copy or not: whatever names it does not get the edits.
     val edited = editedDocument != null
     var confirmDiscard by remember(entry.file.absolutePath) { mutableStateOf(false) }
@@ -96,6 +127,10 @@ internal fun WorkspaceInspectorSheet(
 
     val structured: StructuredDump? = remember(document, initialStructured) {
         document?.let { DumpInspector.inspectAs(it.bytes, it.kind) } ?: initialStructured
+    }
+    // what is shown: values resting on bytes never read say ??
+    val shown = remember(structured, document) {
+        structured?.let { DumpInspector.masked(it, document?.unknown.orEmpty()) }
     }
 
     var confirmDelete by remember(entry.file.absolutePath) { mutableStateOf(false) }
@@ -112,7 +147,10 @@ internal fun WorkspaceInspectorSheet(
         val suffix = (if (edited) "_edited" else "") + (if (source.hidesUnknown(format)) "-partial" else "")
         val saved = onSaveModifiedDump("${entry.file.nameWithoutExtension}$suffix.${format.extension}", data, null)
         statusMessage = if (saved == null) "Saving failed." else "Saved ${saved.name} to Dumps and keys."
-        if (saved != null) dirty = false
+        if (saved != null) {
+            dirty = false
+            savedCopy = saved
+        }
         return saved
     }
 
@@ -131,21 +169,27 @@ internal fun WorkspaceInspectorSheet(
     var selectedEditBlock by remember(entry.file.absolutePath) { mutableIntStateOf(0) }
     var selectedEditSector by remember(entry.file.absolutePath) { mutableIntStateOf(0) }
 
+    var editFocus by remember(entry.file.absolutePath) { mutableStateOf("") }
+
     // Diff target state
     var diffTarget by remember(entry.file.absolutePath, otherDumps) {
         mutableStateOf(otherDumps.firstOrNull())
     }
     var diffOnlyChanged by remember { mutableStateOf(true) }
-    val diffResult: DumpDiffResult? by produceState<DumpDiffResult?>(null, workingBytes, diffTarget, structured) {
+    // the file compared with, and the result, null when it holds no card the app can read
+    val compared by produceState<Pair<File, DumpDiffResult?>?>(null, workingBytes, document, diffTarget, structured) {
         val base = workingBytes
         val targetFile = diffTarget
         if (base == null || targetFile == null) {
             value = null
         } else {
-            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                val otherBytes = DumpInspector.readDumpBytes(targetFile) ?: return@withContext null
+            value = targetFile to withContext(Dispatchers.IO) {
+                val other = DumpInspector.readDump(targetFile) ?: return@withContext null
                 val rowW = if (structured is StructuredDump.Ntag || structured is StructuredDump.T55xx) 4 else 16
-                DumpDiff.diff(entry.name, base, targetFile.name, otherBytes, rowWidth = rowW)
+                DumpDiff.diff(
+                    entry.name, base, targetFile.name, other.bytes, rowW,
+                    document?.unknown.orEmpty(), other.unknown
+                )
             }
         }
     }
@@ -157,23 +201,27 @@ internal fun WorkspaceInspectorSheet(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     fun close() {
-        if (dirty) confirmDiscard = true else onDismiss()
+        if (unsaved) confirmDiscard = true else onDismiss()
     }
 
     ModalBottomSheet(
         onDismissRequest = {
             // a swipe, Back or a tap outside has hidden the sheet by now: bring it back to ask
-            if (dirty) scope.launch { sheetState.show() }
+            if (unsaved) scope.launch { sheetState.show() }
             close()
         },
         sheetState = sheetState
     ) {
+        val scroll = rememberScrollState()
+        // the editor opened from a tapped block starts at the top, not where Inspect was left
+        LaunchedEffect(activeTab) { scroll.scrollTo(0) }
         Column(
             Modifier
                 .fillMaxWidth()
+                .weight(1f, fill = false)
                 .padding(horizontal = 18.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 28.dp)
+                .verticalScroll(scroll)
+                .padding(bottom = 12.dp)
         ) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -230,21 +278,28 @@ internal fun WorkspaceInspectorSheet(
                 if (canSyncKeys && !edited) {
                     AssistChip(
                         onClick = {
-                            val added = onSyncKeysToDictionary(entry.file)
-                            statusMessage = if (added > 0) {
-                                "Added $added new key(s) to custom_keys.dic."
-                            } else {
-                                "All valid keys from ${entry.name} are already in custom_keys.dic."
+                            val none = DumpInterop.extractKeysFromFile(entry.file).isEmpty()
+                            val added = if (none) 0 else onSyncKeysToDictionary(entry.file)
+                            statusMessage = when {
+                                none -> "No keys were found in ${entry.name}."
+                                added < 0 -> "The keys could not be written to custom_keys.dic."
+                                added == 0 -> "All keys from ${entry.name} are already in custom_keys.dic."
+                                else -> "Added $added new key(s) to custom_keys.dic."
                             }
                         },
                         label = { Text("Sync keys → .dic") }
                     )
                 }
-                if (!edited && nameable && ext in listOf("bin", "eml", "json", "mfd")) {
+                val vaultFile = loaded?.first
+                val kind = vaultFile?.takeIf { VaultActions.blockedReason(it) == null }?.identity?.kind
+                val viewable = !edited && nameable && ext in listOf("bin", "eml", "json", "mfd")
+                if (viewable && kind == DumpKind.MIFARE_CLASSIC) {
                     AssistChip(
                         onClick = { onRunCommand("hf mf view -f $safePath") },
                         label = { Text("hf mf view") }
                     )
+                }
+                if (viewable && kind in setOf(DumpKind.MIFARE_CLASSIC, DumpKind.MIFARE_ULTRALIGHT, DumpKind.NDEF)) {
                     AssistChip(
                         onClick = { onRunCommand("nfc decode -f $safePath") },
                         label = { Text("nfc decode") }
@@ -278,7 +333,7 @@ internal fun WorkspaceInspectorSheet(
 
             document?.unknownRows?.takeIf { it.isNotEmpty() }?.let { rows ->
                 Text(
-                    "${document.unknown.size} bytes were never read and show as 00 " +
+                    "${document.unknown.size} bytes were never read and show as ?? " +
                         "(${if (document.kind == DumpKind.MIFARE_CLASSIC) "blocks" else "pages"} " +
                         rows.take(16).joinToString() + (if (rows.size > 16) " and ${rows.size - 16} more" else "") + ").",
                     style = typography.labelSmall,
@@ -300,7 +355,9 @@ internal fun WorkspaceInspectorSheet(
                     document.formats.forEach { fmt ->
                         AssistChip(
                             onClick = {
-                                if (document.hidesUnknown(fmt)) pendingExport = fmt else saveAs(fmt, document)
+                                leavingDraftsOut {
+                                    if (document.hidesUnknown(fmt)) pendingExport = fmt else saveAs(fmt, document)
+                                }
                             },
                             label = { Text(fmt.label, fontSize = 11.sp) }
                         )
@@ -309,8 +366,10 @@ internal fun WorkspaceInspectorSheet(
                         AssistChip(
                             onClick = {
                                 // writing closes this sheet, and the edits with it
-                                if (dirty) confirmUnsavedWrite = true
-                                else onWriteViaPhoneNfc(entry.name, document.bytes, structured, document.unknown, document.mfuHeader)
+                                leavingDraftsOut {
+                                    if (dirty || loaded?.first?.identity?.isGuess == true) confirmUnsavedWrite = true
+                                    else onWriteViaPhoneNfc(entry.name, document.bytes, structured, document.unknown, document.mfuHeader)
+                                }
                             },
                             label = { Text("Write via Phone NFC", fontSize = 11.sp) }
                         )
@@ -318,90 +377,21 @@ internal fun WorkspaceInspectorSheet(
                 }
             }
 
-            statusMessage?.let { msg ->
-                Spacer(Modifier.height(6.dp))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = colorScheme.secondaryContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        msg,
-                        Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        style = typography.labelMedium,
-                        color = colorScheme.onSecondaryContainer
-                    )
-                }
-            }
-
-            if (dirty && document != null) {
-                Spacer(Modifier.height(8.dp))
-                val format = document.sourceFormat
-                val suggestedName = "${entry.file.nameWithoutExtension}_edited.${format.extension}"
-                val cloneAction = when (structured) {
-                    is StructuredDump.Mifare -> "cload"
-                    is StructuredDump.Ntag -> "restore"
-                    is StructuredDump.T55xx -> "restore".takeIf { document.bytes.size == 48 }
-                    else -> null
-                }
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = colorScheme.primaryContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(Modifier.padding(10.dp)) {
-                        Text(
-                            "Unsaved dump edits — the original stays as it is; save them as a new copy",
-                            style = typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colorScheme.onPrimaryContainer
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = {
-                                    if (document.hidesUnknown(format)) pendingExport = format else saveAs(format, document)
-                                },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                            ) { Text("Save Copy", fontSize = 12.sp) }
-                            if (cloneAction != null) {
-                                OutlinedButton(
-                                    onClick = {
-                                        saveAs(format, document)?.let { saved ->
-                                            val identity = DumpType.identify(saved)
-                                                .copy(kind = document.kind)
-                                            pendingClone = VaultFile(saved, identity, document.bytes, document.unknown) to
-                                                cloneAction
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                                ) { Text("Save & Clone", fontSize = 12.sp) }
-                            }
-                        }
-                    }
-                }
-                Text(
-                    "Copy is saved as $suggestedName (numbered if that name is taken).",
-                    style = typography.labelSmall,
-                    color = colorScheme.onSurfaceVariant
-                )
-            }
-
             Spacer(Modifier.height(10.dp))
 
             when (activeTab) {
                 InspectorTab.INSPECT -> {
-                    when (val dump = structured) {
+                    when (val dump = shown) {
                         is StructuredDump.Mifare -> MifareInspectView(
                             summary = dump.summary,
                             onEditBlock = { blk ->
                                 selectedEditBlock = blk
+                                editFocus = "block"
                                 activeTab = InspectorTab.EDIT
                             },
                             onEditSector = { sec ->
                                 selectedEditSector = sec
+                                editFocus = "trailer"
                                 activeTab = InspectorTab.EDIT
                             }
                         )
@@ -432,16 +422,22 @@ internal fun WorkspaceInspectorSheet(
                     if (editable == null || structured == null) {
                         RawHexBox(rawContent)
                     } else {
-                        val bytes = editable.bytes
-                        fun apply(next: ByteArray, edited: IntRange, message: String) {
-                            editedDocument = editable.edited(next, edited)
+                        fun apply(next: ByteArray, typed: Set<Int>, message: String) {
+                            editedDocument = editable.typed(next, typed)
                             dirty = true
                             statusMessage = message
                         }
-                        when (structured) {
+                        fun applyPage(index: Int, field: DumpDocument.Field, label: String) {
+                            val next = editable.bytes.copyOf().also { field.into(it, index * 4) }
+                            apply(next, field.typed, "$label $index applied")
+                            edits.applied("p:$index")
+                        }
+                        when (val dump = shown) {
                             is StructuredDump.Mifare -> MifareDumpEditor(
-                                bytes = bytes,
-                                summary = structured.summary,
+                                document = editable,
+                                summary = dump.summary,
+                                edits = edits,
+                                focus = editFocus,
                                 selectedBlock = selectedEditBlock,
                                 selectedSector = selectedEditSector,
                                 onSelectBlock = { selectedEditBlock = it },
@@ -451,34 +447,24 @@ internal fun WorkspaceInspectorSheet(
                             is StructuredDump.Ntag -> SimplePageEditor(
                                 title = "Edit NTAG / Ultralight 4-byte Page",
                                 itemLabel = "Page",
-                                count = structured.summary.pageCount,
-                                selectedIndex = selectedEditBlock.coerceIn(0, structured.summary.pageCount - 1),
+                                count = dump.summary.pageCount,
+                                selectedIndex = selectedEditBlock.coerceIn(0, dump.summary.pageCount - 1),
                                 onSelectIndex = { selectedEditBlock = it },
-                                currentHex = { idx -> DumpInspector.hexCompact(bytes, idx * 4, 4) },
-                                onApplyHex = { idx, hex ->
-                                    val updated = DumpInspector.withUpdatedNtagPage(bytes, idx, hex)
-                                    if (updated != null) {
-                                        apply(updated, idx * 4 until idx * 4 + 4, "Updated Page $idx -> ${hex.uppercase()}")
-                                        true
-                                    } else false
-                                }
+                                document = editable,
+                                edits = edits,
+                                onApply = { index, field -> applyPage(index, field, "Page") }
                             )
                             is StructuredDump.T55xx -> SimplePageEditor(
                                 title = "Edit T5577 32-bit Block (4 bytes)",
                                 itemLabel = "Block",
-                                count = structured.summary.blocks.size,
-                                selectedIndex = selectedEditBlock.coerceIn(0, structured.summary.blocks.lastIndex),
+                                count = dump.summary.blocks.size,
+                                selectedIndex = selectedEditBlock.coerceIn(0, dump.summary.blocks.lastIndex),
                                 onSelectIndex = { selectedEditBlock = it },
-                                currentHex = { idx -> DumpInspector.hexCompact(bytes, idx * 4, 4) },
-                                onApplyHex = { idx, hex ->
-                                    val updated = DumpInspector.withUpdatedT55xxBlock(bytes, idx, hex)
-                                    if (updated != null) {
-                                        apply(updated, idx * 4 until idx * 4 + 4, "Updated T5577 Block $idx -> ${hex.uppercase()}")
-                                        true
-                                    } else false
-                                }
+                                document = editable,
+                                edits = edits,
+                                onApply = { index, field -> applyPage(index, field, "T5577 block") }
                             )
-                            is StructuredDump.FlipperRfid -> RawHexBox(rawContent)
+                            else -> RawHexBox(rawContent)
                         }
                     }
                 }
@@ -490,7 +476,8 @@ internal fun WorkspaceInspectorSheet(
                         onSelectTarget = { diffTarget = it },
                         onlyChanged = diffOnlyChanged,
                         onToggleOnlyChanged = { diffOnlyChanged = !diffOnlyChanged },
-                        diff = diffResult
+                        diff = compared?.takeIf { it.first == diffTarget }?.second,
+                        unreadable = compared?.takeIf { it.first == diffTarget && it.second == null }?.first?.name
                     )
                 }
 
@@ -516,13 +503,104 @@ internal fun WorkspaceInspectorSheet(
                 Button(onClick = ::close) { Text("Close") }
             }
         }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 16.dp)) {
+            statusMessage?.let { msg ->
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = colorScheme.secondaryContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        msg,
+                        Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        style = typography.labelMedium,
+                        color = colorScheme.onSecondaryContainer
+                    )
+                }
+            }
+
+            edits.pending()?.let {
+                Text(
+                    "Typed but not applied: $it. Tap its Apply button to keep it.",
+                    style = typography.labelSmall,
+                    color = colorScheme.error
+                )
+            }
+            savedCopy?.takeIf { !unsaved }?.let { copy ->
+                TextButton(onClick = { onOpenCopy(copy) }) { Text("Open the copy") }
+            }
+
+            if (dirty && document != null) {
+                Spacer(Modifier.height(8.dp))
+                val format = document.sourceFormat
+                val suggestedName = "${entry.file.nameWithoutExtension}_edited.${format.extension}"
+                val cloneAction = when (structured) {
+                    // there is no Gen1A blank of the 18 sector EV1 size
+                    is StructuredDump.Mifare -> "cload".takeIf { document.bytes.size != 1152 }
+                    is StructuredDump.Ntag -> "restore"
+                    is StructuredDump.T55xx -> "restore".takeIf { document.bytes.size == 48 }
+                    else -> null
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colorScheme.primaryContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(10.dp)) {
+                        Text(
+                            "Unsaved edits. The original stays as it is.",
+                            style = typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onPrimaryContainer
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    leavingDraftsOut {
+                                        if (document.hidesUnknown(format)) pendingExport = format else saveAs(format, document)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) { Text("Save Copy", fontSize = 12.sp) }
+                            if (cloneAction != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        leavingDraftsOut { saveAs(format, document)?.let { saved ->
+                                            val identity = DumpType.identify(saved)
+                                                .copy(kind = document.kind)
+                                            pendingClone = VaultFile(saved, identity, document.bytes, document.unknown) to
+                                                cloneAction
+                                        } }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                ) { Text("Save & Clone", fontSize = 12.sp) }
+                            }
+                        }
+                    }
+                }
+                Text(
+                    "Copy is saved as $suggestedName (numbered if that name is taken).",
+                    style = typography.labelSmall,
+                    color = colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 
     if (confirmDiscard) {
         AlertDialog(
             onDismissRequest = { confirmDiscard = false },
             title = { Text("Discard your edits?") },
-            text = { Text("They have not been saved. ${entry.name} stays as it was.") },
+            text = {
+                Text(
+                    "They have not been saved. ${entry.name} stays as it was." +
+                        (edits.pending()?.let { " Typed but not applied: $it." } ?: "")
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDiscard = false
@@ -534,13 +612,31 @@ internal fun WorkspaceInspectorSheet(
     }
 
     if (confirmUnsavedWrite && document != null && structured != null) {
+        val kind = document.kind.label
         Confirm(
-            "Write without saving?",
-            "The phone writes your edited bytes, but no copy of them is kept. Save a copy first to keep them.",
-            confirm = "Write", dismiss = "Keep editing", onDismiss = { confirmUnsavedWrite = false }
+            if (dirty) "Write without saving?" else "Write this file to a card?",
+            listOfNotNull(
+                "The phone writes your edited bytes, but no copy of them is kept. Save a copy first to keep them."
+                    .takeIf { dirty },
+                "Only the file size suggests this is a $kind dump. Writing something else damages the card's data."
+                    .takeIf { loaded?.first?.identity?.isGuess == true }
+            ).joinToString("\n\n"),
+            confirm = "Write", dismiss = if (dirty) "Keep editing" else "Cancel",
+            onDismiss = { confirmUnsavedWrite = false }
         ) {
             confirmUnsavedWrite = false
             onWriteViaPhoneNfc(entry.name, document.bytes, structured, document.unknown, document.mfuHeader)
+        }
+    }
+
+    withoutDrafts?.let { action ->
+        Confirm(
+            "Leave out what you typed?",
+            "Typed but not applied: ${edits.pending()}. Only applied changes are saved or written.",
+            confirm = "Continue without it", dismiss = "Go back", onDismiss = { withoutDrafts = null }
+        ) {
+            withoutDrafts = null
+            action()
         }
     }
 
@@ -601,302 +697,333 @@ internal fun WorkspaceInspectorSheet(
 
 @Composable
 private fun MifareDumpEditor(
-    bytes: ByteArray,
+    document: DumpDocument,
+    /** Shows `??` for what was never read. */
     summary: MifareDumpSummary,
+    edits: InspectorEdits,
+    /** "block" or "trailer" when one of them was tapped in Inspect: it then comes first. */
+    focus: String,
     selectedBlock: Int,
     selectedSector: Int,
     onSelectBlock: (Int) -> Unit,
     onSelectSector: (Int) -> Unit,
-    onApplyBytes: (ByteArray, IntRange, String) -> Unit
+    onApplyBytes: (ByteArray, Set<Int>, String) -> Unit
 ) {
-    val identity = remember(bytes) { DumpInspector.mifareIdentity(bytes) }
-    val uidLength = identity?.uid?.size ?: 4
-    val currentUid = DumpInspector.hexCompact(bytes, 0, uidLength)
-    var uidInput by remember(bytes) { mutableStateOf(currentUid) }
-    var sakInput by remember(bytes) { mutableStateOf(summary.sakHex) }
-    var atqaInput by remember(bytes) { mutableStateOf(summary.atqaHex.replace(" ", "")) }
-    val previewUidBytes = DumpInspector.parseHexBytes(uidInput, uidLength)
-    val previewBcc = previewUidBytes?.takeIf { uidLength == 4 }
-        ?.let { "%02X".format(DumpInspector.computeBcc(it).toInt() and 0xFF) }
-    val uidChanged = !uidInput.replace(" ", "").equals(currentUid, ignoreCase = true) ||
-        !sakInput.equals(summary.sakHex, ignoreCase = true) ||
-        !atqaInput.equals(summary.atqaHex.replace(" ", ""), ignoreCase = true)
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                if (uidLength == 4) "Block 0 UID & Auto-BCC" else "Block 0 7-byte UID",
-                style = typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            if (identity == null) {
-                Text(
-                    "Block 0 follows neither the 4-byte nor the 7-byte layout. Edit it as a raw block below.",
-                    style = typography.bodySmall,
-                    color = colorScheme.onSurfaceVariant
-                )
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = uidInput,
-                        onValueChange = { uidInput = it.uppercase().take(uidLength * 3 - 1) },
-                        label = { Text("$uidLength-byte UID") },
-                        singleLine = true,
-                        modifier = Modifier.weight(2f),
-                        textStyle = typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                    )
-                    OutlinedTextField(
-                        value = sakInput,
-                        onValueChange = { sakInput = it.uppercase().take(2) },
-                        label = { Text("SAK") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        textStyle = typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                    )
-                    OutlinedTextField(
-                        value = atqaInput,
-                        onValueChange = { atqaInput = it.uppercase().take(5) },
-                        label = { Text("ATQA") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1.2f),
-                        textStyle = typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                    )
-                }
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        when {
-                            previewUidBytes == null -> "Enter ${uidLength * 2} hex chars"
-                            previewBcc != null -> "Auto BCC: $previewBcc"
-                            else -> "No BCC is stored for 7-byte UIDs"
-                        },
-                        fontFamily = FontFamily.Monospace,
-                        style = typography.labelMedium,
-                        color = if (previewUidBytes != null) colorScheme.primary else colorScheme.error
-                    )
-                    FilledTonalButton(
-                        onClick = {
-                            val updated = if (uidLength == 4) {
-                                DumpInspector.withUpdatedUid4(bytes, uidInput, sakInput, atqaInput)
-                            } else {
-                                DumpInspector.withUpdatedUid7(bytes, uidInput, sakInput, atqaInput)
-                            }
-                            if (updated != null) {
-                                onApplyBytes(updated, 0 until if (uidLength == 4) 8 else 10, "Updated Block 0 UID -> ${uidInput.uppercase()}")
-                            }
-                        },
-                        enabled = previewUidBytes != null && uidChanged
-                    ) { Text("Apply UID") }
-                }
-            }
-        }
+    val bytes = document.bytes
+    val order = when (focus) {
+        "block" -> listOf("block", "uid", "trailer")
+        "trailer" -> listOf("trailer", "uid", "block")
+        else -> listOf("uid", "trailer", "block")
     }
-
-    Spacer(Modifier.height(10.dp))
-
-    val safeSec = selectedSector.coerceIn(0, summary.sectors.lastIndex)
-    val sector = summary.sectors[safeSec]
-    var keyAInput by remember(safeSec, bytes) { mutableStateOf(sector.keyA) }
-    var accInput by remember(safeSec, bytes) { mutableStateOf(sector.accessBytes.replace(" ", "")) }
-    var userInput by remember(safeSec, bytes) { mutableStateOf(sector.userByte) }
-    var keyBInput by remember(safeSec, bytes) { mutableStateOf(sector.keyB) }
-    val accBytes = DumpInspector.parseHexBytes(accInput, 3)
-    val accValid = accBytes != null && DumpInspector.isAccessBitsValid(
-        accBytes[0].toInt() and 0xFF,
-        accBytes[1].toInt() and 0xFF,
-        accBytes[2].toInt() and 0xFF
-    )
-    val trailerWarnings = if (accValid) MifareAccess.writeWarnings(ByteArray(6) + accBytes!! + ByteArray(7)) else emptyList()
-    var trailerAcknowledged by remember(safeSec, accInput) { mutableStateOf(false) }
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Sector Trailer Editor (Sector $safeSec)",
-                    Modifier.weight(1f),
-                    style = typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                TextButton(
-                    onClick = { if (safeSec > 0) onSelectSector(safeSec - 1) },
-                    enabled = safeSec > 0,
-                    contentPadding = PaddingValues(horizontal = 6.dp)
-                ) { Text("Prev") }
-                TextButton(
-                    onClick = { if (safeSec < summary.sectors.lastIndex) onSelectSector(safeSec + 1) },
-                    enabled = safeSec < summary.sectors.lastIndex,
-                    contentPadding = PaddingValues(horizontal = 6.dp)
-                ) { Text("Next") }
+    order.forEachIndexed { position, part ->
+        if (position > 0) Spacer(Modifier.height(10.dp))
+        key(part) {
+            when (part) {
+                "uid" -> UidEditor(document, summary, edits, onApplyBytes)
+                "trailer" -> TrailerEditor(document, summary, edits, selectedSector, onSelectSector, onApplyBytes)
+                else -> BlockEditor(document, edits, bytes.size / 16, selectedBlock, onSelectBlock, onApplyBytes)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = keyAInput,
-                    onValueChange = { keyAInput = it.uppercase().take(17) },
-                    label = { Text("Key A (12 hex)") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                    textStyle = typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                )
-                OutlinedTextField(
-                    value = keyBInput,
-                    onValueChange = { keyBInput = it.uppercase().take(17) },
-                    label = { Text("Key B (12 hex)") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                    textStyle = typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = accInput,
-                    onValueChange = { accInput = it.uppercase().take(8) },
-                    label = { Text("Access Bits (6 hex)") },
-                    isError = !accValid,
-                    singleLine = true,
-                    modifier = Modifier.weight(2f),
-                    textStyle = typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                )
-                OutlinedTextField(
-                    value = userInput,
-                    onValueChange = { userInput = it.uppercase().take(2) },
-                    label = { Text("GPB") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                    textStyle = typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                )
-            }
-            Text("Access-bit presets:", style = typography.labelSmall, color = colorScheme.onSurfaceVariant)
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                AccessBitsPreset.entries.forEach { preset ->
-                    FilterChip(
-                        selected = accInput.replace(" ", "").equals(preset.hex3, ignoreCase = true),
-                        onClick = { accInput = preset.hex3 },
-                        label = { Text("${preset.label} (${preset.hex3})", fontSize = 11.sp) }
-                    )
-                }
-            }
-            IrreversibleNotice(trailerWarnings, trailerAcknowledged) { trailerAcknowledged = it }
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    if (accValid) "Access complement check OK" else "Invalid access bits — blocked to prevent bricking!",
-                    style = typography.labelSmall,
-                    color = if (accValid) colorScheme.primary else colorScheme.error,
-                    modifier = Modifier.weight(1f)
-                )
-                FilledTonalButton(
-                    onClick = {
-                        val updated = DumpInspector.withUpdatedSectorTrailer(
-                            bytes, safeSec, keyAInput, accInput, userInput, keyBInput
-                        )
-                        if (updated != null) {
-                            val start = sector.trailerBlock * 16
-                            onApplyBytes(updated, start until start + 16, "Updated Sector $safeSec trailer (Block ${sector.trailerBlock})")
-                        }
-                    },
-                    enabled = accValid && (trailerWarnings.isEmpty() || trailerAcknowledged) &&
-                        DumpInspector.parseHexBytes(keyAInput, 6) != null &&
-                        DumpInspector.parseHexBytes(keyBInput, 6) != null &&
-                        DumpInspector.parseHexBytes(userInput, 1) != null
-                ) { Text("Apply Trailer") }
-            }
-        }
-    }
-
-    Spacer(Modifier.height(10.dp))
-
-    val totalBlocks = bytes.size / 16
-    val safeBlk = selectedBlock.coerceIn(0, totalBlocks - 1)
-    var blkHex by remember(safeBlk, bytes) {
-        mutableStateOf(DumpInspector.hexCompact(bytes, safeBlk * 16, 16))
-    }
-    val parsedBlk = DumpInspector.parseHexBytes(blkHex, 16)
-    val isTrailer = if (safeBlk < 128) safeBlk % 4 == 3 else safeBlk % 16 == 15
-    val badAccess = isTrailer && parsedBlk != null && !MifareAccess.hasValidComplement(parsedBlk)
-    val validBlk = parsedBlk != null && !badAccess
-    val blockWarnings = when {
-        parsedBlk == null || badAccess -> emptyList()
-        isTrailer -> MifareAccess.writeWarnings(parsedBlk)
-        safeBlk == 0 && DumpInspector.mifareIdentity(parsedBlk) == null ->
-            listOf("The BCC does not match the UID. Writing this block 0 can leave a magic card unreadable.")
-        else -> emptyList()
-    }
-    var blockAcknowledged by remember(safeBlk, blkHex) { mutableStateOf(false) }
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Block $safeBlk of ${totalBlocks - 1} (16 bytes)",
-                    Modifier.weight(1f),
-                    style = typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                TextButton(
-                    onClick = { if (safeBlk > 0) onSelectBlock(safeBlk - 1) },
-                    enabled = safeBlk > 0,
-                    contentPadding = PaddingValues(horizontal = 6.dp)
-                ) { Text("Prev") }
-                TextButton(
-                    onClick = { if (safeBlk < totalBlocks - 1) onSelectBlock(safeBlk + 1) },
-                    enabled = safeBlk < totalBlocks - 1,
-                    contentPadding = PaddingValues(horizontal = 6.dp)
-                ) { Text("Next") }
-            }
-            OutlinedTextField(
-                value = blkHex,
-                onValueChange = { blkHex = it.uppercase().take(47) },
-                label = { Text("32 hex chars (16 bytes)") },
-                isError = !validBlk,
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                textStyle = typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-            )
-            if (badAccess) {
-                Text(
-                    "Block $safeBlk is a sector trailer with invalid access bits (bytes 6–8) — blocked to prevent bricking.",
-                    style = typography.labelSmall,
-                    color = colorScheme.error
-                )
-            }
-            IrreversibleNotice(blockWarnings, blockAcknowledged) { blockAcknowledged = it }
-            FilledTonalButton(
-                onClick = {
-                    val updated = DumpInspector.withUpdatedBlock(bytes, safeBlk, blkHex)
-                    if (updated != null) {
-                        onApplyBytes(updated, safeBlk * 16 until safeBlk * 16 + 16, "Updated Block $safeBlk")
-                    }
-                },
-                enabled = validBlk && (blockWarnings.isEmpty() || blockAcknowledged),
-                modifier = Modifier.align(Alignment.End)
-            ) { Text("Apply Block $safeBlk") }
         }
     }
 }
+
+@Composable
+private fun EditorCard(content: @Composable ColumnScope.() -> Unit) = Surface(
+    shape = RoundedCornerShape(16.dp),
+    color = colorScheme.surfaceContainerLow,
+    modifier = Modifier.fillMaxWidth()
+) {
+    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+}
+
+@Composable
+private fun HexField(label: String, value: String, onValueChange: (String) -> Unit, modifier: Modifier, isError: Boolean = false) =
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        isError = isError,
+        singleLine = true,
+        modifier = modifier,
+        textStyle = typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+    )
+
+@Composable
+private fun UidEditor(
+    document: DumpDocument,
+    summary: MifareDumpSummary,
+    edits: InspectorEdits,
+    onApplyBytes: (ByteArray, Set<Int>, String) -> Unit
+) {
+    val bytes = document.bytes
+    val identity = remember(bytes) { DumpInspector.mifareIdentity(bytes) }
+    val uidLength = identity?.uid?.size ?: 4
+    val currentUid = summary.uidHex.replace(" ", "")
+    val currentAtqa = summary.atqaHex.replace(" ", "")
+    val uid = edits.text("uid:uid", currentUid)
+    val sak = edits.text("uid:sak", summary.sakHex)
+    val atqa = edits.text("uid:atqa", currentAtqa)
+    val uidBytes = DumpInspector.parseHexBytes(uid, uidLength)
+    val sakByte = DumpInspector.parseHexBytes(sak, 1)
+    val atqaBytes = DumpInspector.parseHexBytes(atqa, 2)
+    val problem = when {
+        uidBytes == null -> "Enter ${uidLength * 2} hex characters for the UID."
+        sakByte == null -> "The SAK is 2 hex characters, for example 08."
+        atqaBytes == null -> "The ATQA is 4 hex characters."
+        uidLength == 7 && (atqaBytes[0].toInt() and 0xC0 != 0x40 || atqaBytes[1].toInt() != 0) ->
+            "A 7-byte card stores its ATQA low byte first, for example 4400."
+        else -> null
+    }
+    val wrongBcc = summary.bccValid == false
+    val changed = uid != currentUid || sak != summary.sakHex || atqa != currentAtqa
+    val warnings = if (changed && problem == null) {
+        DumpInspector.identityWarnings(uidBytes!!, sakByte!![0].toInt() and 0xFF)
+    } else emptyList()
+    var accepted by remember(uid, sak) { mutableStateOf(false) }
+
+    EditorCard {
+        Text(
+            if (uidLength == 4) "Block 0 UID & Auto-BCC" else "Block 0 7-byte UID",
+            style = typography.titleSmall,
+            fontWeight = FontWeight.SemiBold
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HexField("$uidLength-byte UID", uid, { edits.type("uid:uid", it.uppercase().take(uidLength * 3 - 1), currentUid) }, Modifier.weight(2f))
+            HexField("SAK", sak, { edits.type("uid:sak", it.uppercase().take(2), summary.sakHex) }, Modifier.weight(1f))
+            HexField("ATQA", atqa, { edits.type("uid:atqa", it.uppercase().take(5), currentAtqa) }, Modifier.weight(1.2f))
+        }
+        if (wrongBcc) {
+            Text(
+                "The check byte (BCC) of block 0 is wrong. Apply UID writes the right one.",
+                style = typography.labelSmall,
+                color = colorScheme.error
+            )
+        }
+        IrreversibleNotice(warnings, accepted) { accepted = it }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                problem ?: if (uidLength == 4) "Auto BCC: %02X".format(DumpInspector.computeBcc(uidBytes!!).toInt() and 0xFF)
+                else "No BCC is stored for 7-byte UIDs",
+                Modifier.weight(1f),
+                fontFamily = FontFamily.Monospace,
+                style = typography.labelMedium,
+                color = if (problem == null) colorScheme.primary else colorScheme.error
+            )
+            FilledTonalButton(
+                onClick = {
+                    val updated = if (uidLength == 4) {
+                        DumpInspector.withUpdatedUid4(bytes, uid, sak, atqa)
+                    } else {
+                        DumpInspector.withUpdatedUid7(bytes, uid, sak, atqa)
+                    }
+                    if (updated != null) {
+                        val set = (0 until if (uidLength == 4) 8 else 10).toSet()
+                        onApplyBytes(updated, set, "Updated Block 0 UID -> ${uid.uppercase()}")
+                        edits.applied("uid:uid", "uid:sak", "uid:atqa", "b:0")
+                    }
+                },
+                enabled = problem == null && (changed || wrongBcc) && (warnings.isEmpty() || accepted)
+            ) { Text("Apply UID") }
+        }
+    }
+}
+
+@Composable
+private fun TrailerEditor(
+    document: DumpDocument,
+    summary: MifareDumpSummary,
+    edits: InspectorEdits,
+    selectedSector: Int,
+    onSelectSector: (Int) -> Unit,
+    onApplyBytes: (ByteArray, Set<Int>, String) -> Unit
+) {
+    val bytes = document.bytes
+    val safeSec = selectedSector.coerceIn(0, summary.sectors.lastIndex)
+    val sector = summary.sectors[safeSec]
+    val start = sector.trailerBlock * 16
+    val currentAcc = sector.accessBytes.replace(" ", "")
+    val keyA = edits.text("t:$safeSec:a", sector.keyA)
+    val acc = edits.text("t:$safeSec:acc", currentAcc)
+    val user = edits.text("t:$safeSec:gpb", sector.userByte)
+    val keyB = edits.text("t:$safeSec:b", sector.keyB)
+
+    val keyAField = document.field(start, 6, keyA)
+    val accField = document.field(start + 6, 3, acc)
+    val userField = document.field(start + 9, 1, user)
+    val keyBField = document.field(start + 10, 6, keyB)
+    // access bytes left unread are not checked: they are not being set
+    val accUnread = accField != null && accField.typed.isEmpty()
+    val accValid = accField != null && (
+        accUnread || DumpInspector.isAccessBitsValid(
+            accField.bytes[0].toInt() and 0xFF,
+            accField.bytes[1].toInt() and 0xFF,
+            accField.bytes[2].toInt() and 0xFF
+        )
+        )
+    val trailerWarnings = if (accValid && !accUnread) {
+        MifareAccess.writeWarnings(ByteArray(6) + accField!!.bytes + ByteArray(7))
+    } else emptyList()
+    var trailerAcknowledged by remember(safeSec, acc) { mutableStateOf(false) }
+
+    EditorCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Sector Trailer Editor (Sector $safeSec)",
+                Modifier.weight(1f),
+                style = typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            TextButton(
+                onClick = { if (safeSec > 0) onSelectSector(safeSec - 1) },
+                enabled = safeSec > 0,
+                contentPadding = PaddingValues(horizontal = 6.dp)
+            ) { Text("Prev") }
+            TextButton(
+                onClick = { if (safeSec < summary.sectors.lastIndex) onSelectSector(safeSec + 1) },
+                enabled = safeSec < summary.sectors.lastIndex,
+                contentPadding = PaddingValues(horizontal = 6.dp)
+            ) { Text("Next") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HexField("Key A (12 hex)", keyA, { edits.type("t:$safeSec:a", it.uppercase().take(17), sector.keyA) }, Modifier.weight(1f))
+            HexField("Key B (12 hex)", keyB, { edits.type("t:$safeSec:b", it.uppercase().take(17), sector.keyB) }, Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HexField("Access Bits (6 hex)", acc, { edits.type("t:$safeSec:acc", it.uppercase().take(8), currentAcc) }, Modifier.weight(2f), isError = !accValid)
+            HexField("GPB", user, { edits.type("t:$safeSec:gpb", it.uppercase().take(2), sector.userByte) }, Modifier.weight(1f))
+        }
+        Text("Access-bit presets:", style = typography.labelSmall, color = colorScheme.onSurfaceVariant)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            AccessBitsPreset.entries.forEach { preset ->
+                FilterChip(
+                    selected = acc.replace(" ", "").equals(preset.hex3, ignoreCase = true),
+                    onClick = { edits.type("t:$safeSec:acc", preset.hex3, currentAcc) },
+                    label = { Text("${preset.label} (${preset.hex3})", fontSize = 11.sp) }
+                )
+            }
+        }
+        IrreversibleNotice(trailerWarnings, trailerAcknowledged) { trailerAcknowledged = it }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                when {
+                    !accValid -> "Invalid access bits — blocked to prevent bricking!"
+                    accUnread -> "Access bits were not read and stay ?? unless you type them."
+                    else -> "Access complement check OK"
+                },
+                style = typography.labelSmall,
+                color = if (accValid) colorScheme.primary else colorScheme.error,
+                modifier = Modifier.weight(1f)
+            )
+            FilledTonalButton(
+                onClick = {
+                    val updated = bytes.copyOf()
+                    keyAField!!.into(updated, start)
+                    accField!!.into(updated, start + 6)
+                    userField!!.into(updated, start + 9)
+                    keyBField!!.into(updated, start + 10)
+                    // only what differs from what was shown counts as set: a key left alone may be unread
+                    val typed = listOf(keyAField, accField, userField, keyBField).flatMapTo(HashSet()) { it.typed }
+                    onApplyBytes(updated, typed, "Updated Sector $safeSec trailer (Block ${sector.trailerBlock})")
+                    edits.applied("t:$safeSec:a", "t:$safeSec:acc", "t:$safeSec:gpb", "t:$safeSec:b", "b:${sector.trailerBlock}")
+                },
+                enabled = accValid && (trailerWarnings.isEmpty() || trailerAcknowledged) &&
+                    keyAField != null && keyBField != null && userField != null
+            ) { Text("Apply Trailer") }
+        }
+    }
+}
+
+@Composable
+private fun BlockEditor(
+    document: DumpDocument,
+    edits: InspectorEdits,
+    totalBlocks: Int,
+    selectedBlock: Int,
+    onSelectBlock: (Int) -> Unit,
+    onApplyBytes: (ByteArray, Set<Int>, String) -> Unit
+) {
+    val bytes = document.bytes
+    val safeBlk = selectedBlock.coerceIn(0, totalBlocks - 1)
+    val current = shownHex(document, safeBlk * 16, 16)
+    val text = edits.text("b:$safeBlk", current)
+    val field = document.field(safeBlk * 16, 16, text)
+    val isTrailer = if (safeBlk < 128) safeBlk % 4 == 3 else safeBlk % 16 == 15
+    // what the field says about bytes 0..9, unless it leaves some of them unread
+    fun says(range: IntRange) = field != null && range.all {
+        safeBlk * 16 + it in field.typed || safeBlk * 16 + it !in document.unknown
+    }
+    val badAccess = isTrailer && says(6..8) && !MifareAccess.hasValidComplement(field!!.bytes)
+    val validBlk = field != null && !badAccess
+    val blockWarnings = when {
+        field == null || badAccess -> emptyList()
+        isTrailer -> if (says(6..8)) MifareAccess.writeWarnings(field.bytes) else emptyList()
+        safeBlk == 0 && text != current && says(0..9) -> {
+            val identity = DumpInspector.mifareIdentity(field.bytes)
+            if (identity == null) listOf("The BCC does not match the UID. Writing this block 0 can leave a magic card unreadable.")
+            else DumpInspector.identityWarnings(identity.uid, identity.sak)
+        }
+        else -> emptyList()
+    }
+    var blockAcknowledged by remember(safeBlk, text) { mutableStateOf(false) }
+
+    EditorCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Block $safeBlk of ${totalBlocks - 1} (16 bytes)",
+                Modifier.weight(1f),
+                style = typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            TextButton(
+                onClick = { if (safeBlk > 0) onSelectBlock(safeBlk - 1) },
+                enabled = safeBlk > 0,
+                contentPadding = PaddingValues(horizontal = 6.dp)
+            ) { Text("Prev") }
+            TextButton(
+                onClick = { if (safeBlk < totalBlocks - 1) onSelectBlock(safeBlk + 1) },
+                enabled = safeBlk < totalBlocks - 1,
+                contentPadding = PaddingValues(horizontal = 6.dp)
+            ) { Text("Next") }
+        }
+        HexField("32 hex chars (16 bytes)", text, { edits.type("b:$safeBlk", it.uppercase().take(47), current) }, Modifier.fillMaxWidth(), isError = !validBlk)
+        if (badAccess) {
+            Text(
+                "Block $safeBlk is a sector trailer with invalid access bits (bytes 6–8) — blocked to prevent bricking.",
+                style = typography.labelSmall,
+                color = colorScheme.error
+            )
+        }
+        IrreversibleNotice(blockWarnings, blockAcknowledged) { blockAcknowledged = it }
+        FilledTonalButton(
+            onClick = {
+                val updated = bytes.copyOf().also { field!!.into(it, safeBlk * 16) }
+                onApplyBytes(updated, field!!.typed, "Updated Block $safeBlk")
+                edits.applied("b:$safeBlk")
+            },
+            enabled = validBlk && (blockWarnings.isEmpty() || blockAcknowledged),
+            modifier = Modifier.align(Alignment.End)
+        ) { Text("Apply Block $safeBlk") }
+    }
+}
+
+/** [length] bytes at [offset] as the fields show them. */
+private fun shownHex(document: DumpDocument, offset: Int, length: Int): String =
+    (offset until offset + length).joinToString("") {
+        if (it in document.unknown) "??" else DumpInspector.hexCompact(document.bytes, it, 1)
+    }
 
 /** Lists consequences a card can never undo and asks for them to be accepted before applying. */
 @Composable
@@ -913,52 +1040,38 @@ private fun SimplePageEditor(
     count: Int,
     selectedIndex: Int,
     onSelectIndex: (Int) -> Unit,
-    currentHex: (Int) -> String,
-    onApplyHex: (Int, String) -> Boolean
+    document: DumpDocument,
+    edits: InspectorEdits,
+    onApply: (Int, DumpDocument.Field) -> Unit
 ) {
-    var hexInput by remember(selectedIndex, currentHex(selectedIndex)) {
-        mutableStateOf(currentHex(selectedIndex))
-    }
-    val valid = DumpInspector.parseHexBytes(hexInput, 4) != null
+    val current = shownHex(document, selectedIndex * 4, 4)
+    val text = edits.text("p:$selectedIndex", current)
+    val field = document.field(selectedIndex * 4, 4, text)
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "$title ($itemLabel $selectedIndex/${count - 1})",
-                    Modifier.weight(1f),
-                    style = typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                TextButton(
-                    onClick = { if (selectedIndex > 0) onSelectIndex(selectedIndex - 1) },
-                    enabled = selectedIndex > 0,
-                    contentPadding = PaddingValues(horizontal = 6.dp)
-                ) { Text("Prev") }
-                TextButton(
-                    onClick = { if (selectedIndex < count - 1) onSelectIndex(selectedIndex + 1) },
-                    enabled = selectedIndex < count - 1,
-                    contentPadding = PaddingValues(horizontal = 6.dp)
-                ) { Text("Next") }
-            }
-            OutlinedTextField(
-                value = hexInput,
-                onValueChange = { hexInput = it.uppercase().take(11) },
-                label = { Text("8 hex chars (4 bytes)") },
-                isError = !valid,
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                textStyle = typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+    EditorCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "$title ($itemLabel $selectedIndex/${count - 1})",
+                Modifier.weight(1f),
+                style = typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
             )
-            FilledTonalButton(
-                onClick = { onApplyHex(selectedIndex, hexInput) },
-                enabled = valid,
-                modifier = Modifier.align(Alignment.End)
-            ) { Text("Apply $itemLabel $selectedIndex") }
+            TextButton(
+                onClick = { if (selectedIndex > 0) onSelectIndex(selectedIndex - 1) },
+                enabled = selectedIndex > 0,
+                contentPadding = PaddingValues(horizontal = 6.dp)
+            ) { Text("Prev") }
+            TextButton(
+                onClick = { if (selectedIndex < count - 1) onSelectIndex(selectedIndex + 1) },
+                enabled = selectedIndex < count - 1,
+                contentPadding = PaddingValues(horizontal = 6.dp)
+            ) { Text("Next") }
         }
+        HexField("8 hex chars (4 bytes)", text, { edits.type("p:$selectedIndex", it.uppercase().take(11), current) }, Modifier.fillMaxWidth(), isError = field == null)
+        FilledTonalButton(
+            onClick = { field?.let { onApply(selectedIndex, it) } },
+            enabled = field != null,
+            modifier = Modifier.align(Alignment.End)
+        ) { Text("Apply $itemLabel $selectedIndex") }
     }
 }

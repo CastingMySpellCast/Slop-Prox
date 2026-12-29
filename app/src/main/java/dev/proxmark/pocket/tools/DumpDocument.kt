@@ -177,6 +177,32 @@ class DumpDocument(
 
     private fun hex(data: ByteArray, offset: Int, length: Int): String = DumpInspector.hexCompact(data, offset, length)
 
+    /** What a field says for [length] bytes at [offset]: the bytes, and which of them the user typed. */
+    class Field(val bytes: ByteArray, val typed: Set<Int>) {
+        fun into(target: ByteArray, offset: Int) = bytes.copyInto(target, offset)
+    }
+
+    /**
+     * Reads a hex field over [length] bytes at [offset]. `??` stands for a byte that was never read and keeps
+     * it unread; it is not accepted anywhere else. Null when the field is not that.
+     */
+    fun field(offset: Int, length: Int, text: String): Field? {
+        val hex = text.replace(" ", "")
+        if (hex.length != length * 2 || offset < 0 || offset + length > bytes.size) return null
+        val out = bytes.copyOfRange(offset, offset + length)
+        val typed = HashSet<Int>()
+        for (i in 0 until length) {
+            val pair = hex.substring(i * 2, i * 2 + 2)
+            if (pair == "??") {
+                if (offset + i !in unknown) return null
+                continue
+            }
+            out[i] = (DumpInspector.parseHexBytes(pair, 1) ?: return null)[0]
+            typed += offset + i
+        }
+        return Field(out, typed)
+    }
+
     companion object {
         private val EDITABLE = setOf(DumpKind.MIFARE_CLASSIC, DumpKind.MIFARE_ULTRALIGHT, DumpKind.T55XX)
         /** Formats that describe a card, whatever their fields say about its type. */

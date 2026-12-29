@@ -119,7 +119,10 @@ data class DiffRow(
     val offsetHex: String,
     val bytesA: ByteArray?,
     val bytesB: ByteArray?,
-    val changedByteIndices: Set<Int>
+    val changedByteIndices: Set<Int>,
+    /** Positions in the row that one side never read, so there is nothing to compare. */
+    val unreadA: Set<Int> = emptySet(),
+    val unreadB: Set<Int> = emptySet()
 ) {
     val hasDifference: Boolean get() = changedByteIndices.isNotEmpty()
 }
@@ -132,9 +135,11 @@ data class DumpDiffResult(
     val rowWidth: Int,
     val differingBytes: Int,
     val differingRows: Int,
-    val rows: List<DiffRow>
+    val rows: List<DiffRow>,
+    /** Bytes left out because one side never read them. */
+    val unreadBytes: Int = 0
 ) {
-    val identical: Boolean get() = sizeA == sizeB && differingBytes == 0
+    val identical: Boolean get() = sizeA == sizeB && differingBytes == 0 && unreadBytes == 0
 }
 
 object DumpDiff {
@@ -150,8 +155,11 @@ object DumpDiff {
         bytesA: ByteArray,
         nameB: String,
         bytesB: ByteArray,
-        rowWidth: Int = 16
+        rowWidth: Int = 16,
+        unknownA: Set<Int> = emptySet(),
+        unknownB: Set<Int> = emptySet()
     ): DumpDiffResult {
+        var unread = 0
         val width = rowWidth.coerceIn(4, 16)
         val maxLen = max(bytesA.size, bytesB.size)
         val rowCount = if (maxLen == 0) 0 else (maxLen + width - 1) / width
@@ -170,7 +178,9 @@ object DumpDiff {
             for (i in 0 until rowLen) {
                 val a = sliceA?.getOrNull(i)
                 val b = sliceB?.getOrNull(i)
-                if (a != b) {
+                if (a != null && b != null && (start + i in unknownA || start + i in unknownB)) {
+                    unread++
+                } else if (a != b) {
                     changed.add(i)
                     diffBytes++
                 }
@@ -181,7 +191,9 @@ object DumpDiff {
                 offsetHex = "%04X".format(start),
                 bytesA = sliceA,
                 bytesB = sliceB,
-                changedByteIndices = changed
+                changedByteIndices = changed,
+                unreadA = (0 until rowLen).filter { start + it in unknownA }.toSet(),
+                unreadB = (0 until rowLen).filter { start + it in unknownB }.toSet()
             )
         }
 
@@ -193,7 +205,8 @@ object DumpDiff {
             rowWidth = width,
             differingBytes = diffBytes,
             differingRows = diffRows,
-            rows = rows
+            rows = rows,
+            unreadBytes = unread
         )
     }
 }
@@ -397,6 +410,14 @@ object DumpInspector {
             (at(8) and 0xC0) == 0x40 && at(9) == 0 ->
                 MifareIdentity(block0.copyOfRange(0, 7), at(7), block0.copyOfRange(8, 10))
             else -> null
+        }
+    }
+
+    /** Why readers could fail to select a card given this UID and SAK. */
+    fun identityWarnings(uid: ByteArray, sak: Int): List<String> = buildList {
+        if (sak and 0x04 != 0) add("A SAK with bit 04 tells readers the UID is incomplete. The card may not be selectable.")
+        if (uid.isNotEmpty() && uid[0] == 0x88.toByte()) {
+            add("A UID starting with 88 is read as the start of a longer one. The card may not be selectable.")
         }
     }
 
