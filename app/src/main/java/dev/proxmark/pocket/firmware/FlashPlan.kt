@@ -99,6 +99,15 @@ object FirmwarePreferences {
     /** Whether a bootrom write was started and nothing has shown since that the reader is whole. */
     fun bootromAtRisk(context: Context): Boolean = prefs(context).getBoolean(BOOTROM_AT_RISK, false)
 
+    private const val BOOTROM_CLIENT = "bootrom_at_risk_icopyx"
+
+    /** Whether the iCopy-X client was writing the bootrom that is at risk. */
+    fun bootromClientICopyX(context: Context): Boolean = prefs(context).getBoolean(BOOTROM_CLIENT, false)
+
+    fun setBootromClient(context: Context, iCopyX: Boolean) {
+        prefs(context).edit().putBoolean(BOOTROM_CLIENT, iCopyX).commit()
+    }
+
     // written through at once: the app may be closed the next moment
     fun setBootromAtRisk(context: Context, atRisk: Boolean) {
         if (atRisk != bootromAtRisk(context)) prefs(context).edit().putBoolean(BOOTROM_AT_RISK, atRisk).commit()

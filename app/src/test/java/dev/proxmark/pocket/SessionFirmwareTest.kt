@@ -211,6 +211,8 @@ class SessionFirmwareTest {
         client.status = 0
         val done = run()
         assertTrue(done.message, done.ok)
+        // it may have been another reader, so the user is asked before the warning goes
+        controller.answerBootromQuestion(true)
         client.output = "[!!] Could not get device info\n"
         client.status = 1
         assertFalse(run().message.contains("Do not unplug"))
@@ -283,6 +285,69 @@ class SessionFirmwareTest {
         halfWritten()
         controller.executeCommand("hw con -p /dev/ttyACM0")
         assertEquals(FirmwarePlanner.BOOTROM_UNFINISHED_BLOCKER, controller.error)
+    }
+
+    private fun flashBootrom(output: String, status: Int = 0): FirmwareStatus.Outcome {
+        client.output = "[+]  0x00100000..0x001001ff [0x200 / 1 blocks]\n$output"
+        client.status = status
+        controller.flashFirmware(FlashJob(FlashSource.Files(listOf(image)), target = network))
+        return finished()
+    }
+
+    @Test
+    fun anotherReadersBootromDoesNotClearTheWarningUnasked() {
+        halfWritten()
+        flashBootrom("[+] Verified 8192 bytes (CRC32)\n")
+        assertTrue(controller.bootromAtRisk)
+        assertEquals("", controller.bootromQuestion)
+        controller.answerBootromQuestion(false)
+        assertTrue(controller.bootromAtRisk)
+        flashBootrom("[+] Verified 8192 bytes (CRC32)\n")
+        controller.answerBootromQuestion(true)
+        assertFalse(controller.bootromAtRisk)
+    }
+
+    @Test
+    fun anUncheckedBootromIsNotCalledWritten() {
+        val outcome = flashBootrom("[!] Not verified: this bootloader can't read its flash back, update it\n")
+        assertTrue(outcome.message, "not checked" in outcome.message)
+        assertNull(controller.bootromQuestion)
+        halfWritten()
+        flashBootrom("[!] Not verified: this bootloader can't read its flash back, update it\n")
+        assertTrue(controller.bootromAtRisk)
+        assertTrue(controller.bootromQuestion!!.contains("could not check"))
+    }
+
+    @Test
+    fun aFailureAfterTheBootromWasCheckedKeepsItsOwnAdvice() {
+        halfWritten()
+        for (mark in listOf("Main firmware verified, but the FPGA check or update failed", "Reset not sent")) {
+            val outcome = flashBootrom("[+] Verified 8192 bytes (CRC32)\n[!] $mark\n", 1)
+            assertFalse(outcome.message, "Writing the bootrom failed" in outcome.message)
+            assertEquals("", controller.bootromQuestion)
+        }
+        controller.answerBootromQuestion(true)
+        assertFalse(controller.bootromAtRisk)
+    }
+
+    @Test
+    fun aRepairUsesTheClientThatWasWriting() {
+        halfWritten()
+        flashBootrom("[!!] Error writing block 0 of 1\n", 1)
+        assertNull(client.flashes.last().platform)
+        FirmwarePreferences.setBootromClient(context, true)
+        flashBootrom("[!!] Error writing block 0 of 1\n", 1)
+        assertEquals("icopyx", client.flashes.last().platform)
+    }
+
+    @Test
+    fun aShortenedTypedConnectIsRefusedToo() {
+        halfWritten()
+        for (command in listOf("hw c", "hw co -p x")) {
+            controller.error = null
+            controller.executeCommand(command)
+            assertEquals(command, FirmwarePlanner.BOOTROM_UNFINISHED_BLOCKER, controller.error)
+        }
     }
 
     @Test
