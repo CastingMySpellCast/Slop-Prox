@@ -99,7 +99,7 @@ internal fun GuidedWorkflowSection(
                     )
                     Text(
                         if (model.connected) "Hold the card flat on the reader. The next steps follow from what it finds. " +
-                            "A MIFARE Classic is also tried with the standard keys, which takes a moment."
+                            "A Proxmark5 also tries the standard keys on a MIFARE Classic, which takes a moment."
                         else if (hasNfc) "Tap Phone NFC to read/dump HF cards directly, or connect a Proxmark for HF+LF."
                         else "This phone has no NFC, so scanning needs a Proxmark. Connect one first.",
                         style = typography.bodySmall,

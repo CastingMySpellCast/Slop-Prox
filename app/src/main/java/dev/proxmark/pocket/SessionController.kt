@@ -2186,7 +2186,12 @@ class SessionController(
     ) {
         val title = "Flashing Proxmark firmware"
         readerJob(title, "pm3_flash", "Flashing $names…", false, target, tcpHost, tcpPort, job) { route, output ->
-            val prepared = withContext(Dispatchers.IO) { request() }
+            var prepared = withContext(Dispatchers.IO) { request() }
+            // only the client that was writing may repair: an iCopy-X bootloader acks and drops what others send
+            if (bootromAtRisk && FirmwarePreferences.bootromClientICopyX(appContext)) {
+                prepared = prepared.copy(platform = "icopyx")
+            }
+            writingWithICopyX = prepared.platform?.let { it == "icopyx" } ?: iCopyX
             val result = when (route) {
                 ReaderRoute.Demo -> session.flashOverTcp("demo", 18888, prepared, output)
                 is ReaderRoute.Usb -> {
@@ -2511,11 +2516,27 @@ class SessionController(
         unfinishedBootrom = false
     }
 
+    /**
+     * Set after a bootrom was written while one was already at risk: whether that was the same
+     * reader is for the user to say. Holds what else to tell them, or "".
+     */
+    var bootromQuestion by mutableStateOf<String?>(null)
+        private set
+
+    fun answerBootromQuestion(sameReader: Boolean) {
+        bootromQuestion = null
+        if (sameReader) setBootromRisk(false)
+    }
+
+    // the client of the flash under way, kept with the warning if it writes the bootrom
+    @Volatile private var writingWithICopyX = false
+
     /** The user says the reader here is not the one whose bootrom was left half written. */
     fun forgetBootromRisk() = setBootromRisk(false)
 
     private fun setBootromRisk(atRisk: Boolean) {
         bootromAtRisk = atRisk
+        if (!atRisk) bootromQuestion = null
         if (!atRisk) unfinishedBootrom = false
         FirmwarePreferences.setBootromAtRisk(appContext, atRisk)
     }
@@ -2556,14 +2577,24 @@ class SessionController(
         val letsGo = operation is Pm3OneShot.DumpMemory && hardwareConnected
         // kept on disk from the first byte, in case the app is closed while it writes
         var wroteBootrom = false
+        var unchecked = false
+        var restVerified = false
+        val flaggedBefore = bootromAtRisk
+        bootromQuestion = null
         var tail = ""
         val output: (String) -> Unit = { chunk ->
-            if (operation == null && !demo && !wroteBootrom) {
-                tail = tail.takeLast(80) + chunk
-                if (FirmwareDiagnosis.writesBootrom(AnsiParser.stripAnsi(tail))) {
+            if (operation == null && !demo) {
+                tail = tail.takeLast(160) + chunk
+                val seen = AnsiParser.stripAnsi(tail)
+                if (!wroteBootrom && FirmwareDiagnosis.writesBootrom(seen)) {
                     wroteBootrom = true
+                    if (!FirmwarePreferences.bootromAtRisk(appContext)) {
+                        FirmwarePreferences.setBootromClient(appContext, writingWithICopyX)
+                    }
                     FirmwarePreferences.setBootromAtRisk(appContext, true)
                 }
+                if ("Not verified: " in seen) unchecked = true
+                if ("Main firmware verified" in seen || "Reset not sent" in seen) restVerified = true
             }
             enqueueStreamChunk(chunk)
             scope.launch {
@@ -2616,16 +2647,35 @@ class SessionController(
                         next = outcome.next + NextStep.CONNECT
                     )
                 }
-                if (finished && outcome.ok && wroteBootrom) setBootromRisk(false)
+                // the bootrom went on and was read back, though something after it may have failed
+                val bootromChecked = finished && wroteBootrom && !unchecked && (outcome.ok || restVerified)
+                if (finished && wroteBootrom && unchecked && outcome.ok) {
+                    val alone = NextStep.FLASH_FULLIMAGE in outcome.next || NextStep.CHOOSE_IMAGE in outcome.next
+                    outcome = outcome.copy(
+                        message = "Flashing finished, but this reader's old bootloader cannot read back what was " +
+                            "written, so the start-up code (bootrom) is not checked." +
+                            if (alone) " The firmware itself has not been written yet." else ""
+                    )
+                }
+                // it may be another reader than the one whose write failed, so only the user can say
+                if (flaggedBefore && (bootromChecked || (finished && wroteBootrom && outcome.ok))) {
+                    bootromQuestion = if (unchecked) {
+                        "This reader could not check the write, so only say yes if it is that reader and " +
+                            "you have seen it start since."
+                    } else ""
+                } else if (bootromChecked) {
+                    setBootromRisk(false)
+                }
                 val warning = FirmwareDiagnosis.BOOTROM_INTERRUPTED.message
                 if (outcome.message == warning) setBootromRisk(true)
                 // whatever the next try ran into, pulling the cable is still not the answer
-                if (bootromAtRisk && !outcome.ok && outcome.message != warning) {
+                if (bootromAtRisk && !bootromChecked && !outcome.ok && outcome.message != warning) {
                     // without the sentences that send people to the cable
                     val again = outcome.message.split(". ").filterNot(CABLE_ADVICE::containsMatchIn)
                         .joinToString(". ").removeSuffix(".") + "."
                     val raised = outcome.message
-                    outcome = FirmwareStatus.Outcome(false, "$warning The last try: $again", next = listOf(NextStep.RETRY))
+                    val next = listOfNotNull(NextStep.RETRY, NextStep.FORCE.takeIf { it in outcome.next })
+                    outcome = FirmwareStatus.Outcome(false, "$warning The last try: $again", next = next)
                     // the dialog must not keep the sentences the page dropped
                     if (error == raised) error = outcome.message
                     if (unlinkedError == raised) unlinkedError = outcome.message
@@ -2871,7 +2921,7 @@ class SessionController(
         private const val SCRIPT_STOP_GRACE_MS = 3_000L
         private val CABLE_ADVICE =
             Regex("replug|unplug|button|plug (it|the reader) back", RegexOption.IGNORE_CASE)
-        private val HW_CONNECT = Regex("^hw\\s+con", RegexOption.IGNORE_CASE)
+        private val HW_CONNECT = Regex("^hw\\s+(c|co|con\\w*)(\\s|$)", RegexOption.IGNORE_CASE)
         private const val DEMO_HAS_NO_TOOLS = "Host tools are not part of the demo. Leave the demo, then run it again."
         private const val PARTLY_WRITTEN =
             "The card may be only partly written: read it back before you use it."

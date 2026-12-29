@@ -464,6 +464,21 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
         )
     }
 
+    controller.bootromQuestion?.takeIf { !model.busy }?.let { more ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Was that the same reader?") },
+            text = {
+                Text(
+                    "Was this the reader whose start-up code write had failed? If not, the warning stays for that one. " +
+                        more
+                )
+            },
+            dismissButton = { TextButton(onClick = { controller.answerBootromQuestion(false) }) { Text("No, keep the warning") } },
+            confirmButton = { TextButton(onClick = { controller.answerBootromQuestion(true) }) { Text("Yes, that one") } }
+        )
+    }
+
     confirmation?.let { pending ->
         AlertDialog(
             onDismissRequest = { confirmation = null },
@@ -826,7 +841,8 @@ internal fun PlatformChoices(
     onSelect: (String) -> Unit
 ) {
     var others by rememberSaveable { mutableStateOf(false) }
-    if (!connected) Note("Connect your reader and the app picks this for you. If it will not connect, choose it here.")
+    // nothing on this page connects a reader, and plugging one in here does not either
+    if (!connected) Note("To have the app pick this, go back and connect your reader first. If it will not connect, choose it here.")
     Note("The name of your board is often printed on it, or in the seller's listing.")
     val shown = commonBoards.keys.mapNotNull { id -> platforms.firstOrNull { it.id == id } }
     // the one in use or proposed is never out of sight
