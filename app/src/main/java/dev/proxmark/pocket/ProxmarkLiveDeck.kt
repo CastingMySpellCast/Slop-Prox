@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.proxmark.pocket.transport.TransportKind
 import dev.proxmark.pocket.screens.cramped
+import java.util.Locale
 
 /**
  * Live RF Instrument Deck rendered on the Device screen whenever a real Proxmark3 / Proxmark5
@@ -200,7 +201,7 @@ internal fun ProxmarkLiveDeck(
                 label = "LF 125 kHz",
                 mv = tel.lf125Mv,
                 grade = tel.lfGrade,
-                subtext = tel.lfOptimalKhz ?: tel.lf134Mv?.let { "134 kHz: %.2f V".format(it / 1000.0) },
+                subtext = tel.lfOptimalKhz ?: tel.lf134Mv?.let { "134 kHz: %.2f V".format(Locale.US, it / 1000.0) },
                 accent = extras.statusConnected
             )
             AntennaBarRow(
@@ -363,7 +364,7 @@ private fun AntennaBarRow(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = typography.labelMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             Text(
-                if (mv != null) "%.2f V  ·  %s".format(mv / 1000.0, grade.label) else "Tap Tune Both",
+                if (mv != null) "%.2f V  ·  %s".format(Locale.US, mv / 1000.0, grade.label) else "Tap Tune Both",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
                 color = if (mv != null) barColor else colorScheme.onSurfaceVariant

@@ -136,10 +136,13 @@ class ConnectionFixesTest {
         assertNotNull(model.pendingUsbReader)
         assertFalse(model.connecting)
 
+        assertNull(model.controller.connectError)
+
         model.resumePendingUsb { true }
         assertNull(model.pendingUsbReader)
-        assertTrue(model.connecting)
-        assertEquals(TransportKind.USB_OTG, model.transport)
+        // under way, or already refused: opening this empty device can fail before the call returns
+        val underWay = model.connecting && model.transport == TransportKind.USB_OTG
+        assertTrue("no connect was started", underWay || model.controller.connectError != null)
         model.disconnect()
     }
 }

@@ -20,6 +20,7 @@ import dev.proxmark.pocket.PhoneNfcScanner
 import dev.proxmark.pocket.tools.DumpInterop
 import dev.proxmark.pocket.tools.KeyDictionaryStore
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class PhoneNfcCapabilities(
@@ -835,7 +836,7 @@ object PhoneNfcOperations {
                 "${result.declaredBlocks?.let { "$it blocks" } ?: "size not reported"} × ${result.blockSize} B"
         )
         for ((index, data) in result.blocks) {
-            sb.appendLine("  Blk %02d: %s".format(index, PhoneNfcProtocol.bytesToSpacedHex(data)))
+            sb.appendLine("  Blk %02d: %s".format(Locale.US, index, PhoneNfcProtocol.bytesToSpacedHex(data)))
         }
         result.declaredBlocks?.let { declared ->
             val missing = (0 until declared).filter { it !in result.blocks }
