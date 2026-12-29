@@ -2317,7 +2317,11 @@ class SessionController(
     private fun failedJob(result: Pm3Result, fallback: String): FirmwareStatus.Outcome {
         val advice = FirmwareDiagnosis.explain(result.output)
         // every remedy that moves the cable or the button is wrong while the bootrom is half written
-        val said = if (bootromAtRisk) advice?.problem else advice?.message
+        // unless the bootrom was read back before the failure: then the remedy is safe to follow
+        val output = AnsiParser.stripAnsi(result.output)
+        val checked = "Not verified: " !in output &&
+            ("Main firmware verified" in output || "Reset not sent" in output)
+        val said = if (bootromAtRisk && !checked) advice?.problem else advice?.message
         return FirmwareStatus.Outcome(
             false, said ?: result.error ?: fallback, next = advice?.next ?: listOf(NextStep.RETRY)
         )
@@ -2520,11 +2524,17 @@ class SessionController(
      * Set after a bootrom was written while one was already at risk: whether that was the same
      * reader is for the user to say. Holds what else to tell them, or "".
      */
-    var bootromQuestion by mutableStateOf<String?>(null)
+    var bootromQuestion by mutableStateOf(FirmwarePreferences.bootromQuestion(appContext).takeIf { bootromAtRisk })
         private set
 
+    // kept on disk: after a repair that worked, a restart must not read as "did not finish"
+    private fun askBootromQuestion(question: String?) {
+        bootromQuestion = question
+        FirmwarePreferences.setBootromQuestion(appContext, question)
+    }
+
     fun answerBootromQuestion(sameReader: Boolean) {
-        bootromQuestion = null
+        askBootromQuestion(null)
         if (sameReader) setBootromRisk(false)
     }
 
@@ -2536,7 +2546,7 @@ class SessionController(
 
     private fun setBootromRisk(atRisk: Boolean) {
         bootromAtRisk = atRisk
-        if (!atRisk) bootromQuestion = null
+        if (!atRisk) askBootromQuestion(null)
         if (!atRisk) unfinishedBootrom = false
         FirmwarePreferences.setBootromAtRisk(appContext, atRisk)
     }
@@ -2580,7 +2590,6 @@ class SessionController(
         var unchecked = false
         var restVerified = false
         val flaggedBefore = bootromAtRisk
-        bootromQuestion = null
         var tail = ""
         val output: (String) -> Unit = { chunk ->
             if (operation == null && !demo) {
@@ -2588,6 +2597,9 @@ class SessionController(
                 val seen = AnsiParser.stripAnsi(tail)
                 if (!wroteBootrom && FirmwareDiagnosis.writesBootrom(seen)) {
                     wroteBootrom = true
+                    // a new write makes the last one's question moot
+                    FirmwarePreferences.setBootromQuestion(appContext, null)
+                    scope.launch { bootromQuestion = null }
                     if (!FirmwarePreferences.bootromAtRisk(appContext)) {
                         FirmwarePreferences.setBootromClient(appContext, writingWithICopyX)
                     }
@@ -2659,10 +2671,12 @@ class SessionController(
                 }
                 // it may be another reader than the one whose write failed, so only the user can say
                 if (flaggedBefore && (bootromChecked || (finished && wroteBootrom && outcome.ok))) {
-                    bootromQuestion = if (unchecked) {
-                        "This reader could not check the write, so only say yes if it is that reader and " +
-                            "you have seen it start since."
-                    } else ""
+                    askBootromQuestion(
+                        if (unchecked) {
+                            "This reader could not check the write, so only say yes if it is that reader and " +
+                                "you have seen it start since."
+                        } else ""
+                    )
                 } else if (bootromChecked) {
                     setBootromRisk(false)
                 }

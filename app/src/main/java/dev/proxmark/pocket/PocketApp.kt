@@ -129,9 +129,13 @@ fun PocketApp(app: AppScope) {
         )
     }
     if (model.controller.unfinishedBootrom && !model.busy) {
+        // the write may have worked, with only the question about which reader it was left open
+        val asked = model.controller.bootromQuestion != null
         Confirm(
-            "Do not unplug the reader",
-            "Writing its bootrom, the start-up code, did not finish. Keep it plugged in and do not press its " +
+            if (asked) "One question about your reader" else "Do not unplug the reader",
+            if (asked) "The start-up code (bootrom) was written, but the app still has to know which reader " +
+                "that was. Open Firmware to answer."
+            else "Writing its bootrom, the start-up code, did not finish. Keep it plugged in and do not press its " +
                 "button. Open Firmware and flash the bootrom again.",
             confirm = "Open Firmware", dismiss = "Later", danger = true,
             onDismiss = model.controller::dismissUnfinishedBootrom

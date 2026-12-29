@@ -108,6 +108,15 @@ object FirmwarePreferences {
         prefs(context).edit().putBoolean(BOOTROM_CLIENT, iCopyX).commit()
     }
 
+    private const val BOOTROM_QUESTION = "bootrom_at_risk_question"
+
+    /** The "same reader?" question still to be answered, with what else to say, or null. */
+    fun bootromQuestion(context: Context): String? = prefs(context).getString(BOOTROM_QUESTION, null)
+
+    fun setBootromQuestion(context: Context, question: String?) {
+        prefs(context).edit().putString(BOOTROM_QUESTION, question).commit()
+    }
+
     // written through at once: the app may be closed the next moment
     fun setBootromAtRisk(context: Context, atRisk: Boolean) {
         if (atRisk != bootromAtRisk(context)) prefs(context).edit().putBoolean(BOOTROM_AT_RISK, atRisk).commit()
