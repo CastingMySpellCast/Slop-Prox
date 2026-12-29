@@ -25,6 +25,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -83,6 +84,7 @@ class Chip(core.Card):
     uid = bytes.fromhex("08123456")
     atqa = (0x04, 0x00)
     sak = 0x20
+    odd_read = True
 
     def __init__(self, files):
         self.files = files
@@ -99,8 +101,14 @@ class Chip(core.Card):
             self.selected = self.files[file_id]
             return b"\x90\x00"
         if ins == 0xB0:
+            if p1 & 0x80:  # a short file identifier, not a high offset
+                return b"\x6a\x82"
             offset = p1 << 8 | p2
             return self.selected[offset:offset + (command[-1] or 256)] + b"\x90\x00"
+        if ins == 0xB1 and self.odd_read:
+            offset = int.from_bytes(command[7:5 + command[4]], "big")  # DO'54'
+            data = self.selected[offset:offset + command[-1] - 2]
+            return bytes([0x53, len(data)]) + data + b"\x90\x00"
         return b"\x6d\x00"
 
 
@@ -422,8 +430,15 @@ class LiveChip(Base):
         content = tlv(0x6D, bytes(range(256)) * 273 + bytes(MAX_FILE - 5 - 256 * 273))
         self.assertEqual(len(content), MAX_FILE)
         self.emrtd("dump", {COM: ef_com([0x6D]), DG13: content, SOD: ef_sod()})
-        # the chip is read with 16 bit offsets, past them it repeats the start
-        self.assertEqual(len(self.saved("EF_DG13.bin")), MAX_FILE)
+        # the last part of it lies past what READ BINARY B0 can address
+        self.assertEqual(self.saved("EF_DG13.bin"), content)
+
+    def test_a_chip_without_the_long_offset_read_saves_no_broken_file(self):
+        content = tlv(0x6D, bytes(range(256)) * 160)
+        with unittest.mock.patch.object(Chip, "odd_read", False):
+            output = self.emrtd("dump", {COM: ef_com([0x6D]), DG13: content, SOD: ef_sod()})
+        self.assertIn("Failed to read", output)
+        self.assertIsNone(self.saved("EF_DG13.bin"))
 
     def test_sod_declaring_more_than_it_holds(self):
         sod = tlv(0x77, b"\x30\x03abc", length=0x20000)
