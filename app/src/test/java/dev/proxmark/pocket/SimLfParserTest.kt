@@ -101,7 +101,11 @@ class SimLfParserTest {
             listOf("lf t55xx detect", "lf t55xx chk -f t55xx_default_pwds"),
             context.nextSteps().map { it.command }
         )
-        assertFalse(context.nextSteps().any { it.isDestructive })
+        // nothing writes; the password check can damage the tag, so it alone asks first
+        assertEquals(
+            listOf("lf t55xx chk -f t55xx_default_pwds"),
+            context.nextSteps().filter { it.isDestructive }.map { it.command }
+        )
     }
 
     @Test

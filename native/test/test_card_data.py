@@ -669,6 +669,18 @@ class Files(Base):
         self.assertSurvived(code, output)
 
 
+class Smartcard(Base):
+    def test_an_atr_that_announces_more_than_it_holds(self):
+        def atr(dev, pkt):
+            # every interface byte says that another group follows
+            dev.reply("CMD_SMART_ATR", bytes([50, 0x3B]) + b"\xff" * 49)
+
+        port = serve(self, {"CMD_SMART_ATR": atr})
+        code, output, _ = self.client("-p", port, "-c", "smart info")
+        self.assertSurvived(code, output)
+        self.assertIn("Historical bytes", output)
+
+
 class Fixes(Base):
     """Card bytes and option values the client used to mishandle."""
 

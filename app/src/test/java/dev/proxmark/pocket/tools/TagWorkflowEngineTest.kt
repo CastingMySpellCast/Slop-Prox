@@ -148,7 +148,8 @@ class TagWorkflowEngineTest {
         assertEquals(TagFamily.T55XX, ctx.detectedTag?.family)
         assertTrue(ctx.detectedTag!!.passwordLocked)
         assertEquals("lf t55xx chk -f t55xx_default_pwds", ctx.nextSteps().first().command)
-        assertFalse(ctx.nextSteps().first().isDestructive)
+        // the client warns that trying passwords can brick a tag, so it asks first
+        assertTrue(ctx.nextSteps().first().isDestructive)
     }
 
     @Test fun hidProxSuggestsCloneSimAndWiegandDecode() {
