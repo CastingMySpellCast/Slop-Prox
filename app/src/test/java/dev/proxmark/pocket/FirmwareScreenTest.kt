@@ -1,5 +1,7 @@
 package dev.proxmark.pocket
 
+import android.content.Intent
+import android.hardware.usb.UsbManager
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
@@ -19,6 +21,7 @@ import dev.proxmark.pocket.firmware.NextStep
 import dev.proxmark.pocket.firmware.pinned
 import dev.proxmark.pocket.transport.TransportKind
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -85,6 +88,23 @@ class FirmwareScreenTest {
         }
         ui.onNodeWithContentDescription("Back").performClick()
         ui.runOnIdle { assertEquals(false, model.firmwareScreen) }
+    }
+
+    @Test fun aReaderPluggedInOnThisPageIsNotConnectedByItself() {
+        open()
+        val reader = usbDevice(7, 0x9AC4, 0x4B8F)
+        shadowOf(ui.activity.getSystemService(UsbManager::class.java)).addOrUpdateUsbDevice(reader, false)
+        val attach = Intent(UsbManager.ACTION_USB_DEVICE_ATTACHED).putExtra(UsbManager.EXTRA_DEVICE, reader)
+        val handle = MainActivity::class.java.getDeclaredMethod("handleUsbAttachIntent", Intent::class.java)
+            .apply { isAccessible = true }
+        ui.runOnIdle { handle.invoke(ui.activity, attach) }
+        ui.runOnIdle {
+            assertNull(model.pendingUsbReader)
+            model.firmwareScreen = false
+        }
+        // anywhere else it is taken: the permission question is the first step
+        ui.runOnIdle { handle.invoke(ui.activity, attach) }
+        ui.runOnIdle { assertNotNull(model.pendingUsbReader) }
     }
 
     @Test fun theRebootQuestionNamesTheReader() {

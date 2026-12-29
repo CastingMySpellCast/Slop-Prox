@@ -110,6 +110,9 @@ object ToolCatalog {
         "" to "Auto", "--1k" to "1K", "--2k" to "2K", "--4k" to "4K", "--mini" to "Mini (320 bytes)"
     )
 
+    // wiegand_formats.c marks these as holding a card number only
+    private val formatsWithoutFacility = setOf("h10302", "h10320", "hcp32", "hgen37", "casi40")
+
     /** The client takes raw hex or facility code with card number, never both and never neither. */
     private fun hidCredential(values: Map<String, String>): String? {
         val raw = !values["raw"].isNullOrBlank()
@@ -117,7 +120,8 @@ object ToolCatalog {
         return when {
             raw && formatted -> "Give either the raw hex or the facility code and card number, not both"
             raw -> null
-            values["fc"].isNullOrBlank() || values["cn"].isNullOrBlank() ->
+            values["cn"].isNullOrBlank() ||
+                (values["fc"].isNullOrBlank() && values["fmt"].orEmpty().trim().lowercase() !in formatsWithoutFacility) ->
                 "Enter the facility code and card number, or the raw hex"
             else -> null
         }

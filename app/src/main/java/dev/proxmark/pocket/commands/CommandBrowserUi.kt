@@ -527,7 +527,7 @@ private fun OptionField(
 }
 
 @Composable
-private fun FilePickerDialog(
+internal fun FilePickerDialog(
     model: PocketModel,
     kind: FileKind,
     onPick: (String) -> Unit,

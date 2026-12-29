@@ -3,6 +3,7 @@ package dev.proxmark.pocket
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -10,19 +11,25 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.runtime.*
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.proxmark.pocket.tools.DumpDiffResult
@@ -46,6 +53,8 @@ internal fun MifareInspectView(
             .fillMaxWidth()
             .heightIn(min = 180.dp, max = 380.dp)
     ) {
+        BoxWithConstraints {
+        val blockSize = hexRowSize(constraints.maxWidth - with(LocalDensity.current) { 24.dp.roundToPx() })
         Column(
             Modifier
                 .padding(12.dp)
@@ -109,7 +118,7 @@ internal fun MifareInspectView(
                                 .heightIn(min = 48.dp)
                                 .wrapContentHeight(),
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
+                            fontSize = blockSize,
                             color = Color(0xFFF4EEE8)
                         )
                     }
@@ -134,6 +143,24 @@ internal fun MifareInspectView(
                 HorizontalDivider(color = Color(0xFF2D2724))
             }
         }
+        }
+    }
+}
+
+/** The text size at which a block's 16 bytes stay on one line of [width] pixels, 10 sp where they fit. */
+@Composable
+private fun hexRowSize(width: Int): TextUnit {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    // what Text draws with, its letter spacing included
+    val base = LocalTextStyle.current
+    return remember(measurer, density, base, width) {
+        val row = "000: " + List(16) { "00" }.joinToString(" ")
+        // measured at each size, as glyph widths round to whole pixels; never smaller than can be read
+        generateSequence(10f) { it - 0.5f }.takeWhile { it > 7.5f }.firstOrNull { size ->
+            val style = base.merge(TextStyle(fontFamily = FontFamily.Monospace, fontSize = size.sp))
+            measurer.measure(row, style, softWrap = false).size.width <= width
+        }?.sp ?: 7.5.sp
     }
 }
 

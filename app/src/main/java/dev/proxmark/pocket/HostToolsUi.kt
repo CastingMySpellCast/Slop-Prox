@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.proxmark.pocket.commands.FilePickerDialog
 import dev.proxmark.pocket.terminal.AnsiParser
 import dev.proxmark.pocket.tools.HostTool
 import dev.proxmark.pocket.tools.HostToolCatalog
@@ -103,6 +104,7 @@ internal fun HostToolRunSheet(model: PocketModel, tool: HostTool, onDismiss: () 
     var values by rememberSaveable(tool.binary) {
         mutableStateOf(tool.params.associate { it.id to "" } + ("args" to ""))
     }
+    var choosing by remember { mutableStateOf<String?>(null) }
     // A total-chars snapshot, not a plain string-length index: the terminal buffer truncates from
     // the front once it grows past TERMINAL_MAX_CHARS, which would silently invalidate a plain
     // index (model.output.substring(oldLength) can end up slicing the wrong run's output, or
@@ -143,6 +145,12 @@ internal fun HostToolRunSheet(model: PocketModel, tool: HostTool, onDismiss: () 
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 28.dp)
         ) {
+            tool.params.firstOrNull { it.id == choosing }?.let { param ->
+                FilePickerDialog(model, param.fileKind!!, onPick = {
+                    values = values + (param.id to it)
+                    choosing = null
+                }, onDismiss = { choosing = null })
+            }
             Text(tool.title, style = typography.headlineSmall)
             Text(
                 tool.summary,
@@ -196,6 +204,9 @@ internal fun HostToolRunSheet(model: PocketModel, tool: HostTool, onDismiss: () 
                             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                             textStyle = typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
                         )
+                        if (param.fileKind != null) {
+                            TextButton(onClick = { choosing = param.id }) { Text("Choose file for ${param.label}") }
+                        }
                     }
                 }
                 if (model.busy) {

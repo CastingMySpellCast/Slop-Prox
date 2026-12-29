@@ -3,12 +3,16 @@ package dev.proxmark.pocket
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,10 +27,13 @@ import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -331,10 +338,19 @@ fun Commands(
                 .forEach { (label, key) -> OutlinedButton(onClick = { model.sendTerminalKey(key) }) { Text(label) } }
         }
     }
+    // On a small phone the chips that appear while typing would push the field behind the keyboard.
+    val inputBar = remember { BringIntoViewRequester() }
+    var inputFocused by remember { mutableStateOf(false) }
+    val keyboardHeight = WindowInsets.ime.getBottom(LocalDensity.current)
+    LaunchedEffect(inputFocused, keyboardHeight, completion, earlier, model.busy) {
+        if (!inputFocused) return@LaunchedEffect
+        withFrameNanos {} // placed where the new chips leave it
+        inputBar.bringIntoView()
+    }
     Surface(
         color = colorScheme.surfaceContainerLowest,
         shape = RoundedCornerShape(22.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().bringIntoViewRequester(inputBar)
     ) {
         Column(Modifier.padding(10.dp)) {
             CappedTextScale {
@@ -399,7 +415,7 @@ fun Commands(
                         field = it
                         model.terminalInput = it.text
                     },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).onFocusChanged { inputFocused = it.isFocused },
                     enabled = !model.connecting,
                     singleLine = true,
                     placeholder = {
