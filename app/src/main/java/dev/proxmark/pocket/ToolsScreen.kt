@@ -14,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.proxmark.pocket.tools.HostTool
+import dev.proxmark.pocket.tools.HostToolCatalog
 import dev.proxmark.pocket.tools.KeyDictionarySummary
 import dev.proxmark.pocket.tools.ParamFileKind
 import dev.proxmark.pocket.tools.ProxTool
@@ -46,18 +48,21 @@ fun ColumnScope.ToolsScreen(
 ) {
     val browsing = categories.size > 1
     val category = categories.singleOrNull() ?: model.toolCategory
-    var activeTool by remember { mutableStateOf<ProxTool?>(null) }
+    // An open sheet is kept by name, so that turning the phone leaves it open with what was typed.
+    // A yes to a write is asked again instead.
+    var activeToolId by rememberSaveable { mutableStateOf<String?>(null) }
+    val activeTool = activeToolId?.let { id -> ToolCatalog.tools.firstOrNull { it.id == id } }
     var pendingDestructive by remember { mutableStateOf<PendingWrite?>(null) }
-    var activeScript by remember { mutableStateOf<String?>(null) }
-    var openHostTool by remember { mutableStateOf<HostTool?>(null) }
-    var openProducedFile by remember { mutableStateOf<File?>(null) }
-    var unlockBootloader by remember { mutableStateOf(false) }
-    var forceFlash by remember { mutableStateOf(false) }
+    var activeScript by rememberSaveable { mutableStateOf<String?>(null) }
+    var hostBinary by rememberSaveable { mutableStateOf<String?>(null) }
+    var openProducedFile by rememberSaveable { mutableStateOf<File?>(null) }
+    var unlockBootloader by rememberSaveable { mutableStateOf(false) }
+    var forceFlash by rememberSaveable { mutableStateOf(false) }
 
     // Vault sub-tab & dictionary sheets hosted cleanly outside LazyColumn items
-    var vaultTab by remember { mutableStateOf(VaultTab.FILES) }
-    var editingDict by remember { mutableStateOf<KeyDictionarySummary?>(null) }
-    var creatingDict by remember { mutableStateOf(false) }
+    var vaultTab by rememberSaveable { mutableStateOf(VaultTab.FILES) }
+    var editedDictionary by rememberSaveable { mutableStateOf<String?>(null) }
+    var creatingDict by rememberSaveable { mutableStateOf(false) }
 
     // First-launch resource extraction progress banner
     if (model.extractingResources) {
@@ -167,7 +172,7 @@ fun ColumnScope.ToolsScreen(
     val onSelectTool: (ProxTool) -> Unit = remember {
         { tool ->
             when {
-                tool.params.isNotEmpty() -> activeTool = tool
+                tool.params.isNotEmpty() -> activeToolId = tool.id
                 tool.destructive -> pendingDestructive = PendingWrite(
                     title = tool.title,
                     command = tool.command,
@@ -324,7 +329,7 @@ fun ColumnScope.ToolsScreen(
                         )
                     }
                 }
-                hostToolItems(model.hostToolNames) { tool -> openHostTool = tool }
+                hostToolItems(model.hostToolNames) { tool -> hostBinary = tool.binary }
 
                 if (model.sampleTraces.isNotEmpty()) {
                     item(key = "sample_traces_hdr", contentType = "header") {
@@ -353,7 +358,7 @@ fun ColumnScope.ToolsScreen(
                     },
                     pickImportFile = pickImportFile,
                     onCreateDict = { creatingDict = true },
-                    onEditDict = { editingDict = it }
+                    onEditDict = { editedDictionary = it.file.path }
                 )
             }
 
@@ -452,25 +457,22 @@ fun ColumnScope.ToolsScreen(
                 val created = model.createKeyDictionary(name, initialKeys)
                 creatingDict = false
                 if (created != null) {
-                    editingDict = KeyDictionarySummary(
-                        name = created.nameWithoutExtension,
-                        file = created,
-                        keyCount = 0,
-                        sampleKeys = emptyList()
-                    )
+                    editedDictionary = created.path
                 }
             }
         )
     }
 
-    editingDict?.let { dict ->
+    editedDictionary?.let { path ->
+        val file = File(path)
+        val dict = KeyDictionarySummary(file.nameWithoutExtension, file, keyCount = 0, sampleKeys = emptyList())
         KeyDictionaryEditorSheet(
             summary = dict,
-            onDismiss = { editingDict = null },
+            onDismiss = { editedDictionary = null },
             onAddKeys = { rawKeys -> model.addKeysToDictionary(dict.file, rawKeys) },
             onRemoveKey = { key -> model.removeKeyFromDictionary(dict.file, key) },
             onUseWithAutopwn = {
-                editingDict = null
+                editedDictionary = null
                 model.runTerminalCommand("hf mf autopwn -f ${dict.name}", switchToTerminal = true)
             }
         )
@@ -481,14 +483,14 @@ fun ColumnScope.ToolsScreen(
         ToolParamDialog(
             tool = tool,
             model = model,
-            onDismiss = { activeTool = null },
+            onDismiss = { activeToolId = null },
             onLoadInTerminal = { built ->
-                activeTool = null
+                activeToolId = null
                 model.terminalInput = built
                 model.navigate(Page.COMMANDS)
             },
             onRun = { built ->
-                activeTool = null
+                activeToolId = null
                 if (tool.destructive) {
                     pendingDestructive = PendingWrite(tool.title, built, tool.placementHint, true, warning = tool.warning)
                 } else {
@@ -514,8 +516,9 @@ fun ColumnScope.ToolsScreen(
     }
 
     // Host tool argument entry, streaming output and Stop
-    openHostTool?.let { tool ->
-        HostToolRunSheet(model = model, tool = tool, onDismiss = { openHostTool = null })
+    hostBinary?.let { binary ->
+        val tool = remember(binary) { HostToolCatalog.forBinary(binary) }
+        HostToolRunSheet(model = model, tool = tool, onDismiss = { hostBinary = null })
     }
 
     // Format-aware viewer for a file a command/script/tool produced (text, JSON, CSV, HTML, SVG, PNG)

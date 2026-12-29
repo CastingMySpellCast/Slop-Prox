@@ -18,11 +18,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.proxmark.pocket.nfc.PhoneNfcTask
@@ -924,6 +926,16 @@ private fun FieldMiniConsole(
     }
 }
 
+/** One action of the dock. The row it is in decides how it is drawn. */
+private class DockAction(
+    val label: String,
+    val enabled: Boolean = true,
+    /** Its share of the width, where the rows fill the screen. */
+    val weight: Float = 1f,
+    val textSize: TextUnit = 12.sp,
+    val onClick: () -> Unit
+)
+
 @Composable
 private fun FieldThumbDock(
     model: PocketModel,
@@ -932,6 +944,46 @@ private fun FieldThumbDock(
     onOpenVault: () -> Unit,
     onOpenTerminal: () -> Unit
 ) {
+    val idle = !model.busy
+    fun command(line: String) = { model.runTerminalCommand(line, switchToTerminal = false) }
+    fun phoneNfc(task: PhoneNfcTask) = { model.activePhoneNfcTask = task }
+    val pages = listOf(DockAction(Page.VAULT.title, onClick = onOpenVault), DockAction("CLI", onClick = onOpenTerminal))
+    val chips: List<DockAction>
+    val scan: DockAction
+    val beside: DockAction
+    val more: List<DockAction>
+    if (model.connected) {
+        // Proxmark Live Dual-Band Dock
+        chips = listOf(
+            DockAction("HW Tune", idle, onClick = command("hw tune")),
+            DockAction("LF Live", idle, onClick = command("lf tune")),
+            DockAction("Sniff 14A", idle, onClick = command("hf 14a sniff")),
+            DockAction("Scope", idle, onClick = command("lf read"))
+        ) + pages
+        scan = DockAction("SCAN AUTO", idle, 1.7f, onClick = command("auto"))
+        beside = DockAction("Phone NFC", onClick = phoneNfc(PhoneNfcTask.Identify))
+        more = listOf(
+            DockAction("HF Search", idle, onClick = command("hf search")),
+            DockAction("LF Search", idle, onClick = command("lf search")),
+            DockAction("T5577", idle, onClick = command("lf t55xx detect"))
+        )
+    } else {
+        // Standalone Phone NFC Thumb Dock (100% functional with zero Proxmark)
+        chips = listOf(
+            DockAction("DESFire/EMV", onClick = phoneNfc(PhoneNfcTask.ProbeDesfireEmv)),
+            DockAction("ISO 15693", onClick = phoneNfc(PhoneNfcTask.DumpIso15693)),
+            DockAction("Write / HCE", onClick = onOpenPhoneNfcSuite)
+        ) + pages
+        scan = DockAction("SCAN NFC", weight = 1.6f, onClick = phoneNfc(PhoneNfcTask.Identify))
+        beside = DockAction("Dump MFC", onClick = phoneNfc(PhoneNfcTask.DumpMifareClassic(null)))
+        more = listOf(
+            DockAction("Dump NTAG", onClick = phoneNfc(PhoneNfcTask.DumpNtagUltralight(null))),
+            DockAction("Write / Clone", onClick = onOpenPhoneNfcSuite),
+            DockAction("HCE / APDU", weight = 0.9f, textSize = 11.sp, onClick = onOpenPhoneNfcSuite)
+        )
+    }
+    // a phone on its side has no height for three rows
+    val short = LocalConfiguration.current.screenHeightDp < 480
     // the dock has a fixed place at the bottom, so its labels stop growing before they break apart
     CappedTextScale(1.3f) {
     Surface(
@@ -945,111 +997,73 @@ private fun FieldThumbDock(
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            if (model.connected) {
-                // Proxmark Live Dual-Band Dock
+            if (short) {
+                // everything in one row, the scan first
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AssistChip(onClick = { model.runTerminalCommand("hw tune", switchToTerminal = false) }, enabled = !model.busy, label = { Text("HW Tune", fontSize = 11.sp) })
-                    AssistChip(onClick = { model.runTerminalCommand("lf tune", switchToTerminal = false) }, enabled = !model.busy, label = { Text("LF Live", fontSize = 11.sp) })
-                    AssistChip(onClick = { model.runTerminalCommand("hf 14a sniff", switchToTerminal = false) }, enabled = !model.busy, label = { Text("Sniff 14A", fontSize = 11.sp) })
-                    AssistChip(onClick = { model.runTerminalCommand("lf read", switchToTerminal = false) }, enabled = !model.busy, label = { Text("Scope", fontSize = 11.sp) })
-                    AssistChip(onClick = onOpenVault, label = { Text(Page.VAULT.title, fontSize = 11.sp) })
-                    AssistChip(onClick = onOpenTerminal, label = { Text("CLI", fontSize = 11.sp) })
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { model.runTerminalCommand("auto", switchToTerminal = false) },
-                        enabled = !model.busy,
-                        modifier = Modifier.weight(1.7f).heightIn(min = 52.dp),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Symbol(R.drawable.ic_sensors, modifier = Modifier.size(19.dp))
-                        Spacer(Modifier.width(7.dp))
-                        Text("SCAN AUTO", fontWeight = FontWeight.Bold, fontSize = 15.sp, textAlign = TextAlign.Center)
-                    }
-                    FilledTonalButton(
-                        onClick = { model.activePhoneNfcTask = PhoneNfcTask.Identify },
-                        modifier = Modifier.weight(1f).heightIn(min = 52.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp)
-                    ) { Text("Phone NFC", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, textAlign = TextAlign.Center) }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(
-                        onClick = { model.runTerminalCommand("hf search", switchToTerminal = false) },
-                        enabled = !model.busy,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(11.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp)
-                    ) { Text("HF Search", fontSize = 12.sp, textAlign = TextAlign.Center) }
-                    OutlinedButton(
-                        onClick = { model.runTerminalCommand("lf search", switchToTerminal = false) },
-                        enabled = !model.busy,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(11.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp)
-                    ) { Text("LF Search", fontSize = 12.sp, textAlign = TextAlign.Center) }
-                    OutlinedButton(
-                        onClick = { model.runTerminalCommand("lf t55xx detect", switchToTerminal = false) },
-                        enabled = !model.busy,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(11.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp)
-                    ) { Text("T5577", fontSize = 12.sp, textAlign = TextAlign.Center) }
+                    DockScan(scan, Modifier)
+                    DockSecond(beside, Modifier)
+                    more.forEach { DockMore(it, Modifier) }
+                    chips.forEach { DockChip(it) }
                 }
             } else {
-                // Standalone Phone NFC Thumb Dock (100% functional with zero Proxmark)
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    AssistChip(onClick = { model.activePhoneNfcTask = PhoneNfcTask.ProbeDesfireEmv }, label = { Text("DESFire/EMV", fontSize = 11.sp) })
-                    AssistChip(onClick = { model.activePhoneNfcTask = PhoneNfcTask.DumpIso15693 }, label = { Text("ISO 15693", fontSize = 11.sp) })
-                    AssistChip(onClick = onOpenPhoneNfcSuite, label = { Text("Write / HCE", fontSize = 11.sp) })
-                    AssistChip(onClick = onOpenVault, label = { Text(Page.VAULT.title, fontSize = 11.sp) })
-                    AssistChip(onClick = onOpenTerminal, label = { Text("CLI", fontSize = 11.sp) })
-                }
+                ) { chips.forEach { DockChip(it) } }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { model.activePhoneNfcTask = PhoneNfcTask.Identify },
-                        modifier = Modifier.weight(1.6f).heightIn(min = 52.dp),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Symbol(R.drawable.ic_sensors, modifier = Modifier.size(19.dp))
-                        Spacer(Modifier.width(7.dp))
-                        Text("SCAN NFC", fontWeight = FontWeight.Bold, fontSize = 15.sp, textAlign = TextAlign.Center)
-                    }
-                    FilledTonalButton(
-                        onClick = { model.activePhoneNfcTask = PhoneNfcTask.DumpMifareClassic(null) },
-                        modifier = Modifier.weight(1f).heightIn(min = 52.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp)
-                    ) { Text("Dump MFC", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, textAlign = TextAlign.Center) }
+                    DockScan(scan, Modifier.weight(scan.weight))
+                    DockSecond(beside, Modifier.weight(beside.weight))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(
-                        onClick = { model.activePhoneNfcTask = PhoneNfcTask.DumpNtagUltralight(null) },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(11.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp)
-                    ) { Text("Dump NTAG", fontSize = 12.sp, textAlign = TextAlign.Center) }
-                    OutlinedButton(
-                        onClick = onOpenPhoneNfcSuite,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(11.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp)
-                    ) { Text("Write / Clone", fontSize = 12.sp, textAlign = TextAlign.Center) }
-                    OutlinedButton(
-                        onClick = onOpenPhoneNfcSuite,
-                        modifier = Modifier.weight(0.9f).heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(11.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp)
-                    ) { Text("HCE / APDU", fontSize = 11.sp, textAlign = TextAlign.Center) }
+                    more.forEach { DockMore(it, Modifier.weight(it.weight)) }
                 }
             }
         }
     }
     }
+}
+
+@Composable
+private fun DockChip(action: DockAction) {
+    AssistChip(onClick = action.onClick, enabled = action.enabled, label = { Text(action.label, fontSize = 11.sp) })
+}
+
+@Composable
+private fun DockScan(action: DockAction, modifier: Modifier) {
+    Button(
+        onClick = action.onClick,
+        enabled = action.enabled,
+        modifier = modifier.heightIn(min = 52.dp),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Symbol(R.drawable.ic_sensors, modifier = Modifier.size(19.dp))
+        Spacer(Modifier.width(7.dp))
+        Text(action.label, fontWeight = FontWeight.Bold, fontSize = 15.sp, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun DockSecond(action: DockAction, modifier: Modifier) {
+    FilledTonalButton(
+        onClick = action.onClick,
+        enabled = action.enabled,
+        modifier = modifier.heightIn(min = 52.dp),
+        shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp)
+    ) { Text(action.label, fontWeight = FontWeight.SemiBold, fontSize = action.textSize, textAlign = TextAlign.Center) }
+}
+
+@Composable
+private fun DockMore(action: DockAction, modifier: Modifier) {
+    OutlinedButton(
+        onClick = action.onClick,
+        enabled = action.enabled,
+        modifier = modifier.heightIn(min = 48.dp),
+        shape = RoundedCornerShape(11.dp),
+        contentPadding = PaddingValues(horizontal = 4.dp)
+    ) { Text(action.label, fontSize = action.textSize, textAlign = TextAlign.Center) }
 }

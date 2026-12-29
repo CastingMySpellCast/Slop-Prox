@@ -5,7 +5,9 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.content.Intent
 import android.graphics.Bitmap
+import android.hardware.usb.UsbDevice
 import android.view.View
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.graphics.Color
@@ -19,6 +21,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -27,13 +30,19 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.core.view.drawToBitmap
 import androidx.lifecycle.ViewModelProvider
 import dev.proxmark.pocket.firmware.ElfImage
+import dev.proxmark.pocket.firmware.FirmwareStatus
+import dev.proxmark.pocket.firmware.FlashJob
+import dev.proxmark.pocket.firmware.FlashSource
+import dev.proxmark.pocket.firmware.NextStep
 import dev.proxmark.pocket.firmware.StagedImage
 import dev.proxmark.pocket.nativebridge.FirmwareMismatch
 import dev.proxmark.pocket.screens.icon
 import dev.proxmark.pocket.transport.TransportKind
+import dev.proxmark.pocket.transport.UsbReaderDevice
 import dev.proxmark.pocket.ui.darkColors
 import dev.proxmark.pocket.ui.iconCatalog
 import dev.proxmark.pocket.ui.lightColors
@@ -48,9 +57,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.util.ReflectionHelpers
 
 /** Holds the framework described in docs/UI.md together. New pages are covered without editing this. */
 @RunWith(RobolectricTestRunner::class)
@@ -166,6 +177,88 @@ class UiTest {
             assertEquals("Plug the reader in by USB, or connect it first.", model.error)
             model.error = null
         }
+    }
+
+    @Test @Config(qualifiers = "w640dp-h320dp-land-xhdpi") fun fieldModeKeepsItsContentOnAPhoneOnItsSide() {
+        ui.runOnIdle { model.setFieldMode(true) }
+        // the dock is one row there, so the card above it is all on screen
+        ui.onNodeWithText("Phone NFC Field Ready").assertIsDisplayed()
+        ui.onNodeWithText("SCAN NFC").assertIsDisplayed()
+        ui.onNodeWithText("Dump NTAG").assertIsDisplayed()
+        ui.onNodeWithText("probe DESFire/EMV", substring = true).assertIsDisplayed()
+        screen("field-mode-sideways")
+    }
+
+    @Test fun anOpenEditorAndWhatWasTypedOutliveATurnOfThePhone() {
+        ui.runOnIdle { model.navigate(Page.VAULT) }
+        ui.onNodeWithText("Key Dictionaries").performClick()
+        ui.onNodeWithText("New .dic").performClick()
+        ui.onNodeWithText("Create").performScrollTo().performClick()
+        ui.onNode(hasSetTextAction() and hasText("Add hex key", substring = true))
+            .performScrollTo().performTextInput("A0A1A2A3")
+        // turning the phone builds the screen again
+        ui.activityRule.scenario.recreate()
+        ui.onNode(hasSetTextAction() and hasText("A0A1A2A3", substring = true)).assertExists()
+    }
+
+    @Test fun aFailedFirmwareJobOffersWhatToDoNext() {
+        ui.waitUntil(10_000) { !model.busy }
+        val image = StagedImage(File(ui.activity.cacheDir, "picked.elf"), ElfImage(ElfImage.Chip.AT91, false))
+        ui.runOnIdle {
+            val job = FlashJob(FlashSource.Files(listOf(image)))
+            model.controller.firmware.start("Flashing", false, job)
+            model.controller.firmware.finish(FirmwareStatus.Outcome(
+                false, "This firmware was built from other sources than the app.",
+                next = listOf(NextStep.CHOOSE_IMAGE, NextStep.FORCE, NextStep.PRESS_BUTTON)))
+            model.firmwareScreen = true
+        }
+        ui.onNodeWithText(NextStep.CHOOSE_IMAGE.label).assertIsDisplayed()
+        screen("firmware-failed")
+        ui.onNodeWithText(NextStep.CHOOSE_IMAGE.label).performClick()
+        ui.runOnIdle {
+            assertEquals(Intent.ACTION_OPEN_DOCUMENT, shadowOf(ui.activity).nextStartedActivity?.action)
+        }
+        // nothing to tap for what the user does at the reader
+        ui.onNodeWithText(NextStep.PRESS_BUTTON.label).assertDoesNotExist()
+        ui.onNodeWithText(NextStep.FORCE.label).performScrollTo().performClick()
+        // the same images again, now forced, and still only after a yes
+        ui.onNodeWithText("Flash your firmware?").assertIsDisplayed()
+        ui.onNodeWithText("Force skips the check", substring = true).assertExists()
+        ui.onNodeWithText("Cancel").performClick()
+        ui.runOnIdle { assertFalse(model.busy) }
+    }
+
+    /** The job that failed went over the air, and the reader in use still is that wireless one. */
+    @Test fun useUsbDoesNotFlashOverTheWirelessLinkAgain() {
+        ui.waitUntil(10_000) { !model.busy }
+        val image = StagedImage(File(ui.activity.cacheDir, "picked.elf"), ElfImage(ElfImage.Chip.AT91, false))
+        @Suppress("UNCHECKED_CAST")
+        fun <T> stateOf(owner: Any, name: String) = owner.javaClass.getDeclaredField("$name\$delegate")
+            .apply { isAccessible = true }.get(owner) as MutableState<T>
+        ui.runOnIdle {
+            model.controller.activeDeviceLabel = "PM3_RDV4.0"
+            model.controller.transport = TransportKind.BLUETOOTH_CLASSIC
+            model.controller.firmware.start("Flashing", false, FlashJob(FlashSource.Files(listOf(image))))
+            model.controller.firmware.finish(FirmwareStatus.Outcome(
+                false, "This reader's bootloader cannot be flashed over Bluetooth.",
+                next = listOf(NextStep.USE_USB)))
+            model.firmwareScreen = true
+        }
+        // nothing is plugged in yet, so there is nothing to ask about
+        ui.onNodeWithText(NextStep.USE_USB.label).performScrollTo().performClick()
+        ui.onNodeWithText("Flash your firmware?").assertDoesNotExist()
+        ui.runOnIdle {
+            assertTrue(model.error.orEmpty().contains("Plug the reader in by USB"))
+            model.error = null
+            val cabled = Shadow.newInstanceOf(UsbDevice::class.java)
+            // equality compares names, which the empty shadow does not have
+            ReflectionHelpers.setField(cabled, "mName", "/dev/bus/usb/001/002")
+            stateOf<List<UsbReaderDevice>>(model, "usbDevices").value =
+                listOf(UsbReaderDevice(cabled, "Cabled reader", "9AC4:4B8F", true))
+        }
+        ui.onNodeWithText(NextStep.USE_USB.label).performScrollTo().performClick()
+        ui.onNodeWithText("Flash your firmware?").assertIsDisplayed()
+        ui.onNodeWithText("Through: USB: Cabled reader", substring = true).assertExists()
     }
 
     @Test fun aFirmwareMismatchOffersTheFirmwarePage() {

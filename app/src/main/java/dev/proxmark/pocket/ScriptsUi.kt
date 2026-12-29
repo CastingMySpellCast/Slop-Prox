@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -52,8 +53,8 @@ internal fun ScriptActionSheet(
     val hasHelp = remember(entry) {
         entry != null && Pm3Resources.scriptHasHelp(scriptName, ScriptLibrary.readSource(entry))
     }
-    var showSource by remember(scriptName) { mutableStateOf(false) }
-    var args by remember(scriptName) { mutableStateOf("") }
+    var showSource by rememberSaveable(scriptName) { mutableStateOf(false) }
+    var args by rememberSaveable(scriptName) { mutableStateOf("") }
     var confirmDelete by remember(scriptName) { mutableStateOf(false) }
 
     ModalBottomSheet(

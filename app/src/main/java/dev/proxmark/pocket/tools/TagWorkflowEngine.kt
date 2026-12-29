@@ -240,7 +240,7 @@ object TagWorkflowEngine {
                 steps += NextStepAction(
                     id = "trace_save_$proto",
                     stepBadge = "Save",
-                    title = "Save Trace to Vault",
+                    title = "Save Trace",
                     subtitle = "Store the capture in ~/.proxmark3/ for offline inspection.",
                     command = "trace save -f capture_${proto}.trace"
                 )
@@ -389,8 +389,8 @@ object TagWorkflowEngine {
                         "weak" -> "Weak PRNG detected — Smart Keyring + nested will recover keys very quickly."
                         "static" -> "Static nonce detected — Smart Keyring + staticnested will recover keys quickly."
                     "static encrypted" -> "Static encrypted nonce — autopwn runs the backdoor (SEN) recovery for it."
-                        "hard", "hardened" -> "Hardened PRNG — tests your personal/Vault keyring first, then multi-core ARM NEON hardnested."
-                        else -> "Tests your personal + Vault Smart Keyring first, then runs darkside/nested/hardnested on all phone cores."
+                        "hard", "hardened" -> "Hardened PRNG — tests your personal keyring first, then multi-core ARM NEON hardnested."
+                        else -> "Tests your Smart Keyring first, then runs darkside/nested/hardnested on all phone cores."
                     }
                     steps += NextStepAction(
                         id = "mf_step1_autopwn",
@@ -490,7 +490,7 @@ object TagWorkflowEngine {
                         id = "mfu_dump",
                         stepBadge = "Step 1 · Dump",
                         title = "Dump All Tag Pages",
-                        subtitle = "Read every memory page and save a copy to your Vault.",
+                        subtitle = "Read every memory page and save a copy on this phone.",
                         command = "hf mfu dump",
                         placementPrompt = "Keep the ${tag.title} tag on the HF (flat) antenna.",
                         isPrimary = !ctx.lastWriteSucceeded && pendingNtag == null
@@ -880,7 +880,7 @@ object TagWorkflowEngine {
                         id = "dump_${tag.family.name}",
                         stepBadge = "Dump",
                         title = "Dump ${tag.family.label} Memory",
-                        subtitle = "Read the tag's memory and save a copy to your Vault.",
+                        subtitle = "Read the tag's memory and save a copy on this phone.",
                         command = dumpCommand
                     )
                 }
@@ -976,7 +976,7 @@ object TagWorkflowEngine {
                     )
                     steps += NextStepAction(
                         id = "phone_mfc_inspect",
-                        stepBadge = "Vault · Offline",
+                        stepBadge = "Saved dump · Offline",
                         title = "Open Dump in Hex / Sector Editor",
                         subtitle = "Inspect, edit UID/keys, diff, or convert `$dump` offline.",
                         command = "hf mf view -f ${quoteArg(dump)}",
@@ -1009,7 +1009,7 @@ object TagWorkflowEngine {
                         id = "phone_ntag_dump",
                         stepBadge = "Phone NFC · Dump",
                         title = "Dump NTAG / Ultralight Pages",
-                        subtitle = "Reads full page map via GET_VERSION + READ and saves to Vault.",
+                        subtitle = "Reads full page map via GET_VERSION + READ and saves a dump.",
                         command = "Phone NFC → NTAG Full Dump",
                         placementPrompt = "Hold the ${tag.title} tag against the back of your phone.",
                         isPrimary = pendingNtag == null,
@@ -1030,7 +1030,7 @@ object TagWorkflowEngine {
                     )
                     steps += NextStepAction(
                         id = "phone_ntag_inspect",
-                        stepBadge = "Vault · Offline",
+                        stepBadge = "Saved dump · Offline",
                         title = "Open Dump in Page Editor",
                         subtitle = "Edit pages, decode NDEF, or export Flipper `.nfc` from `$dump`.",
                         command = "nfc decode -f ${quoteArg(dump)}",
@@ -1056,7 +1056,7 @@ object TagWorkflowEngine {
                     id = "phone_15693_dump",
                     stepBadge = "Phone NFC · Dump",
                     title = "Dump ISO 15693 (NfcV) Blocks",
-                    subtitle = "Reads ICODE / ST25TV / Tag-it system info and memory blocks into Vault.",
+                    subtitle = "Reads ICODE / ST25TV / Tag-it system info and memory blocks into a dump.",
                     command = "Phone NFC → ISO 15693 Dump",
                     placementPrompt = "Hold the ISO 15693 tag against the back of your phone.",
                     isPrimary = true,
@@ -1067,10 +1067,10 @@ object TagWorkflowEngine {
                 if (dump != null) {
                     steps += NextStepAction(
                         id = "phone_generic_inspect",
-                        stepBadge = "Vault · Offline",
+                        stepBadge = "Saved dump · Offline",
                         title = "Inspect Saved Dump",
                         subtitle = "Open `$dump` in the offline Dump Editor.",
-                        command = "Vault → $dump",
+                        command = "Dumps and keys → $dump",
                         isPrimary = true,
                         phoneNfcKind = PhoneNfcStepKind.OPEN_VAULT_DUMP,
                         fileArg = dump

@@ -130,7 +130,7 @@ object AutopwnHudParser {
             // checked in this order since "static nested" and "hardnested" also contain "nested"
             val (rank, label, detail) = when {
                 "dictionary" in mode -> Triple(
-                    RANK_CHECK, "Stage 1 · Fast Key Check", "Testing personal + Vault + default dictionary keys"
+                    RANK_CHECK, "Stage 1 · Fast Key Check", "Testing personal + saved + default dictionary keys"
                 )
                 "darkside" in mode -> Triple(
                     RANK_ATTACK, "Stage 2 · Darkside Attack", "Recovering a sector key via the NACK parity oracle"
@@ -158,18 +158,18 @@ object AutopwnHudParser {
         ) {
             next = next.copy(
                 stageLabel = "Stage 1 · Fast Key Check",
-                detail = "Testing personal + Vault + default dictionary keys",
+                detail = "Testing personal + saved + default dictionary keys",
                 rank = RANK_CHECK
             )
         }
 
         if (lower.contains("dumping card content") || lower.contains("downloading card content")) {
-            next = next.copy(stageLabel = "Stage 3 · Dumping Memory", detail = "Saving full binary dump & keys to Vault", rank = RANK_DUMPING)
+            next = next.copy(stageLabel = "Stage 3 · Dumping Memory", detail = "Saving the full binary dump and keys", rank = RANK_DUMPING)
         } else {
             sectorProgressRe.find(clean)?.groupValues?.getOrNull(1)?.let { sec ->
                 next = next.copy(
                     stageLabel = "Stage 3 · Dumping Memory",
-                    detail = "Reading sector $sec into Vault",
+                    detail = "Reading sector $sec",
                     rank = RANK_DUMPING
                 )
             }

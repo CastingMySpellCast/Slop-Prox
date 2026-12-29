@@ -9,7 +9,7 @@ enum class ToolCategory(val title: String) {
     LF("LF / T55xx"),
     SCRIPTS("Trace & Scripts"),
     HARDWARE("Hardware"),
-    VAULT("Vault")
+    VAULT("Dumps and keys")
 }
 
 /** [NR_MAC] is the binary file `hf iclass sim -t 2` saves for `hf iclass loclass`. */

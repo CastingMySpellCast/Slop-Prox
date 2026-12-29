@@ -111,7 +111,7 @@ internal fun WorkspaceInspectorSheet(
         }
         val suffix = (if (edited) "_edited" else "") + (if (source.hidesUnknown(format)) "-partial" else "")
         val saved = onSaveModifiedDump("${entry.file.nameWithoutExtension}$suffix.${format.extension}", data, null)
-        statusMessage = if (saved == null) "Saving failed." else "Saved ${saved.name} to Vault."
+        statusMessage = if (saved == null) "Saving failed." else "Saved ${saved.name} to Dumps and keys."
         if (saved != null) dirty = false
         return saved
     }
@@ -268,7 +268,7 @@ internal fun WorkspaceInspectorSheet(
             if (edited) {
                 Text(
                     "Client commands read the file as it was, without your edits. Save a copy, then open it " +
-                        "from the Vault to use it.",
+                        "from Dumps and keys to use it.",
                     style = typography.labelSmall,
                     color = colorScheme.onSurfaceVariant
                 )
@@ -351,7 +351,7 @@ internal fun WorkspaceInspectorSheet(
                 ) {
                     Column(Modifier.padding(10.dp)) {
                         Text(
-                            "Unsaved dump edits — the original stays as it is; save a new copy in Vault",
+                            "Unsaved dump edits — the original stays as it is; save them as a new copy",
                             style = typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = colorScheme.onPrimaryContainer
@@ -551,7 +551,7 @@ internal fun WorkspaceInspectorSheet(
             text = {
                 Text(
                     if (entry.isDirectory) "The folder and everything in it is removed. This cannot be undone."
-                    else "The file is removed from the Vault. This cannot be undone."
+                    else "The file is removed from this phone. This cannot be undone."
                 )
             },
             confirmButton = {

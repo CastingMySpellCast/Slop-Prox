@@ -240,7 +240,7 @@ internal fun KnownVaultCardBanner(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
-                "Already in Vault · UID ${known.uidCompact}",
+                "Already saved · UID ${known.uidCompact}",
                 style = typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = colorScheme.onTertiaryContainer
