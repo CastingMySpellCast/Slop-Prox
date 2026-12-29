@@ -13,6 +13,8 @@ class PocketApplication : Application() {
         super.onCreate()
         // before any client runs, so nothing is in use
         dev.proxmark.pocket.plot.clearPictureCaches(this)
+        dev.proxmark.pocket.tools.VaultActions.clientDirectory =
+            dev.proxmark.pocket.nativebridge.Pm3Resources.pm3Dir(this)
     }
 
     val sessionController: SessionController by lazy {
