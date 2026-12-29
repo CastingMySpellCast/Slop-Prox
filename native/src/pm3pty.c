@@ -21,6 +21,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //-----------------------------------------------------------------------------
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -30,6 +31,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -175,7 +177,80 @@ static int client_shortcut(int argc, char **argv) {
     return 127;
 }
 
+struct listed {
+    char *path;
+    struct timespec when;
+};
+
+static int newest_first(const void *a, const void *b) {
+    const struct timespec *x = &((const struct listed *)a)->when;
+    const struct timespec *y = &((const struct listed *)b)->when;
+    if (x->tv_sec != y->tv_sec) {
+        return x->tv_sec < y->tv_sec ? 1 : -1;
+    }
+    return x->tv_nsec < y->tv_nsec ? 1 : (x->tv_nsec > y->tv_nsec ? -1 : 0);
+}
+
+// `dir /b`, as Windows answers it with /o-d: the full path of each file, newest first
+static int list_paths(const char *directory) {
+    DIR *open_dir = opendir(directory);
+    if (open_dir == NULL) {
+        perror("dir");
+        return 1;
+    }
+    struct listed *files = NULL;
+    size_t count = 0, room = 0;
+    const char *slash = directory[0] != '\0' && directory[strlen(directory) - 1] == '/' ? "" : "/";
+    struct dirent *entry;
+    while ((entry = readdir(open_dir)) != NULL) {
+        char path[PATH_MAX];
+        struct stat info;
+        if (snprintf(path, sizeof(path), "%s%s%s", directory, slash, entry->d_name) >= (int)sizeof(path)
+                || stat(path, &info) != 0 || !S_ISREG(info.st_mode)) {
+            continue;
+        }
+        if (count == room) {
+            room = room ? room * 2 : 64;
+            struct listed *more = realloc(files, room * sizeof(*files));
+            if (more == NULL) {
+                break;
+            }
+            files = more;
+        }
+        files[count].path = strdup(path);
+        files[count].when = info.st_mtim;
+        if (files[count].path != NULL) {
+            count++;
+        }
+    }
+    closedir(open_dir);
+    if (count > 0) {
+        qsort(files, count, sizeof(*files), newest_first);
+    }
+    for (size_t i = 0; i < count; i++) {
+        puts(files[i].path);
+        free(files[i].path);
+    }
+    free(files);
+    return count > 0 ? 0 : 1;
+}
+
 static int dir_shortcut(int argc, char **argv) {
+    // the bare listing some scripts ask for, the other switches say no more than it does
+    int bare = 0;
+    const char *directory = ".";
+    for (int i = 1; i < argc; i++) {
+        struct stat info;
+        if (strcmp(argv[i], "/b") == 0 || strncmp(argv[i], "/b/", 3) == 0) {
+            bare = 1;
+        } else if (stat(argv[i], &info) == 0 && S_ISDIR(info.st_mode)) {
+            directory = argv[i];
+        }
+    }
+    if (bare) {
+        return list_paths(directory);
+    }
+
     char **args = calloc((size_t)argc + 2, sizeof(char *));
     if (args == NULL) {
         return 127;

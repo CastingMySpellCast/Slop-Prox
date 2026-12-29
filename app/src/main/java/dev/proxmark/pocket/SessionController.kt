@@ -555,11 +555,10 @@ class SessionController(
             is Pm3Event.Plot -> when (event.action) {
                 "show" -> {
                     // a scan that finds nothing and the antenna test plot on the way; nobody asked
-                    val scanning = activeCommandLabel?.let { label ->
-                        val running = (runningCommand ?: label).trim().lowercase()
-                        running.startsWith("auto") || running.startsWith("hw tune")
-                    }
-                    if (scanning ?: (progress != null)) refreshPlot() else {
+                    val scanning = activeCommandLabel?.let { (runningCommand ?: it).trim().startsWith("auto") }
+                    // the antenna test's sweep is not fetched at all: it would take the card's trace's place
+                    if (scanning == null && progress != null) return
+                    if (scanning == true) refreshPlot() else {
                         showWaveformPlot = true
                         plot.onClientShow()
                         refreshPlot()
@@ -963,7 +962,8 @@ class SessionController(
         if (hardwareConnected || waiting != null || flashing || (activeCommandLabel != null && !demo)) {
             val title = if (flashing) firmware.title ?: "Flashing Proxmark firmware"
             else "$deviceName ($linkLabel)"
-            val running = activeCommandLabel?.takeUnless { flashing }
+            // the lock screen shows this, so no keys, passwords or passport data
+            val running = activeCommandLabel?.takeUnless { flashing }?.let { commandName(runningCommand ?: it) }
             val detail = running?.let { if (cancelRequested) "Stopping: $it" else "Running: $it" }
                 ?: "The flasher has a question. Open the app to answer.".takeIf { flashing && firmware.waitingForEnter }
                 ?: waiting?.let { "Waiting for a reader on port ${it.port}" }
@@ -989,6 +989,16 @@ class SessionController(
         } else {
             Pm3ForegroundService.stop(appContext)
         }
+    }
+
+    /** The command in [line] without its arguments. */
+    private fun commandName(line: String): String {
+        val one = line.trim().substringBefore(';').trim()
+        if (one.startsWith("!")) return "a shell program"
+        val words = one.split(Regex("\\s+"))
+        val known = vocabulary.toHashSet()
+        return (words.size downTo 2).map { words.take(it).joinToString(" ") }.firstOrNull { it in known }
+            ?: words.first()
     }
 
     internal suspend fun awaitPendingDisconnect() {
@@ -1017,6 +1027,7 @@ class SessionController(
     }
 
     fun connectClassic(device: Peer, onLog: (String) -> Unit = {}) {
+        cancelListen()
         if (busy || connected) return
         probeJob?.cancel()
         newAttempt()
@@ -1063,6 +1074,7 @@ class SessionController(
 
     /** [baudRate] is the UART speed for a serial adapter; a Proxmark's own port ignores it. */
     fun connectUsb(reader: UsbReaderDevice, onLog: (String) -> Unit = {}, baudRate: Int = UsbAdapters.DEFAULT_BAUD) {
+        cancelListen()
         if (busy || connected) return
         probeJob?.cancel()
         newAttempt()
@@ -1116,6 +1128,7 @@ class SessionController(
     }
 
     fun connectBle(device: BleDeviceInfo, onLog: (String) -> Unit = {}) {
+        cancelListen()
         if (busy || connected) return
         probeJob?.cancel()
         newAttempt()
@@ -1161,6 +1174,7 @@ class SessionController(
         connectNetwork(NetworkEndpoint(NetworkProtocol.TCP, host, portNum), onLog)
 
     fun connectNetwork(endpoint: NetworkEndpoint, onLog: (String) -> Unit = {}) {
+        cancelListen()
         if (busy || connected) return
         probeJob?.cancel()
         newAttempt()
@@ -2278,6 +2292,21 @@ class SessionController(
         return ReaderRoute.Tcp(endpoint.host, endpoint.port)
     }
 
+    /**
+     * The wireless reader a job for the reader in use would go to although none is connected, or null
+     * when it would go to USB. [attempt] is the job's source or one-shot operation.
+     */
+    fun wirelessCurrentReader(attempt: Any?): String? {
+        if (demo || hardwareConnected) return null
+        if (UsbSerialFinder.connectedDevices(appContext).any { it.isKnownProxmark }) return null
+        refusedReader?.let { return it.label }
+        return when (val route = failedRoute?.takeIf { it.first == attempt }?.second) {
+            is ReaderRoute.Tcp -> "${route.host}:${route.port}"
+            is ReaderRoute.Wireless -> route.address ?: "the last wireless reader"
+            else -> null
+        }
+    }
+
     @Throws(IOException::class)
     private fun readerRoute(target: FirmwareTarget, tcpHost: String, tcpPort: Int, attempt: Any?): ReaderRoute {
         if (demo) return ReaderRoute.Demo
@@ -2414,7 +2443,7 @@ class SessionController(
     ) {
         if (busy) return
         probeJob?.cancel()
-        firmware.start(title, oneShot, job, operation)
+        firmware.start(title, oneShot, job, operation, target)
         firmwareStopped = false
         readerJobs++
         appendFirmware("\u001B[1;33m[flash]\u001B[0m $intro\n")

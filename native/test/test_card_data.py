@@ -25,6 +25,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -83,6 +84,7 @@ class Chip(core.Card):
     uid = bytes.fromhex("08123456")
     atqa = (0x04, 0x00)
     sak = 0x20
+    odd_read = True
 
     def __init__(self, files):
         self.files = files
@@ -99,8 +101,14 @@ class Chip(core.Card):
             self.selected = self.files[file_id]
             return b"\x90\x00"
         if ins == 0xB0:
+            if p1 & 0x80:  # a short file identifier, not a high offset
+                return b"\x6a\x82"
             offset = p1 << 8 | p2
             return self.selected[offset:offset + (command[-1] or 256)] + b"\x90\x00"
+        if ins == 0xB1 and self.odd_read:
+            offset = int.from_bytes(command[7:5 + command[4]], "big")  # DO'54'
+            data = self.selected[offset:offset + command[-1] - 2]
+            return bytes([0x53, len(data)]) + data + b"\x90\x00"
         return b"\x6d\x00"
 
 
@@ -322,6 +330,13 @@ class UltralightWrites(Base):
                                                               for i, page in enumerate(tag.pages)))
 
     def run_on(self, tag, command):
+        def no_back_door(dev, packet):  # wipe asks for a magic tag's first
+            dev.reply(packet.cmd, status="PM3_ECARDEXCHANGE")
+
+        number = core.C["CMD_HF_MIFARE_READBL_EX"]
+        self.assertNotIn(number, core.HANDLERS)
+        core.HANDLERS[number] = no_back_door
+        self.addCleanup(core.HANDLERS.pop, number)
         code, output, _ = self.client("-p", serve_card(self, tag), "-c", command)
         self.assertSurvived(code, output)
         return output
@@ -422,8 +437,15 @@ class LiveChip(Base):
         content = tlv(0x6D, bytes(range(256)) * 273 + bytes(MAX_FILE - 5 - 256 * 273))
         self.assertEqual(len(content), MAX_FILE)
         self.emrtd("dump", {COM: ef_com([0x6D]), DG13: content, SOD: ef_sod()})
-        # the chip is read with 16 bit offsets, past them it repeats the start
-        self.assertEqual(len(self.saved("EF_DG13.bin")), MAX_FILE)
+        # the last part of it lies past what READ BINARY B0 can address
+        self.assertEqual(self.saved("EF_DG13.bin"), content)
+
+    def test_a_chip_without_the_long_offset_read_saves_no_broken_file(self):
+        content = tlv(0x6D, bytes(range(256)) * 160)
+        with unittest.mock.patch.object(Chip, "odd_read", False):
+            output = self.emrtd("dump", {COM: ef_com([0x6D]), DG13: content, SOD: ef_sod()})
+        self.assertIn("Failed to read", output)
+        self.assertIsNone(self.saved("EF_DG13.bin"))
 
     def test_sod_declaring_more_than_it_holds(self):
         sod = tlv(0x77, b"\x30\x03abc", length=0x20000)
@@ -653,6 +675,24 @@ class Jpeg2000(Base):
                 self.assertEqual(len(pictures), 1, output)
                 self.assertEqual(struct.unpack_from("<ii", pictures[0].read_bytes(), 18), (240, -320)
                                  if struct.unpack_from("<i", pictures[0].read_bytes(), 22)[0] < 0 else (240, 320))
+
+    def test_the_picture_is_the_right_way_round_and_in_its_colours(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow is needed to make a real image")
+        image = Image.new("RGB", (64, 64), (255, 255, 255))
+        corners = {(0, 0): (255, 0, 0), (32, 0): (0, 255, 0), (0, 32): (0, 0, 255)}
+        for (x, y), colour in corners.items():
+            image.paste(colour, (x, y, x + 32, y + 32))
+        image.save(self.home / "corners.jp2")
+        output, _, pictures = self.decode((self.home / "corners.jp2").read_bytes())
+        self.assertEqual(len(pictures), 1, output)
+        with Image.open(pictures[0]) as shown:
+            shown = shown.convert("RGB")
+            for (x, y), colour in {**corners, (32, 32): (255, 255, 255)}.items():
+                got = shown.getpixel((x + 16, y + 16))
+                self.assertTrue(all(abs(a - b) < 8 for a, b in zip(got, colour)), f"at {x},{y}: {got}")
 
     def test_bombs_are_refused_before_decoding(self):
         small = siz(16, 16)
@@ -954,6 +994,40 @@ class CardWipeTool(Base):
         self.assertIn("Block 0: Success", result.stdout, result.stderr)
         self.assertIn("Block 3: Success", result.stdout, result.stderr)
         self.assertEqual(2, len((self.home / "commands").read_text().splitlines()))
+
+
+class TearOff(Base):
+    def test_the_em4x05_script_writes_without_a_password_and_disarms(self):
+        seen = []
+
+        def tearoff(dev, packet):
+            _, _, on, off = struct.unpack_from("<Hb??", packet.data)
+            seen.append("on" if on else "off" if off else "delay")
+            dev.reply(packet.cmd)
+
+        def write(dev, packet):
+            seen.append("write")
+            dev.reply(packet.cmd)
+
+        def read(dev, packet):
+            # no tag: the script gives up here, with the hook it armed
+            dev.reply(packet.cmd, status="PM3_ENODATA")
+
+        port = serve(self, {"CMD_SET_TEAROFF": tearoff, "CMD_LF_EM4X_WRITEWORD": write,
+                            "CMD_LF_EM4X_READWORD": read})
+        code, output, _ = self.client("-p", port, "-c", "script run lf_em_tearoff -s 200 -e 300")
+        self.assertSurvived(code, output)
+        self.assertIn("write", seen, output[-2000:])
+        self.assertIn("on", seen, output[-2000:])
+        self.assertEqual("off", seen[-1], f"{seen}")
+
+
+class OnlineCases(unittest.TestCase):
+    def test_the_cases_of_online_py_load(self):
+        here = str(ROOT / "native/test")
+        result = subprocess.run([sys.executable, "-B", "-c", "import online_cases"], cwd=here,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(0, result.returncode, result.stderr[-1500:])
 
 
 class Fixes(Base):

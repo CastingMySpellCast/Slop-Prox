@@ -1,0 +1,149 @@
+lf_em_tearoff(_protect): without a password leave the option out (an empty one is
+refused), and turn the tear-off hook off however the script ends
+
+diff --git a/client/luascripts/lf_em_tearoff.lua b/client/luascripts/lf_em_tearoff.lua
+index c26979d..e3aceda 100644
+--- a/client/luascripts/lf_em_tearoff.lua
++++ b/client/luascripts/lf_em_tearoff.lua
+@@ -25,6 +25,17 @@ arguments = [[
+     end
+ ]]
+ 
++local armed = false
++
++-- the client takes no empty password, so without one the option is left out
++local function write_cmd(addr, data, password)
++    local cmd = ('lf em 4x05 write --addr %s --data %s'):format(addr, data)
++    if password ~= '' then
++        cmd = cmd..' --pwd '..password
++    end
++    return cmd
++end
++
+ ---
+ -- This is only meant to be used when errors occur
+ local function oops(err)
+@@ -100,7 +111,7 @@ local function main(args)
+ 
+     print('Starting EM4x05 tear off')
+     print('target addr', addr)
+-    if password then
++    if password ~= '' then
+         print('target pwd', password)
+     end
+     print('target stepping', n)
+@@ -114,10 +125,8 @@ local function main(args)
+     local set_tearoff_delay = 'hw tearoff --delay %d'
+     local enable_tearoff = 'hw tearoff --on'
+ 
+-    local wr_template = 'lf em 4x05 write --addr %s --data %s --pwd %s'
+-
+     -- init addr to value
+-    core.console(wr_template:format(addr, wr_value, password))
++    core.console(write_cmd(addr, wr_value, password))
+ 
+     if sd == ed then
+        ed = n
+@@ -136,15 +145,16 @@ local function main(args)
+ 
+         -- reset addr to known value, if not locked into.
+         if n ~= 0 then
+-        c = wr_template:format(addr, wr_value, password)
++        c = write_cmd(addr, wr_value, password)
+         core.console(c)
+         end
+ 
+         local c = set_tearoff_delay:format(step)
+         core.console(c);
++        armed = true
+         core.console(enable_tearoff)
+ 
+-        c = wr_template:format(addr, wr_value, password)
++        c = write_cmd(addr, wr_value, password)
+         core.console(c)
+ 
+         local word, err =  core.em4x05_read(addr, password)
+@@ -173,4 +183,10 @@ In the future, we may implement so that scripts are invoked directly
+ into a 'main' function, instead of being executed blindly. For future
+ compatibility, I have done so, but I invoke my main from here.
+ --]]
+-main(args)
++-- the tear-off hook stays on until something trips it, so turn it off however the script ends:
++-- left on, it would cut the next card operation
++local ok, err = pcall(main, args)
++if armed then
++    core.console('hw tearoff --off')
++end
++if not ok then error(err, 0) end
+diff --git a/client/luascripts/lf_em_tearoff_protect.lua b/client/luascripts/lf_em_tearoff_protect.lua
+index ce4c172..f3d14e8 100644
+--- a/client/luascripts/lf_em_tearoff_protect.lua
++++ b/client/luascripts/lf_em_tearoff_protect.lua
+@@ -37,7 +37,16 @@ arguments = [[
+ ]]
+ 
+ local set_tearoff_delay = 'hw tearoff --on --delay %d'
+-local wr_template = 'lf em 4x05 write --po -d %s -p %s'
++local armed = false
++
++-- the client takes no empty password, so without one the option is left out
++local function write_cmd(data, password)
++    local cmd = 'lf em 4x05 write --po -d '..data
++    if password ~= '' then
++        cmd = cmd..' -p '..password
++    end
++    return cmd
++end
+ 
+ ---
+ -- This is only meant to be used when errors occur
+@@ -71,7 +80,7 @@ end
+ 
+ local function reset(wr_value, password)
+     print('[=] '..ansicolors.red..'resetting the active lock block'..ansicolors.reset)
+-    core.console(wr_template:format(wr_value, password))
++    core.console(write_cmd(wr_value, password))
+ end
+ 
+ local function main(args)
+@@ -103,6 +112,8 @@ local function main(args)
+         password = ''
+     end
+ 
++    -- the reset below writes it
++    local wr_value = '00000000'
+     local word14, err14 =  core.em4x05_read(14, password)
+     if err14 then
+         return oops(err14)
+@@ -122,7 +133,6 @@ local function main(args)
+         print('Tag already fully unlocked, nothing to do')
+         return nil
+     end
+-    local wr_value = '00000000'
+     local auto = false
+     if n == nil then
+         auto = true
+@@ -199,9 +209,10 @@ local function main(args)
+         core.clearCommandBuffer()
+ 
+         local c = set_tearoff_delay:format(sd)
++        armed = true
+         core.console(c);
+ 
+-        c = wr_template:format(wr_value, password)
++        c = write_cmd(wr_value, password)
+         core.console(c)
+ 
+         word14, err14 =  core.em4x05_read(14, password)
+@@ -327,4 +338,10 @@ In the future, we may implement so that scripts are invoked directly
+ into a 'main' function, instead of being executed blindly. For future
+ compatibility, I have done so, but I invoke my main from here.
+ --]]
+-main(args)
++-- the tear-off hook stays on until something trips it, so turn it off however the script ends:
++-- left on, it would cut the next card operation
++local ok, err = pcall(main, args)
++if armed then
++    core.console('hw tearoff --off')
++end
++if not ok then error(err, 0) end

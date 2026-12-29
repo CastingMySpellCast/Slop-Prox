@@ -103,7 +103,8 @@ async function init() {
   }
   function spin(enabled) {
     spinning = enabled;
-    $('spin').setAttribute('aria-pressed',String(spinning));
+    // Not aria-pressed: the name already changes, and "Pause, pressed" says the opposite.
+    $('spin').classList.toggle('on',spinning);
     $('spin').querySelector('use').setAttribute('href',spinning ? '#pause' : '#rotate');
     $('spin').querySelector('span').textContent = spinning ? 'Pause' : 'Spin';
     if (enabled) requestDraw();
@@ -177,7 +178,7 @@ async function init() {
     Array.from($('choices').children).forEach((button,i)=>
       button.setAttribute('aria-pressed',String(i === state.board)));
     if ($('parts').dataset.config !== state.board+'-'+state.shark) {
-      $('parts').replaceChildren();
+      $('parts').textContent = '';
       $('parts').dataset.config = state.board+'-'+state.shark;
       for (const [id,label] of list) {
         const button = document.createElement('button');

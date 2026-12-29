@@ -52,7 +52,10 @@ object DumpIntelligence {
             DumpKind.MIFARE_CLASSIC -> DumpInspector.inspectBytes(bytes)?.let { analyzeMifareClassic(bytes, it, dump.unknown) }
             DumpKind.MIFARE_ULTRALIGHT -> {
                 val pages = DumpInterop.stripIcemanMfuHeaderIfPresent(bytes)
-                DumpInspector.inspectNtagBytes(pages, anySize = true)?.let { analyzeNtag(pages, it, dump.unknown) }
+                // a phone read that stopped early is a shorter file, with nothing in it to mark the rest
+                DumpInspector.inspectNtagBytes(pages, anySize = true)?.let {
+                    analyzeNtag(pages, it, dump.unknown, cutShort = "-partial" in file.name)
+                }
             }
             else -> null
         }
@@ -239,18 +242,25 @@ object DumpIntelligence {
         )
     }
 
-    private fun analyzeNtag(raw: ByteArray, ntag: NtagDumpSummary, unknown: Set<Int> = emptySet()): DumpIntelReport {
+    private fun analyzeNtag(
+        raw: ByteArray,
+        ntag: NtagDumpSummary,
+        unknown: Set<Int> = emptySet(),
+        cutShort: Boolean = false
+    ): DumpIntelReport {
         val totalPages = ntag.pageCount
         val hasNdefTlv = raw.size >= 20 && raw[16] == 0x03.toByte()
         val hasStaticLock = raw.size >= 12 && ((raw[10].toInt() and 0xFF) != 0 || (raw[11].toInt() and 0xFF) != 0)
         val strings = extractPrintableStrings(raw, skipSectorTrailers = false, mfc = null)
 
-        val cloneRec = if (unknown.isNotEmpty()) {
+        val cloneRec = if (unknown.isNotEmpty() || cutShort) {
             "Not all of this tag was read, so a copy would be incomplete. Read it again, with its password if it has one."
         } else if (hasStaticLock) {
-            "Static lock bytes are set on original — write user pages to a blank NTAG21x (Phone NFC or `hf mfu restore`) without copying lock/config pages."
+            "Static lock bits are set on this tag, which makes parts of it read-only. Copy only its contents onto a " +
+                "blank NTAG sticker, not its lock or settings pages."
         } else {
-            "Clean $totalPages-page NTAG/Ultralight image — write directly via Phone NFC or Proxmark `hf mfu restore`, or emulate with `hf mfu eload; hf mfu sim`."
+            "All $totalPages pages are here. It can be copied onto a blank NTAG sticker with the phone or the " +
+                "Proxmark, or the Proxmark can act as this tag."
         }
 
         val findings = buildList {

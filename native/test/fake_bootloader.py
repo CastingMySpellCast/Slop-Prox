@@ -106,6 +106,7 @@ class Profile:
         self.drop_write = 0         # the cable is pulled when this packet arrives
         self.drop_down_ms = 1500    # ... and plugged back after this long
         self.corrupt_write = 0      # a byte of this packet lands wrong in flash
+        self.late_write_error = 0   # ACKed, then programming fails: told on the next command
         self.nack_start = False     # CMD_START_FLASH is refused
         # Proxmark5 extras
         self.bwm = False            # firmware built with BWM
@@ -527,15 +528,32 @@ class Reader:
             # AT91 MC_FSR: lock error, lock bits above
             self._send_old(conn, CMD_NACK, 0x00010004 if p.chip == "at91" else 1)
             return
-        if len(self.unit_buffer) + len(data) > 4096:
+        placed = p.bwm_bootrom and p.chip == "at32"
+        if not placed and len(self.unit_buffer) + len(data) > 4096:
             self.unit_buffer = bytearray()
             self._send_old(conn, CMD_NACK, 0, PM3_EOVFLOW)
             return
         chunk = bytearray(data)
         if p.corrupt_write == n:
             chunk[7] ^= 0x40
-        self.unit_buffer += chunk
-        units = len(self.unit_buffer) // self.unit
+        if placed:
+            # a BWM bootrom puts the packet at its offset and programs the unit once all of it is in
+            if offset_arg % len(chunk) or offset_arg + len(chunk) > self.unit:
+                self._send_old(conn, CMD_NACK, 0, PM3_EINVARG)
+                return
+            if not self.unit_buffer or self.unit_address != address:
+                self.unit_buffer, self.unit_address = bytearray(self.unit), address
+                self.unit_have = set()
+            self.unit_buffer[offset_arg:offset_arg + len(chunk)] = chunk
+            self.unit_have.add(offset_arg)
+            units = len(self.unit_have) * len(chunk) // self.unit
+        else:
+            # other bootroms append and ignore the offset, a wrong one is a client bug all the same
+            # (0xFF, 0x1FD) are the iCopy-X client's constants in the same two arguments
+            if (magic, offset_arg) != (0xFF, 0x1FD) and offset_arg != len(self.unit_buffer):
+                self.event("wrong_offset", write=n, offset=offset_arg, expected=len(self.unit_buffer))
+            self.unit_buffer += chunk
+            units = len(self.unit_buffer) // self.unit
         for i in range(units):
             where = address + i * self.unit
             if where + self.unit - 1 >= self.end_addr or where < self.start_addr:
@@ -550,6 +568,8 @@ class Reader:
             self.pages.append((where, self.unlocked))
         del self.unit_buffer[:units * self.unit]
         self.event("write", write=n, address=address)
+        if p.late_write_error == n:
+            self.write_error = 0x00010004 if p.chip == "at91" else 1
         if p.silent_write == n:
             return
         self._send_old(conn, CMD_ACK, address)

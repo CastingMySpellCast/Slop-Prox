@@ -379,9 +379,17 @@ internal fun KeyDictionaryEditorSheet(
                 // autopwn takes MIFARE Classic keys only
                 if (parsed.keys.any { it.length == 12 }) {
                     FilledTonalButton(onClick = onUseWithAutopwn) {
-                        Text("Autopwn", fontSize = 12.sp)
+                        Text("Autopwn card", fontSize = 12.sp)
                     }
                 }
+            }
+
+            if (parsed.keys.any { it.length == 12 }) {
+                Text(
+                    "Autopwn card reads the MIFARE Classic card on the antenna, trying these keys first.",
+                    style = typography.labelSmall,
+                    color = colorScheme.onSurfaceVariant
+                )
             }
 
             OutlinedTextField(

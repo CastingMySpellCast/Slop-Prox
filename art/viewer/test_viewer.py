@@ -116,6 +116,43 @@ def keyboard_stays_visible(page):
     page.set_viewport_size({"width": 390, "height": 810})
 
 
+def small_things(browser):
+    """A finger that wobbles, a split screen, a screen reader and an old WebView."""
+    for old in [False, True]:
+        page = browser.new_page(viewport={"width": 390, "height": 810}, is_mobile=True,
+                                has_touch=True, reduced_motion="reduce")
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        if old:  # WebView before 86
+            page.add_init_script("delete Element.prototype.replaceChildren")
+        page.route("**/*", lambda route: route.fulfill(
+            path=ASSETS / urlsplit(route.request.url).path.rsplit("/", 1)[-1],
+            content_type=MIME[urlsplit(route.request.url).path.rsplit("/", 1)[-1]]))
+        page.goto(ORIGIN + "index.html")
+        page.locator("body[data-ready]").wait_for()
+        assert page.locator("body").get_attribute("data-ready") == "1", errors
+        page.locator("#shark").click()
+        page.locator("#shark").click()
+        assert not errors, errors
+        if not old:
+            session = page.context.new_cdp_session(page)
+            box = page.locator("#model").bounding_box()
+            x, y = box["x"] + 105, box["y"] + 170
+            for kind, points in [("touchStart", [(x, y)]), ("touchMove", [(x + 6, y + 2)]), ("touchEnd", [])]:
+                session.send("Input.dispatchTouchEvent", {"type": kind,
+                             "touchPoints": [{"x": a, "y": b, "id": 0} for a, b in points]})
+            page.locator("#selection").wait_for(timeout=3000)
+            page.locator("#spin").click()
+            assert page.locator("#spin").inner_text() == "Pause"
+            assert page.locator("#spin").get_attribute("aria-pressed") is None
+            page.locator("#spin").click()
+            page.set_viewport_size({"width": 390, "height": 400})  # split screen
+            page.wait_for_timeout(200)
+            height = page.locator("#stage").bounding_box()["height"]
+            assert height <= 250, f"the stage takes {height} of 400, nothing is left to swipe on"
+        page.close()
+
+
 def verify(browser, standalone=None, failure=None):
     page = browser.new_page(viewport={"width": 390, "height": 810}, is_mobile=True,
                             has_touch=True, reduced_motion="reduce")
@@ -321,6 +358,8 @@ if __name__ == "__main__":
         verify(browser, failure="webgl")
         verify(browser, failure="model")
         print("Offline parts guide and retry passed", flush=True)
+        small_things(browser)
+        print("Wobbly taps, split screen, spin name and old WebView passed", flush=True)
         if len(sys.argv) > 1:
             verify(browser, sys.argv[1])
         browser.close()
