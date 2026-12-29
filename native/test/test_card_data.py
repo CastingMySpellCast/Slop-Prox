@@ -634,6 +634,40 @@ class Files(Base):
         self.assertSurvived(code, output)
         self.assertIn("larger than available memory", output)
 
+    def test_a_dump_that_holds_more_than_the_command_takes(self):
+        big = b'{"FileType":"15693","raw":"' + b"AB" * 2000 + b'"}'
+        for command in ["lf hitag view", "lf paxton view", "hf xerox view"]:
+            self.assertIn("expected at most", self.view(command, "d.json", big), command)
+        iso15 = (b"Filetype: Flipper NFC device\nVersion: 4\nDevice type: ISO15693-3\nBlock Count: 64\nBlock Size: 04\n"
+                 b"Data Content: " + b"AA " * 256 + b"\n")
+        self.assertIn("expected at most", self.view("hf fudan view", "d.nfc", iso15))
+        pages = b"Filetype: Flipper NFC device\nVersion: 4\nDevice type: NTAG/Ultralight\nSignature: "
+        pages += b"11 " * 32 + b"\nMifare version: " + b"04 " * 8 + b"\nPage 0: 11 22 33 44\n"
+        for command in ["lf paxton view", "lf t55xx view", "lf hitag view"]:
+            self.view(command, "d.nfc", pages)
+
+    def test_a_file_of_another_kind_is_no_desfire_image(self):
+        raw = b'{"FileType":"raw","raw":"' + b"41" * 4096 + b'"}'
+        self.assertNotIn("Applications", self.view("hf mfdes view", "d.json", raw))
+
+    def test_ndef_from_a_short_dump_that_is_no_ultralight(self):
+        self.view("nfc decode", "d.bin", bytes(range(1, 61)))
+
+    def test_a_cut_loclass_file(self):
+        for size in (1, 25):
+            self.view("hf iclass loclass", "d.bin", bytes(range(size)))
+
+    def test_demodulating_very_few_or_very_many_samples(self):
+        for samples in (0, 1, 5, 19):
+            (self.home / "few.pm3").write_bytes(b"".join(b"%d\n" % (60 if i % 2 else -60) for i in range(samples)))
+            code, output, _ = self.client("-c", "data load -f few.pm3; lf indala altdemod; data rawdemod --fs; "
+                                                "data rawdemod --am -s; data rawdemod --nr; data detectclock --fsk")
+            self.assertSurvived(code, output)
+        # more raw bits than lf indala altdemod has room for
+        (self.home / "long.pm3").write_text("127\n-127\n" + "0\n" * 150000 + "-127\n127\n" + "0\n" * 100)
+        code, output, _ = self.client("-c", "data load -f long.pm3; lf indala altdemod")
+        self.assertSurvived(code, output)
+
 
 class Fixes(Base):
     """Card bytes and option values the client used to mishandle."""
@@ -689,6 +723,10 @@ class Fixes(Base):
                                    "rem still-there")
         self.assertIn("BUFFER_IS_FULL", output)
         self.assertIn("remark: still-there", output)
+
+    def test_the_checksum_mask_is_read_before_it_is_freed(self):
+        output = self.run_commands("analyse chksum -d 137AF00A0A0D -m FF")
+        self.assertIn("0x61", output)
 
     def test_bin_pack_wraps_negative_numbers(self):
         script = self.home / "pack.lua"

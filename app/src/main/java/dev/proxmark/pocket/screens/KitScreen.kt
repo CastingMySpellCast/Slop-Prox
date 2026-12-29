@@ -53,6 +53,7 @@ fun KitScreen() {
         }
     }
     SwitchRow("SwitchRow", "detail", on, R.drawable.ic_tune) { on = it }
+        CheckRow("CheckRow", on, { on = it }, Modifier.padding(horizontal = Space.edge))
 
     Body {
         SectionTitle("Messages")

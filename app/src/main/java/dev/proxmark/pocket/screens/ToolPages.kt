@@ -8,6 +8,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -73,7 +74,9 @@ fun ColumnScope.VaultScreen(app: AppScope) = Framed {
 @Composable
 fun ColumnScope.TerminalScreen(app: AppScope) = Framed {
     // On a wide, short screen, or with several cards open above it, the console keeps a usable height.
-    FillOrScroll(min = 160.dp) {
+    // Tall screens can scroll a little further for a console that shows more than a line of output.
+    val tall = LocalConfiguration.current.screenHeightDp >= 600
+    FillOrScroll(min = if (tall) 230.dp else 160.dp) {
         Commands(app.model, app.connect, app.shareText, console = Modifier.layoutId(Fill))
     }
 }

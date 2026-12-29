@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import android.os.Build
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -58,7 +59,7 @@ fun DevicePicker(
             when (model.pickerTab) {
                 PickerTab.CLASSIC -> ClassicPickerBody(model, bluetooth, permissions, requestBluetoothPermission)
                 PickerTab.USB -> UsbPickerBody(model, connectUsb)
-                PickerTab.BLE -> BlePickerBody(model, bluetooth, requestBleScanPermission)
+                PickerTab.BLE -> BlePickerBody(model, bluetooth, permissions, requestBleScanPermission)
                 PickerTab.TCP -> TcpPickerBody(model)
             }
         }
@@ -212,17 +213,25 @@ private fun ColumnScope.UsbPickerBody(
 private fun ColumnScope.BlePickerBody(
     model: PocketModel,
     bluetooth: () -> Unit,
+    permissions: () -> Unit,
     requestBleScanPermission: () -> Unit
 ) {
     Text("Bluetooth LE (Proxmark5 BWM)", style = typography.titleMedium, fontWeight = FontWeight.SemiBold)
     Text(
-        "Scan for Proxmark5 BWM or BLE UART adapters nearby. Android 12+ scans without location access.",
+        "Scan for Proxmark5 BWM or BLE UART adapters nearby. " +
+            // before Android 12 a BLE scan counts as locating the phone, and finds nothing with Location off
+            if (Build.VERSION.SDK_INT >= 31) "No location access is needed."
+            else "This Android version only allows it with the Location permission and Location switched on.",
         Modifier.padding(top = 6.dp, bottom = 14.dp),
         style = typography.bodyMedium,
         color = colorScheme.onSurfaceVariant
     )
     if (!model.bleScanPermitted()) {
         Action("Allow Bluetooth scan", R.drawable.ic_bluetooth, requestBleScanPermission)
+        // after two refusals Android no longer asks, and the button above does nothing
+        TextButton(onClick = permissions, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+            Text("App permissions")
+        }
         return
     }
     if (model.bleScanning) {

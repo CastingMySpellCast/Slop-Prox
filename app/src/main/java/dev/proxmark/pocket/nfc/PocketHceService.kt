@@ -56,6 +56,8 @@ object PocketHceEngine {
         private set
 
     fun configureAndStart(kind: NdefDraftKind, primary: String, secondary: String = "") {
+        // A reader would refuse a file longer than the capability container allows.
+        if (PhoneNfcProtocol.emulationProblem(kind, primary, secondary) != null) return
         val msg = PhoneNfcProtocol.buildNdefMessageBytes(kind, primary, secondary)
         ndefFileBytes = buildNdefFile(msg)
         this.kind = kind

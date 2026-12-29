@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -429,14 +430,16 @@ private fun FieldTopBar(
                 ) {
                     Box(Modifier.size(8.dp).background(dotColor, CircleShape))
                     Spacer(Modifier.width(7.dp))
+                    CappedTextScale(1.3f) {
                     Text(
                         statusText,
                         style = typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    }
                     if (model.connected && (tel.lf125Mv != null || tel.hfMv != null)) {
                         val vText = listOfNotNull(
                             tel.lf125Mv?.let { "LF%.0fV".format(it / 1000.0) },
@@ -458,7 +461,7 @@ private fun FieldTopBar(
             ) {
                 Text("Full UI", style = typography.labelMedium, fontWeight = FontWeight.SemiBold)
             }
-            IconButton(onClick = onOpenSettings, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = onOpenSettings) {
                 Symbol(R.drawable.ic_settings, "Settings", modifier = Modifier.size(20.dp))
             }
         }
@@ -793,7 +796,7 @@ private fun FieldStepCard(
                     modifier = Modifier.weight(1f)
                 )
                 if (step.phoneNfcKind == null) {
-                    IconButton(onClick = onEdit, modifier = Modifier.size(28.dp)) {
+                    IconButton(onClick = onEdit) {
                         Symbol(
                             R.drawable.ic_commands,
                             "Edit in terminal",
@@ -927,6 +930,8 @@ private fun FieldThumbDock(
     onOpenVault: () -> Unit,
     onOpenTerminal: () -> Unit
 ) {
+    // the dock has a fixed place at the bottom, so its labels stop growing before they break apart
+    CappedTextScale(1.3f) {
     Surface(
         color = colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = extras.cardBorderAlpha * 0.8f))
@@ -955,42 +960,42 @@ private fun FieldThumbDock(
                     Button(
                         onClick = { model.runTerminalCommand("auto", switchToTerminal = false) },
                         enabled = !model.busy,
-                        modifier = Modifier.weight(1.7f).height(52.dp),
+                        modifier = Modifier.weight(1.7f).heightIn(min = 52.dp),
                         shape = RoundedCornerShape(14.dp)
                     ) {
                         Symbol(R.drawable.ic_sensors, modifier = Modifier.size(19.dp))
                         Spacer(Modifier.width(7.dp))
-                        Text("SCAN AUTO", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("SCAN AUTO", fontWeight = FontWeight.Bold, fontSize = 15.sp, textAlign = TextAlign.Center)
                     }
                     FilledTonalButton(
                         onClick = { model.activePhoneNfcTask = PhoneNfcTask.Identify },
-                        modifier = Modifier.weight(1f).height(52.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 52.dp),
                         shape = RoundedCornerShape(14.dp),
                         contentPadding = PaddingValues(horizontal = 6.dp)
-                    ) { Text("Phone NFC", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1) }
+                    ) { Text("Phone NFC", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, textAlign = TextAlign.Center) }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(
                         onClick = { model.runTerminalCommand("hf search", switchToTerminal = false) },
                         enabled = !model.busy,
-                        modifier = Modifier.weight(1f).height(40.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         shape = RoundedCornerShape(11.dp),
                         contentPadding = PaddingValues(horizontal = 4.dp)
-                    ) { Text("HF Search", fontSize = 12.sp, maxLines = 1) }
+                    ) { Text("HF Search", fontSize = 12.sp, textAlign = TextAlign.Center) }
                     OutlinedButton(
                         onClick = { model.runTerminalCommand("lf search", switchToTerminal = false) },
                         enabled = !model.busy,
-                        modifier = Modifier.weight(1f).height(40.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         shape = RoundedCornerShape(11.dp),
                         contentPadding = PaddingValues(horizontal = 4.dp)
-                    ) { Text("LF Search", fontSize = 12.sp, maxLines = 1) }
+                    ) { Text("LF Search", fontSize = 12.sp, textAlign = TextAlign.Center) }
                     OutlinedButton(
                         onClick = { model.runTerminalCommand("lf t55xx detect", switchToTerminal = false) },
                         enabled = !model.busy,
-                        modifier = Modifier.weight(1f).height(40.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         shape = RoundedCornerShape(11.dp),
                         contentPadding = PaddingValues(horizontal = 4.dp)
-                    ) { Text("T5577", fontSize = 12.sp, maxLines = 1) }
+                    ) { Text("T5577", fontSize = 12.sp, textAlign = TextAlign.Center) }
                 }
             } else {
                 // Standalone Phone NFC Thumb Dock (100% functional with zero Proxmark)
@@ -1007,41 +1012,42 @@ private fun FieldThumbDock(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = { model.activePhoneNfcTask = PhoneNfcTask.Identify },
-                        modifier = Modifier.weight(1.6f).height(52.dp),
+                        modifier = Modifier.weight(1.6f).heightIn(min = 52.dp),
                         shape = RoundedCornerShape(14.dp)
                     ) {
                         Symbol(R.drawable.ic_sensors, modifier = Modifier.size(19.dp))
                         Spacer(Modifier.width(7.dp))
-                        Text("SCAN NFC", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("SCAN NFC", fontWeight = FontWeight.Bold, fontSize = 15.sp, textAlign = TextAlign.Center)
                     }
                     FilledTonalButton(
                         onClick = { model.activePhoneNfcTask = PhoneNfcTask.DumpMifareClassic(null) },
-                        modifier = Modifier.weight(1f).height(52.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 52.dp),
                         shape = RoundedCornerShape(14.dp),
                         contentPadding = PaddingValues(horizontal = 6.dp)
-                    ) { Text("Dump MFC", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1) }
+                    ) { Text("Dump MFC", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, textAlign = TextAlign.Center) }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(
                         onClick = { model.activePhoneNfcTask = PhoneNfcTask.DumpNtagUltralight(null) },
-                        modifier = Modifier.weight(1f).height(40.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         shape = RoundedCornerShape(11.dp),
                         contentPadding = PaddingValues(horizontal = 4.dp)
-                    ) { Text("Dump NTAG", fontSize = 12.sp, maxLines = 1) }
+                    ) { Text("Dump NTAG", fontSize = 12.sp, textAlign = TextAlign.Center) }
                     OutlinedButton(
                         onClick = onOpenPhoneNfcSuite,
-                        modifier = Modifier.weight(1f).height(40.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         shape = RoundedCornerShape(11.dp),
                         contentPadding = PaddingValues(horizontal = 4.dp)
-                    ) { Text("Write / Clone", fontSize = 12.sp, maxLines = 1) }
+                    ) { Text("Write / Clone", fontSize = 12.sp, textAlign = TextAlign.Center) }
                     OutlinedButton(
                         onClick = onOpenPhoneNfcSuite,
-                        modifier = Modifier.weight(0.9f).height(40.dp),
+                        modifier = Modifier.weight(0.9f).heightIn(min = 48.dp),
                         shape = RoundedCornerShape(11.dp),
                         contentPadding = PaddingValues(horizontal = 4.dp)
-                    ) { Text("HCE / APDU", fontSize = 11.sp, maxLines = 1) }
+                    ) { Text("HCE / APDU", fontSize = 11.sp, textAlign = TextAlign.Center) }
                 }
             }
         }
+    }
     }
 }

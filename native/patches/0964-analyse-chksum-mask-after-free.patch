@@ -1,0 +1,23 @@
+diff --git a/client/src/cmdanalyse.c b/client/src/cmdanalyse.c
+index 256637c..afa5b76 100644
+--- a/client/src/cmdanalyse.c
++++ b/client/src/cmdanalyse.c
+@@ -408,14 +408,13 @@ static int CmdAnalyseCHKSUM(const char *Cmd) {
+         PrintAndLogEx(FAILED, "Error parsing bytes");
+         return PM3_EINVARG;
+     }
+-    const char *m = arg_get_str(ctx, 2)->sval[0];
++    // copied: the argument is gone once the parser is freed
++    char m[10] = {0};
++    size_t mlen = strlen(arg_get_str(ctx, 2)->sval[0]);
++    strncpy(m, arg_get_str(ctx, 2)->sval[0], sizeof(m) - 1);
+     bool verbose = arg_get_lit(ctx, 3);
+     CLIParserFree(ctx);
+ 
+-    size_t mlen = 0;
+-    if (m)
+-        mlen = strlen(m);
+-
+     if (mlen > 8) {
+         PrintAndLogEx(FAILED, "Mask value is max 4 hex bytes");
+         return PM3_EINVARG;

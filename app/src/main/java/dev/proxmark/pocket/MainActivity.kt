@@ -14,6 +14,7 @@ import android.hardware.usb.UsbManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Parcelable
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -136,6 +137,10 @@ internal object FileStaging {
     }
 }
 
+private const val STATE_PAGES = "pages"
+private const val STATE_FLASH_UNLOCK = "flash_unlock"
+private const val STATE_FLASH_FORCE = "flash_force"
+
 class MainActivity : ComponentActivity() {
     private val model: PocketModel by viewModels()
     private var pendingFlashUnlock = false
@@ -244,6 +249,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        savedInstanceState?.let { restore(it) }
         // Keep private content out of Overview while allowing intentional screenshots.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             setRecentsScreenshotEnabled(false)
@@ -333,6 +339,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putStringArray(STATE_PAGES, model.openPages.map { it.name }.toTypedArray())
+        outState.putBoolean(STATE_FLASH_UNLOCK, pendingFlashUnlock)
+        outState.putBoolean(STATE_FLASH_FORCE, pendingFlashForce)
+    }
+
+    private fun restore(state: Bundle) {
+        // the file picker can outlive this activity; what was ticked before it opened still counts
+        pendingFlashUnlock = state.getBoolean(STATE_FLASH_UNLOCK)
+        pendingFlashForce = state.getBoolean(STATE_FLASH_FORCE)
+        // Android may end the process behind a camera or file picker. Reopen the pages, so that the
+        // answer finds the screen that asked. A model that outlived the activity still has its own.
+        if (model.openPages.size > 1) return
+        state.getStringArray(STATE_PAGES)?.forEach { name ->
+            Page.available.firstOrNull { it.name == name }?.let(model::navigate)
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -342,8 +367,10 @@ class MainActivity : ComponentActivity() {
     private fun handleUsbAttachIntent(intent: Intent?) {
         if (intent?.action != UsbManager.ACTION_USB_DEVICE_ATTACHED) return
         if (model.connected || model.busy || model.flashing) return
+        // the activity is exported: another app can send this action with anything as the device
         @Suppress("DEPRECATION")
-        val attached = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE) ?: return
+        val attached = runCatching { intent.getParcelableExtra<Parcelable>(UsbManager.EXTRA_DEVICE) }
+            .getOrNull() as? UsbDevice ?: return
         model.refreshUsbDevices()
         val match = model.usbDevices.firstOrNull { it.device.deviceId == attached.deviceId }
             ?: UsbSerialFinder.connectedDevices(this).firstOrNull { it.device.deviceId == attached.deviceId }
@@ -416,7 +443,7 @@ class MainActivity : ComponentActivity() {
     private fun sharePlainText(text: String, chooserTitle: String) {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, text)
+            putExtra(Intent.EXTRA_TEXT, forTransfer(text))
         }
         startChooser(intent, chooserTitle)
     }
