@@ -233,9 +233,12 @@ class MainActivity : ComponentActivity() {
                 // SessionController.openBootloaderUsbLink polls UsbSerialFinder.hasPermission() and resumes.
                 return
             }
-            val target = model.pendingUsbReader
+            val target = model.pendingUsbReader ?: return
+            // a late answer about another device, such as a bootloader prompt, leaves this one waiting
+            @Suppress("DEPRECATION")
+            val answered = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)
+            if (answered != null && answered.deviceId != target.device.deviceId) return
             model.pendingUsbReader = null
-            if (target == null) return
             if (granted && UsbSerialFinder.hasPermission(context, target.device)) {
                 model.connectUsb(target)
             } else {
