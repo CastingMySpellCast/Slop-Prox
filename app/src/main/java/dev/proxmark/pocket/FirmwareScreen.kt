@@ -471,6 +471,7 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
             text = {
                 Text(
                     "Was this the reader whose start-up code write had failed? If not, the warning stays for that one. " +
+                        "To go on with this reader, tap This is another reader, which drops the warning. " +
                         more
                 )
             },
