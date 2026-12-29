@@ -155,13 +155,27 @@ class MainActivity : ComponentActivity() {
         var live = java.lang.ref.WeakReference<MainActivity>(null)
     }
 
-    private val nearby = registerForActivityResult(RequestPermission()) { model.showDevices(PickerTab.CLASSIC) }
+    private val nearby = registerForActivityResult(RequestPermission()) { granted ->
+        model.showDevices(PickerTab.CLASSIC)
+        if (!granted && Build.VERSION.SDK_INT >= 31) settingsIfRefusedForGood(Manifest.permission.BLUETOOTH_CONNECT)
+    }
+
+    // Android stops asking after two refusals, and the button would then seem to do nothing
+    private fun settingsIfRefusedForGood(permission: String) {
+        if (shouldShowRequestPermissionRationale(permission)) return
+        settings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+    }
 
     private val notificationsPermission = registerForActivityResult(RequestPermission()) { /* non-blocking */ }
 
     private val blePermissions = registerForActivityResult(RequestMultiplePermissions()) {
         if (model.bleScanPermitted()) {
             model.startBleScanning()
+        } else {
+            settingsIfRefusedForGood(
+                if (Build.VERSION.SDK_INT >= 31) Manifest.permission.BLUETOOTH_SCAN
+                else Manifest.permission.ACCESS_FINE_LOCATION
+            )
         }
     }
 

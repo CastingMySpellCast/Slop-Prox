@@ -283,12 +283,18 @@ fun EmptyState(title: String, text: String, action: String, onClick: () -> Unit)
 /** A two-button dialog, or with no [dismiss] a single one. Set [danger] when confirming loses something. */
 @Composable
 fun Confirm(title: String, text: String, confirm: String, dismiss: String?, danger: Boolean = false,
-            onDismiss: () -> Unit, onConfirm: () -> Unit) {
+            other: String? = null, onOther: () -> Unit = {}, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     AlertDialog(onDismissRequest = onDismiss, shape = Corner.panel,
         title = { Text(title, style = typography.titleLarge) },
         // a long warning has to be readable to its end on a small phone
         text = { Note(text, Modifier.verticalScroll(rememberScrollState())) },
-        dismissButton = dismiss?.let { label -> { TextButton(onClick = onDismiss) { Text(label) } } },
+        dismissButton = dismiss?.let { label -> {
+            // a second way on sits beside Close, which stays what a tap outside does
+            Row {
+                TextButton(onClick = onDismiss) { Text(label) }
+                if (other != null) TextButton(onClick = onOther) { Text(other) }
+            }
+        } },
         confirmButton = { TextButton(onClick = onConfirm) {
             Text(confirm, color = if (danger) colorScheme.error else Color.Unspecified)
         } })

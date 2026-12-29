@@ -177,7 +177,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     // a permission is not Compose state: this changes whenever it is worth asking Android again
     private var permissionChecks by mutableStateOf(0)
     private var scanRefused = false
-    var tcpHost by mutableStateOf(prefs.getString("tcp_host", "192.168.4.1") ?: "192.168.4.1")
+    var tcpHost by mutableStateOf(prefs.getString("tcp_host", "") ?: "")
     var tcpPort by mutableStateOf(prefs.getString("tcp_port", "18888") ?: "18888")
     var networkProtocol by mutableStateOf(
         NetworkProtocol.entries.firstOrNull { it.name == prefs.getString("net_protocol", null) } ?: NetworkProtocol.TCP
@@ -283,6 +283,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         set(value) { controller.error = value }
     val unlinkedError get() = controller.unlinkedError
     val connectError get() = controller.connectError
+    val failedAttempt get() = controller.failedAttempt
+    val firmwareReminder get() = controller.firmwareReminder
+    fun showFirmwareReminder() = controller.showFirmwareReminder()
     fun connectFailed(message: String) = controller.connectFailed(message)
 
     val hardwareConnected get() = controller.hardwareConnected
@@ -1143,6 +1146,12 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun hasPairedReader(): Boolean = try {
+        controller.radio.available() && permitted() && controller.radio.enabled() && controller.radio.paired().isNotEmpty()
+    } catch (_: SecurityException) {
+        false
+    }
+
     fun showDevices(initialTab: PickerTab? = null) {
         // the way back to a wait for a reader that the sheet was closed over
         if (listening != null) {
@@ -1155,6 +1164,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val chosen = initialTab ?: when {
             usbDevices.isNotEmpty() -> PickerTab.USB
             lastConnection != null -> lastConnection!!.toPickerTab()
+            // someone with a cable and no paired reader is asked to plug it in, not for Bluetooth access
+            usbHostSupported && !hasPairedReader() -> PickerTab.USB
             else -> PickerTab.CLASSIC
         }
         pickerTab = chosen
@@ -1268,7 +1279,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             TransportKind.BLE -> {
-                if (!bleScanPermitted()) {
+                val on = runCatching { controller.radio.enabled() }.getOrDefault(false)
+                // the tab says which of the two is missing
+                if (!bleScanPermitted() || !on) {
                     showDevices(PickerTab.BLE)
                     return
                 }
@@ -1421,7 +1434,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun refreshWaveform(autoShow: Boolean = true) = controller.refreshWaveform(autoShow)
 
     fun saveWaveformToVault(): File? {
-        if (waveformSamples.isEmpty()) return null
+        // the demo keeps nothing, and made-up samples must not end up among real captures
+        if (demo || waveformSamples.isEmpty()) return null
         // the card shows only the start of a long trace, the whole of it is saved
         val samples = controller.plotGraph?.samples ?: waveformSamples
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())

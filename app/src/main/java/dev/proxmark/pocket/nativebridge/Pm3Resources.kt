@@ -77,7 +77,7 @@ object Pm3Resources {
 
     /** Whether `-h` only prints help. The client runs a .cmd script whatever its arguments are. */
     fun scriptHasHelp(name: String, source: String): Boolean = when (name.substringAfterLast('.').lowercase()) {
-        "lua" -> Regex("""==\s*['"]h['"]\s*then""").containsMatchIn(source)
+        "lua" -> Regex("""==\s*['"](-h|--help|h)['"]\s*(then|or)\b""").containsMatchIn(source)
         "py" -> "ArgumentParser(" in source && "add_help=False" !in source
         else -> false
     }

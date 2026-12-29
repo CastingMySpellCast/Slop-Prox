@@ -65,7 +65,8 @@ class DataSafetyTest {
         val lua = File(scripts, "luascripts").listFiles().orEmpty().filter { it.extension == "lua" }
         assertTrue("bundled scripts not found", lua.size > 50)
         val without = lua.filterNot { Pm3Resources.scriptHasHelp(it.name, it.readText()) }.map { it.name }
-        assertTrue("$without", "ntag_clean.lua" in without && without.size < 6)
+        // ntag_clean compares with "-h" and returns its help before it touches a card
+        assertTrue("$without", "ntag_clean.lua" !in without && without.size < 6)
     }
 
     @Test fun aDictionaryIsNeverTakenForTheCardsKeyFile() {

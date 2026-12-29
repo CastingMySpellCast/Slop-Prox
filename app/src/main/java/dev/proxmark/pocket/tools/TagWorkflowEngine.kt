@@ -1283,7 +1283,7 @@ object TagWorkflowEngine {
                 steps += NextStepAction(
                     id = "phone_desfire_emv",
                     stepBadge = "Phone NFC · Probe",
-                    title = "DESFire & EMV Deep Probe",
+                    title = "Check a bank or transit card",
                     subtitle = "Reads DESFire HW/SW/AIDs and EMV contactless PPSE/AID/masked PAN via ISO-DEP.",
                     command = "Phone NFC → DESFire & EMV Probe",
                     placementPrompt = "Hold the ISO-DEP / DESFire / payment card against the back of your phone.",
