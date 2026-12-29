@@ -101,6 +101,26 @@ class CardSafetyUiTest {
         ui.onNodeWithText("were never read (blocks 4, 5, 6, 7)", substring = true).assertExists()
     }
 
+    @Test fun aGuidedWriteOfADumpWithQuestionMarksSaysWhatWasNeverRead() {
+        usbReader()
+        val trailer = "FF FF FF FF FF FF FF 07 80 69 FF FF FF FF FF FF"
+        val blocks = (0 until 64).joinToString("") { n ->
+            val data = when {
+                n == 4 -> List(16) { "??" }.joinToString(" ")
+                n % 4 == 3 -> trailer
+                else -> List(16) { "11" }.joinToString(" ")
+            }
+            "Block $n: $data\n"
+        }
+        dumpFile("hf-mf-04A1B2C3-dump.nfc").writeText(
+            "Filetype: Flipper NFC device\nVersion: 4\nDevice type: Mifare Classic\nUID: 04 A1 B2 C3\n" +
+                "ATQA: 00 04\nSAK: 08\nMifare Classic type: 1K\nData format version: 2\n$blocks"
+        )
+        load(card("04A1B2C3", dump = "hf-mf-04A1B2C3-dump.nfc"))
+        ui.onNodeWithText("Clone to Gen1A Magic Card").performScrollTo().performClick()
+        ui.onNodeWithText("were never read", substring = true).assertExists()
+    }
+
     @Test fun fieldModeNamesAWriteThatKeepsTheCardInPlace() {
         usbReader()
         ui.runOnIdle {

@@ -187,6 +187,8 @@ data class WorkflowContext(
     val lastCloneableLfTag: DetectedTag? = null,
     val lastHfDump: HfDumpArtifact? = null,
     val lastDumpFile: String? = null,
+    /** Name of a dump of an EV1 1K card (1152 bytes), which some writes cannot take. */
+    val ev1Dump: String? = null,
     val lastKeyFile: String? = null,
     /** What `hf iclass sim -t 2` saved for loclass: a reader's MACs, which are not a card's dump. */
     val lastMacCapture: String? = null,
