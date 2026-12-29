@@ -252,16 +252,29 @@ class UiTest {
             val (dark, light) = listOf(a.luminance(), b.luminance()).sorted()
             return (light + .05f) / (dark + .05f)
         }
-        for (colors in listOf(lightColors, darkColors)) with(colors) {
-            for ((name, text, behind) in listOf(
-                Triple("onSurface", onSurface, surfaceContainer), Triple("onSurfaceVariant", onSurfaceVariant, surface),
-                Triple("onSurfaceVariant in a panel", onSurfaceVariant, surfaceContainer),
-                Triple("onSurface when chosen", onSurface, surfaceBright), Triple("primary", primary, surface),
-                Triple("onPrimary", onPrimary, primary), Triple("onPrimaryContainer", onPrimaryContainer, primaryContainer),
-                Triple("onSecondaryContainer", onSecondaryContainer, secondaryContainer), Triple("error", error, surfaceContainerHigh),
-                Triple("inversePrimary", inversePrimary, inverseSurface)
-            )) assertTrue("$name is ${contrast(text, behind)}:1", contrast(text, behind) >= 4.5f)
+        val failures = mutableListOf<String>()
+        for (style in ThemeStyle.entries) for (dark in listOf(false, true)) {
+            if (style.forcesDark && !dark || style.forcesLight && dark) continue
+            val colors = colorSchemeFor(style, dark).let { scheme ->
+                if (style == ThemeStyle.POCKET) scheme else scheme.completed(dark)
+            }
+            val extras = extrasFor(style, dark)
+            with(colors) {
+                for ((name, text, behind) in listOf(
+                    Triple("onSurface", onSurface, surfaceContainer), Triple("onSurfaceVariant", onSurfaceVariant, surface),
+                    Triple("onSurfaceVariant in a panel", onSurfaceVariant, surfaceContainer),
+                    Triple("onSurface when chosen", onSurface, surfaceBright), Triple("primary", primary, surface),
+                    Triple("primary in a panel", primary, surfaceContainer),
+                    Triple("onPrimary", onPrimary, primary), Triple("onPrimaryContainer", onPrimaryContainer, primaryContainer),
+                    Triple("onSecondaryContainer", onSecondaryContainer, secondaryContainer),
+                    Triple("error", error, surfaceContainerHigh), Triple("inversePrimary", inversePrimary, inverseSurface),
+                    Triple("success", extras.success, surfaceContainer), Triple("warning", extras.warning, surfaceContainer),
+                    Triple("terminal text", extras.terminalText, extras.terminalBackground),
+                    Triple("terminal accent", extras.terminalAccent, extras.terminalBackground)
+                )) if (contrast(text, behind) < 4.5f) failures += "$style dark=$dark $name ${contrast(text, behind)}"
+            }
         }
+        assertEquals(emptyList<String>(), failures)
     }
 
     @Test fun launchScreenMatchesTheTheme() = assertLaunchColor(lightColors.surface)
