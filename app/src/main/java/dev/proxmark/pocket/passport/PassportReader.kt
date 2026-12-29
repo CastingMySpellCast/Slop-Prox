@@ -230,6 +230,29 @@ internal class PassportStore(val userDir: File, private val remove: (File) -> Bo
         return own + (others + userDir).flatMap { runCatching { recordsIn(it).asReversed() }.getOrDefault(emptyList()) }
     }
 
+    /** What a person calls a saved read: whose it is, and when or where it was made. */
+    fun label(dir: File): SavedLabel {
+        val holder = runCatching {
+            PassportRecord.load(dir).mrz?.let { listOf(it.surname, it.givenNames).filter(String::isNotBlank).joinToString(", ") }
+        }.getOrNull().orEmpty()
+        val folder = folderOf(dir)
+        val made = if (folder.parentFile == root) stamped(folder.name) else null
+        return SavedLabel(
+            holder.ifEmpty { "Passport dump" },
+            when {
+                made != null -> "read $made"
+                folder == userDir -> "Workspace (terminal dump)"
+                else -> "folder ${folder.name}"
+            }
+        )
+    }
+
+    /** The UTC time [newDump] put in a folder's name, in the phone's own time. */
+    private fun stamped(name: String): String? = runCatching {
+        val utc = SimpleDateFormat("yyyyMMdd'T'HHmmss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+        SimpleDateFormat("d MMM yyyy, HH:mm", Locale.US).format(utc.parse(name)!!)
+    }.getOrNull()
+
     private fun listed(dir: File) = runCatching { files(dir).isNotEmpty() }.getOrDefault(false)
 
     private fun files(dir: File) = recordFiles(dir, log = dir.parentFile == root)
@@ -263,6 +286,8 @@ internal class PassportStore(val userDir: File, private val remove: (File) -> Bo
         if (!holdsDump(dir)) discard(dir)
     }
 }
+
+internal data class SavedLabel(val title: String, val detail: String)
 
 /** Pictures of the data groups and the printed report of `hf emrtd info --dir`. */
 internal class ClientReport(val text: String, val images: Map<Int, File>)

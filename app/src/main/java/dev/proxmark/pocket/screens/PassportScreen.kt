@@ -100,6 +100,7 @@ internal fun PassportView(controller: PassportController) {
             Body {
                 Progress(working)
                 if (controller.reading) TextButton(onClick = controller::cancel, enabled = !controller.stopped) { Text("Cancel") }
+                if (controller.importing) TextButton(onClick = controller::cancelImport) { Text("Cancel") }
             }
         }
         controller.error?.let { error ->
@@ -112,9 +113,10 @@ internal fun PassportView(controller: PassportController) {
     }
 
     deleting?.let { dir ->
+        val named = controller.labels[dir]?.let { "${it.title}, ${it.detail}.\n" }.orEmpty()
         Confirm(
             "Delete this dump?",
-            "A dump holds the holder's photo, name and MRZ. Deleting removes its files from the workspace for good.",
+            named + "A dump holds the holder's photo, name and MRZ. Deleting removes its files from the workspace for good.",
             confirm = "Delete", dismiss = "Keep", danger = true, onDismiss = { deleting = null }
         ) {
             deleting = null
@@ -157,6 +159,11 @@ private fun Entry(controller: PassportController, delete: (File) -> Unit) {
             }
             SectionTitle("Key")
             Column(verticalArrangement = Arrangement.spacedBy(Space.gap)) {
+                Note(
+                    "The chip opens only with a key printed on the document. Fill in the number and both dates, or " +
+                        "MRZ line 2: the MRZ is the lines full of <<< at the foot of the photo page. Some ID cards " +
+                        "also print a CAN, a short number on the front, which works on its own."
+                )
                 CodeField(key.documentNumber, "Document number", Modifier.testTag("passport_number"), enabled = idle) {
                     controller.key = key.copy(documentNumber = PassportKey.documentInput(it))
                 }
@@ -176,6 +183,11 @@ private fun Entry(controller: PassportController, delete: (File) -> Unit) {
                     controller.key = key.copy(mode = it)
                 }
             }
+            Spacer(Modifier.height(Space.gap))
+            Note(
+                "Lay the passport on the reader's HF antenna and keep it still. If nothing answers, " +
+                    "try it open at the photo page, then at the back cover."
+            )
             val problem = key.problem()
             val unavailable = controller.unavailableReason()
             Spacer(Modifier.height(Space.section))
@@ -194,12 +206,14 @@ private fun Entry(controller: PassportController, delete: (File) -> Unit) {
         if (controller.dumps.isNotEmpty()) {
             SectionTitle("Saved reads", Modifier.padding(horizontal = Space.edge))
             RowList(controller.dumps) { dir ->
-                val name = if (dir == controller.store.userDir) "Workspace (terminal dump)" else dir.name
+                val label = controller.labels[dir] ?: SavedLabel("Passport dump", dir.name)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) {
-                        ListRow(R.drawable.ic_badge, name, "Passport dump") { if (idle) controller.open(dir) }
+                        ListRow(R.drawable.ic_badge, label.title, label.detail) { if (idle) controller.open(dir) }
                     }
-                    IconButton(onClick = { delete(dir) }) { Symbol(R.drawable.ic_delete_outline, "Delete $name") }
+                    IconButton(onClick = { delete(dir) }, enabled = idle) {
+                        Symbol(R.drawable.ic_delete_outline, "Delete ${label.title}, ${label.detail}")
+                    }
                 }
             }
         }
@@ -219,7 +233,9 @@ private fun Document(controller: PassportController, record: PassportRecord, del
             Body {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                     TextButton(onClick = controller::close) { Text("All reads") }
-                    TextButton(onClick = delete) { Text("Delete dump", color = colorScheme.error) }
+                    TextButton(onClick = delete, enabled = controller.working == null) {
+                        Text("Delete dump", color = colorScheme.error)
+                    }
                 }
                 Choice(Tab.entries, tab, Tab::title, Modifier.fillMaxWidth(), columns = 3) { tab = it }
                 Spacer(Modifier.height(Space.gap))

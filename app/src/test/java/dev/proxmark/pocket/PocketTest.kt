@@ -185,7 +185,7 @@ class PocketTest {
         ui.onNodeWithText("Phone NFC Standalone").assertIsDisplayed()
         screen("home")
         // Home's shortcuts lead to the pages Tools lists
-        open("All")
+        open("All NFC tools")
         assertEquals(Page.PHONE_NFC, model.page)
         back()
         tap("Tools")

@@ -57,7 +57,9 @@ internal class DocLibrary(val root: File) {
             val document = document(path)
             // ready before the first search
             document?.searchable
-            DocEntry(path, document?.title ?: file.nameWithoutExtension, section)
+            // the changelog opens with "[unreleased]", which names no document
+            val title = if (path == "CHANGELOG.md") "Changelog" else document?.title ?: file.nameWithoutExtension
+            DocEntry(path, title, section)
         }.sortedWith(
             compareBy<DocEntry>(
                 { if (it.path in FEATURED) FEATURED.indexOf(it.path) else FEATURED.size },
@@ -143,7 +145,7 @@ internal class DocLibrary(val root: File) {
      */
     fun search(query: String, perDocument: Int = 3, limit: Int = 100, check: () -> Unit = {}): List<DocHit> {
         val words = query.lowercase().split(SPACES).filter { it.isNotEmpty() }
-        if (words.isEmpty() || words.sumOf { it.length } < 2) return emptyList()
+        if (words.isEmpty() || tooShort(query)) return emptyList()
         val found = entries.mapNotNull { entry ->
             val blocks = document(entry.path)?.searchable ?: return@mapNotNull null
             val hits = ArrayList<IndexedValue<Searchable>>()
@@ -162,6 +164,9 @@ internal class DocLibrary(val root: File) {
         }
         return found.sortedByDescending { it.first }.flatMap { it.second }.take(limit)
     }
+
+    /** Whether [query] has too little in it to look for. */
+    fun tooShort(query: String) = query.split(SPACES).sumOf { it.length } < 2
 
     private fun snippet(plain: String, words: List<String>): String {
         val at = plain.indexOf(words.first(), ignoreCase = true).coerceAtLeast(0)
