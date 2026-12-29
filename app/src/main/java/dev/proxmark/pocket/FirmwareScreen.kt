@@ -328,12 +328,12 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                 if (choice.target == FirmwareTarget.Current) model.flashRefusal()?.let { Warning(it) }
 
                 Section("Flasher options") {
-                    Check(unlock, { unlock = it }, "Unlock bootloader",
-                        "Needed to replace the reader's start-up code, the bootrom. Leave off for a normal update (--unlock-bootloader)")
+                    Check(unlock, { unlock = it }, "Allow replacing the start-up code",
+                        "Leave off for a normal update.\nUnlock bootloader · --unlock-bootloader")
                     if (unlock) {
                         Warning("The bootrom can be overwritten. If that fails or the image is wrong, only a JTAG programmer can restore the reader.")
                     }
-                    Check(force, { force = it }, "Force", "Flash even if the firmware was not made for this version of the app (--force)")
+                    Check(force, { force = it }, "Flash even if the versions differ", "For firmware not made for this version of the app.\nForce · --force")
                     if (platform?.isPm5 == true || traits.isPm5) {
                         Check(skipFpga, { skipFpga = it }, "Skip FPGA", "Leave the Proxmark5's radio chip (FPGA) as it is after flashing")
                         Check(skipBwm, { skipBwm = it }, "Skip BWM", "Leave the Proxmark5's wireless module (BWM) as it is after flashing")
@@ -348,24 +348,15 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                 }
                 if (current != null) {
                     Section("Platform", Modifier.bringIntoViewRequester(platformView)) {
-                        Note(
-                            "Your reader's hardware. Connect it first and the matching one is marked. " +
-                                "RDV4 and Proxmark5 have the name printed on them; most others, " +
-                                "such as the Proxmark3 Easy, are generic or Easy boards."
-                        )
-                        current.manifest.platforms.forEach { entry ->
-                            val mark = when (entry.id) {
-                                suggested -> when {
-                                    !certain -> "Possible: generic and Easy boards look the same to the app. " +
-                                        "Check the name your seller gave it"
-                                    live.connected -> "Matches the connected reader"
-                                    recalled -> "Matches the reader connected before"
-                                    else -> "Flashed last"
-                                }
-                                else -> null
+                        PlatformChoices(current.manifest.platforms, platform?.id, suggested, live.connected,
+                            mark = when {
+                                !certain -> "Possible: generic and Easy boards look the same to the app. " +
+                                    "Check the name your seller gave it"
+                                live.connected -> "Matches the connected reader"
+                                recalled -> "Matches the reader connected before"
+                                else -> "Flashed last"
                             }
-                            Choice(platform?.id == entry.id, { chosenPlatform = entry.id }, entry.name, mark)
-                        }
+                        ) { chosenPlatform = it }
                         if (platform == null) Note("Choose the hardware you have: the app cannot tell which one it is.")
                         platform?.let { PlatformAdvisor.warnings(it, traits).forEach { warning -> Warning(warning) } }
                     }
@@ -374,14 +365,7 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                         val blocker = plan(source).blocker
                         Section("Flash bundled firmware") {
                             Note("Version ${current.manifest.version}")
-                            FlashParts.entries.forEach { entry ->
-                                val what = when (entry) {
-                                    FlashParts.FULLIMAGE -> "The usual update"
-                                    FlashParts.BOOTROM -> "Only the start-up code; needs Unlock bootloader"
-                                    FlashParts.ALL -> "Both; needs Unlock bootloader"
-                                }
-                                Choice(parts == entry, { parts = entry }, entry.title, "$what (${entry.script})")
-                            }
+                            FlashPartChoices(parts) { parts = it }
                             blocker?.let { Warning(it) }
                             Button(
                                 onClick = { confirmFlash(source) },
@@ -390,7 +374,7 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                             ) {
                                 Symbol(R.drawable.ic_flash, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Flash ${parts.title.lowercase()}")
+                                Text("Flash ${parts.plainTitle.lowercase()}")
                             }
                         }
                         StandaloneSection(current, platform, !model.busy) { mode ->
@@ -691,12 +675,12 @@ private fun OwnImagesSection(
     val choose = { picker.launchOr(arrayOf("*/*")) { noPicker = true } }
     LaunchedEffect(pick) { if (pick > 0) choose() }
     Section("Your own images") {
-        Note("bootrom.elf and fullimage.elf of any build. Up to 8 MiB each.")
+        Note("Firmware you built or downloaded yourself: .elf files such as bootrom.elf and fullimage.elf, up to 8 MiB each.")
         OutlinedButton(
             onClick = choose,
             enabled = enabled,
             modifier = Modifier.fillMaxWidth()
-        ) { Text("Choose .elf files") }
+        ) { Text("Choose firmware files") }
         if (noPicker) Warning(NO_FILE_PICKER)
         staged?.let { images ->
             images.error?.let { Warning(it) }
@@ -771,6 +755,64 @@ private fun ToolsSection(
             enabled = enabled && request.operation != null,
             modifier = Modifier.fillMaxWidth()
         ) { Text("Back up") }
+    }
+}
+
+// the boards most people have, and what tells them apart
+private val commonBoards = linkedMapOf(
+    "easy" to "The small, low-cost board sold as Proxmark3 Easy.",
+    "generic" to "Other copies, and the older RDV1 to RDV3 boards.",
+    "rdv4" to "Has RDV4 printed on it, without the Bluetooth add-on.",
+    "rdv4-bt" to "RDV4 with the Blue Shark Bluetooth add-on fitted.",
+    "pm5" to "Has Proxmark5 printed on it, without the wireless module.",
+    "pm5-bwm" to "Proxmark5 with its wireless module."
+)
+
+/** The hardware to flash for: the common boards first, every other one behind "Other boards". */
+@Composable
+internal fun PlatformChoices(
+    platforms: List<FirmwarePlatform>,
+    selected: String?,
+    suggested: String?,
+    connected: Boolean,
+    mark: String,
+    onSelect: (String) -> Unit
+) {
+    var others by rememberSaveable { mutableStateOf(false) }
+    if (!connected) Note("Connect your reader and the app picks this for you.")
+    Note("Or choose the board you have. The name is often printed on it, or in the seller's listing.")
+    val shown = commonBoards.keys.mapNotNull { id -> platforms.firstOrNull { it.id == id } }
+    // the one in use or proposed is never out of sight
+    val (kept, rest) = platforms.filter { it !in shown }.partition { it.id == selected || it.id == suggested }
+    @Composable
+    fun board(entry: FirmwarePlatform) {
+        val detail = listOfNotNull(mark.takeIf { entry.id == suggested }, commonBoards[entry.id])
+        Choice(selected == entry.id, { onSelect(entry.id) }, entry.name, detail.joinToString("\n").ifEmpty { null })
+    }
+    (kept + shown).forEach { board(it) }
+    if (rest.isNotEmpty()) {
+        TextButton(onClick = { others = !others }) { Text(if (others) "Hide other boards" else "Other boards") }
+        if (others) rest.forEach { board(it) }
+    }
+}
+
+private val FlashParts.plainTitle: String
+    get() = when (this) {
+        FlashParts.FULLIMAGE -> "Normal update"
+        FlashParts.BOOTROM -> "Start-up code only"
+        FlashParts.ALL -> "Start-up code and normal update"
+    }
+
+/** What to write, in plain words; the client's own names are the small print. */
+@Composable
+internal fun FlashPartChoices(selected: FlashParts, onSelect: (FlashParts) -> Unit) {
+    FlashParts.entries.forEach { entry ->
+        val what = when (entry) {
+            FlashParts.FULLIMAGE -> "What you want almost every time."
+            FlashParts.BOOTROM -> "Rarely needed. Also tick \"Allow replacing the start-up code\"."
+            FlashParts.ALL -> "For a very old reader. Also tick \"Allow replacing the start-up code\"."
+        }
+        Choice(selected == entry, { onSelect(entry) }, entry.plainTitle, "$what\n${entry.title} · ${entry.script}")
     }
 }
 
