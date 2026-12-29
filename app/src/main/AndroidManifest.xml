@@ -39,7 +39,9 @@
         android:icon="@mipmap/ic_launcher"
         android:enableOnBackInvokedCallback="true"
         android:theme="@style/Theme.Pocket"
-        android:supportsRtl="true">
+        android:supportsRtl="false">
+        <!-- supportsRtl stays false while the app is English only: mirrored rows would swap the
+             order of bytes. ui/Theme.kt does the same for the direction of text -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
