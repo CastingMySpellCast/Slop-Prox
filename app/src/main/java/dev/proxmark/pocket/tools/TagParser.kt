@@ -53,7 +53,13 @@ internal object TagParser {
     /** How many tags `hf 14a info` found, 1 when it did not say. */
     private fun tagCount(text: String): Int = tagHeaderRe.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 1
 
-    fun parseTag(output: String): DetectedTag? {
+    /**
+     * [command] is what printed [output]. After an `lf` command nothing is read as a 13.56 MHz card:
+     * `lf hitag reader` prints a bare "UID...." line.
+     */
+    fun parseTag(output: String, command: String = ""): DetectedTag? {
+        val words = command.trim().lowercase().split(' ').filter { it.isNotEmpty() }
+        val lf = words.firstOrNull() == "lf"
         if (output.isBlank()) return null
         val cleanText = firstTag(output)
         val lines = logLines(cleanText)
@@ -63,7 +69,7 @@ internal object TagParser {
             ?: parseT55xx(cleanText, lines)
             // before the HF formats: the UID line under "Chipset... Hitag" is not an ISO 14443 UID
             ?: chip?.let { chipTag(it.first, it.second) }
-            ?: parseHf(lines)
+            ?: if (lf) hitagTag(words, lines) else namedByReader(words, lines) ?: parseHf(lines)
         val count = tagCount(output)
         if (tag == null || count < 2) return tag
         return tag.copy(
@@ -765,7 +771,43 @@ internal object TagParser {
         )
     }
 
+    private val hitagUidRe = Regex("""^UID\.{2,} ((?:[0-9A-Fa-f]{2}){4,6})$""")
+
+    /** `lf hitag reader` and `info`, and the same of the S, µ, PRO, AES and HITAG3 commands. */
+    private fun hitagTag(words: List<String>, lines: List<String>): DetectedTag? {
+        // the client takes abbreviations: `lf hit reader`
+        if (words.getOrNull(1)?.startsWith("hit") != true) return null
+        val uid = lines.firstNotNullOfOrNull { hitagUidRe.find(it.trimStart()) }?.groupValues?.get(1)?.uppercase()
+            ?: return null
+        val variant = words.getOrNull(2)?.takeIf { it in setOf("hts", "htu", "htpro", "htaes", "ht3") }
+        val name = when (variant) {
+            "hts" -> "Hitag S"
+            "htu" -> "Hitag µ"
+            "htpro" -> "Hitag PRO"
+            "htaes" -> "HITAG AES"
+            "ht3" -> "HITAG3"
+            else -> "Hitag 2"
+        }
+        val reader = if (variant == null) "lf hitag info" else "lf hitag $variant reader"
+        return chipTag(name, uid)?.copy(readCommand = reader, infoCommand = reader)
+    }
+
     // ---------------------------------------------------------------- HF
+
+    // these readers print a UID and nothing that says what kind of tag it is
+    private fun namedByReader(words: List<String>, lines: List<String>): DetectedTag? {
+        if (words.firstOrNull() != "hf") return null
+        val kind = words.getOrNull(1)
+        if (kind !in setOf("xerox", "lto", "cryptorf")) return null
+        val text = HfText(lines)
+        val uid = text.uid() ?: return null
+        val compact = compactHex(uid)
+        if (kind == "cryptorf") return iso14b(text, compact, "UID")
+        return hf(
+            if (kind == "lto") TagFamily.LTO else TagFamily.XEROX, compact, "UID ${spacedHex(uid)}",
+            listOf("UID" to spacedHex(uid)), reader = "hf $kind reader", info = "hf $kind info"
+        )
+    }
 
     private const val HEX_ID = """((?:[0-9A-Fa-f]{2}[ :]){2,9}[0-9A-Fa-f]{2}|[0-9A-Fa-f]{8,20})"""
     private val uidRe = Regex("""^UID\s*(?::|\.{2,})\s*$HEX_ID""")
