@@ -351,9 +351,9 @@ class EngineReviewTest {
                 return super.open(port, onChunk)
             }
 
-            override fun close() {
+            // what a disconnect does at once; closing has to wait for the connect to let go
+            override fun cancel() {
                 if (entered.count == 0L) closing.countDown()
-                super.close()
             }
         }
         val session = manager(engine)

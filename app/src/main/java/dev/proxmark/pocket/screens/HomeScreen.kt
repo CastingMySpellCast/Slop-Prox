@@ -80,12 +80,12 @@ private fun Connection(app: AppScope) {
     if (listening != null) Action("Cancel waiting", quiet = true, onClick = model::cancelListen)
     else when (model.signal) {
         Signal.Demo -> Action("Exit demo", quiet = true, onClick = model::disconnect)
-        Signal.Busy -> Action("Cancel", quiet = true, onClick = model::disconnect)
+        Signal.Busy -> Action("Cancel", quiet = true, onClick = model::cancel)
         Signal.On -> Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(Space.gap)) {
             Action("Reader bench", Modifier.weight(1f).fillMaxHeight(), quiet = true,
                 enabled = model.canOpen(Page.READER)) { app.open(Page.READER) }
             Action("Disconnect", Modifier.weight(1f).fillMaxHeight(), quiet = true) {
-                if (model.busy) disconnecting = true else model.disconnect()
+                if (model.busy || model.flashing) disconnecting = true else model.disconnect()
             }
         }
         Signal.Off -> Disconnected(app)

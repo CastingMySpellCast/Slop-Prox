@@ -266,6 +266,23 @@ class Clone(unittest.TestCase):
         self.assertRefused(self.clone(bytes(target), FAKE_CARD="MIFARE Classic 4K",
                                       FAKE_TARGET_CARD="MIFARE Classic 4K"))
 
+    def onto_a_larger_card(self, source, size, content, target, whole):
+        (self.state / "source.bin").write_bytes(content)
+        self.assertCloned(self.clone(content, FAKE_CARD=source, FAKE_TARGET_CARD=target))
+        commands = [c for c in (self.state / "commands").read_text().splitlines() if c.startswith("hf mf ")]
+        # the destination's own size to find its keys, the source's to write and verify
+        self.assertEqual([c for c in commands if "autopwn" in c],
+                         [f"hf mf autopwn {size}", f"hf mf autopwn {whole}"])
+        for command in commands:
+            if "autopwn" not in command:
+                self.assertIn(f" {size} ", command)
+
+    def test_a_1k_card_goes_onto_a_4k_card(self):
+        self.onto_a_larger_card("MIFARE Classic 1K", "--1k", CONTENT, "MIFARE Classic 4K", "--4k")
+
+    def test_a_mini_goes_onto_a_1k_card(self):
+        self.onto_a_larger_card("MIFARE Mini", "--mini", CONTENT[:320], "MIFARE Classic 1K", "--1k")
+
     def test_unreadable_ultralight_pages_are_named(self):
         script = (BUILD / "src/tools/pm3-clone.sh").read_text()
         check = script[script.index("ensure_mfu_read_ok() {"):]
@@ -296,7 +313,7 @@ class Clone(unittest.TestCase):
         except subprocess.TimeoutExpired:
             os.killpg(run.pid, signal.SIGKILL)
             output = run.communicate()[0]
-        self.assertIn("not the size of the source (4k)", output)
+        self.assertIn("(1k) is smaller than the source (4k)", output)
         self.assertNotIn("hf mf restore", (self.state / "commands").read_text())
 
     def test_the_console_must_be_connected(self):

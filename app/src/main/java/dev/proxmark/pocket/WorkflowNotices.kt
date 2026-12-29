@@ -67,6 +67,12 @@ private fun Notice(text: String, problem: Boolean) {
 /** Asked before the reader is let go: a command in the middle of a write would be cut off. */
 @Composable
 internal fun ConfirmDisconnect(model: PocketModel, dismiss: () -> Unit) {
+    // a firmware write cannot be disconnected, so say that instead of asking
+    if (model.flashing) {
+        Confirm("Firmware is being written", "Disconnecting now could leave the reader unable to start. " +
+            "Wait until it has finished.", confirm = "OK", dismiss = null, onDismiss = dismiss, onConfirm = dismiss)
+        return
+    }
     Confirm(
         "Disconnect the reader?",
         if (model.busy) "A command is still running. Disconnecting cuts it off, and a card being written may be left half done."
