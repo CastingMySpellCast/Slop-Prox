@@ -61,4 +61,20 @@ class SecondPassTest {
         assertTrue(text, "HomeNet" in text)
         assertFalse(text, "hunter2" in text)
     }
+
+    @Test fun anEv1DumpIsNotOfferedToAWriteThatRefusesIt() {
+        val ctx = TagWorkflowEngine.ingest(
+            TagWorkflowEngine.ingest(
+                WorkflowContext(), "hf 14a info",
+                "[+]  UID: 04 A1 B2 C3\n[+] ATQA: 00 04\n[+]  SAK: 08 [2]\n[+]    MIFARE Classic 1K"
+            ),
+            "hf mf autopwn",
+            "[+] Saved 1152 bytes to binary file `/pm3/hf-mf-04A1B2C3-dump.bin`\n" +
+                "[+] Found keys have been dumped to `/pm3/hf-mf-04A1B2C3-key.bin`"
+        )
+        val commands = TagWorkflowEngine.suggestNextSteps(ctx).map { it.command }
+        assertTrue(commands.toString(), commands.none { it.startsWith("hf mf cload") })
+        assertTrue(commands.toString(), commands.any { it.startsWith("hf mf gload --1k+ ") })
+        assertTrue(commands.toString(), commands.any { it.startsWith("hf mf eload --2k -q 72 ") })
+    }
 }

@@ -806,6 +806,7 @@ class SessionController(
         val keyFile = known.keyFile?.name ?: derived
         workflow = workflow.copy(
             lastDumpFile = known.dumpFile.name,
+            ev1Dump = known.dumpFile.name.takeIf { known.dumpFile.length() == 1152L },
             lastKeyFile = keyFile ?: workflow.lastKeyFile,
             lastHfDump = dev.proxmark.pocket.tools.HfDumpArtifact(
                 family = tag.family,
