@@ -15,6 +15,10 @@ import dev.proxmark.pocket.nativebridge.Pm3Observer
 import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
+import dev.proxmark.pocket.tools.HfDumpArtifact
+import dev.proxmark.pocket.tools.TagFamily
+import dev.proxmark.pocket.tools.TagWorkflowEngine
+import dev.proxmark.pocket.tools.WorkflowContext
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -107,6 +111,53 @@ class CommandOutcomeTest {
         await("auto") { !controller.busy }
         assertFalse(controller.showWaveformPlot)
         assertFalse(controller.plot.isOpen)
+    }
+
+    private fun savedCardOnScreen(): WorkflowContext {
+        val saved = HfDumpArtifact(
+            TagFamily.MIFARE_CLASSIC, "MIFARE Classic 1K", "DEADBEEF", "hf-mf-DEADBEEF-dump.bin", mifareSizeFlag = "--1k"
+        )
+        return WorkflowContext(detectedTag = TagWorkflowEngine.writtenCard(saved), lastHfDump = saved)
+    }
+
+    private val dumpedAgain = "[+] Saved 1024 bytes to binary file `hf-mf-DEADBEEF-dump-001.bin`"
+
+    // the output of a write that loses its link is never read, and the card may still have changed
+    @Test
+    fun aWriteCutOffByALostLinkIsStillRemembered() {
+        controller.workflow = savedCardOnScreen()
+        client.block = "hf mf restore --1k -f a"
+        controller.executeCommand("hf mf restore --1k -f a")
+        await("the write") { "hf mf restore --1k -f a" in client.executed }
+        controller.disconnect()
+        client.release.countDown()
+        assertTrue(controller.workflow.writtenSinceDump)
+    }
+
+    @Test
+    fun aDumpThatMayBeOfTheCopyIsNotTakenAndSaysSo() {
+        controller.workflow = savedCardOnScreen().copy(writtenSinceDump = true)
+        run("hf mf autopwn", dumpedAgain)
+        assertEquals("hf-mf-DEADBEEF-dump.bin", controller.workflow.lastHfDump?.dumpFile)
+        assertTrue(controller.output, "This may be your copy" in controller.output)
+    }
+
+    @Test
+    fun aConfirmedReadTakesItsPlace() {
+        controller.workflow = savedCardOnScreen().copy(writtenSinceDump = true)
+        client.output = dumpedAgain
+        controller.executeCommand("hf mf autopwn", asked = true)
+        await("autopwn") { !controller.busy }
+        assertEquals("hf-mf-DEADBEEF-dump-001.bin", controller.workflow.lastHfDump?.dumpFile)
+        assertFalse(controller.workflow.writtenSinceDump)
+        assertFalse(controller.output, "This may be your copy" in controller.output)
+    }
+
+    @Test
+    fun clearingTheScreenDoesNotForgetThatTheSavedCardIsEv1() {
+        controller.workflow = savedCardOnScreen().copy(ev1Dump = "hf-mf-DEADBEEF-dump.bin")
+        controller.clearWorkflowTag()
+        assertEquals("hf-mf-DEADBEEF-dump.bin", controller.workflow.ev1Dump)
     }
 
     @Test

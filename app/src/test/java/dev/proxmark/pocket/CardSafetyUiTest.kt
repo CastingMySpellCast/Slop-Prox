@@ -1,5 +1,7 @@
 package dev.proxmark.pocket
 
+import org.robolectric.Shadows.shadowOf
+import android.content.pm.PackageManager
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -72,9 +74,16 @@ class CardSafetyUiTest {
 
     private fun present(text: String) = ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
 
+    // a phone without it is offered no phone step, and the simulated one has none until told
+    private fun giveThePhoneNfc() {
+        ui.runOnIdle { shadowOf(ui.activity.packageManager).setSystemFeature(PackageManager.FEATURE_NFC, true) }
+        ui.activityRule.scenario.recreate()
+    }
+
     // The Phone NFC sheet says what it will overwrite and waits for "Start writing"
     // (PhoneNfcSheetTest); a second dialog in front of it is not wanted.
     private fun phoneWriteGoesToItsSheet(field: Boolean) {
+        giveThePhoneNfc()
         dumpFile("hf-mf-04A1B2C3-dump.bin")
         load(card("04A1B2C3"))
         ui.runOnIdle { model.setFieldMode(field) }

@@ -813,8 +813,7 @@ class SessionController(
             expected = null,
             verify = null,
             scanMissed = false,
-            otherCardUid = null,
-            ev1Dump = null
+            otherCardUid = null
         )
         lastDumpIntel = null
         lastAutoHarvestCount = 0
@@ -835,7 +834,10 @@ class SessionController(
             dev.proxmark.pocket.tools.VaultActions.keyFileBeside(known.dumpFile.absolutePath, tag.uidOrId)
         } else null
         val keyFile = known.keyFile?.name ?: derived
+        // the dump already waiting to be copied stays as it was; another one starts afresh
+        val same = workflow.lastHfDump?.let { File(it.dumpFile).name } == known.dumpFile.name
         workflow = workflow.copy(
+            writtenSinceDump = workflow.writtenSinceDump && same,
             lastDumpFile = known.dumpFile.name,
             ev1Dump = known.dumpFile.name.takeIf { known.dumpFile.length() == 1152L },
             lastKeyFile = keyFile ?: workflow.lastKeyFile,
@@ -881,10 +883,18 @@ class SessionController(
             knownVaultCard = null
             return
         }
+        // the saved dump of this very ID is the one to offer: a newer one may be a read of its copy
+        val saved = workflow.lastHfDump?.takeIf {
+            it.uidOrId.replace(" ", "").equals(uidCompact.replace(" ", ""), ignoreCase = true)
+        }
         scope.launch {
             val pm3Dir = dev.proxmark.pocket.nativebridge.Pm3Resources.pm3Dir(appContext)
             val found = withContext(Dispatchers.IO) {
-                dev.proxmark.pocket.tools.SmartKeyring.findExistingVaultCard(pm3Dir, uidCompact)
+                fun file(name: String) = File(name).takeIf { it.isAbsolute } ?: File(pm3Dir, name)
+                val own = saved?.let { file(it.dumpFile) }?.takeIf { it.isFile }
+                if (own != null) dev.proxmark.pocket.tools.KnownVaultCard(
+                    uidCompact, own, saved.keyFile?.let { file(it) }?.takeIf { it.isFile }
+                ) else dev.proxmark.pocket.tools.SmartKeyring.findExistingVaultCard(pm3Dir, uidCompact)
             }
             if (workflow.detectedTag?.uidOrId.equals(uidCompact, ignoreCase = true) && workflow.lastDumpFile == null) {
                 knownVaultCard = found
@@ -1800,7 +1810,7 @@ class SessionController(
         }
     }
 
-    fun executeCommand(cmd: String) {
+    fun executeCommand(cmd: String, asked: Boolean = false) {
         val subCommands = splitChainedCommands(cmd)
         if (subCommands.isEmpty()) return
         // the client's own connect pings like the app's does, and takes shortened words
@@ -1887,6 +1897,8 @@ class SessionController(
                     }
 
                     runningCommand = sub
+                    // recorded before it runs: a lost link or Force reset ends this before its output is read
+                    if (TagWorkflowEngine.mayChangeCard(sub)) workflow = workflow.copy(writtenSinceDump = true)
                     // kept after the command: the client's exit can be heard only once it is over
                     quitAsked = subLower.substringBefore(' ') in setOf("quit", "exit")
                     if (subLower.startsWith("hw connect")) connectCmd = sub
@@ -1926,6 +1938,7 @@ class SessionController(
                         parseOffMain(gen, { telemetry }, { telemetry = it }) {
                             HardwareTelemetryParser.ingest(it, res.output, sub)
                         }
+                        val note = TagWorkflowEngine.keptNote(workflow, sub, res.output, asked)
                         parseOffMain(gen, { workflow }, { updated ->
                             workflow = updated.copy(
                                 capabilities = updated.capabilities.copy(
@@ -1934,7 +1947,12 @@ class SessionController(
                                     hasRdv4Smartcard = session.hasSmartcard() || updated.capabilities.hasRdv4Smartcard
                                 )
                             )
-                        }) { TagWorkflowEngine.ingest(it, sub, res.output, res.status) }
+                        }) { TagWorkflowEngine.ingest(it, sub, res.output, res.status, asked = asked) }
+                        if (note != null && execGeneration == gen) {
+                            val line = "\u001B[33m[!] $note\u001B[0m\n"
+                            appendNotice(line)
+                            appendGuidedOutput(line)
+                        }
                     }
                     if (!res.ok) break
                 }
@@ -2530,7 +2548,7 @@ class SessionController(
         private set
 
     /** Why nothing connects while the bootrom is at risk: a written one may only await the user's answer. */
-    private fun bootromBlocker(): String =
+    fun bootromBlocker(): String =
         if (bootromQuestion == null) FirmwarePlanner.BOOTROM_UNFINISHED_BLOCKER
         else "Open the Firmware page and answer the question about your reader first."
 

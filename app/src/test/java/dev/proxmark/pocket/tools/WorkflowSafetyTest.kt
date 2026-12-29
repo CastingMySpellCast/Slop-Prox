@@ -93,6 +93,173 @@ class WorkflowSafetyTest {
         assertEquals("hf-mf-DEADBEEF-dump.bin", after.lastHfDump?.dumpFile)
     }
 
+    // ---- while a dump waits to be copied, nothing that would take its place is pushed
+
+    private fun assertAsksBeforeReading(ctx: WorkflowContext, vararg ids: String, connected: Boolean = true) {
+        val steps = ctx.nextSteps(connected)
+        for (id in ids) {
+            val step = steps.single { it.id == id }
+            assertTrue("$id is highlighted", !step.isPrimary)
+            assertTrue("$id does not ask", step.isDestructive && step.warning.orEmpty().contains("replaces"))
+            assertEquals("Read This Card", step.writeLabel)
+        }
+    }
+
+    @Test fun aMagicBlankThatDoesNotFitIsNotDumpedByTheHighlightedButton() {
+        val saved = artifact("04A1B2C3D4E5F6")
+        for (magic in listOf(MagicCardType.GEN1A, MagicCardType.GEN2_CUID)) {
+            val ctx = WorkflowContext(detectedTag = tag(uid = "11223344", magic = magic), lastHfDump = saved)
+            assertEquals("mf_blank_check", ctx.nextSteps().single { it.isPrimary }.id)
+            assertAsksBeforeReading(ctx, "mf_step1_autopwn")
+            if (magic == MagicCardType.GEN1A) assertAsksBeforeReading(ctx, "mf_step1_csave")
+        }
+    }
+
+    @Test fun aBlankNtagDoesNotHighlightReadingItself() {
+        val ctx = WorkflowContext(
+            detectedTag = tag(TagFamily.NTAG_ULTRALIGHT, "04112233445566"),
+            lastHfDump = artifact("04AABBCCDDEEFF", TagFamily.NTAG_ULTRALIGHT)
+        )
+        assertTrue(ctx.nextSteps().none { it.isPrimary })
+        assertAsksBeforeReading(ctx, "mfu_dump")
+        assertTrue(ctx.nextSteps().any { it.id == "mfu_write_pending" })
+    }
+
+    @Test fun aPhoneDoesNotHighlightReadingTheBlankEither() {
+        for (family in listOf(TagFamily.MIFARE_CLASSIC, TagFamily.NTAG_ULTRALIGHT)) {
+            val ctx = WorkflowContext(detectedTag = tag(family, "11223344"), lastHfDump = artifact("DEADBEEF", family))
+            val dump = ctx.nextSteps(connected = false).single { it.id.endsWith("_dump") }
+            assertTrue(!dump.isPrimary && dump.subtitle.contains("replaces"))
+        }
+    }
+
+    private fun scanThatDumps(uid: String = "DEADBEEF") =
+        fixture("hf/search-mfc1k") + "\n[+] Saved 1024 bytes to binary file `hf-mf-$uid-dump-001.bin`"
+
+    // a copy answers with the ID of its original: a partial one must not become the card to copy unasked
+    @Test fun afterAWriteACardWithTheSavedIdIsNotReadUnasked() {
+        // a write started from the original's own steps, which fails: the card may now hold half of it
+        val original = WorkflowContext(
+            detectedTag = tag(), lastHfDump = artifact("DEADBEEF"), lastDumpFile = "hf-mf-DEADBEEF-dump.bin"
+        )
+        val failed = ingest(original, "hf mf restore -f hf-mf-DEADBEEF-dump.bin", "[=]   0 |  000 | ( fail )")
+        assertTrue(failed.writtenSinceDump)
+        val rescanned = ingest(failed, "auto", scanThatDumps())
+        assertEquals("hf-mf-DEADBEEF-dump.bin", rescanned.lastHfDump?.dumpFile)
+
+        // and on the scan after that one, whatever was shown in between
+        val again = ingest(ingest(rescanned, "hf search", fixture("hf/search-mfc1k")), "auto", scanThatDumps())
+        assertEquals("hf-mf-DEADBEEF-dump.bin", again.lastHfDump?.dumpFile)
+
+        val blankThenCopy = WorkflowContext(
+            detectedTag = tag(uid = "11223344"), lastHfDump = artifact("DEADBEEF"), writtenSinceDump = true
+        )
+        val copy = ingest(blankThenCopy, "auto", scanThatDumps())
+        assertNull(copy.lastDumpFile)
+        assertAsksBeforeReading(copy, "mf_step1_autopwn")
+    }
+
+    // however the dump was asked for: a tile, a typed command, a script or a phone read
+    @Test fun afterAWriteNothingButAConfirmedReadReplacesTheSavedDumpWithOneOfItsId() {
+        val copy = WorkflowContext(detectedTag = tag(), lastHfDump = artifact("DEADBEEF"), writtenSinceDump = true)
+        for (command in listOf("hf mf autopwn", "hf mf dump", "hf mf csave", "script run hf_mf_dump_luxeo")) {
+            val after = ingest(copy, command, "[+] Saved 1024 bytes to binary file `hf-mf-DEADBEEF-dump-001.bin`")
+            assertEquals(command, "hf-mf-DEADBEEF-dump.bin", after.lastHfDump?.dumpFile)
+        }
+        val confirmed = TagWorkflowEngine.ingest(
+            copy, "hf mf autopwn", "[+] Saved 1024 bytes to binary file `hf-mf-DEADBEEF-dump-001.bin`", asked = true
+        )
+        assertEquals("hf-mf-DEADBEEF-dump-001.bin", confirmed.lastHfDump?.dumpFile)
+
+        val tapped = TagWorkflowEngine.adoptPhoneDump(copy, "hf-mf-DEADBEEF-phone-dump.bin", null)
+        assertEquals(copy, tapped)
+        assertEquals("hf-mf-DEADBEEF-phone-dump.bin",
+            TagWorkflowEngine.adoptPhoneDump(copy, "hf-mf-DEADBEEF-phone-dump.bin", null, asked = true).lastHfDump?.dumpFile)
+    }
+
+    @Test fun whatCanChangeACardIsRemembered() {
+        for (command in listOf("hf mf restore --1k -f a", "hf mf cload -f a", "hf mf gsetblk --blk 1 -d 00",
+            "hf mfu setuid -u 04112233445566", "hf mf personalize -u", "script run hf_mf_format", "hf mf info; hf mf wipe")) {
+            assertTrue(command, TagWorkflowEngine.mayChangeCard(command))
+        }
+        for (command in listOf("hf mf info", "hf search", "auto", "hf mf autopwn", "lf t55xx write -b 1 -d 00",
+            "script run lf_em4x05_dump", "hf mf restore -h")) {
+            assertFalse(command, TagWorkflowEngine.mayChangeCard(command))
+        }
+    }
+
+    @Test fun rescanningTheOriginalBeforeAnyWriteTakesTheFreshRead() {
+        val missed = WorkflowContext(lastHfDump = artifact("DEADBEEF"), scanMissed = true)
+        val after = ingest(missed, "auto", scanThatDumps())
+        assertEquals("hf-mf-DEADBEEF-dump-001.bin", after.lastHfDump?.dumpFile)
+        // nothing to lose, so nothing asks
+        val shown = WorkflowContext(detectedTag = tag(), lastHfDump = artifact("DEADBEEF"))
+        assertTrue(shown.nextSteps().single { it.id == "mf_step1_autopwn" }.let { it.isPrimary && !it.isDestructive })
+    }
+
+    @Test fun aPartReadByPhoneDoesNotPushTheWholeSavedCardOut() {
+        // on a blank, and on the saved card itself: nothing changes, so what is written next is still whole
+        for (uid in listOf("11223344", "DEADBEEF")) {
+            val ctx = WorkflowContext(detectedTag = tag(uid = uid), lastHfDump = artifact("DEADBEEF"))
+            assertEquals(ctx, TagWorkflowEngine.adoptPhoneDump(ctx, "hf-mf-$uid-phone-partial.json", "k.bin"))
+        }
+        // a whole read of another card was asked for, and becomes the card to copy
+        val blank = WorkflowContext(detectedTag = tag(uid = "11223344"), lastHfDump = artifact("DEADBEEF"))
+        val whole = TagWorkflowEngine.adoptPhoneDump(blank, "hf-mf-11223344-phone-dump.bin", null)
+        assertEquals("hf-mf-11223344-phone-dump.bin", whole.lastHfDump?.dumpFile)
+        // as does a part read when there is nothing to lose
+        val first = WorkflowContext(detectedTag = tag(uid = "11223344"))
+        assertEquals("hf-mf-11223344-phone-partial.json",
+            TagWorkflowEngine.adoptPhoneDump(first, "hf-mf-11223344-phone-partial.json", null).lastHfDump?.dumpFile)
+        // and a part read of a card that is not copied this way is still that card's dump
+        val vicinity = WorkflowContext(detectedTag = tag(TagFamily.ISO15693, "E004010012345678"), lastHfDump = artifact("DEADBEEF"))
+        val read = TagWorkflowEngine.adoptPhoneDump(vicinity, "hf-15-E004010012345678-phone-partial.json", null)
+        assertEquals("hf-15-E004010012345678-phone-partial.json", read.lastDumpFile)
+        assertEquals("hf-mf-DEADBEEF-dump.bin", read.lastHfDump?.dumpFile)
+    }
+
+    @Test fun anotherPhoneReadDoesNotForgetThatTheSavedCardIsEv1() {
+        val ctx = WorkflowContext(detectedTag = tag(uid = "11223344"), lastHfDump = artifact("DEADBEEF"),
+            ev1Dump = "hf-mf-DEADBEEF-dump.bin")
+        val other = WorkflowContext(detectedTag = tag(TagFamily.ISO15693, "E004010012345678"),
+            lastHfDump = artifact("DEADBEEF"), ev1Dump = "hf-mf-DEADBEEF-dump.bin")
+        assertEquals("hf-mf-DEADBEEF-dump.bin", TagWorkflowEngine.adoptPhoneDump(other, "hf-15-x-phone-dump.json", null).ev1Dump)
+        assertEquals("hf-mf-11223344-phone-dump.bin",
+            TagWorkflowEngine.adoptPhoneDump(ctx, "hf-mf-11223344-phone-dump.bin", null, ev1 = true).ev1Dump)
+    }
+
+    @Test fun aPhoneReadThatTakesTheSavedCardsPlaceAsks() {
+        for (family in listOf(TagFamily.MIFARE_CLASSIC, TagFamily.NTAG_ULTRALIGHT)) {
+            val ctx = WorkflowContext(detectedTag = tag(family, "11223344"), lastHfDump = artifact("DEADBEEF", family))
+            val dump = ctx.nextSteps(connected = false).single { it.id.endsWith("_dump") }
+            assertTrue(dump.asksFirst && dump.writeLabel == "Read This Card")
+        }
+    }
+
+    @Test fun aPhoneWithoutNfcCanStillOpenASavedDumpOfAnyCard() {
+        val ctx = WorkflowContext(detectedTag = tag(TagFamily.LTO, "AABBCCDDEE"), lastDumpFile = "hf-lto-AABBCCDDEE.bin")
+        val steps = ctx.nextSteps(connected = false, hasNfc = false)
+        assertTrue(steps.any { it.phoneNfcKind == PhoneNfcStepKind.OPEN_VAULT_DUMP })
+    }
+
+    @Test fun afterAWriteTheCardIsNotOfferedASecondCheckThatForgetsIt() {
+        val ctx = WorkflowContext(
+            detectedTag = tag(uid = "11223344", magic = MagicCardType.GEN2_CUID), lastHfDump = artifact("DEADBEEF"),
+            lastWriteSucceeded = true, expected = tag()
+        )
+        assertTrue(ctx.nextSteps().none { it.id == "mf_step1_info" })
+    }
+
+    @Test fun aPhoneWithoutNfcIsOfferedNoPhoneRadioStep() {
+        val ctx = WorkflowContext(detectedTag = tag(), lastDumpFile = "hf-mf-DEADBEEF-dump.bin",
+            lastHfDump = artifact("DEADBEEF"))
+        for (connected in listOf(true, false)) {
+            val steps = ctx.nextSteps(connected, hasNfc = false)
+            assertTrue(steps.isNotEmpty())
+            assertTrue(steps.none { it.phoneNfcKind != null && it.phoneNfcKind != PhoneNfcStepKind.OPEN_VAULT_DUMP })
+        }
+    }
+
     @Test fun aMagicBlankOfTheSameUidLengthIsStillOneTap() {
         val ctx = WorkflowContext(detectedTag = tag(uid = "11223344", magic = MagicCardType.GEN2_CUID), lastHfDump = artifact("DEADBEEF"))
         assertEquals(1, primaryWrites(ctx).size)

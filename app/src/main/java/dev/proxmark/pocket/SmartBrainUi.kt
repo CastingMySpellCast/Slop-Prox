@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import dev.proxmark.pocket.tools.HfDumpArtifact
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -229,7 +230,9 @@ internal fun KnownVaultCardBanner(
     known: KnownVaultCard,
     onUseExisting: () -> Unit,
     onOpenVault: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** The saved dump of another card, which loading this one stops offering to copy. */
+    replaces: HfDumpArtifact? = null
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -251,6 +254,16 @@ internal fun KnownVaultCardBanner(
                 "Found saved dump `${known.dumpFile.name}`${known.keyFile?.let { " + `${it.name}`" }.orEmpty()}. Skip re-cracking and jump straight to Clone / Emulate.",
                 style = typography.bodySmall,
                 color = colorScheme.onTertiaryContainer.copy(alpha = 0.9f)
+            )
+            if (known.differs) Text(
+                "Another saved dump of this ID holds something else. It may be of a copy: check the Vault first.",
+                style = typography.bodySmall,
+                color = colorScheme.error
+            )
+            if (replaces != null && !known.uidCompact.equals(replaces.uidOrId, ignoreCase = true)) Text(
+                "Loading it replaces the saved ${replaces.title} (UID ${replaces.uidOrId}) as the card to copy.",
+                style = typography.bodySmall,
+                color = colorScheme.error
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(

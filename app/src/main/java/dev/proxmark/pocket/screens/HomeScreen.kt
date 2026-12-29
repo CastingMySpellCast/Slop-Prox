@@ -41,7 +41,7 @@ fun HomeScreen(app: AppScope) {
             connect = app.connect,
             onRunStep = { step ->
                 // a phone write is confirmed by the Phone NFC sheet before it arms the reader
-                if (step.isDestructive && step.phoneNfcKind == null) pendingStep = step
+                if (step.asksFirst) pendingStep = step
                 else model.executeGuidedStep(step, switchToTerminal = false)
             },
             onEditStep = { command ->

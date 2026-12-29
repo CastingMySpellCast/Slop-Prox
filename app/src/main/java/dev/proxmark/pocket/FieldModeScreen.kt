@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import android.content.pm.PackageManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.BorderStroke
@@ -56,7 +57,9 @@ internal fun FieldModeScreen(
     val extras = LocalPocketExtras.current
     val workflow = model.workflow
     val tag = workflow.detectedTag
-    val steps = remember(workflow, model.connected) { workflow.nextSteps(model.connected) }
+    val context = LocalContext.current
+    val hasNfc = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_NFC) }
+    val steps = remember(workflow, model.connected, hasNfc) { workflow.nextSteps(model.connected, hasNfc) }
     val wallet = model.visibleSavedTags
 
     var savingTag by rememberSaveable { mutableStateOf(false) }
@@ -219,7 +222,8 @@ internal fun FieldModeScreen(
                 KnownVaultCardBanner(
                     known = known,
                     onUseExisting = { model.loadKnownVaultDump(known) },
-                    onOpenVault = { model.openVaultFile(known.dumpFile) }
+                    onOpenVault = { model.openVaultFile(known.dumpFile) },
+                    replaces = workflow.lastHfDump
                 )
             }
             model.lastDumpIntel?.let { intel ->
@@ -277,7 +281,7 @@ internal fun FieldModeScreen(
                         extras = extras,
                         onRun = {
                             // a phone write is confirmed by the Phone NFC sheet before it arms the reader
-                            if (step.isDestructive && step.phoneNfcKind == null) pendingStep = step
+                            if (step.asksFirst) pendingStep = step
                             else model.executeGuidedStep(step, switchToTerminal = false)
                         },
                         onEdit = {

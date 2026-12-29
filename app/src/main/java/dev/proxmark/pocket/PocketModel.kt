@@ -565,12 +565,14 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     /** Executes either a Proxmark CLI guided step or a standalone/dual-radio native Phone NFC step. */
     fun executeGuidedStep(step: dev.proxmark.pocket.tools.NextStepAction, switchToTerminal: Boolean = false) {
         val phoneKind = step.phoneNfcKind
+        // the step said its dump replaces the saved one, and was confirmed before it got here
+        val asked = step.readsCard && step.asksFirst
         if (phoneKind == null) {
             // these look at the next blank, which is not held against the last write
             if (!busy && step.id in setOf("mf_step2_blank", "mf_blank_check")) {
                 controller.workflow = controller.workflow.copy(expected = null, verify = null)
             }
-            runTerminalCommand(step.command, switchToTerminal = switchToTerminal)
+            runTerminalCommand(step.command, switchToTerminal = switchToTerminal, asked = asked)
             return
         }
         when (phoneKind) {
@@ -579,10 +581,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 phoneNfcSheet?.verify = true
             }
             dev.proxmark.pocket.tools.PhoneNfcStepKind.DUMP_MIFARE_CLASSIC -> {
-                activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.DumpMifareClassic(null)
+                activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.DumpMifareClassic(null, asked = asked)
             }
             dev.proxmark.pocket.tools.PhoneNfcStepKind.DUMP_NTAG -> {
-                activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.DumpNtagUltralight(null)
+                activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.DumpNtagUltralight(null, asked = asked)
             }
             dev.proxmark.pocket.tools.PhoneNfcStepKind.PROBE_DESFIRE_EMV -> {
                 activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.ProbeDesfireEmv
@@ -662,6 +664,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
         // A write's scan is of the card as it was before the write, so it does not become the card on
         // screen; and while a command runs, the card on screen is the one it works on.
+        // recorded even while a command runs: the card may have changed
+        if (written != null) controller.workflow = controller.workflow.copy(writtenSinceDump = true)
         if (written != null && !busy) notePhoneWrite(result.ok, written, task)
         result.scan?.takeIf { written == null && !busy }?.let { scan ->
             val synthetic = PhoneNfcScanner.toSyntheticScanOutput(scan.copy(ndefPreview = null))
@@ -669,22 +673,21 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 controller.workflow, "hf 14a info", synthetic, verifyRead = phoneNfcSheet?.verify == true
             )
             result.savedDumpFile?.let { f ->
-                nextWf = nextWf.copy(
-                    lastDumpFile = f.name,
-                    ev1Dump = f.name.takeIf { f.length() == 1152L },
-                    lastHfDump = nextWf.detectedTag?.let { dt ->
-                        dev.proxmark.pocket.tools.HfDumpArtifact(
-                            family = dt.family,
-                            title = dt.title,
-                            uidOrId = dt.uidOrId,
-                            dumpFile = f.name,
-                            keyFile = result.savedKeyFile?.name ?: nextWf.lastKeyFile,
-                            mifareSizeFlag = dt.mifareSizeFlag
-                        )
-                    } ?: nextWf.lastHfDump
+                val asked = (task as? dev.proxmark.pocket.nfc.PhoneNfcTask.DumpMifareClassic)?.asked == true ||
+                    (task as? dev.proxmark.pocket.nfc.PhoneNfcTask.DumpNtagUltralight)?.asked == true
+                nextWf = TagWorkflowEngine.adoptPhoneDump(
+                    nextWf, f.name, result.savedKeyFile?.name, ev1 = f.length() == 1152L, asked = asked
                 )
+                val kept = nextWf.lastHfDump
+                if (nextWf.lastDumpFile != f.name && kept != null) {
+                    val why = if ("-partial" in f.name) "Only part of this card was read"
+                        else "This may be your copy"
+                    controller.appendGuidedOutput(
+                        "\u001B[33m[!] $why, so the card to copy is still the dump of ${kept.title} " +
+                            "(UID ${kept.uidOrId}) read before. The new one is in the vault.\u001B[0m\n"
+                    )
+                }
             }
-            result.savedKeyFile?.let { f -> nextWf = nextWf.copy(lastKeyFile = f.name) }
             controller.workflow = nextWf
             controller.lastAutoHarvestCount = result.syncedKeyCount
             if (result.savedDumpFile != null) {
@@ -1074,9 +1077,13 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             actionFailed("Wait for the running command to finish, or stop it, before switching to another card.")
             return
         }
+        val before = controller.workflow
         controller.clearWorkflowTag()
         controller.workflow = saved.toWorkflowContext(controller.workflow.capabilities).copy(
-            ev1Dump = saved.dumpFile?.takeIf { vaultPath(it).length() == 1152L }?.substringAfterLast('/')
+            ev1Dump = saved.dumpFile?.takeIf { vaultPath(it).length() == 1152L }?.substringAfterLast('/'),
+            // the same card again: a written copy with its ID may still be about
+            writtenSinceDump = before.writtenSinceDump &&
+                before.lastHfDump?.uidOrId.equals(saved.uidOrId, ignoreCase = true)
         )
         saved.dumpFile?.let { controller.analyzeDumpFileAsync(vaultPath(it)) }
         show(Page.HOME)
@@ -1609,7 +1616,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         macroStore.save(next)
     }
 
-    fun runTerminalCommand(raw: String, switchToTerminal: Boolean = false) {
+    fun runTerminalCommand(raw: String, switchToTerminal: Boolean = false, asked: Boolean = false) {
         val cmd = raw.trim()
         if (cmd.isEmpty()) return
         if (busy) {
@@ -1647,7 +1654,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 lowerCmd.startsWith("hw ping") -> { command = TestKind.LINK; runCheck(); return }
             }
         }
-        controller.executeCommand(cmd)
+        controller.executeCommand(cmd, asked)
     }
 
     /** Answers the running command; the text stays in the field when nothing took it. */
@@ -1760,7 +1767,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             quickFlash = plan
             quickFlashReader = controller.readerKey
         }
-        return plan.blocker
+        // the planner does not know whether the repair is done and only the question is left
+        return if (plan.blocker == FirmwarePlanner.BOOTROM_UNFINISHED_BLOCKER) controller.bootromBlocker()
+        else plan.blocker
     }
 
     fun confirmQuickFlash() {

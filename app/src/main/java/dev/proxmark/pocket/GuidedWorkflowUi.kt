@@ -47,7 +47,7 @@ internal fun GuidedWorkflowSection(
     val tag = workflow.detectedTag
     val context = LocalContext.current
     val hasNfc = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_NFC) }
-    val steps = remember(workflow, model.connected) { workflow.nextSteps(model.connected) }
+    val steps = remember(workflow, model.connected, hasNfc) { workflow.nextSteps(model.connected, hasNfc) }
     var savingTag by rememberSaveable { mutableStateOf(false) }
     var traceNotice by remember(model.waveformSamples) { mutableStateOf<String?>(null) }
     var keySyncNotice by remember(workflow.lastDumpFile, workflow.lastKeyFile) { mutableStateOf<String?>(null) }
@@ -230,7 +230,8 @@ internal fun GuidedWorkflowSection(
         KnownVaultCardBanner(
             known = known,
             onUseExisting = { model.loadKnownVaultDump(known) },
-            onOpenVault = { model.openVaultFile(known.dumpFile) }
+            onOpenVault = { model.openVaultFile(known.dumpFile) },
+            replaces = workflow.lastHfDump
         )
     }
 

@@ -15,7 +15,9 @@ data class SmartDictBuildResult(
 data class KnownVaultCard(
     val uidCompact: String,
     val dumpFile: File,
-    val keyFile: File?
+    val keyFile: File?,
+    /** Another whole dump saved under this ID holds something else, as one of a copy may. */
+    val differs: Boolean = false
 ) {
     fun isOf(tag: DetectedTag?): Boolean = tag != null && tag.uidOrId.replace(" ", "").equals(uidCompact, ignoreCase = true)
 }
@@ -249,6 +251,9 @@ object SmartKeyring {
         return added
     }
 
+    // far more than any card holds; a larger file is not compared
+    private const val MAX_COMPARED = 64 * 1024L
+
     /** Looks up whether a card UID already has a saved dump (and optional keyfile) in `~/.proxmark3/`. */
     fun findExistingVaultCard(pm3Dir: File, uidCompact: String): KnownVaultCard? {
         val cleanUid = uidCompact.replace(" ", "").uppercase(Locale.US)
@@ -259,7 +264,7 @@ object SmartKeyring {
         val files = pm3Dir.listFiles()?.filter { it.isFile && named.containsMatchIn(it.name.uppercase(Locale.US)) }
             ?: return null
         val kinds = files.associateWith { DumpType.identify(it).kind }
-        val matchingDump = files
+        val dumps = files
             .filter { f ->
                 // every candidate already matched cleanUid at the listFiles() filter above; classify
                 // by real content (DumpType.identify), not by a filename pattern that a renamed or
@@ -268,6 +273,7 @@ object SmartKeyring {
                     kinds[f] !in CardVault.NOT_CARD_MEMORY &&
                     !(kinds[f] == DumpKind.UNKNOWN && DumpType.isKeyFileName(f.name.lowercase(Locale.US)))
             }
+        val matchingDump = dumps
             // What was read before what was edited here, a complete dump before a partial one, then the
             // client's binary form, then the newest.
             .sortedWith(
@@ -283,10 +289,18 @@ object SmartKeyring {
             .filter { kinds[it] == DumpKind.MIFARE_KEY_FILE && !it.nameWithoutExtension.endsWith("-restore-key") }
             .maxByOrNull { it.lastModified() }
 
+        fun whole(f: File) = !f.nameWithoutExtension.contains("partial", ignoreCase = true) &&
+            !f.nameWithoutExtension.contains("_edited", ignoreCase = true) && f.length() <= MAX_COMPARED
+        val differs = whole(matchingDump) && dumps.any { other ->
+            other != matchingDump && whole(other) && other.extension.equals(matchingDump.extension, ignoreCase = true) &&
+                runCatching { !other.readBytes().contentEquals(matchingDump.readBytes()) }.getOrDefault(false)
+        }
+
         return KnownVaultCard(
             uidCompact = cleanUid,
             dumpFile = matchingDump,
-            keyFile = matchingKey
+            keyFile = matchingKey,
+            differs = differs
         )
     }
 

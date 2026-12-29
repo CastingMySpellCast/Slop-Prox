@@ -13,6 +13,7 @@ import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -53,6 +54,17 @@ class BootromAtRiskTest {
         ui.runOnIdle {
             assertEquals(FirmwarePlanner.BOOTROM_UNFINISHED_BLOCKER, model.offerFlash(picked(false), true, false))
             assertNull(model.offerFlash(picked(true), true, false))
+        }
+    }
+
+    // the repair is written and only the question is left: every refusal says to answer it
+    @Test fun aPendingQuestionIsWhatEveryRefusalAsksFor() {
+        open()
+        ui.runOnIdle {
+            SessionController::class.java.getDeclaredMethod("askBootromQuestion", String::class.java)
+                .apply { isAccessible = true }.invoke(model.controller, "")
+            val refused = model.offerFlash(picked(false), true, false).orEmpty()
+            assertTrue(refused, "answer the question" in refused)
         }
     }
 

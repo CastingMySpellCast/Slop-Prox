@@ -143,9 +143,18 @@ data class NextStepAction(
     /** The card on the antenna has to be taken off and another one put there first. */
     val swapsCard: Boolean = false
 ) {
+    /** A read that asks first, because its dump takes the place of the saved one. */
+    val readsCard: Boolean
+        get() = id == "mf_step1_autopwn" || id == "mf_step1_csave" || id == "mfu_dump" ||
+            id == "phone_mfc_dump" || id == "phone_ntag_dump"
+
+    /** Whether the app asks before running it. A phone write is confirmed by the Phone NFC sheet instead. */
+    val asksFirst: Boolean get() = isDestructive && (phoneNfcKind == null || readsCard)
+
     /** What the button that writes says. It asks for a swap only where one is needed. */
     val writeLabel: String
         get() = when {
+            readsCard -> "Read This Card"
             phoneNfcKind != null -> "Tap Card to Write"
             id == "t55_chk_pwd" -> "Check Passwords"
             swapsCard -> "Swap Card & Write"
@@ -186,6 +195,8 @@ data class WorkflowContext(
     val detectedTag: DetectedTag? = null,
     val lastCloneableLfTag: DetectedTag? = null,
     val lastHfDump: HfDumpArtifact? = null,
+    /** A write ran since [lastHfDump] was read: a card with its ID may now be the copy, or half of one. */
+    val writtenSinceDump: Boolean = false,
     val lastDumpFile: String? = null,
     /** Name of a dump of an EV1 1K card (1152 bytes), which some writes cannot take. */
     val ev1Dump: String? = null,
@@ -208,6 +219,6 @@ data class WorkflowContext(
     // A found T55xx password lives on DetectedTag.t55xxPassword instead of here: it is set fresh
     // on every parse, so it can never go stale the way a separate field tracked across turns would.
 ) {
-    fun nextSteps(connected: Boolean = true): List<NextStepAction> =
-        TagWorkflowEngine.suggestNextSteps(this, connected)
+    fun nextSteps(connected: Boolean = true, hasNfc: Boolean = true): List<NextStepAction> =
+        TagWorkflowEngine.suggestNextSteps(this, connected, hasNfc)
 }

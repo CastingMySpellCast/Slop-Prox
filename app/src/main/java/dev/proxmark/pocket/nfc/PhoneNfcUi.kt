@@ -717,6 +717,17 @@ internal fun PhoneNfcTaskSheet(
                         }
                     }
 
+                    // said wherever the read was started from, the guided step or not
+                    val reads = activeTask is PhoneNfcTask.DumpMifareClassic || activeTask is PhoneNfcTask.DumpNtagUltralight
+                    model.workflow.lastHfDump?.takeIf { reads }?.let { saved ->
+                        Text(
+                            "A whole read of another card here makes it the card to copy, in place of the saved " +
+                                "${saved.title} (UID ${saved.uidOrId}).",
+                            style = typography.bodySmall,
+                            color = colorScheme.error
+                        )
+                    }
+
                     // Live pre-tap controls for MIFARE Classic Dump & Clone tasks
                     when (val cur = activeTask) {
                         is PhoneNfcTask.DumpMifareClassic -> {

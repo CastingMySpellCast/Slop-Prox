@@ -208,7 +208,7 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
 
     // a reset starts the bootrom, so nothing that ends in one runs while it is half written
     fun refusedForBootrom(): Boolean {
-        if (controller.bootromAtRisk) model.notDone(FirmwarePlanner.BOOTROM_UNFINISHED_BLOCKER)
+        if (controller.bootromAtRisk) model.notDone(controller.bootromBlocker())
         return controller.bootromAtRisk
     }
 

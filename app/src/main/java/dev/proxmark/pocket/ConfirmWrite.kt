@@ -114,7 +114,7 @@ internal fun ConfirmWriteDialog(
 /** In plain words what a card write costs, above the command that does it. */
 private fun consequence(step: NextStepAction, uid: String?): String? = when {
     // trying passwords writes nothing on purpose: its warning says what it risks
-    !step.isDestructive || step.id == "t55_chk_pwd" || step.id == "mf_step1_autopwn" -> null
+    !step.isDestructive || step.id == "t55_chk_pwd" || step.readsCard -> null
     "wipe" in step.id -> "Everything on the card on the antenna is erased. This cannot be undone."
     step.swapsCard -> "Whatever card is on the antenna is overwritten, and this cannot be undone. " +
         "Take the original${uid?.let { " (UID $it)" }.orEmpty()} away first, so that only the blank is there."

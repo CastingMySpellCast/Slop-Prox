@@ -16,6 +16,9 @@ import dev.proxmark.pocket.tools.TagFamily
 import dev.proxmark.pocket.tools.TagWorkflowEngine
 import dev.proxmark.pocket.tools.WorkflowContext
 import dev.proxmark.pocket.transport.TransportKind
+import dev.proxmark.pocket.tools.SavedTag
+import dev.proxmark.pocket.tools.TagFrequency
+import org.junit.Assert.assertFalse
 import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -112,6 +115,20 @@ class CardStateFlowTest {
     private fun phoneRead(uid: String) = model.ingestPhoneNfcOpResult(
         PhoneNfcOpResult(ok = true, headline = "Read", logText = "", scan = scan(uid)), PhoneNfcTask.Identify
     )
+
+    @Test fun reloadingTheSavedCardFromTheWalletDoesNotForgetTheWrite() = ui.runOnIdle {
+        model.controller.workflow = dumped("04A1B2C3").copy(writtenSinceDump = true)
+        fun entry(uid: String) = SavedTag(
+            label = "Card", notes = "", family = TagFamily.MIFARE_CLASSIC, frequency = TagFrequency.HF_13_56,
+            title = "MIFARE Classic 1K", summaryBadge = "UID $uid", uidOrId = uid, mifareSizeFlag = "--1k",
+            dumpFile = "hf-mf-$uid-dump.bin"
+        )
+        model.loadSavedTagIntoWorkflow(entry("04A1B2C3"))
+        assertTrue(model.workflow.writtenSinceDump)
+        // another card is a fresh start
+        model.loadSavedTagIntoWorkflow(entry("55667788"))
+        assertFalse(model.workflow.writtenSinceDump)
+    }
 
     @Test fun aClosedVerifySheetDoesNotJudgeALaterRead() = ui.runOnIdle {
         openPhoneVerify()

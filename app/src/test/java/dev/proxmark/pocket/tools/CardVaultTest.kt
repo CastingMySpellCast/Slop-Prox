@@ -127,6 +127,19 @@ class CardVaultTest {
     }
 
     @Test
+    fun aKnownCardSaysWhenItsSavedDumpsDisagree() {
+        file("hf-mf-04112233-dump.bin", classic(1)).setLastModified(1_000)
+        file("hf-mf-04112233-dump-001.bin", classic(1)).setLastModified(2_000)
+        file("hf-mf-04112233-phone-partial.json", """{"FileType":"mfc v2","blocks":{}}""").setLastModified(3_000)
+        assertFalse(SmartKeyring.findExistingVaultCard(root, "04112233")!!.differs)
+
+        file("hf-mf-04112233-dump-002.bin", classic(1).also { it[64] = 9 }).setLastModified(9_000)
+        val known = SmartKeyring.findExistingVaultCard(root, "04112233")!!
+        assertEquals("hf-mf-04112233-dump-002.bin", known.dumpFile.name)
+        assertTrue(known.differs)
+    }
+
+    @Test
     fun whatWasReadIsOfferedBeforeAnEditedCopy() {
         file("hf-mf-04112233-dump.bin", classic(1)).setLastModified(1_000)
         file("hf-mf-04112233-dump_edited.bin", classic(1)).setLastModified(9_000)

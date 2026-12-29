@@ -839,6 +839,11 @@ class PocketTest {
     }
 
     @Test fun disconnectedPhoneNfcScanSurfacesExecutableStepsAndToolsSearchWorks() {
+        // a phone that can be tapped has NFC, which the simulated one lacks until told
+        ui.runOnIdle {
+            shadowOf(ui.activity.packageManager).setSystemFeature(android.content.pm.PackageManager.FEATURE_NFC, true)
+        }
+        ui.activityRule.scenario.recreate()
         // Simulate a phone NFC tap while disconnected
         ui.runOnIdle {
             model.ingestPhoneNfcScan(

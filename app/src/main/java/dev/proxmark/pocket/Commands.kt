@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import android.content.pm.PackageManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.BorderStroke
@@ -209,7 +210,11 @@ fun Commands(
     Spacer(Modifier.height(8.dp))
 
     // Contextual 1-line command/flag autocomplete OR "If This → Then That" suggestion bar
-    val nextSteps = remember(model.workflow, model.connected) { model.workflow.nextSteps(model.connected).take(3) }
+    val phone = LocalContext.current.packageManager
+    val hasNfc = remember(phone) { phone.hasSystemFeature(PackageManager.FEATURE_NFC) }
+    val nextSteps = remember(model.workflow, model.connected, hasNfc) {
+        model.workflow.nextSteps(model.connected, hasNfc).take(3)
+    }
     // commands, options, choices and file names that could come next
     var completion by remember { mutableStateOf(Completion("")) }
     LaunchedEffect(model.terminalInput, model.busy, model.connected) {
@@ -283,7 +288,7 @@ fun Commands(
                 AssistChip(
                     onClick = {
                         if (step.needsReader && !model.connected) connect()
-                        else if (step.isDestructive && step.phoneNfcKind == null) pendingStep = step
+                        else if (step.asksFirst) pendingStep = step
                         else model.executeGuidedStep(step)
                     },
                     label = {
