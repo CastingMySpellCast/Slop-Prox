@@ -38,7 +38,8 @@ fun HomeScreen(app: AppScope) {
             model = model,
             connect = app.connect,
             onRunStep = { step ->
-                if (step.isDestructive) pendingStep = step
+                // a phone write is confirmed by the Phone NFC sheet before it arms the reader
+                if (step.isDestructive && step.phoneNfcKind == null) pendingStep = step
                 else model.executeGuidedStep(step, switchToTerminal = false)
             },
             onEditStep = { command ->
@@ -76,7 +77,7 @@ private fun Connection(app: AppScope) {
     }
     if (model.signal == Signal.Off) Note("RDV4 · PM3 Easy · Proxmark5 · ${model.clientVersion}")
     Spacer(Modifier.height(16.dp))
-    if (listening != null) Action("Stop waiting", quiet = true, onClick = model::cancelListen)
+    if (listening != null) Action("Cancel waiting", quiet = true, onClick = model::cancelListen)
     else when (model.signal) {
         Signal.Demo -> Action("Exit demo", quiet = true, onClick = model::disconnect)
         Signal.Busy -> Action("Cancel", quiet = true, onClick = model::disconnect)

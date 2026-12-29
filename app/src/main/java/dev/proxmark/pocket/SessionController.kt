@@ -1771,6 +1771,10 @@ class SessionController(
                     }
                     if (res.status == PM3_ETIMEOUT) verifyAfterCommand = true
                     if ("Annotation" in res.output) traceOutput = res.output
+                    // a partial read still saves a dump, and only this output says what it is missing
+                    if (subLower.startsWith("hf mf autopwn") || subLower.startsWith("hf mf dump")) {
+                        withContext(Dispatchers.IO) { dev.proxmark.pocket.tools.DumpGaps.record(res.output) }
+                    }
                     if (res.output.isNotEmpty()) {
                         combinedOutput.append(res.output)
                         if (!res.output.endsWith("\n")) combinedOutput.append('\n')

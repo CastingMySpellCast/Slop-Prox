@@ -277,7 +277,8 @@ object DumpInspector {
     fun readDump(file: File): ParsedDump? {
         val parsed = parseDump(file) ?: return null
         if (DumpType.identify(file).kind != DumpKind.MIFARE_CLASSIC) return parsed
-        return ParsedDump(parsed.bytes, parsed.unknown + unreadClassic(parsed.bytes))
+        val gaps = DumpGaps.unread(file).filter { it < parsed.bytes.size }
+        return ParsedDump(parsed.bytes, parsed.unknown + unreadClassic(parsed.bytes) + gaps)
     }
 
     private fun parseDump(file: File): ParsedDump? {

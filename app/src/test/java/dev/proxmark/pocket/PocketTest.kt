@@ -366,13 +366,13 @@ class PocketTest {
         }
         // The Phone NFC page exposes the full native Android NFC suite + HCE live toggle
         open("Phone NFC")
-        ui.onNodeWithText("MIFARE Classic Dict Dump").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("Clone MIFARE → Gen2 / CUID").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("Write NDEF Tag (URL / Text / Wi-Fi)").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("Phone HCE Tag & HF Reader Probe").performScrollTo().performClick()
+        ui.onNodeWithText("Back up a key card").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Copy a backup onto a card").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Put a link, text or Wi-Fi on a tag").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Use this phone as a tag").performScrollTo().performClick()
         ui.onNodeWithText("Start HCE Emulation").performClick()
         assertTrue(PocketHceEngine.active)
-        ui.onNodeWithText("HCE Active · HF Reader Probe Live").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("This phone is acting as a tag").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Stop").performClick()
         assertFalse(PocketHceEngine.active)
 

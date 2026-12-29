@@ -876,6 +876,64 @@ class Smartcard(Base):
         self.assertIn("Historical bytes", output)
 
 
+class LostFrames(Base):
+    """A download that lost a frame on the way must not be saved as if it were whole."""
+
+    def lossy(self, command, chunk, request, faults):
+        """Answers the download, passing each chunk through faults(index, data) -> frames to send."""
+        def handler(dev, packet):
+            send, index = dev.reply, itertools.count()
+
+            def reply(cmd, data=b"", *args, **kwargs):
+                if cmd != chunk:
+                    return send(cmd, data, *args, **kwargs)
+                for frame in faults(next(index), data):
+                    send(cmd, frame, *args, **kwargs)
+
+            dev.reply = reply
+            try:
+                dev.download(packet, packet.cmd, chunk, getattr(dev, request))
+            finally:
+                del dev.reply
+
+        return serve(self, {command: handler})
+
+    def samples(self, faults):
+        port = self.lossy("CMD_DOWNLOAD_BIGBUF", "CMD_DOWNLOADED_BIGBUF", "bigbuf", faults)
+        code, output, _ = self.client("-p", port, "-c", "data samples -n 4000; data save -f out")
+        self.assertSurvived(code, output)
+        return output
+
+    def test_a_whole_download_is_accepted(self):
+        self.assertNotIn("Download incomplete", self.samples(lambda index, data: [data]))
+        self.assertTrue(list(self.home.glob("out*.pm3")))
+
+    def test_a_lost_frame_in_the_middle(self):
+        output = self.samples(lambda index, data: [] if index == 2 else [data])
+        self.assertIn("Download incomplete", output)
+        self.assertFalse(list(self.home.glob("out*.pm3")), output[-2000:])
+
+    def test_the_last_frame_lost(self):
+        def faults(index, data):
+            end = struct.unpack_from("<I", data)[0] + len(data) - 4
+            return [] if end == 4000 else [data]
+
+        output = self.samples(faults)
+        self.assertIn("Download incomplete", output)
+
+    def test_a_repeated_frame_does_not_stand_in_for_a_lost_one(self):
+        output = self.samples(lambda index, data: [data, data] if index == 1 else [] if index == 2 else [data])
+        self.assertIn("Download incomplete", output)
+
+    def test_a_card_dump_from_emulator_memory(self):
+        port = self.lossy("CMD_DOWNLOAD_EML_BIGBUF", "CMD_DOWNLOADED_EML_BIGBUF", "eml",
+                          lambda index, data: [] if index == 0 else [data])
+        code, output, _ = self.client("-p", port, "-c", "hf mf esave --1k -f card")
+        self.assertSurvived(code, output)
+        self.assertIn("Download incomplete", output)
+        self.assertFalse(list(self.home.glob("card*")), output[-2000:])
+
+
 class Fixes(Base):
     """Card bytes and option values the client used to mishandle."""
 

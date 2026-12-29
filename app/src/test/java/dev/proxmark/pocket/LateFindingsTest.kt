@@ -41,17 +41,37 @@ class LateFindingsTest {
         assertTrue(VaultActions.warnings(vault, cload).any { "never read" in it })
     }
 
-    @Test fun aKeyFileIsFoundForTheBareNameTheClientPrints() {
-        save("hf-mf-04112233-dump.bin")
-        VaultActions.clientDirectory = folder.root
-        try {
-            val keys = VaultActions.keyFileBeside("hf-mf-04112233-dump.bin", "04112233")
-            assertNotNull(keys)
-            // sector 1's key was never read
-            assertEquals(0xFF.toByte(), File(keys!!).readBytes()[6])
-        } finally {
-            VaultActions.clientDirectory = null
-        }
+    @Test fun aKeyFileMadeFromAPartialDumpHoldsNoZeroKeys() {
+        val dump = save("hf-mf-04112233-dump.bin")
+        val keys = VaultActions.keyFileBeside(dump.absolutePath, "04112233")
+        assertNotNull(keys)
+        // sector 1's key was never read
+        assertEquals(0xFF.toByte(), File(keys!!).readBytes()[6])
+    }
+
+    @Test fun whatAPartialAutopwnDidNotReadIsRememberedWithTheDump() {
+        // every trailer reads as the emulator's default, so only the output tells
+        val bytes = ByteArray(1024)
+        byteArrayOf(0x04, 0x11, 0x22, 0x33, 0x04, 0x08, 0x04, 0x00).copyInto(bytes)
+        val trailer = DumpInspector.parseHexBytes("FFFFFFFFFFFFFF078069FFFFFFFFFFFF", 16)!!
+        for (sector in 0 until 16) trailer.copyInto(bytes, (sector * 4 + 3) * 16)
+        val file = File(folder.root, "hf-mf-04112233-dump.bin").apply { writeBytes(bytes) }
+        // the lines of cmdhfmf.c mf_print_ecfill_result and fileutils.c
+        dev.proxmark.pocket.tools.DumpGaps.record(
+            "[!] Dumped 58 / 64 blocks\n[-] Sector  1... no working key\n" +
+                "[-] Sector  2... blocks 8 9 read failed\n" +
+                "[+] Saved 1024 bytes to binary file `${file.absolutePath}`\n[-] Dump file is PARTIAL complete\n"
+        )
+        val unread = (64 until 160).toSet()
+        assertEquals(unread, DumpDocument.load(file)!!.unknown)
+        assertEquals(unread, DumpInspector.readDump(file)!!.unknown)
+        val vault = CardVault(folder.root).open(file).vaultFile
+        val restore = VaultActions.forFile(vault).single { it.id == "restore" }
+        assertTrue(VaultActions.warnings(vault, restore).any { "stand-in values" in it })
+
+        // another file under the same name is not marked
+        file.writeBytes(bytes.copyOf().also { it[100] = 1 })
+        assertEquals(emptySet<Int>(), DumpDocument.load(file)!!.unknown)
     }
 
     @Test fun writingLockPagesIsNamedAsARisk() {

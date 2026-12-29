@@ -255,7 +255,8 @@ class DumpDocument(
                 else -> return null
             }
             val zeros = if (resolved == DumpKind.MIFARE_CLASSIC) {
-                DumpInspector.unreadClassic(parsed.bytes) - parsed.unknown
+                val gaps = DumpGaps.unread(file).filter { it < parsed.bytes.size }
+                DumpInspector.unreadClassic(parsed.bytes) + gaps - parsed.unknown
             } else emptySet()
             return DumpDocument(
                 file.name, resolved, parsed.bytes,

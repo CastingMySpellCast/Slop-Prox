@@ -163,7 +163,10 @@ object VaultActions {
             val width = if (blocks) 16 else 4
             val rows = vault.unknown.map { it / width }.distinct().sorted()
             val listed = rows.take(12).joinToString() + if (rows.size > 12) " and ${rows.size - 12} more" else ""
-            val effect = if (ClientFormat.of(vault.file) != ClientFormat.JSON ||
+            val standIns = bytes != null && vault.zeroFilled.any { it < bytes.size && bytes[it] != 0.toByte() }
+            val effect = if (standIns) {
+                "The file holds stand-in values there (zeros or factory keys), and they are used as they are."
+            } else if (ClientFormat.of(vault.file) != ClientFormat.JSON ||
                 vault.jsonStopsAt == null && vault.zeroFilled.containsAll(vault.unknown)
             ) {
                 "The client takes them as 00."
@@ -510,17 +513,8 @@ object VaultActions {
     }
 
     /** False when [path] is a file on this phone that cannot hold keys A and B for [sectors], such as a dump. */
-    fun mayBeKeyFile(path: String, sectors: Int = 0): Boolean = clientFile(path).let {
+    fun mayBeKeyFile(path: String, sectors: Int = 0): Boolean = File(path).let {
         !it.isFile || DumpType.isKeyTableSize(it.length()) && it.length() >= sectors * 12L
-    }
-
-    /** The client's working folder, `~/.proxmark3`: the bare names it prints are relative to it. */
-    @Volatile
-    var clientDirectory: File? = null
-
-    private fun clientFile(path: String): File = File(path).let { file ->
-        val directory = clientDirectory
-        if (file.isAbsolute || directory == null) file else File(directory, path)
     }
 
     private val hexUidRe = Regex("""[0-9A-Fa-f]{8,20}""")
@@ -531,7 +525,7 @@ object VaultActions {
      * [dumpPath] is not such a dump or cannot be read from here.
      */
     fun keyFileBeside(dumpPath: String, uid: String): String? = runCatching {
-        val dump = clientFile(dumpPath)
+        val dump = File(dumpPath)
         if (!hexUidRe.matches(uid) || !dump.extension.equals("bin", ignoreCase = true) || !dump.isFile ||
             dump.length() > 4096
         ) {

@@ -1,10 +1,5 @@
 package dev.proxmark.pocket
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
-import android.content.Intent
-import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -30,7 +25,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.proxmark.pocket.terminal.AnsiParser
 import dev.proxmark.pocket.tools.DetectedTag
 import dev.proxmark.pocket.tools.NextStepAction
 import dev.proxmark.pocket.tools.SavedTag
@@ -626,105 +620,6 @@ private fun DetectedTagBanner(
             }
         }
     }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun PhoneNfcScanSheet(
-    onDismiss: () -> Unit,
-    onTagScanned: (PhoneNfcScanResult) -> Unit
-) {
-    val context = LocalContext.current
-    val activity = remember(context) { context.findActivity() }
-    val available = remember(context) { PhoneNfcScanner.isAvailable(context) }
-    val enabled = remember(context) { PhoneNfcScanner.isEnabled(context) }
-
-    DisposableEffect(activity, available, enabled) {
-        val disable = if (activity != null && available && enabled) {
-            PhoneNfcScanner.enableReaderMode(activity, onTagScanned)
-        } else {
-            {}
-        }
-        onDispose { disable() }
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Symbol(R.drawable.ic_sensors, tint = colorScheme.primary)
-                Spacer(Modifier.width(10.dp))
-                Text("Built-in Phone NFC Quick-Scan", style = typography.headlineSmall)
-            }
-            when {
-                !available -> {
-                    Text(
-                        "This device does not expose an Android NFC radio. Connect your Proxmark via Bluetooth, USB OTG, BLE, or Wi-Fi TCP to scan tags.",
-                        style = typography.bodyMedium,
-                        color = colorScheme.onSurfaceVariant
-                    )
-                }
-                !enabled -> {
-                    Text(
-                        "NFC is currently turned off in Android Settings. Enable NFC to tap ISO 14443-A / MIFARE / NTAG / NDEF cards directly against the back of your phone.",
-                        style = typography.bodyMedium,
-                        color = colorScheme.onSurfaceVariant
-                    )
-                    Button(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(Intent(Settings.ACTION_NFC_SETTINGS))
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Open NFC Settings") }
-                }
-                else -> {
-                    Surface(
-                        Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        color = colorScheme.primaryContainer
-                    ) {
-                        Column(
-                            Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                "Ready — hold an HF / NFC card to the back of your phone",
-                                style = typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                "Reads UID, ATQA, SAK, card type, and cached NDEF records without needing the Proxmark connected, then loads the card straight into Guided Flow and Tag Wallet.",
-                                style = typography.bodySmall,
-                                color = colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                            )
-                        }
-                    }
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                }
-            }
-            OutlinedButton(
-                onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Close") }
-        }
-    }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }
 
 @Composable

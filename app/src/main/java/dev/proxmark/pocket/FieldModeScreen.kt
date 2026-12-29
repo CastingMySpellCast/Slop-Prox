@@ -276,7 +276,8 @@ internal fun FieldModeScreen(
                         needsReader = step.needsReader && !model.connected,
                         extras = extras,
                         onRun = {
-                            if (step.isDestructive) pendingStep = step
+                            // a phone write is confirmed by the Phone NFC sheet before it arms the reader
+                            if (step.isDestructive && step.phoneNfcKind == null) pendingStep = step
                             else model.executeGuidedStep(step, switchToTerminal = false)
                         },
                         onEdit = {
