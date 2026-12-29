@@ -2429,6 +2429,9 @@ class SessionController(
         unfinishedBootrom = false
     }
 
+    /** The user says the reader here is not the one whose bootrom was left half written. */
+    fun forgetBootromRisk() = setBootromRisk(false)
+
     private fun setBootromRisk(atRisk: Boolean) {
         bootromAtRisk = atRisk
         if (!atRisk) unfinishedBootrom = false

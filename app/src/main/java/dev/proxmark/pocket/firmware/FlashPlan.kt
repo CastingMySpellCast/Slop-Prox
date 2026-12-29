@@ -111,6 +111,10 @@ data class FlashPlan(
 )
 
 object FirmwarePlanner {
+    const val BOOTROM_UNFINISHED_BLOCKER =
+        "Writing the start-up code (bootrom) did not finish. Repair it before anything else: " +
+            "keep the reader plugged in and tap Repair start-up code on the Firmware page."
+
     /** flash.h FLASH_MAX_FILES */
     const val MAX_FILES = 4
     const val ICOPYX = "icopyx"
@@ -131,7 +135,9 @@ object FirmwarePlanner {
         bundle: FirmwareBundle?,
         traits: ReaderTraits,
         wireless: Boolean,
-        icopyxBundled: Boolean
+        icopyxBundled: Boolean,
+        /** The bootrom is half written: nothing else may run before it is written again. */
+        bootromAtRisk: Boolean = false
     ): FlashPlan {
         val source = job.source
         val platform = job.platform?.let { bundle?.manifest?.platform(it) }
@@ -166,7 +172,9 @@ object FirmwarePlanner {
             if (bootrom) add(BOOTROM_WARNING)
             if (job.options.force) add(FORCE_WARNING)
         }
-        return FlashPlan(job, title, images, warnings, blocker(job, bundle, platform, bootrom, icopyxBundled))
+        // every other job ends in a reset, which would start the half-written code
+        val repair = BOOTROM_UNFINISHED_BLOCKER.takeIf { bootromAtRisk && !bootrom }
+        return FlashPlan(job, title, images, warnings, repair ?: blocker(job, bundle, platform, bootrom, icopyxBundled))
     }
 
     private fun blocker(
