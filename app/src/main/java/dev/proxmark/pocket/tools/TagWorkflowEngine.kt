@@ -1,5 +1,6 @@
 package dev.proxmark.pocket.tools
 
+import dev.proxmark.pocket.flow.CommandVerdict
 import dev.proxmark.pocket.terminal.AnsiParser
 
 /**
@@ -73,8 +74,12 @@ object TagWorkflowEngine {
         }
         val card = detected ?: current.detectedTag
         val capture = savedDump?.takeIf { macCaptureRe.containsMatchIn(it) }
-        val foundDump = savedDump?.takeIf { capture == null && TagParser.mayBeFrom(it, card) }
-        val foundKey = savedKey?.takeIf { TagParser.mayBeFrom(it, card) && VaultActions.mayBeKeyFile(it) }
+        // Scan (`auto`) reads a MIFARE Classic it finds on its own. Of a card other than the one waiting to be
+        // copied, that is not the dump to copy from then on: replacing it takes the step that asks first.
+        val unasked = cmd.split(whitespaceRe).first() == "auto" && detected != null &&
+            current.lastHfDump?.let { isAnotherCard(it, detected) } == true
+        val foundDump = savedDump?.takeIf { !unasked && capture == null && TagParser.mayBeFrom(it, card) }
+        val foundKey = savedKey?.takeIf { !unasked && TagParser.mayBeFrom(it, card) && VaultActions.mayBeKeyFile(it) }
         if (cmd.startsWith("hf iclass sim")) next = next.copy(lastMacCapture = capture)
         if (foundDump != null) next = next.copy(lastDumpFile = foundDump)
         ev1SavedRe.find(AnsiParser.stripAnsi(rawOutput))?.let {
@@ -82,14 +87,16 @@ object TagWorkflowEngine {
         }
         if (foundKey != null) next = next.copy(lastKeyFile = foundKey)
 
+        // a card that is not magic keeps its number: written, but nothing a read could be compared with
+        val keptNumber = CommandVerdict.refusedOnlyCardNumber(cmd, clean)
         if (TagParser.isWriteCommand(cmd) && (status == null || status == 0) &&
-            clean.isNotBlank() && !TagParser.hasWriteError(clean, cmd)
+            clean.isNotBlank() && (keptNumber || !TagParser.hasWriteError(clean, cmd))
         ) {
             next = next.copy(lastWriteSucceeded = true)
         }
         if (TagParser.isWriteCommand(cmd)) {
             next = next.copy(
-                expected = if (next.lastWriteSucceeded) sourceOf(current, command.trim()) else null,
+                expected = if (next.lastWriteSucceeded && !keptNumber) sourceOf(current, command.trim()) else null,
                 verify = null
             )
         }
