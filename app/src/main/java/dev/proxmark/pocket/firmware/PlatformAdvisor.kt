@@ -107,6 +107,14 @@ object PlatformAdvisor {
         }
     }
 
+    /**
+     * Whether [suggested] is known to fit. Generic boards and the Easy report the same, so a
+     * guess between them is for the user to confirm.
+     */
+    fun isCertain(traits: ReaderTraits, suggested: String?, remembered: String?): Boolean =
+        suggested != null && (traits.isPm5 || traits.isRdv4 || suggested == remembered ||
+            suggested == FirmwarePlanner.ICOPYX || suggested == ULTIMATE)
+
     // the boards that are told apart only by what the user picked before
     private fun isGeneric(platform: FirmwarePlatform) =
         !platform.isPm5 && !platform.isRdv4 && platform.id != FirmwarePlanner.ICOPYX

@@ -665,7 +665,7 @@ private fun LazyListScope.toolGroupItems(
                                 Spacer(Modifier.width(6.dp))
                                 Surface(shape = CircleShape, color = colorScheme.secondaryContainer) {
                                     Text(
-                                        "Offline",
+                                        "No reader needed",
                                         Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                                         fontSize = 10.sp,
                                         color = colorScheme.onSecondaryContainer

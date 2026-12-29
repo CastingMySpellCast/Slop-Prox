@@ -246,9 +246,9 @@ class ProcessPm3Engine(
         val file = launcher.commandsFile
         runCatching {
             val commands = JSONObject(file.readText()).getJSONObject("commands")
-            commands.keys().asSequence().map { name ->
+            (commands.keys().asSequence().map { name ->
                 name to commands.getJSONObject(name).optBoolean("offline", false)
-            }.sortedBy { it.first }.toList()
+            } + listOfNotNull(("reveng" to true).takeIf { !commands.has("reveng") })).sortedBy { it.first }.toList()
         }.getOrDefault(emptyList())
     }
 

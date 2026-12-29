@@ -93,6 +93,16 @@ class ToolsFindingsTest {
         ui.onAllNodes(hasText("hf-mfu-04010203040506-dump.bin")).assertCountEquals(0)
     }
 
+    @Test fun anotherFamilysDumpTypedByNameIsNotRestored() {
+        classicDumps()
+        vault("hf-mfu-04010203040506-dump.bin", ByteArray(188))
+        openTool("hf_mf_restore", reader = true)
+        ui.onNode(hasSetTextAction() and hasText("Dump file *")).performScrollTo()
+            .performTextReplacement("hf-mfu-04010203040506-dump.bin")
+        preview("not MIFARE Classic")
+        ui.onNodeWithText("Run").performScrollTo().assertIsNotEnabled()
+    }
+
     @Test fun hidCloneNeedsACredential() {
         openTool("lf_hid_clone", reader = true)
         ui.onNodeWithText("Run").performScrollTo().assertIsNotEnabled()

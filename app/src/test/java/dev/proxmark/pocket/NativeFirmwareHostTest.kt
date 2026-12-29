@@ -102,7 +102,7 @@ class NativeFirmwareHostTest {
         val fullimage = image("fullimage.elf", firmwareElf(0x0010_2000L))
         val result = engine.flash(Pm3FlashRequest("tcp:127.0.0.1:1", listOf(fullimage))) {}
         assertTrue(result.output, !result.ok)
-        assertEquals(result.output, listOf(NextStep.CHOOSE_IMAGE, NextStep.FORCE), FirmwareDiagnosis.explain(result.output)?.next)
+        assertEquals(result.output, listOf(NextStep.FLASH, NextStep.CHOOSE_IMAGE, NextStep.FORCE), FirmwareDiagnosis.explain(result.output)?.next)
     }
 
     @Test

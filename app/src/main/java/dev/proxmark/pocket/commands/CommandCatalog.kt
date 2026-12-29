@@ -100,6 +100,13 @@ class CommandCatalog(docs: Collection<CommandDoc>, private val titles: Map<Strin
     }
 
     companion object {
+        // the client's command list cannot describe it: it is one command with a command line of its own
+        internal val reveng = CommandDoc(
+            name = "reveng", description = "CRC calculations with the RevEng software", offline = true,
+            options = listOf("<args> options and values as RevEng takes them, such as -g -v 11223344"),
+            usage = "reveng [<args>]..."
+        )
+
         // what people call the tags behind a category, which its commands do not say
         private val otherNames = mapOf(
             "hf 14a" to "iso14443a iso 14443-a nfc-a",
@@ -137,7 +144,7 @@ class CommandCatalog(docs: Collection<CommandDoc>, private val titles: Map<Strin
                         options = entry.strings("options"),
                         usage = entry.optString("usage").trim()
                     )
-                }.toList()
+                }.toList() + listOfNotNull(reveng.takeIf { !commands.has(it.name) })
             )
         }
 

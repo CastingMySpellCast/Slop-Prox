@@ -110,7 +110,8 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
     val traits = if (live.connected) live else held ?: live
     val recalled = !live.connected && held != null
     val suggested = PlatformAdvisor.suggest(traits, bundle?.manifest?.platforms.orEmpty(), icopyx, remembered)
-    val platform = bundle?.manifest?.platform(chosenPlatform ?: suggested)
+    val certain = PlatformAdvisor.isCertain(traits, suggested, remembered)
+    val platform = bundle?.manifest?.platform(chosenPlatform ?: suggested.takeIf { certain })
     val icopyxBundled = remember { ClientVariant.icopyxBundled(app) }
 
     val choices = targetChoices(model)
@@ -173,20 +174,21 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
         else describe(target())
     )
 
+    fun isWireless(way: FirmwareTarget) = when (way) {
+        FirmwareTarget.Current -> FirmwareTargets.currentIsWireless(model.activeUsbDevice != null, model.transport)
+        is FirmwareTarget.Usb -> false
+        else -> true
+    }
+
     // a job the last run's outcome proposes keeps that run's images and way to the reader
     fun confirmAgain(job: FlashJob) {
         val way = job.target
-        val wirelessly = when (way) {
-            FirmwareTarget.Current -> FirmwareTargets.currentIsWireless(model.activeUsbDevice != null, model.transport)
-            is FirmwareTarget.Usb -> false
-            else -> true
-        }
         val through = if (way == FirmwareTarget.Current) {
             choices.firstOrNull { it.target == way }?.let { "${it.label} (${it.detail})" }.orEmpty()
         } else {
             describe(way)
         }
-        ask(FirmwarePlanner.plan(job, bundle, traits, wirelessly, icopyxBundled), through)
+        ask(FirmwarePlanner.plan(job, bundle, traits, isWireless(way), icopyxBundled), through)
     }
 
     // "the reader in use" may still be the wireless one that just refused, so a plugged one is named
@@ -202,7 +204,8 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
             title = "Reboot to bootloader?",
             text = "Reader: ${describe(way)}\n\n" +
                 "The reader stops working until it is flashed, replugged or its button is pressed.",
-            warnings = if (wireless && !traits.isPm5) {
+            // the way this job takes, which need not be how the app is connected now
+            warnings = if (isWireless(way) && !traits.isPm5) {
                 listOf("Only a Proxmark5's bootloader answers over Bluetooth or its Wi-Fi module. Others need USB.")
             } else emptyList(),
             action = "Reboot",
@@ -345,6 +348,8 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                         current.manifest.platforms.forEach { entry ->
                             val mark = when (entry.id) {
                                 suggested -> when {
+                                    !certain -> "Possible: generic and Easy boards look the same to the app. " +
+                                        "Check the name your seller gave it"
                                     live.connected -> "Matches the connected reader"
                                     recalled -> "Matches the reader connected before"
                                     else -> "Flashed last"
@@ -514,8 +519,23 @@ private fun JobSection(
                 }
             }
         }
+        // cancelling takes a moment; the bootrom job is offered once it has stopped
+        var bootromFirst by remember { mutableStateOf<(() -> Unit)?>(null) }
+        LaunchedEffect(model.busy, bootromFirst) {
+            if (!model.busy) bootromFirst?.let {
+                bootromFirst = null
+                it()
+            }
+        }
         if (status.waitingForEnter) {
-            Warning("The bootloader is outdated and the flasher asks before it writes. Read the log, then continue or cancel.")
+            Warning(
+                "The reader's start-up code (bootloader) is old, so the flasher asks before it writes. " +
+                    "The safe way is to update the bootloader by itself first, then flash the firmware. " +
+                    "Nothing has been written yet."
+            )
+            action(NextStep.FLASH_BOOTROM)?.let { bootrom ->
+                Button(onClick = { bootromFirst = bootrom; model.cancel() }) { Text("Update the bootloader first") }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     model.sendTerminalEnter()

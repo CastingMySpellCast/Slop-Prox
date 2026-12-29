@@ -85,7 +85,7 @@ class FirmwareDiagnosisTest {
             "[!!] ARM firmware does not match the source at the time the client was compiled",
             "[=] You can force flashing this firmware by using the option '--force'"
         )!!
-        assertEquals(listOf(NextStep.CHOOSE_IMAGE, NextStep.FORCE), advice.next)
+        assertEquals(listOf(NextStep.FLASH, NextStep.CHOOSE_IMAGE, NextStep.FORCE), advice.next)
     }
 
     @Test

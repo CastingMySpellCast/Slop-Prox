@@ -80,7 +80,7 @@ object FirmwareDiagnosis {
             "You can force flashing this firmware",
             problem = "This firmware was built from other sources than the app. Nothing was written.",
             remedy = "Flash the firmware bundled with the app, or force this one if you know it fits.",
-            next = listOf(NextStep.CHOOSE_IMAGE, NextStep.FORCE)
+            next = listOf(NextStep.FLASH, NextStep.CHOOSE_IMAGE, NextStep.FORCE)
         ),
         rule(
             "not applicable to the currently connected device",
@@ -129,7 +129,9 @@ object FirmwareDiagnosis {
         rule(
             "Staying in the bootloader",
             problem = "Writing failed partway. The reader stays in its bootloader, so it can be flashed again.",
-            remedy = "Flash it again. Replug the reader first if it does not answer.",
+            // the bootloader starts a half-written firmware unless the button is held
+            remedy = "Flash it again now, without unplugging it. If it has lost power or stops answering, " +
+                "hold its button while you plug it back in, keep holding, and try again.",
             next = listOf(NextStep.RETRY)
         ),
         rule(

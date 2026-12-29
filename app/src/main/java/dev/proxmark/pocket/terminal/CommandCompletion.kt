@@ -1,5 +1,6 @@
 package dev.proxmark.pocket.terminal
 
+import dev.proxmark.pocket.commands.CommandCatalog
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
@@ -26,10 +27,14 @@ object CompletionIndex {
 
     fun parse(json: String): Map<String, CompletionCommand> {
         val commands = JSONObject(json).getJSONObject("commands")
-        return commands.keys().asSequence().associateWith { name ->
+        val listed = commands.keys().asSequence().associateWith { name ->
             val command = commands.getJSONObject(name)
             CompletionCommand(command.optString("description"), options(command.optJSONArray("options")))
         }
+        // commands.json leaves it out, the client has it
+        val reveng = CommandCatalog.reveng
+        return if (reveng.name in listed) listed
+        else listed + (reveng.name to CompletionCommand(reveng.description, emptyList()))
     }
 
     private fun options(lines: JSONArray?): List<CompletionOption> {

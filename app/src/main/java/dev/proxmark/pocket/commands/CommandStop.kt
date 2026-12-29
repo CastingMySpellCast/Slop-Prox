@@ -27,7 +27,9 @@ enum class CommandStop(val hint: String?) {
         /** These stay with the reader only when asked to, by one of the flags. */
         internal val interactive = mapOf(
             "hf 14a sniff" to setOf("-i", "--interactive"),
-            "hf mf sim" to setOf("-i", "--interactive", "-e", "--emukeys")
+            "hf mf sim" to setOf("-i", "--interactive", "-e", "--emukeys"),
+            "hf thinfilm sniff" to setOf("-i", "--interactive"),
+            "hf secc sniff" to setOf("-i", "--interactive")
         )
         internal val live = setOf(
             "hf sniff", "hf tune", "lf tune", "lf sim", "lf simask", "lf simfsk", "lf simpsk", "lf relay",
