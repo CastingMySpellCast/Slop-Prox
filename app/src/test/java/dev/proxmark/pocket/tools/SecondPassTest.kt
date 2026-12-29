@@ -77,4 +77,20 @@ class SecondPassTest {
         assertTrue(commands.toString(), commands.any { it.startsWith("hf mf gload --1k+ ") })
         assertTrue(commands.toString(), commands.any { it.startsWith("hf mf eload --2k -q 72 ") })
     }
+
+    @Test fun theKeysOfARestoreOfAnEditedCopyAreNotTakenForTheCards() {
+        val dir = kotlin.io.path.createTempDirectory("keys").toFile()
+        try {
+            fun file(name: String, size: Int, age: Long) = java.io.File(dir, name).apply {
+                writeBytes(ByteArray(size))
+                setLastModified(System.currentTimeMillis() - age)
+            }
+            file("hf-mf-04A1B2C3-dump.bin", 1024, 20_000)
+            val own = file("hf-mf-04A1B2C3-key.bin", 192, 10_000)
+            file("hf-mf-04A1B2C3-dump_edited-restore-key.bin", 192, 0)
+            assertEquals(own.name, SmartKeyring.findExistingVaultCard(dir, "04A1B2C3")?.keyFile?.name)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }
