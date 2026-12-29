@@ -324,6 +324,9 @@ class SessionFirmwareTest {
         for (mark in listOf("Main firmware verified, but the FPGA check or update failed", "Reset not sent")) {
             val outcome = flashBootrom("[+] Verified 8192 bytes (CRC32)\n[!] $mark\n", 1)
             assertFalse(outcome.message, "Writing the bootrom failed" in outcome.message)
+            // read back before the failure, so what to do about the rest is still said
+            val remedy = FirmwareDiagnosis.explain(client.output)!!.remedy
+            assertTrue(outcome.message, remedy in outcome.message)
             assertEquals("", controller.bootromQuestion)
         }
         controller.answerBootromQuestion(true)
@@ -348,6 +351,19 @@ class SessionFirmwareTest {
             controller.executeCommand(command)
             assertEquals(command, FirmwarePlanner.BOOTROM_UNFINISHED_BLOCKER, controller.error)
         }
+    }
+
+    @Test
+    fun theSameReaderQuestionOutlivesTheApp() {
+        halfWritten()
+        flashBootrom("[+] Verified 8192 bytes (CRC32)\n")
+        fun restarted() = SessionController(context, Pm3SessionManager(
+            context, nativeEngine = client,
+            resourceExtractor = { Pm3Resources.homeDir(it).apply { mkdirs() } }
+        ))
+        assertEquals("", restarted().bootromQuestion)
+        controller.answerBootromQuestion(false)
+        assertNull(restarted().bootromQuestion)
     }
 
     @Test
