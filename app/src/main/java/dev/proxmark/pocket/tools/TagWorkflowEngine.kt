@@ -82,7 +82,7 @@ object TagWorkflowEngine {
         val foundKey = savedKey?.takeIf { !unasked && TagParser.mayBeFrom(it, card) && VaultActions.mayBeKeyFile(it) }
         if (cmd.startsWith("hf iclass sim")) next = next.copy(lastMacCapture = capture)
         if (foundDump != null) next = next.copy(lastDumpFile = foundDump)
-        ev1SavedRe.find(AnsiParser.stripAnsi(rawOutput))?.let {
+        if (!unasked) ev1SavedRe.find(AnsiParser.stripAnsi(rawOutput))?.let {
             next = next.copy(ev1Dump = it.groupValues[1].substringAfterLast('/'))
         }
         if (foundKey != null) next = next.copy(lastKeyFile = foundKey)
@@ -543,7 +543,8 @@ object TagWorkflowEngine {
                     }
                 }
 
-                if (!hasDump && doubtful != null) {
+                // once written, the step to take is the read-back: a second check button would drop it
+                if (!hasDump && doubtful != null && !written) {
                     steps += NextStepAction(
                         id = "mf_blank_check",
                         stepBadge = "Your blank",

@@ -295,11 +295,22 @@ class SessionFirmwareTest {
     }
 
     @Test
+    fun aSecondFailedBootromWriteDoesNotRepeatTheWarning() {
+        halfWritten()
+        val again = flashBootrom("[!!] Error writing block 0 of 1\n", status = 1)
+        assertTrue(again.message, "Do not unplug" in again.message)
+        assertFalse(again.message, "The last try: Writing the bootrom failed" in again.message)
+    }
+
+    @Test
     fun anotherReadersBootromDoesNotClearTheWarningUnasked() {
         halfWritten()
         flashBootrom("[+] Verified 8192 bytes (CRC32)\n")
         assertTrue(controller.bootromAtRisk)
         assertEquals("", controller.bootromQuestion)
+        // connecting stays off until it is answered, and says to answer rather than to repair
+        controller.executeCommand("hw connect")
+        assertTrue(controller.error.orEmpty(), "answer the question" in controller.error.orEmpty())
         controller.answerBootromQuestion(false)
         assertTrue(controller.bootromAtRisk)
         flashBootrom("[+] Verified 8192 bytes (CRC32)\n")

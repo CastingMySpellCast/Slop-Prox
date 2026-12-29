@@ -375,7 +375,9 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                 }
                 if (current != null) {
                     Section("Platform", Modifier.bringIntoViewRequester(platformView)) {
-                        PlatformChoices(current.manifest.platforms, platform?.id, suggested, live.connected,
+                        // while the bootrom is at risk nothing connects, so the note must not ask for it
+                        PlatformChoices(current.manifest.platforms, platform?.id, suggested,
+                            live.connected || controller.bootromAtRisk,
                             mark = when {
                                 !certain -> "Possible: generic and Easy boards look the same to the app. " +
                                     "Check the name your seller gave it"

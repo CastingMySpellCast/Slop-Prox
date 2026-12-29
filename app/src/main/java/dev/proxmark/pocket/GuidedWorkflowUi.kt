@@ -334,7 +334,7 @@ internal fun GuidedWorkflowSection(
             (steps - first.toSet()).forEach { card(it) }
         }
     } else if (tag == null) {
-        GuidedIntroCard(model.connected)
+        GuidedIntroCard(model.connected, hasNfc)
     }
 
     // Persistent Saved Tag Wallet for 1-tap reload into Clone / Emulate / Dump Inspect
@@ -749,7 +749,7 @@ private fun GuidedStepCard(
 }
 
 @Composable
-private fun GuidedIntroCard(connected: Boolean) {
+private fun GuidedIntroCard(connected: Boolean, hasNfc: Boolean) {
     Surface(
         Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
@@ -761,10 +761,15 @@ private fun GuidedIntroCard(connected: Boolean) {
                 style = typography.titleSmall,
                 fontWeight = FontWeight.SemiBold
             )
-            val scan = if (connected) "Scan Tag (Auto)" else "Scan with Phone NFC"
-            val kinds = if (connected) "Pocket identifies HF (13.56 MHz) and LF (125/134 kHz) cards by itself."
+            // never send someone to the phone scan on a phone that has no NFC
+            val scan = when {
+                connected -> "Tap Scan Tag (Auto) above."
+                hasNfc -> "Tap Scan with Phone NFC above."
+                else -> "Connect a Proxmark, then tap Scan Tag (Auto) above."
+            }
+            val kinds = if (connected || !hasNfc) "Pocket identifies HF (13.56 MHz) and LF (125/134 kHz) cards by itself."
             else "Your phone reads 13.56 MHz cards. Connect a Proxmark for 125/134 kHz cards too."
-            GuidedIntroStep("1", "Scan", "Tap $scan above. $kinds")
+            GuidedIntroStep("1", "Scan", "$scan $kinds")
             GuidedIntroStep("2", "Read", "Only the actions that fit your card appear next, already filled in. Run the first one.")
             GuidedIntroStep("3", "Copy and check", "Put a blank card on for the copy, then check it reads the same.")
         }

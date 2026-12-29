@@ -1094,7 +1094,7 @@ class SessionController(
         if (busy || connected) return
         // connecting pings the bootloader, which an old one answers by restarting into the half-written bootrom
         if (bootromAtRisk && reader.adapter == null) {
-            notDone(FirmwarePlanner.BOOTROM_UNFINISHED_BLOCKER)
+            notDone(bootromBlocker())
             return
         }
         probeJob?.cancel()
@@ -1805,7 +1805,7 @@ class SessionController(
         if (subCommands.isEmpty()) return
         // the client's own connect pings like the app's does, and takes shortened words
         if (bootromAtRisk && !demo && subCommands.any { HW_CONNECT.containsMatchIn(it.trim()) }) {
-            notDone(FirmwarePlanner.BOOTROM_UNFINISHED_BLOCKER)
+            notDone(bootromBlocker())
             return
         }
         // a command typed right after connecting must not lose the probe, and running it
@@ -2321,7 +2321,9 @@ class SessionController(
         val output = AnsiParser.stripAnsi(result.output)
         val checked = "Not verified: " !in output &&
             ("Main firmware verified" in output || "Reset not sent" in output)
-        val said = if (bootromAtRisk && !checked) advice?.problem else advice?.message
+        // the interrupted-bootrom advice is the warning itself, which the page already shows in full
+        val said = if (bootromAtRisk && !checked && advice != FirmwareDiagnosis.BOOTROM_INTERRUPTED) advice?.problem
+        else advice?.message
         return FirmwareStatus.Outcome(
             false, said ?: result.error ?: fallback, next = advice?.next ?: listOf(NextStep.RETRY)
         )
@@ -2416,7 +2418,7 @@ class SessionController(
                 val usb = activeUsbDevice
                     ?: if (hardwareConnected) null else {
                         val plugged = UsbSerialFinder.connectedDevices(appContext).filter { it.isKnownProxmark }
-                        if (plugged.size > 1) throw IOException(UNPLUG_OTHERS)
+                        if (plugged.size > 1) throw IOException(if (bootromAtRisk) SET_OTHERS_ASIDE else UNPLUG_OTHERS)
                         plugged.firstOrNull()?.device
                     }
                 // a refused TCP reader: the failed attempt's own disconnect() already reset
@@ -2527,6 +2529,11 @@ class SessionController(
     var bootromQuestion by mutableStateOf(FirmwarePreferences.bootromQuestion(appContext).takeIf { bootromAtRisk })
         private set
 
+    /** Why nothing connects while the bootrom is at risk: a written one may only await the user's answer. */
+    private fun bootromBlocker(): String =
+        if (bootromQuestion == null) FirmwarePlanner.BOOTROM_UNFINISHED_BLOCKER
+        else "Open the Firmware page and answer the question about your reader first."
+
     // kept on disk: after a repair that worked, a restart must not read as "did not finish"
     private fun askBootromQuestion(question: String?) {
         bootromQuestion = question
@@ -2599,7 +2606,8 @@ class SessionController(
                     wroteBootrom = true
                     // a new write makes the last one's question moot
                     FirmwarePreferences.setBootromQuestion(appContext, null)
-                    scope.launch { bootromQuestion = null }
+                    // written here, not posted: a posted clear can land after the question this run asks
+                    bootromQuestion = null
                     if (!FirmwarePreferences.bootromAtRisk(appContext)) {
                         FirmwarePreferences.setBootromClient(appContext, writingWithICopyX)
                     }
@@ -2956,6 +2964,9 @@ class SessionController(
         private const val BOOTLOADER_WAIT_MS = 25_000L
         private const val REBOOT_SETTLE_MS = 2_500L
         private const val UNPLUG_OTHERS = "More than one Proxmark is plugged in. Unplug the others to flash."
+        // which to remove matters, so it is not worded as the cable advice that gets filtered out
+        private const val SET_OTHERS_ASIDE = "More than one Proxmark is plugged in. " +
+            "Leave the one whose write failed as it is, and disconnect the other one."
         private const val LINK_LOST = "Communicating with Proxmark3 device failed"
         private const val IDLE_TAIL_CHARS = 160
         private const val PM3_ETIMEOUT = -4

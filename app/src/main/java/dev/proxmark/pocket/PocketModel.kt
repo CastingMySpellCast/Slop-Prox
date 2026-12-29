@@ -567,7 +567,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val phoneKind = step.phoneNfcKind
         if (phoneKind == null) {
             // these look at the next blank, which is not held against the last write
-            if (!busy && step.id in setOf("mf_step2_blank", "mf_blank_check", "mf_step1_info")) {
+            if (!busy && step.id in setOf("mf_step2_blank", "mf_blank_check")) {
                 controller.workflow = controller.workflow.copy(expected = null, verify = null)
             }
             runTerminalCommand(step.command, switchToTerminal = switchToTerminal)

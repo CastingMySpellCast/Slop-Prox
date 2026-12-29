@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import android.content.pm.PackageManager
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -26,6 +27,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** What the card on screen is after a phone write, a deletion, or a scan during a command. */
@@ -164,8 +166,17 @@ class CardStateFlowTest {
         ui.runOnIdle { assertTrue(model.guidedLines.any { "Stop" in it.styled.text }) }
     }
 
+    @Test fun theIntroOffersThePhoneScanToAPhoneWithNfc() {
+        ui.runOnIdle {
+            shadowOf(ui.activity.packageManager).setSystemFeature(PackageManager.FEATURE_NFC, true)
+        }
+        ui.activityRule.scenario.recreate()
+        ui.onNodeWithText("Tap Scan with Phone NFC above", substring = true).performScrollTo().assertExists()
+    }
+
+    // Robolectric's phone has no NFC: the phone scan above is off, so the intro does not send anyone to it
     @Test fun theIntroNamesTheButtonThatIsThere() {
-        ui.onNodeWithText("Tap Scan with Phone NFC", substring = true).performScrollTo().assertExists()
-        assertTrue(ui.onAllNodesWithText("Scan Tag (Auto)", substring = true).fetchSemanticsNodes().isEmpty())
+        ui.onNodeWithText("Connect a Proxmark, then tap Scan Tag (Auto)", substring = true).performScrollTo().assertExists()
+        assertTrue(ui.onAllNodesWithText("Tap Scan with Phone NFC", substring = true).fetchSemanticsNodes().isEmpty())
     }
 }

@@ -72,6 +72,27 @@ class WorkflowSafetyTest {
         assertTrue(ctx.nextSteps().single { it.id == "mf_step1_autopwn" }.isDestructive)
     }
 
+    @Test fun afterAWriteToAnUnrecognisedBlankOnlyTheReadBackIsPushed() {
+        val ctx = WorkflowContext(
+            detectedTag = tag(uid = "11223344"), lastHfDump = artifact("DEADBEEF"),
+            lastWriteSucceeded = true, expected = tag()
+        )
+        assertTrue(ctx.nextSteps().none { it.id == "mf_blank_check" })
+    }
+
+    // only a Proxmark5 runs autopwn from `auto`, so only it saves an EV1 dump of whatever it scans
+    @Test fun scanningTheBlankKeepsTheWaitingCardsEv1Dump() {
+        val waiting = WorkflowContext(
+            detectedTag = tag(), lastHfDump = artifact("DEADBEEF"), lastDumpFile = "hf-mf-DEADBEEF-dump.bin",
+            ev1Dump = "hf-mf-DEADBEEF-dump.bin"
+        )
+        val blank = fixture("hf/search-mfc1k").replace("DE AD BE EF", "11 22 33 44")
+        val after = ingest(waiting, "auto", "$blank\n[+] Saved 1152 bytes to binary file `hf-mf-11223344-dump.bin`")
+        assertEquals("11223344", after.detectedTag?.uidOrId)
+        assertEquals("hf-mf-DEADBEEF-dump.bin", after.ev1Dump)
+        assertEquals("hf-mf-DEADBEEF-dump.bin", after.lastHfDump?.dumpFile)
+    }
+
     @Test fun aMagicBlankOfTheSameUidLengthIsStillOneTap() {
         val ctx = WorkflowContext(detectedTag = tag(uid = "11223344", magic = MagicCardType.GEN2_CUID), lastHfDump = artifact("DEADBEEF"))
         assertEquals(1, primaryWrites(ctx).size)

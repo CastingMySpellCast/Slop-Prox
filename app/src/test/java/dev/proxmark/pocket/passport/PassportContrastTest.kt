@@ -127,7 +127,9 @@ class PassportContrastTest {
                 ui.onNodeWithText(tab).performSemanticsAction(SemanticsActions.OnClick)
                 ui.waitForIdle()
                 val found = statuses(wanted)
-                assertTrue("$tab shows no ${wanted.pattern}", found.isNotEmpty())
+                // said in full: this failed once in a full run and passes alone
+                assertTrue("$s night=$n: $tab shows no ${wanted.pattern}; on screen: ${statuses(Regex(""))
+                    .map { it.first }}", found.isNotEmpty())
                 if (tab == "Files") assertTrue(found.any { it.first == "protected" })
                 for ((text, color) in found) {
                     val under = if (onCard) card else background
