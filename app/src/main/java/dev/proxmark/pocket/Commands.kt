@@ -171,7 +171,9 @@ fun Commands(
             samples = model.waveformSamples,
             demodBits = model.waveformDemodBits,
             onRefresh = { model.refreshWaveform(autoShow = true) },
-            onSaveWave = { model.saveWaveformToVault() },
+            onSaveWave = {
+                model.notice = Notice(savedTraceNotice(model.saveWaveformToVault(), model.demo), null) {}
+            },
             onDismiss = { model.showWaveformPlot = false },
             modifier = Modifier.padding(bottom = 8.dp),
             plot = model.controller.plotGraph,

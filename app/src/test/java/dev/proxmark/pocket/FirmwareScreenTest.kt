@@ -39,6 +39,13 @@ class FirmwareScreenTest {
     private fun open() {
         ui.waitUntil(10_000) { !model.busy }
         ui.runOnIdle { model.firmwareScreen = true }
+        // the bundled firmware is read in the background and then pushes the lower sections down,
+        // so a tap aimed before it arrived lands next to its button
+        ui.waitUntil(10_000) {
+            listOf("This app bundles", "no bundled firmware").any {
+                ui.onAllNodes(hasText(it, substring = true)).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
     }
 
     private fun finish(outcome: FirmwareStatus.Outcome, job: FlashJob? = null) = ui.runOnIdle {

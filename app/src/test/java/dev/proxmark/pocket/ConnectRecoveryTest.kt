@@ -113,6 +113,19 @@ class ConnectRecoveryTest {
     }
 
     @Test
+    fun savingATraceFromTheTerminalSaysWhereItWent() {
+        ui.waitUntil(10_000) { !model.busy }
+        ui.runOnIdle {
+            model.startDemo()
+            model.navigate(Page.COMMANDS)
+            model.controller.waveformSamples = intArrayOf(1, 2, 3)
+            model.showWaveformPlot = true
+        }
+        ui.onNodeWithText("Save .pm3").performClick()
+        ui.runOnIdle { assertEquals("The demo saves nothing.", model.notice?.text) }
+    }
+
+    @Test
     fun theFirstConnectWithNothingPairedAsksForTheCable() {
         shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_USB_HOST, true)
         ui.runOnIdle {
