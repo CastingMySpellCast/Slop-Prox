@@ -53,6 +53,7 @@ private val quickTerminalCommands = listOf(
 )
 
 /** The terminal's parts, one under another. [console] sizes the output, which takes the room that's left. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Commands(
     model: PocketModel,
@@ -92,7 +93,7 @@ fun Commands(
                 .weight(1f)
                 .padding(horizontal = 10.dp),
             style = typography.titleSmall,
-            maxLines = 1,
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis
         )
         if (model.waveformSamples.isNotEmpty() && !model.showWaveformPlot) {
@@ -344,12 +345,11 @@ fun Commands(
     ) {
         Column(Modifier.padding(10.dp)) {
             CappedTextScale {
-            Row(
+            // on a narrow phone the buttons wrap below the prompt rather than squeeze it away
+            FlowRow(
                 Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
             ) {
-                // the prompt gets all the room the buttons leave
-                Box(Modifier.weight(1f)) {
+                Box(Modifier.align(Alignment.CenterVertically).padding(end = 4.dp)) {
                     Surface(
                         shape = CircleShape,
                         color = if (interactiveStdin) colorScheme.tertiaryContainer else colorScheme.primaryContainer
@@ -515,7 +515,7 @@ fun Commands(
                 onClick = { model.runTerminalCommand(macro.command) },
                 enabled = !model.busy,
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                modifier = Modifier.height(32.dp)
+                modifier = Modifier.heightIn(min = 32.dp)
             ) {
                 Text(macro.label, fontSize = 11.sp, maxLines = 1)
             }

@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import dev.proxmark.pocket.ui.CheckRow
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -46,7 +47,7 @@ private enum class InspectorTab(val label: String) {
     RAW("Raw")
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun WorkspaceInspectorSheet(
     entry: WorkspaceEntry,
@@ -495,9 +496,10 @@ internal fun WorkspaceInspectorSheet(
             }
 
             Spacer(Modifier.height(14.dp))
-            Row(
+            // wraps, or large text pushes the last button off the sheet
+            FlowRow(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
             ) {
                 TextButton(onClick = { confirmDelete = true }) {
                     Text("Delete", color = colorScheme.error)
@@ -894,10 +896,7 @@ private fun MifareDumpEditor(
 private fun IrreversibleNotice(warnings: List<String>, accepted: Boolean, onAccept: (Boolean) -> Unit) {
     if (warnings.isEmpty()) return
     warnings.forEach { Text(it, style = typography.labelSmall, color = colorScheme.error) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked = accepted, onCheckedChange = onAccept)
-        Text("I understand", style = typography.labelMedium)
-    }
+    CheckRow("I understand", accepted, onAccept)
 }
 
 @Composable

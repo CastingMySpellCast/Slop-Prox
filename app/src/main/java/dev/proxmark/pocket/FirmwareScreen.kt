@@ -60,6 +60,8 @@ private class Confirmation(
     val text: String,
     val warnings: List<String>,
     val action: String,
+    /** [SessionController.readerKey] when the question was asked. */
+    val reader: Any,
     val run: () -> Unit
 )
 
@@ -119,7 +121,8 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
             text = "Images: ${plan.images.joinToString(", ")}\nThrough: ${choice.label} (${choice.detail})\n\n" +
                 "Keep the reader connected and the app open until it finishes.",
             warnings = plan.warnings,
-            action = "Flash"
+            action = "Flash",
+            reader = controller.readerKey
         ) {
             plan.job.platform?.let { remembered = it }
             controller.flashFirmware(plan.job)
@@ -226,7 +229,8 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                             warnings = if (wireless && !traits.isPm5) {
                                 listOf("Only a Proxmark5's bootloader answers over Bluetooth or its Wi-Fi module. Others need USB.")
                             } else emptyList(),
-                            action = "Reboot"
+                            action = "Reboot",
+                            reader = controller.readerKey
                         ) { controller.runOneShot(Pm3OneShot.RebootToBootloader, target(), model.tcpHost, modelPort) }
                     },
                     onDump = { operation -> controller.runOneShot(operation, target(), model.tcpHost, modelPort) }
@@ -265,7 +269,7 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                     enabled = !model.busy,
                     onClick = {
                         confirmation = null
-                        pending.run()
+                        if (pending.reader == controller.readerKey) pending.run() else model.error = READER_CHANGED
                     }
                 ) { Text(pending.action, color = colorScheme.error) }
             }

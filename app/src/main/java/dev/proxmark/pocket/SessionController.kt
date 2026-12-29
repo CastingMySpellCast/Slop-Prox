@@ -84,6 +84,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
+/** Said instead of writing when the reader is no longer the one a yes was asked about. */
+internal const val READER_CHANGED = "The reader changed since you were asked, so nothing was done. Check it and try again."
+
 /** A picture the client opened, such as an e-passport face or an NDEF image. */
 data class Pm3Picture(val file: String, val title: String, val revision: Int = 0)
 
@@ -297,6 +300,9 @@ class SessionController(
     /** The wireless reader last tried, also when that failed, so it can still be flashed. */
     var attemptedConnection by mutableStateOf<LastConnection?>(null)
         private set
+
+    // the Bluetooth or BLE reader the client was last linked to
+    private var linkedAddress: String? = null
 
     // how to open the current Bluetooth or BLE link again, for flashing over it
     private var reopenLink: (() -> HardwareLink)? = null
@@ -843,7 +849,9 @@ class SessionController(
         if (hardwareConnected || waiting != null || flashing || (activeCommandLabel != null && !demo)) {
             val title = if (flashing) firmware.title ?: "Flashing Proxmark firmware"
             else "$deviceName ($linkLabel)"
-            val detail = activeCommandLabel?.let { if (cancelRequested) "Stopping: $it" else "Running: $it" }
+            val running = activeCommandLabel?.takeUnless { flashing }
+            val detail = running?.let { if (cancelRequested) "Stopping: $it" else "Running: $it" }
+                ?: "The flasher has a question. Open the app to answer.".takeIf { flashing && firmware.waitingForEnter }
                 ?: waiting?.let { "Waiting for a reader on port ${it.port}" }
                 ?: progress
                 ?: "Connected — tap to open"
@@ -860,7 +868,9 @@ class SessionController(
                 // the phone must stay awake to answer the reader, and Stop ends the wait
                 busy = activeCommandLabel != null || waiting != null || flashing,
                 preferConnectedDevice = preferConnectedDevice,
-                stoppable = waiting != null || flashing || activeCommandLabel != null && !cancelRequested
+                // Stop does nothing while firmware is being written, so it is not offered then
+                stoppable = waiting != null || !cancelRequested &&
+                    if (flashing) firmware.oneShot || firmware.waitingForEnter else activeCommandLabel != null
             )
         } else {
             Pm3ForegroundService.stop(appContext)
@@ -919,6 +929,7 @@ class SessionController(
                 clientVersion = session.clientVersion()
                 ensureVocabularyLoaded()
                 legacyRadioConnected = false
+                linkedAddress = device.address
                 syncConnectedCapabilities(fromNative = true)
                 ingestHandshake(openRes.output)
                 noteFirmware(openRes.output)
@@ -940,6 +951,7 @@ class SessionController(
         probeJob?.cancel()
         clearOutput()
         val adapter = reader.adapter?.let { ActiveAdapter(it, reader.port, baudRate) }
+        linkedAddress = null
         activeUsbDevice = reader.device
         activeAdapter = adapter
         activeDeviceLabel = reader.name
@@ -1008,6 +1020,7 @@ class SessionController(
                 isPm5 = session.isPm5()
                 clientVersion = session.clientVersion()
                 ensureVocabularyLoaded()
+                linkedAddress = device.address
                 syncConnectedCapabilities(fromNative = true)
                 ingestHandshake(openRes.output)
                 noteFirmware(openRes.output)
@@ -1030,6 +1043,7 @@ class SessionController(
         probeJob?.cancel()
         clearOutput()
         networkEndpoint = endpoint
+        linkedAddress = null
         activeDeviceLabel = endpoint.label
         transport = TransportKind.WIFI_TCP
         firmwareWarning = null
@@ -1788,6 +1802,16 @@ class SessionController(
         return null
     }
 
+    /**
+     * Changes when another reader would be reached than before: a yes to writing firmware
+     * only holds while this stays the same.
+     */
+    val readerKey: Any
+        get() = listOf(
+            demo, hardwareConnected, activeDeviceLabel, transport, activeUsbDevice?.deviceId,
+            UsbSerialFinder.connectedDevices(appContext).filter { it.adapter == null }.map { it.device.deviceId }.sorted()
+        )
+
     /** Why the reader in use cannot be flashed or put into its bootloader, or null. */
     fun flashRefusal(): String? = when {
         demo -> null
@@ -1867,6 +1891,10 @@ class SessionController(
                 is ReaderRoute.Wireless -> {
                     requireWirelessFlashing(target)
                     requireNoFlashRefusal(prepared.copy(wireless = true))
+                    // that answer was about the last reader the client was linked to, not one picked by itself
+                    if (route.address != null && !route.address.equals(linkedAddress, ignoreCase = true)) {
+                        throw IOException("Connect to that reader first, then flash it, or plug it in by USB.")
+                    }
                     session.closeAsync()
                     session.flashWireless({ _ -> runCatching { route.open() }.getOrNull() }, prepared, output)
                 }
@@ -1965,6 +1993,8 @@ class SessionController(
 
     /** Switches the general client build. Takes effect on the next launch, killing the current one if it differs. */
     fun setICopyX(enabled: Boolean) {
+        // a change closes the link, which a flash or a connect in flight needs
+        if (busy) return
         scope.launch { session.setICopyX(enabled) }
     }
 
@@ -2003,8 +2033,21 @@ class SessionController(
     private sealed interface ReaderRoute {
         data object Demo : ReaderRoute
         class Usb(val device: UsbDevice) : ReaderRoute
-        class Wireless(val open: () -> HardwareLink) : ReaderRoute
+        /** [address] is set for a reader picked by itself rather than the one in use. */
+        class Wireless(val address: String? = null, val open: () -> HardwareLink) : ReaderRoute
         class Tcp(val host: String, val port: Int) : ReaderRoute
+    }
+
+    private fun connectedNetworkRoute(): ReaderRoute.Tcp {
+        val endpoint = networkEndpoint ?: throw IOException(
+            "This reader connected to the phone, so there is no address to reach it at. Plug it in by USB."
+        )
+        if (endpoint.protocol != NetworkProtocol.TCP) {
+            throw IOException(
+                "Firmware jobs cannot run over ${endpoint.protocol.shortLabel}. Connect over TCP, or plug the reader in by USB."
+            )
+        }
+        return ReaderRoute.Tcp(endpoint.host, endpoint.port)
     }
 
     @Throws(IOException::class)
@@ -2028,8 +2071,9 @@ class SessionController(
                     ?.takeIf { transport != TransportKind.WIFI_TCP && it.kind == TransportKind.WIFI_TCP }
                 when {
                     usb != null -> ReaderRoute.Usb(usb)
-                    wireless != null -> ReaderRoute.Wireless(wireless)
-                    transport == TransportKind.WIFI_TCP -> ReaderRoute.Tcp(tcpHost, tcpPort)
+                    wireless != null -> ReaderRoute.Wireless(open = wireless)
+                    // the address the client is really on: the one typed last may name another reader
+                    transport == TransportKind.WIFI_TCP -> connectedNetworkRoute()
                     refusedTcp != null -> ReaderRoute.Tcp(refusedTcp.address, refusedTcp.port)
                     else -> throw IOException(
                         if (UsbSerialFinder.connectedDevices(appContext).any { it.adapter != null }) {
@@ -2041,8 +2085,10 @@ class SessionController(
                 }
             }
             is FirmwareTarget.Usb -> ReaderRoute.Usb(target.device)
-            is FirmwareTarget.Bluetooth -> ReaderRoute.Wireless { runBlocking { radio.openClassicLink(target.peer) } }
-            is FirmwareTarget.Ble -> ReaderRoute.Wireless { BleScanner.connect(appContext, target.address, target.name) }
+            is FirmwareTarget.Bluetooth ->
+                ReaderRoute.Wireless(target.peer.address) { runBlocking { radio.openClassicLink(target.peer) } }
+            is FirmwareTarget.Ble ->
+                ReaderRoute.Wireless(target.address) { openBleLink(BleDeviceInfo(target.name, target.address, 0)) }
             is FirmwareTarget.Tcp -> {
                 if (target.host.isBlank() || target.port !in 1..65535) {
                     throw IOException("Enter a valid host and TCP port (1–65535).")
@@ -2119,7 +2165,11 @@ class SessionController(
         syncForegroundService()
         val output: (String) -> Unit = { chunk ->
             enqueueStreamChunk(chunk)
-            scope.launch { firmware.append(chunk) }
+            scope.launch {
+                val asked = firmware.waitingForEnter
+                firmware.append(chunk)
+                if (firmware.waitingForEnter != asked) syncForegroundService()
+            }
         }
         task = scope.launch {
             var finished = false
@@ -2239,6 +2289,17 @@ class SessionController(
                 val attempt = connecting
                 disconnect()
                 val message = "Allow Nearby devices in Android settings to use Bluetooth."
+                if (attempt) connectFailed(message) else error = message
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RuntimeException) {
+                // Android's USB and Bluetooth calls can throw these when a device goes away
+                // under them. One left uncaught here would end the app.
+                if (!isActive) return@launch
+                onLog("Failed • ${e.message ?: e::class.java.simpleName}")
+                val attempt = connecting
+                disconnect()
+                val message = "The reader could not be reached. Reconnect it and try again."
                 if (attempt) connectFailed(message) else error = message
             }
         }

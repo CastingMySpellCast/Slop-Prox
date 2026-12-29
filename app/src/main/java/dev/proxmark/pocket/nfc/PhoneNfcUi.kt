@@ -1,5 +1,8 @@
 package dev.proxmark.pocket.nfc
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
+import dev.proxmark.pocket.ui.CheckRow
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -419,7 +422,7 @@ internal class PhoneNfcSheetState(val request: PhoneNfcTask) {
  * Reusable modal bottom sheet executing any [PhoneNfcTask] using Android's `enableReaderMode`,
  * showing live sector/page progress and letting users inspect saved Vault dumps immediately.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun PhoneNfcTaskSheet(
     sheet: PhoneNfcSheetState,
@@ -532,7 +535,8 @@ internal fun PhoneNfcTaskSheet(
                     when (val cur = activeTask) {
                         is PhoneNfcTask.DumpMifareClassic -> {
                             Row(
-                                Modifier.fillMaxWidth(),
+                                Modifier.fillMaxWidth().toggleable(cur.exhaustiveKeyB, enabled = progress == null, role = Role.Switch,
+                                    onValueChange = { sheet.task = cur.copy(exhaustiveKeyB = it) }),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(Modifier.weight(1f)) {
@@ -547,15 +551,14 @@ internal fun PhoneNfcTaskSheet(
                                 Switch(
                                     checked = cur.exhaustiveKeyB,
                                     enabled = progress == null,
-                                    onCheckedChange = { checked ->
-                                        sheet.task = cur.copy(exhaustiveKeyB = checked)
-                                    }
+                                    onCheckedChange = null
                                 )
                             }
                         }
                         is PhoneNfcTask.WriteMifareClassic -> {
                             Row(
-                                Modifier.fillMaxWidth(),
+                                Modifier.fillMaxWidth().toggleable(cur.writeBlock0Cuid, enabled = progress == null, role = Role.Switch,
+                                    onValueChange = { sheet.task = cur.copy(writeBlock0Cuid = it) }),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(Modifier.weight(1f)) {
@@ -569,13 +572,12 @@ internal fun PhoneNfcTaskSheet(
                                 Switch(
                                     checked = cur.writeBlock0Cuid,
                                     enabled = progress == null,
-                                    onCheckedChange = { checked ->
-                                        sheet.task = cur.copy(writeBlock0Cuid = checked)
-                                    }
+                                    onCheckedChange = null
                                 )
                             }
                             Row(
-                                Modifier.fillMaxWidth(),
+                                Modifier.fillMaxWidth().toggleable(cur.writeTrailers, enabled = progress == null, role = Role.Switch,
+                                    onValueChange = { sheet.task = cur.copy(writeTrailers = it) }),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(Modifier.weight(1f)) {
@@ -589,9 +591,7 @@ internal fun PhoneNfcTaskSheet(
                                 Switch(
                                     checked = cur.writeTrailers,
                                     enabled = progress == null,
-                                    onCheckedChange = { checked ->
-                                        sheet.task = cur.copy(writeTrailers = checked)
-                                    }
+                                    onCheckedChange = null
                                 )
                             }
                         }
@@ -682,7 +682,7 @@ internal fun PhoneNfcTaskSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun MfcDumpConfigSheet(
     dictionaries: List<String>,
@@ -696,7 +696,7 @@ private fun MfcDumpConfigSheet(
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 26.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text("MIFARE Classic Dictionary Dump", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -728,7 +728,7 @@ private fun MfcDumpConfigSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun MfcWriteConfigSheet(
     model: PocketModel,
@@ -747,7 +747,7 @@ private fun MfcWriteConfigSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 26.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text("Clone MIFARE Classic via Phone NFC", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -770,20 +770,10 @@ private fun MfcWriteConfigSheet(
                         )
                     }
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = writeBlock0, onCheckedChange = { writeBlock0 = it })
-                    Column(Modifier.weight(1f)) {
-                        Text("Write Block 0 UID (Gen2 / CUID magic card)", style = typography.bodyMedium)
-                        Text("Copies manufacturer block & UID onto direct-write CUID cards.", style = typography.bodySmall, color = colorScheme.onSurfaceVariant)
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = writeTrailers, onCheckedChange = { writeTrailers = it })
-                    Column(Modifier.weight(1f)) {
-                        Text("Write Sector Trailers (Keys & Access Bits)", style = typography.bodyMedium)
-                        Text("Validated against NXP complement bits before every write to prevent bricking.", style = typography.bodySmall, color = colorScheme.onSurfaceVariant)
-                    }
-                }
+                CheckRow("Write Block 0 UID (Gen2 / CUID magic card)", writeBlock0, { writeBlock0 = it }, Modifier.fillMaxWidth(),
+                    detail = "Copies manufacturer block & UID onto direct-write CUID cards.")
+                CheckRow("Write Sector Trailers (Keys & Access Bits)", writeTrailers, { writeTrailers = it }, Modifier.fillMaxWidth(),
+                    detail = "Validated against NXP complement bits before every write to prevent bricking.")
                 val chosen = mfcFiles[selectedIdx.coerceIn(mfcFiles.indices)]
                 Button(
                     onClick = {
@@ -806,7 +796,7 @@ private fun MfcWriteConfigSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun NtagDumpConfigSheet(
     onDismiss: () -> Unit,
@@ -815,7 +805,7 @@ private fun NtagDumpConfigSheet(
     var pwd by remember { mutableStateOf("") }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 26.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text("Dump NTAG / Ultralight", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -835,7 +825,7 @@ private fun NtagDumpConfigSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun NtagWriteConfigSheet(
     model: PocketModel,
@@ -853,7 +843,7 @@ private fun NtagWriteConfigSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 26.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text("Write NTAG / Ultralight Dump", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -905,7 +895,7 @@ private fun NtagWriteConfigSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun NdefWriterConfigSheet(
     onDismiss: () -> Unit,
@@ -917,11 +907,11 @@ private fun NdefWriterConfigSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 26.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text("Write NDEF Tag", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 NdefDraftKind.entries.forEach { opt ->
                     FilterChip(
                         selected = kind == opt,
@@ -950,16 +940,25 @@ private fun NdefWriterConfigSheet(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+            val problem = PhoneNfcProtocol.draftProblem(kind, primary, secondary).takeIf { primary.isNotBlank() }
+            if (problem != null) {
+                Text(problem, style = typography.bodySmall, color = colorScheme.error)
+            }
+            Text(
+                "A blank tag is formatted for NDEF first. On most tags that cannot be undone.",
+                style = typography.bodySmall,
+                color = colorScheme.onSurfaceVariant
+            )
             Button(
                 onClick = { onStart(PhoneNfcTask.WriteNdef(kind, primary.trim(), secondary)) },
-                enabled = primary.isNotBlank(),
+                enabled = primary.isNotBlank() && problem == null,
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Tap Tag to Write NDEF") }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun ApduConsoleSheet(
     onDismiss: () -> Unit,
@@ -975,7 +974,7 @@ internal fun ApduConsoleSheet(
     )
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 26.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text("Raw ISO-DEP APDU Runner", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -996,7 +995,8 @@ internal fun ApduConsoleSheet(
                 isError = bad.isNotEmpty(),
                 minLines = 3,
                 maxLines = 6,
-                modifier = Modifier.fillMaxWidth()
+                // room for the label, which takes two lines with large text
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
             )
             if (bad.isNotEmpty()) {
                 Text("Not hex: line ${bad.joinToString()}", style = typography.bodySmall, color = colorScheme.error)
@@ -1010,7 +1010,7 @@ internal fun ApduConsoleSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun HceConfigSheet(onDismiss: () -> Unit) {
     var kind by remember { mutableStateOf(PocketHceEngine.kind) }
@@ -1019,7 +1019,7 @@ internal fun HceConfigSheet(onDismiss: () -> Unit) {
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 26.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text("Phone HCE Emulator & HF Reader Probe", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -1028,7 +1028,7 @@ internal fun HceConfigSheet(onDismiss: () -> Unit) {
                 style = typography.bodySmall,
                 color = colorScheme.onSurfaceVariant
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 NdefDraftKind.entries.forEach { opt ->
                     FilterChip(
                         selected = kind == opt,
@@ -1065,6 +1065,10 @@ internal fun HceConfigSheet(onDismiss: () -> Unit) {
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+            val problem = PhoneNfcProtocol.emulationProblem(kind, primary, secondary).takeIf { primary.isNotBlank() }
+            if (problem != null) {
+                Text(problem, style = typography.bodySmall, color = colorScheme.error)
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (PocketHceEngine.active) {
                     OutlinedButton(
@@ -1080,7 +1084,7 @@ internal fun HceConfigSheet(onDismiss: () -> Unit) {
                         PocketHceEngine.configureAndStart(kind, primary.trim(), secondary)
                         onDismiss()
                     },
-                    enabled = primary.isNotBlank(),
+                    enabled = primary.isNotBlank() && problem == null,
                     modifier = Modifier.weight(1f)
                 ) { Text(if (PocketHceEngine.active) "Update Live HCE" else "Start HCE Emulation") }
             }

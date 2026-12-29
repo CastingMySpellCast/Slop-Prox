@@ -24,6 +24,10 @@ private val BANDS = listOf(0.55f to 1f, 0.3f to 0.75f, 0f to 1f, 0.7f to 1f)
 internal fun loadPhoto(file: File): Bitmap {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.path, bounds)
+    // Stretched to the width the recognition wants, a sliver would not fit in memory.
+    if (bounds.outWidth > 0 && maxOf(bounds.outWidth, bounds.outHeight) > 20L * minOf(bounds.outWidth, bounds.outHeight)) {
+        throw IOException("The picture is too narrow to be a data page.")
+    }
     var sample = 1
     while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2600) sample *= 2
     val bitmap = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })

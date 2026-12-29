@@ -200,6 +200,60 @@ class SessionFirmwareTest {
         )
     }
 
+    @Test
+    fun theConnectedNetworkReaderIsReachedWhereItIsNotWhereLastTyped() {
+        controller.connectTcp("10.0.0.5", 4321)
+        await("the connect") { controller.hardwareConnected }
+        controller.runOneShot(Pm3OneShot.RebootToBootloader, FirmwareTarget.Current, "10.9.9.9", 1)
+        finished()
+        assertEquals(listOf("tcp:10.0.0.5:4321"), client.ports.toList())
+    }
+
+    @Test
+    fun aWirelessReaderPickedByItselfMustHaveBeenConnectedFirst() {
+        val other = FirmwareTarget.Ble("AA:BB:CC:DD:EE:FF", "Other PM5")
+        controller.flashFirmware(FlashJob(FlashSource.Files(listOf(image)), target = other))
+        val outcome = finished()
+        assertFalse(outcome.ok)
+        assertTrue(outcome.message, outcome.message.startsWith("Connect to that reader first"))
+        assertTrue(client.flashes.isEmpty())
+    }
+
+    @Test
+    fun aYesGivenForOneReaderDoesNotHoldForAnother() {
+        val asked = controller.readerKey
+        assertEquals(asked, controller.readerKey)
+        controller.connectTcp("10.0.0.5", 4321)
+        await("the connect") { controller.hardwareConnected }
+        assertTrue(asked != controller.readerKey)
+    }
+
+    @Test
+    fun theNotificationOnlyOffersStopWhileItDoesSomething() {
+        fun offered(): Boolean? {
+            var last: Boolean? = null
+            while (true) {
+                val intent = shadowOf(context).nextStartedService ?: return last
+                last = intent.getBooleanExtra("stoppable", false)
+            }
+        }
+        val gate = CountDownLatch(1)
+        client.writing = gate
+        controller.flashFirmware(FlashJob(FlashSource.Files(listOf(image)), target = network))
+        await("the flasher") { client.flashes.isNotEmpty() }
+        assertEquals(false, offered())
+        gate.countDown()
+        finished()
+
+        client.asksFirst = true
+        offered()
+        controller.flashFirmware(FlashJob(FlashSource.Files(listOf(image)), target = network))
+        await("the question") { controller.firmware.waitingForEnter }
+        assertEquals(true, offered())
+        controller.cancel()
+        finished()
+    }
+
     // the engine's jobs run on other threads, their results arrive on the main looper
     private fun await(what: String, done: () -> Boolean) {
         val deadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(20)
@@ -219,6 +273,8 @@ class SessionFirmwareTest {
         @Volatile var asksFirst = false
         @Volatile var connectError: String? = null
         @Volatile var closeGate: CountDownLatch? = null
+        /** Holds a flash in the middle of writing. */
+        @Volatile var writing: CountDownLatch? = null
         val flashes = CopyOnWriteArrayList<Pm3FlashRequest>()
         val ports = CopyOnWriteArrayList<String>()
         private val stopped = CountDownLatch(1)
@@ -251,6 +307,7 @@ class SessionFirmwareTest {
 
         override fun flash(request: Pm3FlashRequest, onChunk: (String) -> Unit): Pm3Result {
             flashes.add(request)
+            writing?.await(20, TimeUnit.SECONDS)
             if (asksFirst) {
                 onChunk("[=] Press ENTER to continue or CTRL-C to cancel...")
                 val cancelled = stopped.await(20, TimeUnit.SECONDS)

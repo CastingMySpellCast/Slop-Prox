@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import dev.proxmark.pocket.ui.CheckRow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -178,13 +179,7 @@ private fun VaultActionDialog(
                     color = if (preview == null) colorScheme.error else colorScheme.onSurfaceVariant
                 )
                 if (needsAcknowledgement) {
-                    Row(
-                        Modifier.fillMaxWidth().clickable { acknowledged = !acknowledged },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(checked = acknowledged, onCheckedChange = { acknowledged = it })
-                        Text("Write anyway", style = typography.bodyMedium)
-                    }
+                    CheckRow("Write anyway", acknowledged, { acknowledged = it }, Modifier.fillMaxWidth())
                 }
             }
         },
@@ -221,13 +216,8 @@ private fun ActionInputField(input: ActionInput, value: String?, onChange: (Stri
                 }
             }
         }
-        is ActionInput.Toggle -> Row(
-            Modifier.fillMaxWidth().clickable { onChange(if (value == null) "on" else null) },
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Checkbox(checked = value != null, onCheckedChange = { onChange(if (it) "on" else null) })
-            Text(input.label, style = typography.bodySmall)
-        }
+        is ActionInput.Toggle -> CheckRow(input.label, value != null, { onChange(if (it) "on" else null) },
+            Modifier.fillMaxWidth())
         is ActionInput.Hex -> OutlinedTextField(
             value = value.orEmpty(),
             onValueChange = { onChange(it.take(47)) },

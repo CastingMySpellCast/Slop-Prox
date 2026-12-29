@@ -120,7 +120,7 @@ private val terracottaDark = darkColorScheme(
 
 // 2. Slate (Clean neutral minimalism)
 private val slateLight = lightColorScheme(
-    primary = Color(0xFF2563EB), onPrimary = Color.White,
+    primary = Color(0xFF235FE0), onPrimary = Color.White,
     primaryContainer = Color(0xFFDBEAFE), onPrimaryContainer = Color(0xFF1E3A5F),
     secondary = Color(0xFF475569), secondaryContainer = Color(0xFFE2E8F0),
     onSecondaryContainer = Color(0xFF1E293B), background = Color(0xFFF5F7FA),
@@ -154,7 +154,7 @@ private val oledBlack = darkColorScheme(
 
 // 4. Phosphor (Clean instrument green)
 private val phosphorLight = lightColorScheme(
-    primary = Color(0xFF15803D), onPrimary = Color.White,
+    primary = Color(0xFF147738), onPrimary = Color.White,
     primaryContainer = Color(0xFFDCFCE7), onPrimaryContainer = Color(0xFF052E16),
     secondary = Color(0xFF3F6212), secondaryContainer = Color(0xFFE7F5E9),
     onSecondaryContainer = Color(0xFF14532D), background = Color(0xFFF4F8F5),
@@ -176,7 +176,7 @@ private val phosphorDark = darkColorScheme(
 
 // 5. Amber Lab (Warm night-vision / scope aesthetic)
 private val amberLight = lightColorScheme(
-    primary = Color(0xFFB45309), onPrimary = Color.White,
+    primary = Color(0xFFA84D08), onPrimary = Color.White,
     primaryContainer = Color(0xFFFEF3C7), onPrimaryContainer = Color(0xFF451A03),
     secondary = Color(0xFF78350F), secondaryContainer = Color(0xFFFDE68A),
     onSecondaryContainer = Color(0xFF451A03), background = Color(0xFFFCF9F2),
