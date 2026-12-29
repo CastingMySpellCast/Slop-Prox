@@ -12,7 +12,9 @@ checks of other fixes the client carries (Thinfilm, MQTT, T55xx, scripts, `!`).
 
 import argparse
 import itertools
+import json
 import os
+import random
 import re
 import signal
 import socket
@@ -198,6 +200,37 @@ def serve(test, handlers):
     return f"tcp:127.0.0.1:{server.getsockname()[1]}"
 
 
+class Fudan(core.Card):
+    """An FM11RF008M: 64 blocks of 4 bytes, read without authentication."""
+    uid = bytes.fromhex("A1B2C3D4")
+    atqa = (0x08, 0x00)
+    sak = 0x0A
+    memory = bytes((i * 7) & 0xFF for i in range(256))
+
+    def raw(self, command):
+        if command[:1] != b"\x30":
+            return b""
+        return self.memory[command[1] * 4:command[1] * 4 + 4]
+
+
+def serve_card(test, card):
+    """The simulator on a free port with this card on the antenna."""
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    test.addCleanup(server.close)
+
+    def run():
+        try:
+            conn, _ = server.accept()
+        except OSError:
+            return
+        core.serve(core.Device(hf=card, log=False), conn)
+
+    threading.Thread(target=run, daemon=True).start()
+    return f"tcp:127.0.0.1:{server.getsockname()[1]}"
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         home = tempfile.TemporaryDirectory()
@@ -222,6 +255,80 @@ class Base(unittest.TestCase):
 
     def assertSurvived(self, code, output):
         self.assertGreaterEqual(code, 0, f"client killed by signal {-code}\n{output[-2000:]}")
+
+
+class FudanDump(Base):
+    """`hf fudan`: a whole card to a file and back."""
+
+    def run_on_card(self, command):
+        code, output, _ = self.client("-p", serve_card(self, Fudan()), "-c", command)
+        self.assertSurvived(code, output)
+        return output
+
+    def test_dump_saves_the_blocks_in_both_files(self):
+        output = self.run_on_card("hf fudan dump -f card")
+        self.assertEqual((self.home / "card.bin").read_bytes(), Fudan.memory, output)
+        saved = json.loads((self.home / "card.json").read_text())
+        self.assertEqual(saved["Card"]["UID"], "A1B2C3D4")
+        self.assertEqual(saved["Card"]["SAK"], "0A")
+        self.assertEqual(len(saved["blocks"]), 64)
+        self.assertEqual("".join(saved["blocks"][str(i)] for i in range(64)), Fudan.memory.hex().upper())
+
+    def test_a_full_json_dump_opens_and_shows_every_block(self):
+        blocks = {str(i): Fudan.memory[i * 4:i * 4 + 4].hex() for i in range(64)}
+        (self.home / "full.json").write_text(json.dumps({"FileType": "fudan", "blocks": blocks}))
+        code, output, _ = self.client("-c", "hf fudan view -f full.json")
+        self.assertSurvived(code, output)
+        self.assertNotIn("exceeded", output)
+        self.assertRegex(output, r" 63 \| " + " ".join(f"{b:02X}" for b in Fudan.memory[252:]))
+
+    def test_a_json_dump_with_too_many_blocks_is_refused(self):
+        blocks = {str(i): "00112233" for i in range(65)}
+        (self.home / "long.json").write_text(json.dumps({"FileType": "fudan", "blocks": blocks}))
+        code, output, _ = self.client("-c", "hf fudan view -f long.json")
+        self.assertSurvived(code, output)
+        self.assertIn("exceeded", output)
+
+
+class IclassView(Base):
+    def test_a_dump_of_256_blocks_shows_all_of_them(self):
+        data = bytearray((i // 8) & 0xFF for i in range(2048))
+        data[13] = 0x80  # 255 blocks of application memory
+        (self.home / "ic.bin").write_bytes(data)
+        code, output, _ = self.client("-c", "hf iclass view -f ic.bin")
+        self.assertSurvived(code, output)
+        self.assertRegex(output, r"254/0xFE \| FE FE")
+
+
+class Windows(Base):
+    """What the plot and picture windows of the app are fed."""
+
+    def test_apply_after_autocorrelation_found_nothing_keeps_the_trace(self):
+        noise = random.Random(1)
+        trace = "".join(f"{noise.randrange(-100, 100)}\n" for _ in range(2000))
+        (self.home / "noise.pm3").write_text(trace)
+        code, output, _ = self.client("-c", "data load -f noise.pm3; data gui autocorr 500; data gui apply; "
+                                            "data save -f out")
+        self.assertSurvived(code, output)
+        self.assertIn("No repeating pattern", output)
+        self.assertEqual((self.home / "out.pm3").read_text().split(), trace.split(), output)
+
+    def test_clearing_the_picture_window_deletes_its_pictures(self):
+        (self.home / "gui").mkdir()
+        face = tlv(0x65, tlv(0x5F40, b"\xff\xd8\xff\xe0" + bytes(100)))
+        for name, files in (("first", {"EF_COM": ef_com([0x65]), "EF_DG5": face}),
+                            ("second", {"EF_COM": ef_com([0x61]), "EF_DG1": EF_DG1})):
+            (self.home / name).mkdir()
+            for file, content in {**files, "EF_SOD": ef_sod()}.items():
+                (self.home / name / f"{file}.bin").write_bytes(content)
+        code, output, _ = self.client("-c", "hf emrtd info --dir first", environment={"PM3_GUI_DIR": str(self.home / "gui")})
+        self.assertSurvived(code, output)
+        self.assertEqual(len(list((self.home / "gui").glob("picture-*.jpg"))), 1, output)
+        (self.home / "gui" / "picture-1.jpg").unlink()
+        code, output, _ = self.client("-c", "hf emrtd info --dir first; hf emrtd info --dir second",
+                                      environment={"PM3_GUI_DIR": str(self.home / "gui")})
+        self.assertSurvived(code, output)
+        self.assertEqual(list((self.home / "gui").glob("picture-*")), [], output)
 
 
 class LiveChip(Base):
@@ -321,6 +428,34 @@ class Stop(Base):
         self.assertIn("aborted via keyboard", output)
         self.assertFalse((self.home / "dump" / "EF_DG13.bin").exists(), "half a file is not saved")
         self.assertNotIn("EF_SOD", output.split("aborted via keyboard")[1], "no further file is started")
+
+
+    def test_offline_info_after_a_stopped_read(self):
+        class SlowChip(Chip):
+            def apdu(self, command):
+                if command[1] == 0xB0:
+                    time.sleep(0.02)
+                return super().apdu(command)
+
+        files = {COM: ef_com([0x6D]), DG13: tlv(0x6D, bytes(65000)), SOD: ef_sod()}
+        server = serve_chip(SlowChip(files))
+        self.addCleanup(server.close)
+        (self.home / "dump").mkdir()
+        passport = self.home / "passport"
+        passport.mkdir()
+        for name, content in (("EF_COM", ef_com()), ("EF_DG1", EF_DG1), ("EF_SOD", ef_sod())):
+            (passport / f"{name}.bin").write_bytes(content)
+        env = {**os.environ, "HOME": str(self.home), "PM3_SHARE_DIR": str(BUILD / "share")}
+        env.pop("PM3_APP_MARKERS", None)
+        process = subprocess.Popen([str(BUILD / "proxmark3"), "-p", f"tcp:127.0.0.1:{server.getsockname()[1]}",
+                                    "-c", "hf emrtd dump --dir dump; hf emrtd info --dir passport"],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   env=env, cwd=self.home)
+        self.addCleanup(process.kill)
+        time.sleep(1.5)
+        output = process.communicate(b"\n", timeout=60)[0].decode(errors="replace")
+        self.assertIn("aborted via keyboard", output)
+        self.assertIn("ERIKSSON", output.split("aborted via keyboard")[1], output[-3000:])
 
 
 class Dump(Base):
@@ -587,6 +722,14 @@ class Ndef(Base):
             with self.subTest(payload=payload.hex()):
                 self.assertIn("cut short", self.decode(record(b"Di", payload)))
 
+    def test_device_information_without_the_optional_fields(self):
+        output = self.decode(record(b"Di", b"\x00\x04acme\x01\x02m1"))
+        self.assertNotIn("cut short", output)
+        self.assertIn("m1", output)
+        output = self.decode(record(b"Di", b"\x00\x04acme\x01\x02m1\x04\x031.5"))
+        self.assertNotIn("cut short", output)
+        self.assertRegex(output, r"Version\.+ \S*1\.5")
+
     def test_device_information_whole(self):
         payload = b"\x00\x04acme\x01\x02m1\x02\x01u\x03\x10" + bytes(range(16)) + b"\x04\x011"
         output = self.decode(record(b"Di", payload))
@@ -750,6 +893,15 @@ print('packed ' .. packed:gsub('.', function(c) return string.format('%02x', c:b
                       self.run_commands(f"script run {script}"))
 
     @unittest.skipUnless(os.path.exists("/proc/self/status"), "needs /proc")
+    def test_the_amiibo_restore_finds_its_key_without_errors(self):
+        source = (BUILD / "share/luascripts/hf_mfu_amiibo_restore.lua").read_text()
+        search = re.search(r"tmp, tmp2, (core\.search_file.*)\)\)$", source, re.M).group(1)
+        script = self.home / "key.lua"
+        script.write_text(f"print('key at', {search})\n")
+        output = self.run_commands(f"script run {script}")
+        self.assertRegex(output, r"key at\s+\S*key_retail\.bin")
+        self.assertNotIn("can't find", output)
+
     def test_programs_started_with_a_shell_escape_get_sigpipe(self):
         output = self.run_commands("!grep SigIgn /proc/self/status")
         ignored = int(re.search(r"SigIgn:\s*([0-9a-f]+)", output).group(1), 16)

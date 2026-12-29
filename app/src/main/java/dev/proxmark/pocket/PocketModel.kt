@@ -94,6 +94,8 @@ data class LastConnection(
     }
 }
 
+private const val BLUETOOTH_OFF = "Bluetooth is off. Turn it on in Bluetooth settings."
+
 /**
  * UI ViewModel coordinating navigation, pickers, Vault, Tag Wallet, History, and Terminal QoL,
  * while delegating hardware connections and long-running RF/flash execution to the process-scoped
@@ -171,6 +173,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var bleError by mutableStateOf<String?>(null)
         private set
     private var bleScan = 0
+    // a permission is not Compose state: this changes whenever it is worth asking Android again
+    private var permissionChecks by mutableStateOf(0)
+    private var scanRefused = false
     var tcpHost by mutableStateOf(prefs.getString("tcp_host", "192.168.4.1") ?: "192.168.4.1")
     var tcpPort by mutableStateOf(prefs.getString("tcp_port", "18888") ?: "18888")
     var networkProtocol by mutableStateOf(
@@ -254,6 +259,14 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             if (endpoint != null) controller.connectNetwork(endpoint, ::log) else reconnectLast()
         }
     }
+
+    /** Deletes the typed commands, here and in the client's own history file. */
+    fun clearCommandHistory() {
+        consoleHistory.clear()
+        commandHistory = consoleHistory.entries
+        // the client only ever appends to its file, so what is deleted stays deleted
+        File(Pm3Resources.pm3Dir(getApplication()), "history.txt").delete()
+    }
     val isPm5 get() = controller.isPm5
     val clientVersion get() = controller.clientVersion
     val resourcesReady get() = controller.resourcesReady
@@ -267,6 +280,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var error: String?
         get() = controller.error
         set(value) { controller.error = value }
+    val unlinkedError get() = controller.unlinkedError
     val connectError get() = controller.connectError
     fun connectFailed(message: String) = controller.connectFailed(message)
 
@@ -337,6 +351,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     // Tools, Wallet, Scripts & Workspace Vault state
     var toolCategory by mutableStateOf(ToolCategory.HF)
     var toolSearch by mutableStateOf("")
+    /** A trace loaded from a file is in the client's buffer, so listing it must not fetch the reader's. */
+    var traceFromFile by mutableStateOf(false)
+        private set
     var showAllHardwareTools by mutableStateOf(false)
     var savedTags by mutableStateOf(walletStore.load())
         private set
@@ -451,7 +468,16 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 val lua = if (reloadScripts) Pm3Resources.listLuaScripts(app) else existingLua
                 val cmd = if (reloadScripts) Pm3Resources.listCmdScripts(app) else existingCmd
                 val py = if (reloadScripts) Pm3Resources.listPyScripts(app) else existingPy
-                val tools = if (reloadScripts || existingTools.isEmpty()) session.toolNames() else existingTools
+                // fails when the bundled client cannot be unpacked, which the controller reports
+                val tools = if (reloadScripts || existingTools.isEmpty()) {
+                    try {
+                        session.toolNames()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        existingTools
+                    }
+                } else existingTools
                 val samples = if (reloadScripts || existingSamples.isEmpty()) {
                     dev.proxmark.pocket.tools.SampleTraceLibrary.list(app)
                 } else {
@@ -659,7 +685,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun openVaultFile(file: File) {
         if (!file.isFile) {
-            actionFailed("${file.name} is no longer on this phone.")
+            actionFailed(
+                if (demo) "The demo saves no files, so there is nothing to open."
+                else "${file.name} is no longer on this phone."
+            )
             return
         }
         val base = Pm3Resources.pm3Dir(getApplication())
@@ -724,6 +753,14 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Turns the open sheet to a file saved from it. */
+    fun previewSavedCopy(file: File) {
+        val entry = cardVault().entry(file)
+        previewWorkspaceEntry(
+            WorkspaceEntry(file.name, entry.relativePath, file, false, entry.sizeBytes, entry.lastModified)
+        )
+    }
+
     fun closePreview() {
         previewEdits = InspectorEdits()
         previewFile = null
@@ -740,9 +777,16 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Saves next to any file of the same name, never over it; the result carries the name used. */
-    fun saveModifiedDump(suggestedName: String, bytes: ByteArray, cloneCommand: String? = null): File? {
+    fun saveModifiedDump(
+        suggestedName: String,
+        bytes: ByteArray,
+        cloneCommand: String? = null,
+        beside: File? = null
+    ): File? {
         val safeName = CardVault.safeName(suggestedName, "edited_dump.bin")
-        val base = Pm3Resources.pm3Dir(getApplication())
+        // a copy of a file in a folder stays with it
+        val base = beside?.absoluteFile?.parentFile?.takeIf { cardVault().isInside(it) }
+            ?: Pm3Resources.pm3Dir(getApplication())
         val saved = runCatching { SafeFiles.writeNew(base, safeName, bytes) }.getOrNull()
         if (saved != null) {
             resourcesDirty = true
@@ -786,7 +830,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun syncKeysFromFileToDictionary(sourceFile: File, dictName: String = "custom_keys"): Int {
         val added = runCatching { cardVault().addKeysFrom(sourceFile, dictName) }
             .onFailure { vaultNotice = "Could not add the keys of ${sourceFile.name}: ${it.message}" }
-            .getOrDefault(0)
+            .getOrDefault(-1)
         resourcesDirty = true
         refreshResourcesState(force = true)
         return added
@@ -799,7 +843,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             .filter { it.isFile }
         var totalAdded = 0
         for (file in candidates) {
-            totalAdded += syncKeysFromFileToDictionary(file, dictName)
+            totalAdded += syncKeysFromFileToDictionary(file, dictName).coerceAtLeast(0)
         }
         return totalAdded
     }
@@ -888,7 +932,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         show(Page.HOME)
     }
 
-    private fun vaultPath(name: String): File =
+    internal fun vaultPath(name: String): File =
         File(name).takeIf { it.isAbsolute } ?: File(Pm3Resources.pm3Dir(getApplication()), name)
 
     fun deleteSavedTag(id: String) {
@@ -1001,7 +1045,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         getApplication<Application>().checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) ==
             PackageManager.PERMISSION_GRANTED
 
-    fun bleScanPermitted(): Boolean = if (Build.VERSION.SDK_INT >= 31) {
+    fun bleScanPermitted(): Boolean = if (permissionChecks >= 0 && Build.VERSION.SDK_INT >= 31) {
         getApplication<Application>().checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) ==
             PackageManager.PERMISSION_GRANTED && permitted()
     } else {
@@ -1022,7 +1066,18 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshUsbDevices() {
         usbDevices = UsbSerialFinder.connectedDevices(getApplication())
+        val manager = getApplication<Application>().getSystemService(android.hardware.usb.UsbManager::class.java)
+        val known = usbDevices.map { it.device.deviceName }.toSet()
+        unknownUsbDevices = manager?.deviceList?.values.orEmpty().filterNot { it.deviceName in known }
+            .map { String.format(Locale.US, "%04x:%04x", it.vendorId, it.productId) }
     }
+
+    /** USB devices Android lists that are neither a reader nor a serial adapter this app knows. */
+    var unknownUsbDevices by mutableStateOf(emptyList<String>())
+        private set
+    val usbHostSupported: Boolean
+        get() = getApplication<Application>().packageManager.hasSystemFeature(PackageManager.FEATURE_USB_HOST)
+    val bluetoothOff get() = bleError == BLUETOOTH_OFF
 
     fun selectAdapterBaud(baudRate: Int) {
         if (baudRate !in UsbAdapters.BAUD_RANGE) return
@@ -1048,6 +1103,12 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun showDevices(initialTab: PickerTab? = null) {
+        // the way back to a wait for a reader that the sheet was closed over
+        if (listening != null) {
+            pickerTab = PickerTab.TCP
+            picker = Picker.PAIRED
+            return
+        }
         if (connected || busy) return
         refreshUsbDevices()
         val chosen = initialTab ?: when {
@@ -1066,7 +1127,14 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun startBleScanning() {
         stopBleScanning()
-        if (!controller.radio.available() || !controller.radio.enabled() || !bleScanPermitted()) return
+        permissionChecks++
+        scanRefused = !bleScanPermitted()
+        if (!controller.radio.available() || scanRefused) return
+        if (!controller.radio.enabled()) {
+            bleDevices = emptyList()
+            bleError = BLUETOOTH_OFF
+            return
+        }
         bleDevices = emptyList()
         bleScanning = true
         val scan = bleScan
@@ -1100,6 +1168,12 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun refresh() {
         refreshUsbDevices()
         if (picker != Picker.NONE && pickerTab == PickerTab.CLASSIC) refreshClassicDevices()
+        // Bluetooth switched off under a scan stops it, and switched on again it starts
+        if (picker != Picker.NONE && pickerTab == PickerTab.BLE && bleScanPermitted()) {
+            val on = runCatching { controller.radio.enabled() }.getOrDefault(false)
+            // allowed in Android's settings since the tab was opened
+            if (scanRefused || !on && bleError != BLUETOOTH_OFF || on && bleError == BLUETOOTH_OFF) startBleScanning()
+        }
         // Android may end no GATT connection when Bluetooth is switched off, so BLE is checked here too
         if (peer != null && transport == TransportKind.BLUETOOTH_CLASSIC ||
             hardwareConnected && transport == TransportKind.BLE
@@ -1217,7 +1291,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
         listenPort = port.toString()
         prefs.edit().putString("listen_port", listenPort).apply()
-        dismissPicker()
+        stopBleScanning()
+        // the Wi-Fi tab shows where the reader has to connect to, and the way to give up
+        pickerTab = PickerTab.TCP
+        picker = Picker.PAIRED
         controller.listenForReader(port, ::log)
     }
 
@@ -1390,6 +1467,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val lowerCmd = cmd.lowercase()
+        if (lowerCmd.startsWith("trace load")) traceFromFile = true
+        else if (lowerCmd.startsWith("hf ") || lowerCmd.startsWith("lf ")) traceFromFile = false
         consoleHistory.record(cmd)
         commandHistory = consoleHistory.entries
         terminalRuns++
@@ -1500,7 +1579,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     /** Asks before [images] are written. Returns why they cannot be flashed, or null. */
     fun offerFlash(images: List<StagedImage>, unlockBootloader: Boolean, force: Boolean): String? {
-        if (busy || images.isEmpty()) return null
+        if (images.isEmpty()) return null
+        // busy since the picker opened: the choice must not vanish without a word
+        if (busy) return "The app is busy. Choose the files again when the current command has finished."
         flashRefusal()?.let { return it }
         val job = FlashJob(
             FlashSource.Files(images), FlashOptions(unlockBootloader, force),

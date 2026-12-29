@@ -43,7 +43,9 @@ object MifareAccess {
         val warnings = ArrayList<String>()
         if (freezesKeys(trailer)) warnings += "Key A and Key B can never be changed again."
         if (freezesAccessBits(trailer)) warnings += "The access conditions can never be changed again."
-        val locked = (0..2).filter { condition(trailer, it).let { c -> c == 0b010 || c == 0b101 || c == 0b111 } }
+        val locked = (0..2).filter {
+            condition(trailer, it).let { c -> c == 0b001 || c == 0b010 || c == 0b101 || c == 0b111 }
+        }
         if (locked.isNotEmpty()) {
             warnings += "Data block group ${locked.joinToString()} becomes read-only or unreadable."
         }

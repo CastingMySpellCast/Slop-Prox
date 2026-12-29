@@ -40,9 +40,21 @@ FAKE_PM3 = textwrap.dedent('''\
 
     content = (state / "source.bin").read_bytes()
     restored = state / "restored"
-    if command.startswith("hf 14a info"):
+    if os.environ.get("FAKE_FAMILY") == "mfu":
+        if command.startswith("hf 14a info"):
+            # the destination shows up once the source was dumped
+            print(f"[+]  UID: {'04 22 33 44 55 66 77' if (state / 'dumped').exists() else '04 AA BB CC DD EE FF'}")
+            print("[+] NTAG 213")
+        elif command.startswith("hf mfu dump"):
+            (state / "dumped").touch()
+            name = words[words.index("-f") + 1]
+            save(name, (state / "target.bin").read_bytes() if restored.exists() else content)
+        elif command.startswith("hf mfu restore"):
+            restored.touch()
+    elif command.startswith("hf 14a info"):
         done = (state / "autopwns").exists()
-        print(f"[+]  UID: {'11 22 33 44' if done else 'AA BB CC DD'}")
+        note = os.environ.get("FAKE_UID_NOTE", "")
+        print(f"[+]  UID: {'11 22 33 44' if done else 'AA BB CC DD'} {note}")
         print("[+] MIFARE Classic 1K")
     elif command.startswith("hf mf autopwn"):
         with open(state / "autopwns", "a") as log:
@@ -75,6 +87,18 @@ FAKE_PM3 = textwrap.dedent('''\
         save(name, bytes(data))
 ''')
 
+# Android 8.0's toybox head knows no -c
+ANDROID_HEAD = textwrap.dedent('''\
+    #!/bin/sh
+    for argument in "$@"; do
+      case "$argument" in -c*) echo "head: Unknown option c" >&2; exit 1 ;; esac
+    done
+    exec /usr/bin/head "$@"
+''')
+
+# an NTAG213 dump: a 56 byte header and 45 pages
+NTAG = bytes(11) + bytes([44]) + bytes(44) + bytes(range(180))
+
 # toybox's cmp, which Android has, knows no -n
 ANDROID_CMP = textwrap.dedent('''\
     #!/bin/sh
@@ -92,7 +116,7 @@ class Clone(unittest.TestCase):
         self.home = Path(home.name)
         self.tools = self.home / "bin"
         self.tools.mkdir()
-        for name, text in (("pm3", FAKE_PM3), ("cmp", ANDROID_CMP)):
+        for name, text in (("pm3", FAKE_PM3), ("cmp", ANDROID_CMP), ("head", ANDROID_HEAD)):
             (self.tools / name).write_text(text)
             (self.tools / name).chmod(0o755)
         self.state = self.home / "state"
@@ -123,6 +147,42 @@ class Clone(unittest.TestCase):
 
     def test_a_matching_copy(self):
         self.assertCloned(self.clone())
+
+    def test_a_note_after_the_uid_is_not_part_of_it(self):
+        code, output = self.clone(FAKE_UID_NOTE="( ONUID, re-used )")
+        self.assertCloned((code, output))
+        self.assertIn("UID detected: AABBCCDD\n", output)
+        self.assertTrue((self.work / f"src-{SOURCE_UID}-readcheck.bin").exists())
+
+    def ntag(self, *offsets, size=len(NTAG), **extra):
+        """Clones NTAG to a tag that differs at these offsets of the dump file."""
+        (self.state / "source.bin").write_bytes(NTAG[:size])
+        target = bytearray(NTAG[:size])
+        for offset in offsets:
+            target[offset] ^= 0xFF
+        return self.clone(bytes(target), FAKE_FAMILY="mfu", **extra)
+
+    def test_ultralight_header_and_uid_pages_are_the_tags_own(self):
+        # version, signature, counters; pages 0 to 2
+        self.assertCloned(self.ntag(0, 20, 50, 56, 60, 67))
+
+    def test_ultralight_config_pages_are_not_copied(self):
+        result = self.ntag(56 + 41 * 4)
+        self.assertCloned(result)
+        self.assertIn("they were not copied", result[1])
+
+    def test_ultralight_user_memory_that_differs(self):
+        for offset in (56 + 3 * 4, 56 + 4 * 4, 56 + 39 * 4 + 3):
+            with self.subTest(offset=offset):
+                shutil.rmtree(self.state)
+                self.state.mkdir()
+                result = self.ntag(offset)
+                self.assertRefused(result)
+                self.assertIn(f"page {(offset - 56) // 4} byte {(offset - 56) % 4}", result[1])
+
+    def test_plain_ultralight_has_no_config_pages(self):
+        # 16 pages, the last ones are user memory
+        self.assertRefused(self.ntag(56 + 15 * 4, size=56 + 16 * 4))
 
     def test_a_block_that_no_key_writes(self):
         code, output = self.clone(FAKE_LOCKED_BLOCK="2")

@@ -12,7 +12,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -122,8 +121,14 @@ private fun ColumnScope.CommandList(model: PocketModel, state: CommandBrowserSta
     val query = state.query.trim()
     val results = remember(query, catalog) { catalog.search(query) }
     val node = catalog.node(state.path) ?: catalog.root
-    val listState = rememberLazyListState()
-    LaunchedEffect(state.path, query) { listState.scrollToItem(0) }
+    val listState = state.listState
+    LaunchedEffect(state.path, query) {
+        val shown = "${state.path}|$query"
+        if (shown != state.listShown) {
+            state.listShown = shown
+            listState.scrollToItem(0)
+        }
+    }
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxWidth().weight(1f).testTag("command_list"),
@@ -231,7 +236,10 @@ private fun ColumnScope.CommandDetail(
     val built = state.line(form)
     val context = LocalContext.current
     var confirm by remember(name) { mutableStateOf<String?>(null) }
-    var picking by remember(name) { mutableStateOf<Pair<CommandOption, FileKind>?>(null) }
+    // by key, so that turning the phone or a trip to the system's file chooser keeps the picker
+    val picking = form.options.firstOrNull { "$name ${it.key}" == state.pickingFor }
+        ?.let { option -> CommandFiles.inputKind(name, option)?.let { option to it } }
+    var exampleToLoad by remember(name) { mutableStateOf<String?>(null) }
     val availability = state.availability(name, model.connected)
 
     fun loadIntoTerminal(line: String) {
@@ -288,7 +296,7 @@ private fun ColumnScope.CommandDetail(
                 option = option,
                 entered = values[option.key].orEmpty(),
                 onChange = { state.setValue(form, option.key, it) },
-                onPickFile = kind?.let { { picking = option to it } }
+                onPickFile = kind?.let { { state.pickingFor = "$name ${option.key}" } }
             )
         }
         if (form.options.isEmpty()) {
@@ -305,7 +313,12 @@ private fun ColumnScope.CommandDetail(
                             listOf(note.text, note.comment).filter { it.isNotEmpty() }.joinToString(" -> "),
                             Modifier
                                 .fillMaxWidth()
-                                .then(if (note.runnable) Modifier.clickable { loadIntoTerminal(note.text) } else Modifier)
+                                .then(
+                                    if (note.runnable) Modifier.clickable {
+                                        if (CommandRisk.lineNeedsConfirmation(note.text)) exampleToLoad = note.text
+                                        else loadIntoTerminal(note.text)
+                                    } else Modifier
+                                )
                                 .padding(vertical = 3.dp),
                             fontFamily = FontFamily.Monospace,
                             fontSize = 12.sp,
@@ -381,6 +394,22 @@ private fun ColumnScope.CommandDetail(
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } }
         )
     }
+    exampleToLoad?.let { line ->
+        AlertDialog(
+            onDismissRequest = { exampleToLoad = null },
+            title = { Text("This example writes") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Sent as it is, it can change a tag, the reader or its firmware. Check the values first.")
+                    Text(line, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { exampleToLoad = null; loadIntoTerminal(line) }) { Text("Put in terminal") }
+            },
+            dismissButton = { TextButton(onClick = { exampleToLoad = null }) { Text("Cancel") } }
+        )
+    }
     picking?.let { (option, kind) ->
         FilePickerDialog(
             model = model,
@@ -393,9 +422,9 @@ private fun ColumnScope.CommandDetail(
                     listOf(file)
                 }
                 state.setValue(form, option.key, value)
-                picking = null
+                state.pickingFor = null
             },
-            onDismiss = { picking = null }
+            onDismiss = { state.pickingFor = null }
         )
     }
 }

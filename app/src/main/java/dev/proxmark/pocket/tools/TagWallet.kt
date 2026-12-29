@@ -209,8 +209,17 @@ class TagWalletStore(private val prefs: SharedPreferences) {
         ).let(::repaired)
     }.getOrNull()
 
-    /** Earlier versions saved Jablotron commands that write another credential; they are rebuilt from the frame. */
-    private fun repaired(tag: SavedTag): SavedTag {
+    /**
+     * Earlier versions saved commands that do not do what they say: Jablotron ones that write another
+     * credential (rebuilt from the frame), and ones the client refuses or has not implemented (dropped).
+     */
+    private fun repaired(saved: SavedTag): SavedTag {
+        val tag = saved.copy(
+            cloneCommand = saved.cloneCommand?.takeUnless { it.startsWith("lf awid clone --fmt 36 ") },
+            simCommand = saved.simCommand?.takeUnless {
+                it == "lf motorola sim" || it.startsWith("lf awid sim --fmt 36 ")
+            }
+        )
         if (tag.family != TagFamily.JABLOTRON) return tag
         val data = tag.rawHex?.let(TagParser::jablotronData)
         return tag.copy(

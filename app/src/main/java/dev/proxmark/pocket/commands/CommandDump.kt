@@ -70,6 +70,8 @@ object CommandRisk {
     private val commands = setOf(
         "hf iclass encode", "hf mf encodehid", "hf mf setmod", "hf mfdes setconfig", "hf ntag424 setconfig",
         "mem load", "mem spiffs copy", "pm5 bwm setcap", "pm5 bwm ble forget", "pm5 bwm wifi on",
+        // saved on the module, and may cut the link the app is using
+        "pm5 bwm ble off", "pm5 bwm wifi off",
         // irreversible, or the client warns that they can damage a tag
         "hf 15 cfinalize", "hf 14b tearoff", "hf 14a apdufind", "hf iclass liberate", "hf iclass tear",
         "hf iclass legrec", "hf mfu incr", "hf mfu tamper", "lf em 4x70 autorecover", "lf t55xx bruteforce",
@@ -92,8 +94,17 @@ object CommandRisk {
         "lf t55xx deviceconfig" to setOf("-p", "--persist"),
         "mem info" to setOf("-w", "--write"),
         "hf felica seacraw" to setOf("--force"),
+        "hf mf supercard" to setOf("-r", "--reset", "-u", "--uid"),
         "pm5 bwm ble pairing" to setOf("--off")
     )
+
+    /** Whether a line the user saved or typed, `;` and all, holds a command to confirm. */
+    fun lineNeedsConfirmation(line: String): Boolean = line.split(';').any { part ->
+        val words = part.trim().split(' ').filter { it.isNotEmpty() }
+        val name = words.takeWhile { !it.startsWith("-") }
+        // without the list of commands, any start of the words may be the command's name
+        (name.size downTo 1).any { needsConfirmation(name.take(it).joinToString(" "), part) }
+    }
 
     /** Whether [line], a command line of [command], is one to confirm. */
     fun needsConfirmation(command: String, line: String = command): Boolean =

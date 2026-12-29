@@ -1,0 +1,58 @@
+plot window: no empty overlay without a pattern, pictures deleted when the window is cleared
+
+diff --git a/client/src/guiexport.c b/client/src/guiexport.c
+index 424eaa7..a63640e 100644
+--- a/client/src/guiexport.c
++++ b/client/src/guiexport.c
+@@ -40,6 +40,7 @@
+ #define GUI_VERSION         1
+ #define GUI_MIN_FRAME_MS    40
+ #define GUI_PATH_SIZE       1024
++#define PICTURE_FILES       16
+ 
+ static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
+ static bool s_plot_visible = false;
+@@ -47,6 +48,7 @@ static uint64_t s_last_export = 0;
+ static uint64_t s_last_digest = 0;
+ static uint32_t s_sequence = 0;
+ static uint32_t s_picture_count = 0;
++static char s_picture_files[PICTURE_FILES][64];  // names written since the window was last cleared
+ 
+ static const char *gui_dir(void) {
+     const char *dir = getenv("PM3_GUI_DIR");
+@@ -313,6 +315,7 @@ void ShowPictureWindow(const char *title, uint8_t *data, int len) {
+ 
+     if (ok) {
+         s_picture_count = index;
++        snprintf(s_picture_files[(index - 1) % PICTURE_FILES], sizeof(s_picture_files[0]), "%s", name);
+         // the title goes into a ';' separated sequence
+         char clean[64] = {0};
+         for (size_t i = 0; title != NULL && title[i] != '\0' && i < sizeof(clean) - 1; i++) {
+@@ -357,6 +360,16 @@ void ShowBase64PictureWindow(const char *title, char *b64) {
+ 
+ void ClearPictureWindow(void) {
+     pthread_mutex_lock(&s_lock);
++    // a passport's face does not stay on disk once the window has let go of it
++    const char *dir = gui_dir();
++    for (size_t i = 0; i < PICTURE_FILES; i++) {
++        if (dir != NULL && s_picture_files[i][0] != '\0') {
++            char path[GUI_PATH_SIZE + sizeof(s_picture_files[0])];
++            snprintf(path, sizeof(path), "%s/%s", dir, s_picture_files[i]);
++            remove(path);
++        }
++        s_picture_files[i][0] = '\0';
++    }
+     s_picture_count = 0;
+     if (gui_dir() != NULL) {
+         announce("picture;clear");
+@@ -432,8 +445,8 @@ int CmdDataGui(const char *Cmd) {
+ 
+     } else if (strcmp(verb, "autocorr") == 0) {
+         if (sscanf(args, "%lld", &a) != 1 || a < 1 || n == 0) return PM3_EINVARG;
+-        AutoCorrelate(g_GraphBuffer, g_OverlayBuffer, n, (size_t)a, true, false);
+-        g_useOverlays = true;
++        // without a repeating pattern the overlay is not written, "apply" must not take it
++        g_useOverlays = (AutoCorrelate(g_GraphBuffer, g_OverlayBuffer, n, (size_t)a, true, false) >= 0);
+ 
+     } else if (strcmp(verb, "askedge") == 0) {
+         if (sscanf(args, "%lld", &a) != 1 || n == 0) return PM3_EINVARG;

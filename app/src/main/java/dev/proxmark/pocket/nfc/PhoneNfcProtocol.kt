@@ -130,7 +130,7 @@ object PhoneNfcProtocol {
     }
 
     /** Loads prioritized deduplicated 6-byte MIFARE Classic keys from `custom_keys.dic`, chosen dict, and defaults. */
-    fun loadPrioritizedMfcKeys(dictDir: File, selectedDictName: String? = null, maxKeys: Int = 2500): List<ByteArray> {
+    fun loadPrioritizedMfcKeys(dictDir: File, selectedDictName: String? = null, maxKeys: Int = 10_000): List<ByteArray> {
         val seen = LinkedHashSet<String>()
         defaultPriorityKeysHex.forEach { seen.add(it) }
 
@@ -138,7 +138,8 @@ object PhoneNfcProtocol {
             if (!f.isFile || seen.size >= maxKeys) return
             for (key in KeyDictionaryStore.read(f).keys) {
                 if (seen.size >= maxKeys) break
-                seen.add(key)
+                // Dictionaries of other lengths (AES, iCLASS) must not use up the room for MIFARE keys.
+                if (key.length == 12) seen.add(key)
             }
         }
 
@@ -208,9 +209,27 @@ object PhoneNfcProtocol {
     fun buildFastRead(startPage: Int, endPage: Int): ByteArray =
         byteArrayOf(0x3A, (startPage and 0xFF).toByte(), (endPage and 0xFF).toByte())
 
+    private val uriScheme = Regex("(?i)^([a-z][a-z0-9+.-]*):(.*)$")
+    private val numberedSchemes = setOf("tel", "sms", "geo")
+
+    /**
+     * The address a phone can open: `https://` is added where no scheme was typed, and the field's own
+     * `https://` is dropped from in front of a pasted address.
+     */
+    fun normalizeUrl(typed: String): String {
+        var url = typed.trim().replace(Regex("(?i)^https?://(?=https?://)"), "")
+        if (url.isEmpty()) return url
+        val match = uriScheme.find(url)
+        // "example.com:8080" and "localhost:8080" name a port, not a scheme.
+        val isPort = match != null && match.groupValues[1].lowercase() !in numberedSchemes &&
+            match.groupValues[2].matches(Regex("\\d+(/.*)?"))
+        if (match == null || isPort) url = "https://$url"
+        return url
+    }
+
     /** Builds an NFC Forum URI NDEF record payload (`TNF_WELL_KNOWN`, type `'U'`). */
     fun buildUriNdefPayload(url: String): ByteArray {
-        val trimmed = url.trim()
+        val trimmed = normalizeUrl(url)
         val prefixes = listOf(
             0x01 to "http://www.",
             0x02 to "https://www.",
@@ -307,8 +326,13 @@ object PhoneNfcProtocol {
 
     /** Why this draft cannot be written or emulated, or null. A blank field only disables the button. */
     fun draftProblem(kind: NdefDraftKind, primaryValue: String, secondaryValue: String = ""): String? = when (kind) {
-        NdefDraftKind.URL ->
-            if (Regex("(?i)[a-z][a-z0-9+.-]*:(//)?(www\\.)?").matches(primaryValue.trim())) "Finish the address." else null
+        NdefDraftKind.URL -> normalizeUrl(primaryValue).let { url ->
+            when {
+                Regex("(?i)[a-z][a-z0-9+.-]*:(//)?(www\\.)?").matches(url) -> "Finish the address."
+                url.startsWith("http", ignoreCase = true) && url.any { it.isWhitespace() } -> "An address has no spaces."
+                else -> null
+            }
+        }
         NdefDraftKind.TEXT -> null
         NdefDraftKind.WIFI -> when {
             primaryValue.trim().toByteArray(Charsets.UTF_8).size > 32 -> "A network name is at most 32 bytes."
@@ -354,11 +378,22 @@ object PhoneNfcProtocol {
         val prodWeek = "%02X".format(part3[12].toInt() and 0xFF)
         val prodYear = "20%02X".format(part3[13].toInt() and 0xFF)
 
-        val gen = when (hwMajor) {
-            0x00 -> "MIFARE DESFire (D40)"
-            0x01 -> "MIFARE DESFire EV1"
-            0x12 -> "MIFARE DESFire EV2"
-            0x33 -> "MIFARE DESFire EV3"
+        // NXP answers GET_VERSION on several families; the type byte tells them apart, as the client reads it.
+        val type = part1[1].toInt() and 0xFF
+        val gen = when {
+            type == 0x04 && hwMajor == 0x30 -> "NTAG 424 DNA"
+            hwMajor == 0x10 && hwMinor == 0x00 -> "NTAG 413 DNA"
+            type == 0x04 -> "NTAG (HW $hwMajor.$hwMinor)"
+            type == 0x08 -> "MIFARE DESFire Light"
+            type == 0x02 && hwMajor == 0x11 -> "MIFARE Plus EV1"
+            type == 0x02 && hwMajor == 0x22 -> "MIFARE Plus EV2"
+            type == 0x02 -> "MIFARE Plus"
+            hwMajor == 0x00 -> "MIFARE DESFire (D40)"
+            hwMajor == 0x01 -> "MIFARE DESFire EV1"
+            hwMajor == 0x12 || (type == 0x81 && hwMajor == 0x42) -> "MIFARE DESFire EV2"
+            hwMajor == 0x22 -> "MIFARE DESFire EV2 XL"
+            hwMajor == 0x33 || (type == 0x81 && hwMajor == 0x43) -> "MIFARE DESFire EV3"
+            hwMajor == 0xA0 -> "MIFARE DUOX"
             else -> "MIFARE DESFire (HW $hwMajor.$hwMinor)"
         }
         val sizeLabel = if (storageBytes >= 1024) "${storageBytes / 1024}K" else "${storageBytes}B"
@@ -372,15 +407,15 @@ object PhoneNfcProtocol {
         )
     }
 
-    /** Parses DESFire `GET_APPLICATION_IDS` response body (3 bytes per AID). */
+    /** Parses DESFire `GET_APPLICATION_IDS` response body (3 bytes per AID, least significant first). */
     fun parseDesfireAids(data: ByteArray): List<String> {
         val out = mutableListOf<String>()
         var i = 0
         while (i + 3 <= data.size) {
             out += "%02X%02X%02X".format(
-                data[i].toInt() and 0xFF,
+                data[i + 2].toInt() and 0xFF,
                 data[i + 1].toInt() and 0xFF,
-                data[i + 2].toInt() and 0xFF
+                data[i].toInt() and 0xFF
             )
             i += 3
         }
@@ -586,7 +621,9 @@ data class PartialMfcDumpState(
     val unknown: Set<Int> = emptySet()
 ) {
     val completedCount: Int get() = completedSectors.count { it }
-    val isComplete: Boolean get() = completedSectors.isNotEmpty() && completedSectors.all { it }
+    /** Every sector's data is in; some keys may still be missing. */
+    val allSectorsRead: Boolean get() = completedSectors.isNotEmpty() && completedSectors.all { it }
+    val isComplete: Boolean get() = allSectorsRead && unknown.isEmpty()
     val nextRemainingSector: Int get() = completedSectors.indexOfFirst { !it }.let { if (it < 0) sectorCount else it }
 
     fun canResumeFor(uid: String, sectors: Int, totalBytes: Int): Boolean =

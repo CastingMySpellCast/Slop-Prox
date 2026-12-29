@@ -58,7 +58,8 @@ data class Type2WriteReport(
     /** User pages the dump holds that this tag was not given, because its user area ends before them. */
     val leftOut: List<Int> = emptyList(),
     /** The tag's kind could not be told, so it was only trusted with pages 4..15. It may hold more. */
-    val unidentified: Boolean = false
+    val unidentified: Boolean = false,
+    val passwordRejected: Boolean = false
 ) {
     val ok: Boolean
         get() = refusal == null && !cardGone && failed.isEmpty() && leftOut.isEmpty() && written.isNotEmpty()
@@ -72,7 +73,8 @@ class Type2DumpResult(
     val header: ByteArray,
     val complete: Boolean,
     val notes: List<String>,
-    val cardGone: Boolean
+    val cardGone: Boolean,
+    val passwordRejected: Boolean = false
 ) {
     /** `.bin` as `hf mfu dump` writes it. */
     fun file(): ByteArray = header.copyOf().also { it[11] = (pages.size / PAGE - 1).toByte() } + pages
@@ -136,7 +138,7 @@ object Type2Ops {
                     target,
                     "The tag rejected the password, so nothing was written. Wrong attempts can lock a tag for good: " +
                         "check the password before trying again."
-                )
+                ).copy(passwordRejected = true)
             }
             fun dumpPage(page: Int) = plan.dump.copyOfRange(page * PAGE, (page + 1) * PAGE)
             fun unread(page: Int) = (page * PAGE until (page + 1) * PAGE).any { it in plan.unknown }
@@ -258,6 +260,7 @@ object Type2Ops {
         var gone = false
         var pages = ByteArray(0)
         var complete = false
+        var rejected = false
         try {
             identity = identify(card)
             identity.version?.copyInto(header, 0, 0, 8)
@@ -265,6 +268,7 @@ object Type2Ops {
             var pack: ByteArray? = null
             if (password != null) {
                 pack = login(card, password)
+                rejected = pack == null
                 if (pack == null) notes += "The tag rejected the password; only unprotected pages were read."
                 else auth = byteArrayOf(0x1B) + password
             }
@@ -313,7 +317,7 @@ object Type2Ops {
         } catch (_: CardGone) {
             gone = true
         }
-        return Type2DumpResult(identity, pages, header, complete, notes, gone)
+        return Type2DumpResult(identity, pages, header, complete, notes, gone, rejected)
     }
 
     /** Reads page by page from [from] until the tag refuses; returns the number of leading pages held. */

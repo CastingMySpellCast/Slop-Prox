@@ -310,8 +310,8 @@ class SessionController(
     private var failedRoute: Pair<Any, ReaderRoute>? = null
     // the readers that were plugged in next to the one a job was aimed at
     private val besideAimed = mutableMapOf<String, Set<String>>()
-    /** The [error] that says a working connection ended. */
-    var lostError by mutableStateOf<String?>(null)
+    /** The [error] of work that had no connection to end, such as a firmware job. */
+    var unlinkedError by mutableStateOf<String?>(null)
         private set
     private var stopEndedClient = false
     private var probeAwaited = false
@@ -320,7 +320,7 @@ class SessionController(
     private fun newAttempt() {
         error = null
         connectError = null
-        lostError = null
+        unlinkedError = null
         refusedReader = null
         failedRoute = null
     }
@@ -404,6 +404,7 @@ class SessionController(
                 appendNotice("\u001B[31m[!] Engine initialization failed: ${t.message ?: t::class.java.simpleName}\u001B[0m\n")
                 if (t is IOException) {
                     error = "The app could not unpack its files. Free some storage space, then close the app and open it again."
+                    unlinkedError = error
                 }
             }
         }
@@ -629,7 +630,6 @@ class SessionController(
             disconnect()
             if (stopEndedClient) {
                 error = "Stopping that command also closed the connection to the reader. Connect again to go on."
-                lostError = error
             }
         }
         stopEndedClient = false
@@ -1550,7 +1550,6 @@ class SessionController(
         disconnect()
         error = if (listened) "The reader disconnected. Listen again to let it connect."
         else "The reader connection closed. Check power, cable or wireless range and reconnect."
-        lostError = error
     }
 
     fun refreshWaveform(autoShow: Boolean = true) {
@@ -2284,6 +2283,7 @@ class SessionController(
             } catch (e: Exception) {
                 outcome = FirmwareStatus.Outcome(false, e.message ?: "$title failed", next = listOf(NextStep.RETRY))
                 error = outcome.message
+                if (!hardwareConnected) unlinkedError = error
             } finally {
                 if (letsGo && finished) {
                     outcome = outcome.copy(
@@ -2386,7 +2386,7 @@ class SessionController(
                     ?: "The reader stopped responding. Reconnect and try again."
                 val message = if (dropped) "The reader link closed while connecting.\n$reason" else reason
                 if (attempt) connectFailed(message) else error = message
-                if (wasLinked) lostError = message
+                if (!attempt && !wasLinked) unlinkedError = message
             } catch (_: SecurityException) {
                 if (!isActive) return@launch
                 onLog("Nearby devices permission required.")

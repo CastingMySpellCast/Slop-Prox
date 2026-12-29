@@ -91,6 +91,9 @@ enum class Page(
         content = { SettingsScreen(it) }),
     VIEWER("3D model", R.drawable.ic_view3d, Place.Under(SETTINGS), "Explore the reader and its parts",
         heading = "Proxmark3 RDV4", scrolls = false, status = false, content = { ViewerScreen() }),
+    CLIENT("Client settings", R.drawable.ic_tune, Place.Under(SETTINGS),
+        "Speed, debug messages and the Proxmark client's own preferences", status = false,
+        content = { ClientScreen(it) }),
     KIT("UI kit", R.drawable.ic_grid_view, Place.Under(SETTINGS), "Components, colors and icons", debug = true,
         status = false, content = { KitScreen() });
 

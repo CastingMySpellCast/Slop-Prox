@@ -617,7 +617,7 @@ class PocketTest {
 
         ui.onNodeWithText("lf read").performScrollTo().performClick()
         ui.waitUntil(5000) {
-            ui.onAllNodesWithText("LF Waveform Plot (GraphBuffer)").fetchSemanticsNodes().isNotEmpty()
+            ui.onAllNodesWithText("Captured signal").fetchSemanticsNodes().isNotEmpty()
         }
         ui.onNodeWithText("4096 samples", substring = true).assertIsDisplayed()
         ui.onNodeWithText("Cursor A").performScrollTo().assertIsDisplayed()

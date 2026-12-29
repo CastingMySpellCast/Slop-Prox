@@ -5,6 +5,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.util.Locale
+import org.json.JSONObject
 
 /** A file or folder in the user's Proxmark3 directory. */
 data class VaultEntry(
@@ -93,10 +94,21 @@ class CardVault(root: File) {
             unknown = document?.unknown.orEmpty(),
             keyFiles = if (identity.kind == DumpKind.MIFARE_CLASSIC) keyFiles(file) else emptyList(),
             keyLengths = keyLengths,
-            flipperKey = flipper
+            flipperKey = flipper,
+            jsonStopsAt = document?.takeIf { file.extension.equals("json", ignoreCase = true) && it.unknown.isNotEmpty() }
+                ?.let { jsonStopsAt(file, it) }
         )
         val structured = document?.let { DumpInspector.inspectAs(it.bytes, it.kind) } ?: DumpInspector.inspectAnyFile(file)
         return VaultDetail(vaultFile, structured, document, Pm3Resources.formatPreview(file))
+    }
+
+    /** The client loads `blocks` from 0 and stops at the first one that is missing or not plain hex. */
+    private fun jsonStopsAt(file: File, document: DumpDocument): Int? {
+        val blocks = runCatching { JSONObject(file.readText()).optJSONObject("blocks") }.getOrNull() ?: return null
+        val width = if (document.kind == DumpKind.MIFARE_CLASSIC) 16 else 4
+        return (0 until document.bytes.size / width).firstOrNull { index ->
+            !blocks.optString(index.toString()).replace(" ", "").matches(Regex("[0-9A-Fa-f]+"))
+        }
     }
 
     /** Candidate MIFARE Classic key files: beside [near] and in the vault itself, newest first. */
@@ -139,8 +151,8 @@ class CardVault(root: File) {
         val rowWidth = if (identity.kind == DumpKind.MIFARE_ULTRALIGHT || identity.kind == DumpKind.T55XX) 4 else 16
         return VaultComparison(
             DumpDiff.diff(first.name, a, second.name, b, rowWidth),
-            documentA?.unknown.orEmpty(),
-            documentB?.unknown.orEmpty()
+            documentA?.unknown ?: DumpInspector.readDump(first)?.unknown.orEmpty(),
+            documentB?.unknown ?: DumpInspector.readDump(second)?.unknown.orEmpty()
         )
     }
 

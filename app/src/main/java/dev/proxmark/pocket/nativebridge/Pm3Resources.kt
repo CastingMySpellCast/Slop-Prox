@@ -1,6 +1,7 @@
 package dev.proxmark.pocket.nativebridge
 
 import android.content.Context
+import dev.proxmark.pocket.tools.DumpType
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipInputStream
@@ -103,6 +104,10 @@ object Pm3Resources {
         return head + all.filterNot { it in head }
     }
 
+    // "key" in a name is not enough: a .bin also has to be the size of a key table, or of a single key
+    private fun holdsKeys(file: File): Boolean = file.name.contains("key", ignoreCase = true) &&
+        (!file.extension.equals("bin", ignoreCase = true) || file.length() <= 32 || DumpType.isKeyTableSize(file.length()))
+
     fun listDumps(context: Context): List<String> {
         val base = pm3Dir(context)
         if (!base.isDirectory) return emptyList()
@@ -110,7 +115,7 @@ object Pm3Resources {
         return base.listFiles().orEmpty()
             // hidden files are the app's and the client's own, such as .bundled-dictionaries.json
             .filter { it.isFile && !it.name.startsWith(".") && it.extension.lowercase() in exts }
-            .filter { !it.name.contains("key", ignoreCase = true) && !it.name.startsWith("preferences") }
+            .filter { !holdsKeys(it) && !it.name.startsWith("preferences") }
             .sortedByDescending { it.lastModified() }
             .map { it.name }
             .take(20)
@@ -120,7 +125,7 @@ object Pm3Resources {
         val base = pm3Dir(context)
         if (!base.isDirectory) return emptyList()
         return base.listFiles().orEmpty()
-            .filter { it.isFile && (it.name.contains("key", ignoreCase = true) || it.extension.equals("dic", ignoreCase = true)) }
+            .filter { it.isFile && (holdsKeys(it) || it.extension.equals("dic", ignoreCase = true)) }
             .sortedByDescending { it.lastModified() }
             .map { it.name }
             .take(20)

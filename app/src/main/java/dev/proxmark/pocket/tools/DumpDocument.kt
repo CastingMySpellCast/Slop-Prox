@@ -28,7 +28,8 @@ class DumpDocument(
 
     val formats: List<DumpExportFormat>
         get() = when (kind) {
-            DumpKind.MIFARE_CLASSIC -> DumpExportFormat.entries
+            // Flipper has no 2K card type
+            DumpKind.MIFARE_CLASSIC -> DumpExportFormat.entries.filter { it != DumpExportFormat.FLIPPER_NFC || bytes.size != 2048 }
             DumpKind.MIFARE_ULTRALIGHT -> listOf(
                 DumpExportFormat.BIN, DumpExportFormat.ICEMAN_JSON,
                 DumpExportFormat.FLIPPER_NFC, DumpExportFormat.EML
@@ -57,19 +58,25 @@ class DumpDocument(
         sourceName, kind, updated, mfuHeader, json, unknown.filterNot { it in edited && setBy(updated, it) }.toSet()
     )
 
+    /** A copy holding [updated], in which the user typed the bytes at [offsets], whatever their values. */
+    fun typed(updated: ByteArray, offsets: Set<Int>): DumpDocument =
+        DumpDocument(sourceName, kind, updated, mfuHeader, json, unknown - offsets)
+
     /**
-     * A sector trailer is applied as a whole although it holds two keys and the access bits. A field left as it
-     * was stays unknown, so that a key shown as zeros because it was never read is not taken for a real one.
+     * A block or page, and each field of a sector trailer, is applied as a whole. One left as it was stays
+     * unknown, so that the zeros shown for something never read are not taken for the card's data.
      */
     private fun setBy(updated: ByteArray, offset: Int): Boolean {
-        val start = offset - offset % 16
-        if (!isMifare || !DumpInterop.isMifareKeyOffset(start)) return true
-        val field = when (offset - start) {
-            in 0..5 -> 0..5
-            in 6..9 -> 6..9
-            else -> 10..15
+        var start = offset - offset % rowWidth
+        var field = 0 until rowWidth
+        if (isMifare && DumpInterop.isMifareKeyOffset(start)) {
+            field = when (offset - start) {
+                in 0..5 -> 0..5
+                in 6..9 -> 6..9
+                else -> 10..15
+            }
         }
-        return field.any { updated[start + it] != bytes[start + it] }
+        return field.any { start + it < bytes.size && updated[start + it] != bytes[start + it] }
     }
 
     /**
@@ -108,8 +115,9 @@ class DumpDocument(
         }
         if (unknown.isEmpty()) original.remove(DumpInterop.UNREAD_FIELD)
         else original.put(DumpInterop.UNREAD_FIELD, DumpInterop.formatRanges(unknown))
-        val before = DumpInterop.parseIcemanJson(json) ?: ByteArray(0)
-        patchBlocks(original, data, before)
+        val source = DumpInterop.parseIcemanJsonDetailed(json)
+        val before = source?.bytes ?: ByteArray(0)
+        patchBlocks(original, data, before, source?.unknown.orEmpty() - unknown)
         val card = original.optJSONObject("Card")
         when {
             isMifare -> patchMifare(original, card, data, before)
@@ -121,13 +129,15 @@ class DumpDocument(
         return original.toString(2)
     }
 
-    private fun patchBlocks(root: JSONObject, data: ByteArray, before: ByteArray) {
+    private fun patchBlocks(root: JSONObject, data: ByteArray, before: ByteArray, nowRead: Set<Int>) {
         val blocks = root.optJSONObject("blocks") ?: JSONObject().also { root.put("blocks", it) }
         val width = rowWidth
         for (index in 0 until data.size / width) {
             val key = index.toString()
             // Blocks the file lacked are added: the client stops loading at the first gap.
-            if (!blocks.has(key) || changed(data, before, index * width, width)) {
+            if (!blocks.has(key) || changed(data, before, index * width, width) ||
+                (index * width until (index + 1) * width).any { it in nowRead }
+            ) {
                 blocks.put(key, row(data, index * width, width))
             }
         }
@@ -166,6 +176,32 @@ class DumpDocument(
         (offset until offset + length).any { it >= before.size || data[it] != before[it] }
 
     private fun hex(data: ByteArray, offset: Int, length: Int): String = DumpInspector.hexCompact(data, offset, length)
+
+    /** What a field says for [length] bytes at [offset]: the bytes, and which of them the user typed. */
+    class Field(val bytes: ByteArray, val typed: Set<Int>) {
+        fun into(target: ByteArray, offset: Int) = bytes.copyInto(target, offset)
+    }
+
+    /**
+     * Reads a hex field over [length] bytes at [offset]. `??` stands for a byte that was never read and keeps
+     * it unread; it is not accepted anywhere else. Null when the field is not that.
+     */
+    fun field(offset: Int, length: Int, text: String): Field? {
+        val hex = text.replace(" ", "")
+        if (hex.length != length * 2 || offset < 0 || offset + length > bytes.size) return null
+        val out = bytes.copyOfRange(offset, offset + length)
+        val typed = HashSet<Int>()
+        for (i in 0 until length) {
+            val pair = hex.substring(i * 2, i * 2 + 2)
+            if (pair == "??") {
+                if (offset + i !in unknown) return null
+                continue
+            }
+            out[i] = (DumpInspector.parseHexBytes(pair, 1) ?: return null)[0]
+            typed += offset + i
+        }
+        return Field(out, typed)
+    }
 
     companion object {
         private val EDITABLE = setOf(DumpKind.MIFARE_CLASSIC, DumpKind.MIFARE_ULTRALIGHT, DumpKind.T55XX)

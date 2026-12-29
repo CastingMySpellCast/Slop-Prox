@@ -215,13 +215,11 @@ class SessionFirmwareTest {
     }
 
     @Test
-    fun aLostConnectionIsToldApartFromOtherErrors() {
-        controller.connectFailed("x")
-        assertTrue(controller.lostError == null)
-        controller.connectTcp("10.0.0.5", 4321)
-        await("the connect") { controller.hardwareConnected && !controller.busy }
-        controller.lostConnection()
-        assertEquals(controller.error, controller.lostError)
+    fun aJobThatHadNoConnectionIsNotOneThatEnded() {
+        controller.runOneShot(Pm3OneShot.RebootToBootloader, FirmwareTarget.Current, "", 0)
+        finished()
+        assertNotNull(controller.error)
+        assertEquals(controller.error, controller.unlinkedError)
     }
 
     @Test
