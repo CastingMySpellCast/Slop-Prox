@@ -463,5 +463,5 @@ private fun Files(record: PassportRecord) {
             }
         }
     }
-    Note("Dump folder: ${record.directory.name}")
+    Note("Dump folder: ${folderOf(record.directory).name}")
 }

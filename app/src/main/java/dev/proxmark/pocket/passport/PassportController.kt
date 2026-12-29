@@ -174,7 +174,7 @@ internal class PassportController(
         log = ""
         viewModelScope.launch {
             try {
-                log = withContext(io) { File(dir, READ_LOG).takeIf { it.isFile }?.readText().orEmpty() }
+                log = withContext(io) { File(folderOf(dir), READ_LOG).takeIf { it.isFile }?.readText().orEmpty() }
                 load(dir)
             } catch (e: CancellationException) {
                 throw e

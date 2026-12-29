@@ -49,8 +49,13 @@ private val TAG_TO_DG = mapOf(
 
 private val BIN_SUFFIXES = listOf(".bin", ".BIN", ".Bin", "")
 
-internal fun dumpFile(directory: File, name: String): File? =
-    BIN_SUFFIXES.map { File(directory, name + it) }.firstOrNull { it.isFile }
+internal fun dumpFile(record: File, name: String): File? {
+    val files = recordFiles(record)
+    val copy = Regex("${Regex.escape(name)}(-\\d+)?")
+    return BIN_SUFFIXES.firstNotNullOfOrNull { suffix ->
+        files.filter { it.name.endsWith(suffix) && copy.matches(it.name.removeSuffix(suffix)) }.minByOrNull { it.name.length }
+    }
+}
 
 private const val DATA_NAMES = "(?:EF_(?:COM|DG(?:1[0-6]|[1-9])|SOD|CardAccess|CardSecurity))"
 
@@ -61,16 +66,74 @@ private const val DATA_NAMES = "(?:EF_(?:COM|DG(?:1[0-6]|[1-9])|SOD|CardAccess|C
  */
 private val RECORD_FILE = Regex(
     "(?:$DATA_NAMES|FrontOfDocument|BackOfDocument|ProofOfCitizenship)(?:-\\d+)?\\.(?:bin|BIN|Bin|jpg|jp2|jpc|p7b|bmp)" +
-        "|$DATA_NAMES(?:-\\d+)?|EF_DG\\d+-picture\\.\\w+"
+        "|$DATA_NAMES(?:-\\d+)?|EF_DG\\d+(?:-\\d+)?-picture\\.\\w+"
 )
 
+/*
+ * A record is named by its folder. A terminal `hf emrtd dump` run again in the same
+ * folder keeps the earlier files and writes -001 copies, so a folder can hold several
+ * passports: the first is still named by the folder, each later one by its EF_COM.
+ */
+
+/** The folder that holds [record]'s files. */
+internal fun folderOf(record: File): File =
+    if (COM.matches(record.name)) record.parentFile ?: record else record
+
+/** Where the passport screen makes a folder for each read, in the workspace. */
+internal const val OWN_FOLDERS = "passports"
+
+private val COM = Regex("EF_COM(-\\d+)?(\\.(bin|BIN|Bin))?")
+private val PICTURE = Regex("EF_DG\\d+(-\\d+)?-picture\\.\\w+")
+private val COPY = Regex("-(\\d+)(?=\\.|$)")
+
+/** The "-001" that tells [name] apart from the first file of its kind, or "". */
+internal fun copyMark(name: String): String = COPY.find(name)?.value.orEmpty()
+
+private fun copyNumber(name: String) = COPY.find(name)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+
 /**
- * The files of the record in [directory], the one inventory that both the list
+ * The files of each passport in [folder]. A dump starts with EF_COM (after EF_CardAccess)
+ * and writes the rest behind it, so a file belongs to the EF_COM written last before it.
+ */
+private fun passports(folder: File): List<Pair<File?, List<File>>> {
+    val entries = folder.listFiles() ?: if (folder.isDirectory) throw IOException("The folder cannot be read.") else return emptyList()
+    val files = entries.filter { it.isFile && RECORD_FILE.matches(it.name) }.sortedBy { it.name }
+    val starts = files.filter { COM.matches(it.name) }.sortedWith(compareBy({ it.lastModified() }, { copyNumber(it.name) }))
+    // a folder of the passport screen's own holds the one read it was made for
+    if (starts.size < 2 || folder.parentFile?.name == OWN_FOLDERS) return listOf(starts.firstOrNull() to files)
+    val owner = files.groupBy { file ->
+        val time = file.lastModified()
+        when {
+            COM.matches(file.name) -> file
+            // made by the viewer later, and named after the dump it came from
+            PICTURE.matches(file.name) -> starts.firstOrNull { copyMark(it.name) == copyMark(file.name) } ?: starts.first()
+            // read before the dump begins
+            file.name.startsWith("EF_Card") -> starts.firstOrNull { it.lastModified() >= time } ?: starts.last()
+            else -> starts.lastOrNull { it.lastModified() <= time } ?: starts.first()
+        }
+    }
+    return starts.map { it to owner[it].orEmpty() }
+}
+
+/** One name for every passport in [folder], oldest first. */
+internal fun recordsIn(folder: File): List<File> {
+    val found = passports(folder)
+    return found.mapIndexedNotNull { index, (com, files) ->
+        if (files.isEmpty()) null else if (index == 0) folder else com
+    }
+}
+
+/**
+ * The files of the passport [record] names, the one inventory that both the list
  * and deletion go by. [log] is the read log, ours only in a folder of our own.
  */
-internal fun recordFiles(directory: File, log: Boolean = false): List<File> {
-    val entries = directory.listFiles() ?: if (directory.isDirectory) throw IOException("The folder cannot be read.") else return emptyList()
-    return entries.filter { it.isFile && (RECORD_FILE.matches(it.name) || log && it.name == READ_LOG) }.sortedBy { it.name }
+internal fun recordFiles(record: File, log: Boolean = false): List<File> {
+    val folder = folderOf(record)
+    val found = passports(folder)
+    val files = if (record == folder) found.firstOrNull()?.second.orEmpty()
+        else found.firstOrNull { it.first == record }?.second.orEmpty()
+    val note = File(folder, READ_LOG)
+    return if (log && note.isFile) files + note else files
 }
 
 internal const val READ_LOG = "pm3.log"
@@ -78,7 +141,7 @@ internal const val READ_LOG = "pm3.log"
 /** What a chip shows anyone, before it has accepted a key. */
 private val OPEN_FILES = setOf("EF_CardAccess", "EF_CardSecurity")
 
-/** True for a folder that holds something of the document itself. */
+/** True for a record that holds something of the document itself. */
 internal fun holdsDump(directory: File): Boolean =
     DUMP_FILES.any { (name, _) -> name !in OPEN_FILES && dumpFile(directory, name) != null }
 
@@ -206,10 +269,22 @@ internal class PassportRecord(val directory: File) {
             record.sod = Sod.parse(raw["EF_SOD"], raw)
 
             // EF_COM may announce data groups that were not dumped
+            val lost = ArrayList<Int>()
             for (number in record.presentDgs) {
                 val entry = record.file("EF_DG$number") ?: continue
-                if (entry.state == FileState.ABSENT) entry.state = FileState.UNREADABLE
+                if (entry.state == FileState.ABSENT) {
+                    entry.state = FileState.UNREADABLE
+                    // DG1 has a warning of its own, and only fingerprints and eyes are locked away
+                    if (number != 1) lost.add(number)
+                }
                 if (entry.state != FileState.PRESENT) entry.note += " (announced in EF_COM, not in dump)"
+            }
+            if (lost.isNotEmpty()) {
+                record.warnings.add("${lost.joinToString { "DG$it" }} is on the chip but was not read. " +
+                    "Read again and keep the passport still.")
+            }
+            if (raw.isNotEmpty() && "EF_SOD" !in raw) {
+                record.warnings.add("EF_SOD, the signature, was not read, so nothing here can be checked against it.")
             }
             return record
         }

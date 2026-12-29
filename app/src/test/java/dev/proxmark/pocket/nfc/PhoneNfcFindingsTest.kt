@@ -1,5 +1,6 @@
 package dev.proxmark.pocket.nfc
 
+import dev.proxmark.pocket.PhoneNfcScanResult
 import dev.proxmark.pocket.nfc.FakeClassicCard.Companion.TRANSPORT
 import dev.proxmark.pocket.nfc.FakeClassicCard.Companion.hex
 import java.io.File
@@ -144,5 +145,119 @@ class PhoneNfcFindingsTest {
         // As the phone's scan shows it: most significant byte first.
         val file = PhoneDumpFiles.saveClassic(root, "DEADBEEF", "08", "00 04", result).dump!!
         assertEquals("0400", JSONObject(file.readText()).getJSONObject("Card").getString("ATQA"))
+    }
+
+    private val scan = PhoneNfcScanResult(
+        "04 11 22 33 44 55 66", "04112233445566", "00 44", "00", listOf("NfcA"), "NTAG / MIFARE Ultralight", null
+    )
+
+    @Test
+    fun aCloseThatThrowsKeepsTheResult() {
+        val gone = java.io.Closeable { throw SecurityException("Tag is out of date") }
+        assertEquals("done", gone.closingQuietly { "done" })
+    }
+
+    @Test
+    fun anNtag215DumpIsFiledAsOne() {
+        val result = Type2Ops.dump(FakeType2Card(pageCount = 135, version = "0004040201001103"), null)
+        val outcome = PhoneNfcOperations.type2DumpOutcome(scan, result, File(root, "x.bin"), withPassword = false)
+        assertEquals("NTAG215", outcome.scan!!.cardTypeHint)
+    }
+
+    @Test
+    fun aTagOfUnknownSizeIsNotBlamedOnAPassword() {
+        val result = Type2Ops.dump(FakeType2Card(pageCount = 64, version = "0004099999009903"), null)
+        val outcome = PhoneNfcOperations.type2DumpOutcome(scan, result, File(root, "x.bin"), withPassword = false)
+        assertFalse(outcome.ok)
+        assertFalse(outcome.logText, outcome.logText.contains("need the tag's password"))
+        assertTrue(outcome.nextStep.orEmpty(), outcome.nextStep.orEmpty().contains("size"))
+    }
+
+    @Test
+    fun aRejectedPasswordIsMarkedSoThatItIsNotSentAgain() {
+        val card = FakeType2Card().also { it.password = hex("01020304") }
+        val result = Type2Ops.dump(card, hex("FFFFFFFF"))
+        assertTrue(PhoneNfcOperations.type2DumpOutcome(scan, result, File(root, "x.bin"), true).passwordRejected)
+    }
+
+    private fun desfire(vararg listing: String): PhoneNfcOpResult {
+        val version = listOf("04010101001A0591AF", "04010101041A0591AF", "04112233445566AABBCCDDEE20209100")
+        val answers = ArrayDeque(listOf("9100") + version + listing)
+        return PhoneNfcOperations.probeDesfireEmv(scan, {}) { hex(if (answers.isEmpty()) "6A82" else answers.removeFirst()) }
+    }
+
+    @Test
+    fun aRefusedApplicationListIsNotZeroApplications() {
+        val refused = desfire("91AE").logText
+        assertFalse(refused, refused.contains("Applications (0)"))
+        assertTrue(refused, refused.contains("did not list its applications"))
+    }
+
+    @Test
+    fun aLongApplicationListIsReadToItsEnd() {
+        val log = desfire("56341291AF", "BC9A789100").logText
+        assertTrue(log, log.contains("Applications (2): 123456, 789ABC"))
+    }
+
+    @Test
+    fun keyBIsFoundOnRequestAfterAFastReadSkippedIt() {
+        val card = FakeClassicCard()
+        // Data readable with Key A, and a custom Key B that cannot be read back.
+        for (sector in 0 until 16) card.setTrailer(sector, "FFFFFFFFFFFF", "7F078869", "112233445566")
+        val keys = listOf(hex("FFFFFFFFFFFF"), hex("112233445566"))
+        val fast = ClassicDumper.dump(card, keys, exhaustiveKeyB = false)
+        assertEquals(16, fast.sectorsRead)
+        assertFalse(fast.unknown.isEmpty())
+        val state = PhoneNfcOperations.resumeAfter(null, "DEADBEEF", fast)!!
+        assertTrue(state.canResumeFor("DEADBEEF", 16, 1024))
+        val outcome = PhoneNfcOperations.classicDumpOutcome(scan, null, fast, PhoneDumpFiles.Saved(File("d"), null, false), 0)
+        assertFalse(outcome.logText, outcome.logText.contains("autopwn"))
+        assertTrue(outcome.nextStep.orEmpty(), outcome.nextStep.orEmpty().contains("Find the missing keys"))
+
+        val again = ClassicDumper.dump(card, keys, true, state)
+        assertTrue(again.unknown.toString(), again.unknown.isEmpty())
+    }
+
+    @Test
+    fun aDumpThatOpenedNothingSaysWhatToDoNext() {
+        val card = FakeClassicCard()
+        for (sector in 0 until 16) card.setTrailer(sector, "0123456789AB", TRANSPORT, "BA9876543210")
+        val result = ClassicDumper.dump(card, listOf(hex("FFFFFFFFFFFF")), false)
+        val outcome = PhoneNfcOperations.classicDumpOutcome(scan, null, result, PhoneDumpFiles.Saved(null, null, false), 0)
+        assertTrue(outcome.nextStep.orEmpty(), outcome.nextStep.orEmpty().contains("Proxmark"))
+    }
+
+    @Test
+    fun aLongKeySearchShowsThatItIsMoving() {
+        val card = FakeClassicCard()
+        card.setTrailer(0, "0123456789AB", TRANSPORT, "BA9876543210")
+        val many = List(300) { hex("%012X".format(it + 1)) }
+        val messages = ArrayList<String>()
+        ClassicDumper.dump(card, many, false) { messages += it }
+        assertTrue(messages.count { it.startsWith("Sector 1/16") } > 3)
+        messages.clear()
+        ClassicWriter.write(card, ClassicWritePlan(dump(), writeBlock0 = false, writeTrailers = false,
+            targetUidLength = 4, keys = many)) { messages += it }
+        assertTrue(messages.toString(), messages.count { it.contains("key ") } > 3)
+    }
+
+    @Test
+    fun theWriteResultSaysWhenKeysWereNotCopied() {
+        fun outcome(trailers: Boolean, unknown: Set<Int>): PhoneNfcOpResult {
+            val report = ClassicWriter.write(FakeClassicCard(), plan(dump(), false, trailers, unknown))
+            val task = PhoneNfcTask.WriteMifareClassic("card.bin", dump(), false, trailers, null)
+            return PhoneNfcOperations.classicWriteOutcome(scan, task, report)
+        }
+        val left = outcome(false, emptySet())
+        assertTrue(left.headline, left.headline.contains("Keys were not copied"))
+        val unread = outcome(true, (7 * 16 until 8 * 16).toSet())
+        assertFalse(unread.ok)
+        assertTrue(unread.headline, unread.headline.contains("Keys of 1 sector were not copied"))
+    }
+
+    @Test
+    fun aMessageThatDoesNotFitABlankTagSaysHowBigItMayBe() {
+        val failed = PhoneNfcOperations.ndefWriteFailed(scan, java.io.IOException(), true, formatting = 600)
+        assertTrue(failed.nextStep.orEmpty(), failed.nextStep.orEmpty().let { "600 bytes" in it && "NTAG216" in it })
     }
 }

@@ -47,6 +47,9 @@ internal data class PassportKey(
             }
         }
         if (line2.isNotEmpty()) {
+            if (documentNumber.isNotEmpty() || dateOfBirth.isNotEmpty() || dateOfExpiry.isNotEmpty()) {
+                return "MRZ line 2 and the three fields are both filled in. Clear one of them."
+            }
             // the client takes the 44 characters of a passport's line 2 only
             if (line2.length != 44) return "MRZ line 2 is ${line2.length} of 44 characters."
             if (!line2.all(::mrzCharacter)) return "MRZ line 2 may only hold 0-9, A-Z and <."
@@ -125,6 +128,10 @@ internal object PassportErrors {
     )
     private val INCOMPLETE = ReadError("Incomplete key", "Document number, date of birth and date of expiry are all needed, or MRZ line 2, or the CAN.")
     private val LOST = ReadError("Lost the chip mid-read", "The chip left the field before the dump finished. Do not move the passport while it reads.")
+    private val PARTIAL = ReadError(
+        "Part of the chip was not read",
+        "What was read is shown. Read again, keeping the passport flat and still."
+    )
     private val NO_CARD = ReadError(
         "No passport in the field",
         "Lay the passport flat on the antenna and keep it still. Covers are shielded: open the book so the chip page is over the coil."
@@ -160,7 +167,9 @@ internal object PassportErrors {
         Rule("PACE.*rejected the algorithm|PACE.*offers no algorithm we can do|PACE was forced.*no usable EF_CardAccess", ALGORITHM, true),
         Rule("PACE.*(authentication token is wrong|echoed our ephemeral)|PACE: .*(failed|got no response|malformed|missing data object)", PACE, true),
         Rule("PACE needs a password|mutually exclusive|BAC needs MRZ data", INCOMPLETE, true),
-        Rule("PACE.*(only|required|not supported)", PACE_ONLY, true)
+        Rule("PACE.*(only|required|not supported)", PACE_ONLY, true),
+        // data groups and EF_SOD; DG3 and DG4 (0103, 0104) are refused to everyone
+        Rule("Failed to read (01(0[125-9A-F]|10|1D)\\b|EF_DG(?![34]\\b)\\d+|EF_SOD)", PARTIAL)
     )
     // EF_COM is only read once the chip let us in; the BAC line comes before its last check
     private val OPENED = Regex("Read EF_COM, len", RegexOption.IGNORE_CASE)
@@ -198,7 +207,7 @@ internal fun redact(text: String): String {
 
 /** The passport dumps of the workspace, one folder per read, named by its time only. */
 internal class PassportStore(val userDir: File, private val remove: (File) -> Boolean = File::delete) {
-    val root = File(userDir, "passports")
+    val root = File(userDir, OWN_FOLDERS)
 
     fun newDump(now: Date = Date()): File {
         val stamp = SimpleDateFormat("yyyyMMdd'T'HHmmss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(now)
@@ -216,8 +225,9 @@ internal class PassportStore(val userDir: File, private val remove: (File) -> Bo
      */
     fun dumps(): List<File> {
         val own = root.listFiles().orEmpty().filter { it.isDirectory && listed(it) }.sortedByDescending { it.name }
-        val others = userDir.listFiles().orEmpty().filter { it.isDirectory && it != root && listed(it) }.sortedBy { it.name }
-        return own + others + listOfNotNull(userDir.takeIf(::listed))
+        val others = userDir.listFiles().orEmpty().filter { it.isDirectory && it != root }.sortedBy { it.name }
+        // a terminal can have dumped several passports into one folder, newest first
+        return own + (others + userDir).flatMap { runCatching { recordsIn(it).asReversed() }.getOrDefault(emptyList()) }
     }
 
     private fun listed(dir: File) = runCatching { files(dir).isNotEmpty() }.getOrDefault(false)
@@ -230,13 +240,16 @@ internal class PassportStore(val userDir: File, private val remove: (File) -> Bo
      * that are still there.
      */
     fun delete(dir: File): List<File> {
-        val target = dir.canonicalFile
+        val folder = folderOf(dir)
+        val target = folder.canonicalFile
         val base = userDir.canonicalFile
         require(target == base || target.path.startsWith(base.path + File.separator))
-        files(dir).forEach { remove(it) }
-        val left = files(dir)
+        val files = files(dir)
+        // the EF_COM that names the record goes last, so that a retry still finds the rest
+        files.sortedBy { it == dir }.forEach { if (it != dir || files.all { other -> other == dir || !other.exists() }) remove(it) }
+        val left = files.filter { it.exists() }
         // File.delete refuses a folder that still holds something
-        if (left.isEmpty() && target != base && target != root.canonicalFile) dir.delete()
+        if (left.isEmpty() && target != base && target != root.canonicalFile) folder.delete()
         return left
     }
 
@@ -287,10 +300,13 @@ internal fun clientReport(launcher: Pm3Launcher, dir: File, scratch: File, timeo
         )
         // the client splits a line at every ';' and ends a quoted word at either quote:
         // a folder it would misread is read from a copy
-        var source = dir
-        if (dir.absolutePath.any { it == ';' || it == '"' || it == '\'' || it.isISOControl() }) {
+        var source = folderOf(dir)
+        val own = recordFiles(dir)
+        // several passports in one folder: the client only reads the unmarked names
+        val shared = source != dir || recordsIn(source).size > 1
+        if (shared || source.absolutePath.any { it == ';' || it == '"' || it == '\'' || it.isISOControl() }) {
             source = File(scratch, "dump")
-            recordFiles(dir).forEach { it.copyTo(File(source, it.name)) }
+            own.forEach { it.copyTo(File(source, it.name.replaceFirst(copyMark(it.name), "")), overwrite = true) }
         }
         // files the client saves on the way, such as DG12's scans, go to the scratch folder
         val process = launcher.startTool(
@@ -323,7 +339,8 @@ internal fun clientReport(launcher: Pm3Launcher, dir: File, scratch: File, timeo
         }
         // the scans are kept beside the record they came from, once
         for (file in scratch.listFiles().orEmpty()) {
-            if (file.isFile && SCANS.any(file.name::startsWith) && !File(dir, file.name).exists()) file.copyTo(File(dir, file.name))
+            // not where several passports lie together: nothing would tell whose a scan is
+            if (file.isFile && !shared && SCANS.any(file.name::startsWith) && !File(dir, file.name).exists()) file.copyTo(File(dir, file.name))
         }
         val images = HashMap<Int, File>()
         for (picture in pictures) {
@@ -331,7 +348,7 @@ internal fun clientReport(launcher: Pm3Launcher, dir: File, scratch: File, timeo
             val number = picture.title.removePrefix("DG").takeWhile { it.isDigit() }.toIntOrNull() ?: continue
             val drawn = File(scratch, picture.file)
             if (drawn.parentFile != scratch || !drawn.isFile) continue
-            val kept = File(dir, "EF_DG$number-picture.${drawn.extension}")
+            val kept = pictureFile(dir, number, drawn.extension)
             drawn.copyTo(kept, overwrite = true)
             images[number] = kept
         }
@@ -340,6 +357,11 @@ internal fun clientReport(launcher: Pm3Launcher, dir: File, scratch: File, timeo
         scratch.deleteRecursively()
     }
 }
+
+/** Where a picture of [record] is kept, marked like the EF_COM it belongs to. */
+internal fun pictureFile(record: File, number: Int, extension: String) = File(
+    folderOf(record), "EF_DG$number${if (record == folderOf(record)) "" else copyMark(record.name)}-picture.$extension"
+)
 
 /** A JPEG inside a data group, for dumps the client cannot report on. */
 internal fun carveJpeg(data: ByteArray): ByteArray? {
@@ -363,7 +385,7 @@ internal fun openDump(launcher: Pm3Launcher?, dir: File, scratch: File): Pair<Pa
         if (record.images[number] != null || !record.hasDg(number)) continue
         val jpeg = record.file("EF_DG$number")?.file?.let { carveJpeg(it.readBytes()) }
         if (jpeg != null) {
-            record.images[number] = File(dir, "EF_DG$number-picture.jpg").apply { writeBytes(jpeg) }
+            record.images[number] = pictureFile(dir, number, "jpg").apply { writeBytes(jpeg) }
         } else if (number == 2) {
             record.warnings.add("EF_DG2 is present but the portrait could not be decoded.")
         }
