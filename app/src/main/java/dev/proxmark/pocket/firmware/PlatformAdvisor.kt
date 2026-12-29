@@ -141,6 +141,9 @@ object PlatformAdvisor {
             if (platform.isRdv4 && platform.hasBtAddon && traits.isRdv4 && !traits.hasBtAddon) {
                 add("This build expects the Blue Shark add-on.")
             }
+            if (traits.isPm5 && platform.isPm5 && traits.hasSmartcard && !platform.hasSmartcard) {
+                add("This image leaves the reader's smart card slot unused.")
+            }
             if (!traits.isRdv4 && !traits.isPm5 && !platform.isPm5) {
                 if (traits.hasFlash && !platform.hasSpiFlash) add("This image leaves the reader's added flash unused.")
                 if (traits.hasSmartcard && !platform.hasSmartcard) add("This image leaves the reader's smart card slot unused.")

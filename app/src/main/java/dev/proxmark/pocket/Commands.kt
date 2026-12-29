@@ -235,7 +235,7 @@ fun Commands(
                     label = { Text("↺ $line", fontFamily = FontFamily.Monospace, fontSize = 12.sp, maxLines = 1) }
                 )
             }
-            commonFirst(completion.candidates) { it.label }.take(40).forEach { candidate ->
+            commonFirst(completion.candidates) { it.label }.take(120).forEach { candidate ->
                 SuggestionChip(
                     onClick = { model.terminalInput = candidate.line },
                     label = {

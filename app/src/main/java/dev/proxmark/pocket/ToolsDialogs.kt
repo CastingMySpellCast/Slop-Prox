@@ -274,6 +274,9 @@ internal fun ToolParamDialog(
                     }
                 }
             }
+            if (model.busy) {
+                Text("A command is running; stop it first.", style = typography.bodySmall, color = colorScheme.error)
+            }
             Spacer(Modifier.height(14.dp))
             Row(
                 Modifier.fillMaxWidth(),
@@ -289,7 +292,8 @@ internal fun ToolParamDialog(
                 } else {
                     Button(
                         onClick = { onRun(built) },
-                        enabled = problems.isEmpty() && built.isNotEmpty(),
+                        // refused while busy, and the sheet would take what was typed with it
+                        enabled = problems.isEmpty() && built.isNotEmpty() && !model.busy,
                         modifier = Modifier.weight(1f)
                     ) { Text("Run") }
                 }
@@ -334,12 +338,18 @@ private fun followDump(tool: ProxTool, model: PocketModel, values: Map<String, S
         val flag = if (file.isFile) DumpInspector.readDumpBytes(file)?.let { mifareSizeFlags[it.size] } else null
         if (flag != null) next = next + ("size" to flag)
     }
-    val uid = clientCardFile.find(dump.substringAfterLast('/'))?.groupValues?.get(1) ?: return next
+    val uid = clientCardFile.find(dump.substringAfterLast('/'))?.groupValues?.get(1)
+    // a renamed or imported dump has its card number only inside, in block 0
+    val block0 = model.vaultPath(dump).takeIf { uid == null && it.isFile }
+        ?.let { DumpInspector.readDumpBytes(it) }?.joinToString("") { "%02X".format(it) }
+    if (uid == null && block0 == null) return next
+    fun own(other: String?) = other != null &&
+        if (uid != null) uid.equals(other, ignoreCase = true) else block0!!.startsWith(other, ignoreCase = true)
     tool.params.filter { it.fileKind == ParamFileKind.KEY }.forEach { param ->
         fun uidOf(name: String) = clientCardFile.find(name.substringAfterLast('/'))?.groupValues?.get(1)
         val current = next[param.id].orEmpty()
-        if (uid.equals(uidOf(current), ignoreCase = true)) return@forEach
-        val own = model.filesForParam(ParamFileKind.KEY).firstOrNull { uid.equals(uidOf(it), ignoreCase = true) }
+        if (own(uidOf(current))) return@forEach
+        val own = model.filesForParam(ParamFileKind.KEY).firstOrNull { own(uidOf(it)) }
         // another card's key file must not stay; one the user named themselves may
         if (own != null) next = next + (param.id to own)
         else if (uidOf(current) != null) next = next + (param.id to "")

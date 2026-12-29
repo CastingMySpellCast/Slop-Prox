@@ -205,13 +205,31 @@ class SessionFirmwareTest {
         val silent = run()
         assertTrue(silent.message, "Do not unplug" in silent.message && "Replug it" !in silent.message)
 
-        client.output = "[+] All done\n"
+        client.output = "[+]  0x00100000..0x001001ff [0x200 / 1 blocks]\n[+] All done\n"
         client.status = 0
         val done = run()
         assertTrue(done.message, done.ok)
         client.output = "[!!] Could not get device info\n"
         client.status = 1
         assertFalse(run().message.contains("Do not unplug"))
+    }
+
+    @Test
+    fun anUnfinishedBootromIsStillSaidAfterARestart() {
+        client.output = "[+]  0x00100000..0x001001ff [0x200 / 1 blocks]\n[!!] Error writing block 0 of 1\n"
+        client.status = 1
+        controller.flashFirmware(FlashJob(FlashSource.Files(listOf(image)), target = network))
+        finished()
+        val restarted = SessionController(context, Pm3SessionManager(
+            context, nativeEngine = client,
+            resourceExtractor = { Pm3Resources.homeDir(it).apply { mkdirs() } }
+        ))
+        assertTrue(restarted.unfinishedBootrom && restarted.bootromAtRisk)
+        client.status = 0
+        restarted.connectTcp("10.0.0.5", 4321)
+        await("the connect") { restarted.hardwareConnected }
+        assertFalse(restarted.bootromAtRisk || restarted.unfinishedBootrom)
+        assertFalse(FirmwarePreferences.bootromAtRisk(context))
     }
 
     @Test

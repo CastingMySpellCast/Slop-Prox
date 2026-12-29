@@ -87,6 +87,16 @@ object FirmwarePreferences {
     fun setLastPlatform(context: Context, platform: String) {
         prefs(context).edit().putString(KEY, platform).apply()
     }
+
+    private const val BOOTROM_AT_RISK = "firmware_bootrom_at_risk"
+
+    /** Whether a bootrom write was started and nothing has shown since that the reader is whole. */
+    fun bootromAtRisk(context: Context): Boolean = prefs(context).getBoolean(BOOTROM_AT_RISK, false)
+
+    // written through at once: the app may be closed the next moment
+    fun setBootromAtRisk(context: Context, atRisk: Boolean) {
+        if (atRisk != bootromAtRisk(context)) prefs(context).edit().putBoolean(BOOTROM_AT_RISK, atRisk).commit()
+    }
 }
 
 /** What would happen if [job] ran now, for the button and its confirmation. */

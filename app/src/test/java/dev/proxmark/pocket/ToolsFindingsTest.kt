@@ -103,6 +103,16 @@ class ToolsFindingsTest {
         ui.onNodeWithText("Run").performScrollTo().assertIsNotEnabled()
     }
 
+    @Test fun aRenamedDumpDoesNotKeepAnotherCardsKeys() {
+        classicDumps()
+        vault("work badge.bin", ByteArray(1024).also { it[0] = 0x0B; it[1] = 0x0B; it[2] = 0x0B; it[3] = 0x0B })
+        openTool("hf_mf_restore", reader = true, lastKey = "hf-mf-AAAAAAAA-key.bin")
+        ui.onNode(hasSetTextAction() and hasText("Dump file *")).performScrollTo()
+            .performTextReplacement("work badge.bin")
+        ui.waitForIdle()
+        ui.onNode(hasSetTextAction() and hasText("hf-mf-AAAAAAAA-key.bin")).assertDoesNotExist()
+    }
+
     @Test fun hidCloneNeedsACredential() {
         openTool("lf_hid_clone", reader = true)
         ui.onNodeWithText("Run").performScrollTo().assertIsNotEnabled()
