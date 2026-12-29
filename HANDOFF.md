@@ -7,9 +7,8 @@ phone NFC, flashing, real tags and the ARM builds need hardware.
 
 ## Where things are
 
-- `main` is at `f53d1f2`. The fixes made since, among them several ways a bootloader update could
-  leave a reader unable to start, are only on `claude/relaxed-einstein-dvycm1`: merge it before a
-  release.
+- `main` has all the fixes: `claude/relaxed-einstein-dvycm1` was merged into it on 29 December 2026.
+  Version 1.5.0 is not released yet; a release is made from a `v*` tag.
   `claude/iceman-full-parity` is a snapshot from before the new interface, plus four later fixes. It
   lacks the other fixes made since, including ones that stop data loss, so don't ship from it.
 - How the interface is put together: [docs/UI.md](docs/UI.md). Pages are listed in `Pages.kt`.
