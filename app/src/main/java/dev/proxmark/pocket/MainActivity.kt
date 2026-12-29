@@ -356,7 +356,8 @@ class MainActivity : ComponentActivity() {
         // Android may end the process behind a camera or file picker. Reopen the pages, so that the
         // answer finds the screen that asked. A model that outlived the activity still has its own.
         if (model.openPages.size > 1) return
-        state.getStringArray(STATE_PAGES)?.forEach { name ->
+        // Not the first page, which is open already: going to it again would close an open sheet.
+        state.getStringArray(STATE_PAGES)?.drop(1)?.forEach { name ->
             Page.available.firstOrNull { it.name == name }?.let(model::navigate)
         }
     }
