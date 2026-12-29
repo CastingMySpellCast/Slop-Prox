@@ -669,6 +669,24 @@ class Jpeg2000(Base):
                 self.assertEqual(struct.unpack_from("<ii", pictures[0].read_bytes(), 18), (240, -320)
                                  if struct.unpack_from("<i", pictures[0].read_bytes(), 22)[0] < 0 else (240, 320))
 
+    def test_the_picture_is_the_right_way_round_and_in_its_colours(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow is needed to make a real image")
+        image = Image.new("RGB", (64, 64), (255, 255, 255))
+        corners = {(0, 0): (255, 0, 0), (32, 0): (0, 255, 0), (0, 32): (0, 0, 255)}
+        for (x, y), colour in corners.items():
+            image.paste(colour, (x, y, x + 32, y + 32))
+        image.save(self.home / "corners.jp2")
+        output, _, pictures = self.decode((self.home / "corners.jp2").read_bytes())
+        self.assertEqual(len(pictures), 1, output)
+        with Image.open(pictures[0]) as shown:
+            shown = shown.convert("RGB")
+            for (x, y), colour in {**corners, (32, 32): (255, 255, 255)}.items():
+                got = shown.getpixel((x + 16, y + 16))
+                self.assertTrue(all(abs(a - b) < 8 for a, b in zip(got, colour)), f"at {x},{y}: {got}")
+
     def test_bombs_are_refused_before_decoding(self):
         small = siz(16, 16)
         for name, image in {
@@ -969,6 +987,32 @@ class CardWipeTool(Base):
         self.assertIn("Block 0: Success", result.stdout, result.stderr)
         self.assertIn("Block 3: Success", result.stdout, result.stderr)
         self.assertEqual(2, len((self.home / "commands").read_text().splitlines()))
+
+
+class TearOff(Base):
+    def test_the_em4x05_script_writes_without_a_password_and_disarms(self):
+        seen = []
+
+        def tearoff(dev, packet):
+            _, _, on, off = struct.unpack_from("<Hb??", packet.data)
+            seen.append("on" if on else "off" if off else "delay")
+            dev.reply(packet.cmd)
+
+        def write(dev, packet):
+            seen.append("write")
+            dev.reply(packet.cmd)
+
+        def read(dev, packet):
+            # no tag: the script gives up here, with the hook it armed
+            dev.reply(packet.cmd, status="PM3_ENODATA")
+
+        port = serve(self, {"CMD_SET_TEAROFF": tearoff, "CMD_LF_EM4X_WRITEWORD": write,
+                            "CMD_LF_EM4X_READWORD": read})
+        code, output, _ = self.client("-p", port, "-c", "script run lf_em_tearoff -s 200 -e 300")
+        self.assertSurvived(code, output)
+        self.assertIn("write", seen, output[-2000:])
+        self.assertIn("on", seen, output[-2000:])
+        self.assertEqual("off", seen[-1], f"{seen}")
 
 
 class Fixes(Base):

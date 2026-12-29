@@ -264,6 +264,26 @@ class Connect(unittest.TestCase):
         terminal.send("hw ping")
         terminal.wait_for("Ping response received", count=2)
 
+class Dir(unittest.TestCase):
+    """The `dir` some Lua scripts run to find the session log, as the app links it."""
+
+    def test_the_bare_listing_has_full_paths_newest_first(self):
+        with tempfile.TemporaryDirectory() as home:
+            tools, logs = Path(home, "bin"), Path(home, "logs")
+            tools.mkdir()
+            logs.mkdir()
+            (tools / "dir").symlink_to(BUILD / "pm3pty")
+            (logs / "older-dir").mkdir()
+            for name, when in (("log_1.txt", 1000), ("log_3.txt", 3000), ("log_2.txt", 2000)):
+                (logs / name).write_text(name)
+                os.utime(logs / name, (when, when))
+            env = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
+            # the line the scripts run
+            listed = subprocess.run(["sh", "-c", f'dir /a-d /o-d /tw /b/s "{logs}/" 2>/dev/null'], env=env,
+                                    capture_output=True, text=True, timeout=30, cwd=home).stdout
+            self.assertEqual([f"{logs}/log_{n}.txt" for n in (3, 2, 1)], listed.splitlines())
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--build", type=Path, default=BUILD)
