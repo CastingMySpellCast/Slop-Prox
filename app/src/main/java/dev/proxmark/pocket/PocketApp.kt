@@ -184,7 +184,7 @@ private fun Shell(app: AppScope, pageStates: SaveableStateHolder, back: () -> Un
                 contentWindowInsets = WindowInsets.safeDrawing,
                 snackbarHost = { Notices(model) },
                 topBar = {
-                    CappedTextScale {
+                    CappedTextScale { Column {
                         TopBar(check?.title ?: page.heading, Modifier.windowInsetsPadding(
                             WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
                             back = if (nested) arrow else null) {
@@ -201,7 +201,9 @@ private fun Shell(app: AppScope, pageStates: SaveableStateHolder, back: () -> Un
                                 }
                             }
                         }
-                    }
+                        // On every page: it stays in view however far the page is scrolled.
+                        dev.proxmark.pocket.nfc.HceActiveBanner()
+                    } }
                 },
                 bottomBar = { if (!wide && !nested) BottomMenu(model) }
             ) { padding ->

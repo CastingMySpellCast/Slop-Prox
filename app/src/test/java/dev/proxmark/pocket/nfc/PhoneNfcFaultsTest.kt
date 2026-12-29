@@ -36,7 +36,9 @@ class PhoneNfcFaultsTest {
 
     @Test fun aTagThatLeftBeforeAnythingRanIsSaidPlainly() {
         assertTrue(PhoneNfcOperations.failed(CardGone()).headline.startsWith("Card moved"))
-        assertEquals("NFC Error", PhoneNfcOperations.failed(IllegalStateException("x")).headline)
+        val other = PhoneNfcOperations.failed(IllegalStateException("x"))
+        assertEquals("The phone could not talk to the tag", other.headline)
+        assertTrue(other.nextStep.orEmpty().contains("NFC off and on"))
     }
 
     @Test fun aProbeCutShortIsNotReportedAsComplete() {

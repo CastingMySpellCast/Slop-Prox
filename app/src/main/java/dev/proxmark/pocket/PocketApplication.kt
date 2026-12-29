@@ -11,6 +11,8 @@ import dev.proxmark.pocket.nativebridge.Pm3SessionManager
 class PocketApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        // Emulation ends with the process; a notification left over from before must not claim otherwise.
+        dev.proxmark.pocket.nfc.HceNotice.cancel(this)
         // before any client runs, so nothing is in use
         dev.proxmark.pocket.plot.clearPictureCaches(this)
         dev.proxmark.pocket.tools.VaultActions.clientDirectory =

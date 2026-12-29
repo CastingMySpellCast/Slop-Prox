@@ -217,7 +217,8 @@ class Pm3Client(
             val run = current
             when {
                 run == null || run.done -> return
-                cancelRequested === run || answers(run) -> true
+                // a `!` shell program never reads the Enter a stop sends
+                cancelRequested === run || answers(run) || run.line.startsWith("!") -> true
                 else -> {
                     cancelRequested = run
                     false

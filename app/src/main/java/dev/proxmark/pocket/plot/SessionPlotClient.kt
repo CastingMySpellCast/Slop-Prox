@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 /** The plot window's edits go through the session, queued behind any running command. */
 internal class SessionPlotClient(private val controller: SessionController) : PlotClient {
     override val demo get() = controller.demo
+    override val stopped get() = controller.clientStopped
 
     // a progress label covers multi step commands between their steps too
     override val busy get() = controller.progress != null || controller.session.isBusy

@@ -591,7 +591,7 @@ fun ColumnScope.ToolsScreen(
                             sourceName = name,
                             dumpBytes = bytes,
                             writeBlock0Cuid = true,
-                            writeTrailers = false,
+                            writeTrailers = true,
                             dictName = null,
                             unknown = unknown
                         )
