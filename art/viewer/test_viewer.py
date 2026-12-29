@@ -1,4 +1,5 @@
 """Offline Chromium smoke test with Playwright. Pass an optional standalone HTML path."""
+import base64
 import os
 from pathlib import Path
 import sys
@@ -9,6 +10,40 @@ ASSETS = Path(__file__).resolve().parents[2] / "app/src/main/assets/viewer"
 ORIGIN = "https://appassets.androidplatform.net/viewer/"
 MIME = {"index.html": "text/html", "reader.glb": "model/gltf-binary",
         "viewer.css": "text/css", "viewer.js": "text/javascript"}
+
+
+def settled(page, element):
+    """A picture of the element once it stops changing: a busy machine can put a frame up late."""
+    last = element.screenshot()
+    for _ in range(40):
+        page.wait_for_timeout(300)
+        shot = element.screenshot()
+        if shot == last:
+            break
+        last = shot
+    return last
+
+
+def difference(page, first, second):
+    """How far apart two screenshots are, for the message of a failed comparison."""
+    return page.evaluate("""async pictures => {
+        const [a, b] = await Promise.all(pictures.map(async text => {
+            const bytes = Uint8Array.from(atob(text), c => c.charCodeAt(0));
+            const bitmap = await createImageBitmap(new Blob([bytes], {type: 'image/png'}));
+            const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+            context.drawImage(bitmap, 0, 0);
+            return context.getImageData(0, 0, bitmap.width, bitmap.height);
+        }));
+        if (a.width !== b.width || a.height !== b.height)
+            return `sizes ${a.width}x${a.height} and ${b.width}x${b.height}`;
+        let pixels = 0, largest = 0;
+        for (let i = 0; i < a.data.length; i += 4) {
+            const off = Math.max(...[0, 1, 2].map(n => Math.abs(a.data[i + n] - b.data[i + n])));
+            if (off) pixels++;
+            largest = Math.max(largest, off);
+        }
+        return `${pixels} of ${a.width * a.height} pixels differ, by up to ${largest}`;
+    }""", [base64.b64encode(picture).decode() for picture in (first, second)])
 
 
 def moved(page, before):
@@ -238,7 +273,7 @@ def verify(browser, standalone=None, failure=None):
     if not standalone:
         # Drop and restore the real WebGL context without reloading the document.
         node("#model").focus()
-        lit = node("#model").screenshot()
+        lit = settled(page, node("#model"))
         page.evaluate("""() => {
             window.contextTest = document.querySelector('canvas').getContext('webgl2').getExtension('WEBGL_lose_context');
             window.contextTest.loseContext();
@@ -247,8 +282,12 @@ def verify(browser, standalone=None, failure=None):
         assert node("#retry:focus").count()
         page.evaluate("window.contextTest.restoreContext()")
         node('body[data-ready="1"]').wait_for()
-        page.wait_for_timeout(300)
-        assert node("#model").screenshot() == lit, "Restored model is lit differently"
+        for _ in range(40):
+            page.wait_for_timeout(300)
+            restored = node("#model").screenshot()
+            if restored == lit:
+                break
+        assert restored == lit, "Restored model is lit differently: " + difference(page, lit, restored)
         page.evaluate("window.contextTest.loseContext()")
         node("#guide").wait_for()
         assert "lithium" in node("#detail").inner_text()
