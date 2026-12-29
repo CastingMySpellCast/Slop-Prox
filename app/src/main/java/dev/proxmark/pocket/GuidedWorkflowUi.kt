@@ -756,8 +756,7 @@ private fun GuidedStepCard(
                 Spacer(Modifier.weight(1f))
                 if (step.phoneNfcKind == null) {
                     IconButton(
-                        onClick = onEdit,
-                        modifier = Modifier.size(32.dp)
+                        onClick = onEdit
                     ) {
                         Symbol(R.drawable.ic_commands, "Edit in terminal", modifier = Modifier.size(18.dp), tint = colorScheme.onSurfaceVariant)
                     }

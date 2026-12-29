@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -105,7 +106,8 @@ internal fun TerminalConsole(
     ) {
         Column(Modifier.fillMaxSize().padding(horizontal = 14.dp).padding(top = 2.dp, bottom = 10.dp)) {
             CappedTextScale {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // The title has its own line: beside the buttons it was squeezed to dots on narrow phones.
+            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier
                         .size(8.dp)
@@ -127,84 +129,50 @@ internal fun TerminalConsole(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val colors = ButtonDefaults.textButtonColors(
-                    contentColor = extras.terminalAccent,
-                    disabledContentColor = extras.terminalText.copy(alpha = 0.42f)
-                )
-                TextButton(
-                    onClick = { model.terminalWordWrap = !model.terminalWordWrap },
-                    colors = colors,
-                    contentPadding = PaddingValues(horizontal = 5.dp)
-                ) { Text(if (model.terminalWordWrap) "Wrap" else "Wide", fontSize = 11.sp) }
-                TextButton(
-                    onClick = {
-                        context.getSystemService(ClipboardManager::class.java)?.let { clipboard ->
-                            clipboard.setPrimaryClip(ClipData.newPlainText("Proxmark Terminal", model.plainOutputText()))
-                            copied = true
-                        }
-                    },
-                    enabled = lines.isNotEmpty(),
-                    colors = colors,
-                    contentPadding = PaddingValues(horizontal = 5.dp)
-                ) { Text(if (copied) "Copied" else "Copy", fontSize = 11.sp) }
-                TextButton(
-                    onClick = { shareText(model.plainOutputText()) },
-                    enabled = lines.isNotEmpty(),
-                    colors = colors,
-                    contentPadding = PaddingValues(horizontal = 5.dp)
-                ) { Text("Share", fontSize = 11.sp) }
-                TextButton(
-                    onClick = model::clearOutput,
-                    enabled = lines.isNotEmpty() && !model.busy,
-                    colors = colors,
-                    contentPadding = PaddingValues(horizontal = 5.dp)
-                ) { Text("Clear", fontSize = 11.sp) }
             }
             Row(
                 Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // closes CappedTextScale after the scrolling toolbar row below
                 val colors = ButtonDefaults.textButtonColors(
-                    contentColor = Color(0xFFD9C7BD),
-                    disabledContentColor = Color(0xFF7A706A)
+                    contentColor = extras.terminalAccent,
+                    disabledContentColor = extras.terminalText.copy(alpha = 0.42f)
                 )
-                TextButton(
-                    onClick = {
-                        findOpen = !findOpen
-                        if (!findOpen) findQuery = ""
-                    },
-                    enabled = lines.isNotEmpty(),
-                    colors = colors,
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    modifier = Modifier.height(30.dp)
-                ) { Text(if (findOpen) "Close Find" else "Find", fontSize = 11.sp) }
-                TextButton(
-                    onClick = model::decreaseTerminalFont,
-                    enabled = model.terminalFontSizeSp > 10,
-                    colors = colors,
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    modifier = Modifier.height(30.dp)
-                ) { Text("A−", fontSize = 11.sp) }
-                TextButton(
-                    onClick = model::increaseTerminalFont,
-                    enabled = model.terminalFontSizeSp < 18,
-                    colors = colors,
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    modifier = Modifier.height(30.dp)
-                ) { Text("A+", fontSize = 11.sp) }
-                TextButton(
-                    onClick = {
-                        if (model.saveTranscriptToVault() != null) savedToast = true
-                    },
-                    enabled = lines.isNotEmpty(),
-                    colors = colors,
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    modifier = Modifier.height(30.dp)
-                ) { Text(if (savedToast) "Saved log" else "Save log", fontSize = 11.sp) }
+                @Composable
+                fun tool(label: String, enabled: Boolean = true, description: String? = null, onClick: () -> Unit) {
+                    TextButton(
+                        onClick = onClick,
+                        enabled = enabled,
+                        colors = colors,
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        modifier = Modifier.widthIn(min = 48.dp).then(
+                            if (description == null) Modifier
+                            else Modifier.semantics { contentDescription = description }
+                        )
+                    ) { Text(label, fontSize = 12.sp, maxLines = 1) }
+                }
+                tool(if (copied) "Copied" else "Copy", lines.isNotEmpty()) {
+                    context.getSystemService(ClipboardManager::class.java)?.let { clipboard ->
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Proxmark Terminal", model.plainOutputText()))
+                        copied = true
+                    }
+                }
+                tool("Share", lines.isNotEmpty()) { shareText(model.plainOutputText()) }
+                tool("Clear", lines.isNotEmpty() && !model.busy, onClick = model::clearOutput)
+                tool(if (findOpen) "Close Find" else "Find", lines.isNotEmpty()) {
+                    findOpen = !findOpen
+                    if (!findOpen) findQuery = ""
+                }
+                tool(if (model.terminalWordWrap) "Wrap" else "Wide") {
+                    model.terminalWordWrap = !model.terminalWordWrap
+                }
+                tool("A−", model.terminalFontSizeSp > 10, "Smaller text", model::decreaseTerminalFont)
+                tool("A+", model.terminalFontSizeSp < 18, "Larger text", model::increaseTerminalFont)
+                tool(if (savedToast) "Saved log" else "Save log", lines.isNotEmpty()) {
+                    if (model.saveTranscriptToVault() != null) savedToast = true
+                }
             }
             }
 
@@ -251,7 +219,7 @@ internal fun TerminalConsole(
                         enabled = matchingIndices.isNotEmpty(),
                         colors = ButtonDefaults.textButtonColors(contentColor = extras.terminalAccent),
                         contentPadding = PaddingValues(horizontal = 5.dp)
-                    ) { Text("↑", fontSize = 13.sp) }
+                    ) { Text("↑", Modifier.semantics { contentDescription = "Previous match" }, fontSize = 13.sp) }
                     TextButton(
                         onClick = {
                             if (matchingIndices.isNotEmpty()) {
@@ -262,7 +230,7 @@ internal fun TerminalConsole(
                         enabled = matchingIndices.isNotEmpty(),
                         colors = ButtonDefaults.textButtonColors(contentColor = extras.terminalAccent),
                         contentPadding = PaddingValues(horizontal = 5.dp)
-                    ) { Text("↓", fontSize = 13.sp) }
+                    ) { Text("↓", Modifier.semantics { contentDescription = "Next match" }, fontSize = 13.sp) }
                 }
             }
 
