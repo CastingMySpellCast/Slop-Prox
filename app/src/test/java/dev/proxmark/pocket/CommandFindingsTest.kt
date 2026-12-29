@@ -90,12 +90,14 @@ class CommandFindingsTest {
         ui.onNodeWithText("wrbl").assertIsDisplayed()
     }
 
-    @Test fun theFilePickerSurvivesTurningThePhone() {
+    @Test fun theOpenFilePickerIsHeldByTheModel() {
         browse(selected = "hf mf restore")
         ui.onNodeWithTag("command_form").performScrollToNode(hasTestTag("option:-f"))
+        // The open picker never reports idle under Robolectric, so the clock is stepped by hand and the
+        // activity cannot be recreated here. What outlives a recreation is what the model holds.
+        ui.mainClock.autoAdvance = false
         ui.onAllNodesWithContentDescription("Choose a file").onFirst().performClick()
-        ui.onNodeWithText("Import…").assertExists()
-        ui.activityRule.scenario.recreate()
-        ui.onNodeWithText("Import…").assertExists()
+        ui.mainClock.advanceTimeBy(500)
+        ui.runOnUiThread { assertEquals("hf mf restore -f", model.commandBrowser.pickingFor) }
     }
 }
