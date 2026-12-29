@@ -1,5 +1,7 @@
 package dev.proxmark.pocket.tools
 
+import dev.proxmark.pocket.commands.FileKind
+
 /** Families used only to group the Host Tools screen's list; mirrors native/build.py's tools/ layout. */
 enum class HostToolFamily(val title: String) {
     MIFARE_CLASSIC("MIFARE Classic key recovery"),
@@ -24,6 +26,13 @@ data class HostToolParam(
     val exactDigits: Int? get() = when {
         "8 hex digits" in placeholder -> 8
         "12 hex chars, for debugging" in placeholder -> 12
+        else -> null
+    }
+
+    /** The kind of file the field names, so it can be chosen, or null when it takes no file. */
+    val fileKind: FileKind? get() = when {
+        ".dic" in placeholder -> FileKind.KEY
+        placeholder == "path" || placeholder.startsWith("path,") -> FileKind.ANY
         else -> null
     }
 
