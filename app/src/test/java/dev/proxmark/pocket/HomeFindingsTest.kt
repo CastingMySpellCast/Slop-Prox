@@ -74,6 +74,19 @@ class HomeFindingsTest {
         assertTrue(model.connected)
     }
 
+    @Test fun waitingForAReaderIsSaidAndCanBeStopped() {
+        // only the client can put the app in this state, and the JVM has none
+        ui.runOnIdle {
+            SessionController::class.java.getDeclaredMethod("setListening", ListenState::class.java)
+                .apply { isAccessible = true }
+                .invoke(model.controller, ListenState(18888, emptyList()))
+        }
+        ui.onNodeWithText("Waiting for a reader…").assertIsDisplayed()
+        ui.onNodeWithText("Connecting…").assertDoesNotExist()
+        ui.onNodeWithText("Cancel waiting").performClick()
+        ui.waitUntil(5000) { model.listening == null }
+    }
+
     @Test fun blueSharkIsAmongTheShortcuts() {
         ui.onNodeWithText("Blue Shark").performScrollTo().performClick()
         ui.runOnIdle { assertEquals(PickerTab.CLASSIC, model.pickerTab) }

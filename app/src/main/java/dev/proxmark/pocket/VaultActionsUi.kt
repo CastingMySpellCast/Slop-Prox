@@ -157,7 +157,10 @@ private fun VaultActionDialog(
     val preview = remember(action, values) {
         action.build(values) { name, _ -> File(vault.file.absoluteFile.parentFile, name) }
     }
-    val needsAcknowledgement = action.writesCard && warnings.isNotEmpty()
+    val risk = action.risk(values)
+    // ticking "Write anyway" covers the risks shown then, not ones an option adds later
+    var agreedRisk by remember(action) { mutableStateOf<String?>(null) }
+    val needsAcknowledgement = action.writesCard && (warnings.isNotEmpty() || risk != null)
 
     fun set(id: String, value: String?) {
         values = if (value.isNullOrEmpty()) values - id else values + (id to value)
@@ -180,7 +183,9 @@ private fun VaultActionDialog(
                 action.inputs.forEach { input ->
                     ActionInputField(input, values[input.id]) { set(input.id, it) }
                 }
-                warnings.forEach { Text(it, style = typography.bodySmall, color = colorScheme.error) }
+                (warnings + listOfNotNull(risk)).forEach {
+                    Text(it, style = typography.bodySmall, color = colorScheme.error)
+                }
                 Text(
                     preview ?: missing(action, values),
                     style = typography.bodySmall,
@@ -188,14 +193,17 @@ private fun VaultActionDialog(
                     color = if (preview == null) colorScheme.error else colorScheme.onSurfaceVariant
                 )
                 if (needsAcknowledgement) {
-                    CheckRow("Write anyway", acknowledged, { acknowledged = it }, Modifier.fillMaxWidth())
+                    CheckRow(
+                        "Write anyway", acknowledged && agreedRisk == risk,
+                        { acknowledged = it; agreedRisk = risk }, Modifier.fillMaxWidth()
+                    )
                 }
             }
         },
         confirmButton = {
             TextButton(
                 onClick = { onConfirm(values) },
-                enabled = preview != null && (!needsAcknowledgement || acknowledged)
+                enabled = preview != null && (!needsAcknowledgement || acknowledged && agreedRisk == risk)
             ) {
                 Text(
                     if (action.writesCard) "Write to card" else "Run",

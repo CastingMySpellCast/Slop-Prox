@@ -248,7 +248,40 @@ object DumpInspector {
     fun readDumpBytes(file: File): ByteArray? = readDump(file)?.bytes
 
     /** The card bytes of [file] and which of them it never read. */
+    /**
+     * What a MIFARE Classic dump holds as 00 because the client never read it. `hf mf dump` and autopwn
+     * leave a sector they could not open as zeros, and no real sector trailer is all zeros: such a trailer,
+     * and every empty block of its sector, is unread.
+     */
+    fun unreadClassic(bytes: ByteArray): Set<Int> {
+        if (bytes.size !in setOf(320, 1024, 1152, 2048, 4096)) return emptySet()
+        fun empty(block: Int) = (block * 16 until block * 16 + 16).all { bytes[it] == 0.toByte() }
+        val unread = HashSet<Int>()
+        // a file without a single trailer is not a partial read: nothing says what it is
+        var anyRead = false
+        var first = 0
+        while (first < bytes.size / 16) {
+            val count = if (first < 128) 4 else 16
+            if (!empty(first + count - 1)) {
+                anyRead = true
+            } else {
+                (first until first + count).filter(::empty).forEach { block ->
+                    unread += block * 16 until block * 16 + 16
+                }
+            }
+            first += count
+        }
+        return if (anyRead) unread else emptySet()
+    }
+
     fun readDump(file: File): ParsedDump? {
+        val parsed = parseDump(file) ?: return null
+        if (DumpType.identify(file).kind != DumpKind.MIFARE_CLASSIC) return parsed
+        val gaps = DumpGaps.unread(file).filter { it < parsed.bytes.size }
+        return ParsedDump(parsed.bytes, parsed.unknown + unreadClassic(parsed.bytes) + gaps)
+    }
+
+    private fun parseDump(file: File): ParsedDump? {
         if (!file.isFile || file.length() > 524_288L) return null
         return runCatching {
             when (file.extension.lowercase()) {

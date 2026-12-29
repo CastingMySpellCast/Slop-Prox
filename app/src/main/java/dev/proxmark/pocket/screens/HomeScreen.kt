@@ -38,7 +38,8 @@ fun HomeScreen(app: AppScope) {
             model = model,
             connect = app.connect,
             onRunStep = { step ->
-                if (step.isDestructive) pendingStep = step
+                // a phone write is confirmed by the Phone NFC sheet before it arms the reader
+                if (step.isDestructive && step.phoneNfcKind == null) pendingStep = step
                 else model.executeGuidedStep(step, switchToTerminal = false)
             },
             onEditStep = { command ->
@@ -65,7 +66,9 @@ private fun Connection(app: AppScope) {
     Text(if (model.connected) model.deviceName else "Proxmark Reader",
         Modifier.padding(bottom = 4.dp).semantics { heading() }, style = typography.headlineSmall,
         maxLines = 2, overflow = TextOverflow.Ellipsis)
-    when (model.signal) {
+    val listening = model.listening
+    if (listening != null) Status(Signal.Busy, "Waiting for a reader…", detail = "Port ${listening.port}")
+    else when (model.signal) {
         Signal.Demo -> Status(Signal.Demo, "Demo mode", detail = "Sample data")
         Signal.Busy -> Status(Signal.Busy, "Connecting…", detail = "Waiting for a reply")
         Signal.On -> Status(Signal.On, "Connected",
@@ -74,7 +77,8 @@ private fun Connection(app: AppScope) {
     }
     if (model.signal == Signal.Off) Note("RDV4 · PM3 Easy · Proxmark5 · ${model.clientVersion}")
     Spacer(Modifier.height(16.dp))
-    when (model.signal) {
+    if (listening != null) Action("Cancel waiting", quiet = true, onClick = model::cancelListen)
+    else when (model.signal) {
         Signal.Demo -> Action("Exit demo", quiet = true, onClick = model::disconnect)
         Signal.Busy -> Action("Cancel", quiet = true, onClick = model::disconnect)
         Signal.On -> Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(Space.gap)) {

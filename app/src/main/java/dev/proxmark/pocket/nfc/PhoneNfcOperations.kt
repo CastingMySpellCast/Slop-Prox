@@ -35,7 +35,7 @@ sealed interface PhoneNfcTask {
     val instruction: String
 
     data object Identify : PhoneNfcTask {
-        override val title = "Identify Tag (Phone NFC)"
+        override val title = "Identify a tag"
         override val instruction = "Hold any ISO 14443-A/B, MIFARE, NTAG, DESFire, EMV, or ISO 15693 tag against the back of your phone."
     }
 
@@ -49,7 +49,7 @@ sealed interface PhoneNfcTask {
         } else if (resumeState != null && !resumeState.isComplete) {
             "Resume MIFARE Dump (${resumeState.completedCount}/${resumeState.sectorCount})"
         } else {
-            "MIFARE Classic Dict Dump"
+            "Back up a key card"
         }
         override val instruction = if (resumeState != null && resumeState.allSectorsRead && !resumeState.isComplete) {
             "Hold the same card (UID ${resumeState.uidCompact}) still while every key is tried."
@@ -73,7 +73,7 @@ sealed interface PhoneNfcTask {
         /** Write even though the target already has the source's UID. */
         val allowSameCard: Boolean = false
     ) : PhoneNfcTask {
-        override val title = if (writeBlock0Cuid) "Clone MIFARE → Gen2/CUID" else "Write MIFARE Dump"
+        override val title = if (writeBlock0Cuid) "Copy a backup onto a card" else "Write a backup onto a card"
         override val instruction = if (writeBlock0Cuid) {
             "Place a blank Gen2 / CUID magic card steady against your phone’s NFC antenna until writing completes."
         } else {
@@ -82,7 +82,7 @@ sealed interface PhoneNfcTask {
     }
 
     data class DumpNtagUltralight(val passwordHex: String?) : PhoneNfcTask {
-        override val title = "Dump NTAG / Ultralight"
+        override val title = "Back up a sticker or ticket"
         override val instruction = "Hold the NTAG21x or MIFARE Ultralight tag against the back of your phone to save all its pages."
     }
 
@@ -98,7 +98,7 @@ sealed interface PhoneNfcTask {
         /** Write even though the target already has the source's UID. */
         val allowSameCard: Boolean = false
     ) : PhoneNfcTask {
-        override val title = "Write NTAG / Ultralight"
+        override val title = "Copy a backup onto a sticker"
         override val instruction = "Place a blank or unlocked NTAG / Ultralight tag steady against your phone’s NFC antenna."
     }
 
@@ -107,22 +107,22 @@ sealed interface PhoneNfcTask {
         val primaryValue: String,
         val secondaryValue: String = ""
     ) : PhoneNfcTask {
-        override val title = "Write NDEF (${kind.label})"
+        override val title = "Put on a tag: ${kind.label}"
         override val instruction = "Hold a writable NTAG, Ultralight, or NDEF-compatible tag against the back of your phone."
     }
 
     data object ProbeDesfireEmv : PhoneNfcTask {
-        override val title = "DESFire & EMV Deep Probe"
+        override val title = "Check a bank or transit card"
         override val instruction = "Hold a DESFire EV1/EV2/EV3 badge or contactless EMV card steady against your phone’s NFC antenna."
     }
 
     data object DumpIso15693 : PhoneNfcTask {
-        override val title = "Dump ISO 15693 (NfcV)"
+        override val title = "Back up a library tag or ski pass"
         override val instruction = "Hold an ISO 15693 vicinity tag (ICODE SLIX, Tag-it, ST25TV) against your phone’s NFC antenna."
     }
 
     data class TransceiveApdu(val apduLines: List<String>) : PhoneNfcTask {
-        override val title = "ISO-DEP Raw APDU Transceive"
+        override val title = "Send raw commands (expert)"
         override val instruction = "Hold an ISO 14443-4 smartcard (DESFire, EMV, PIV, FIDO, Javacard) against your phone to execute APDUs."
     }
 }
@@ -322,11 +322,11 @@ object PhoneNfcOperations {
     private fun identifyNextStep(scan: PhoneNfcScanResult): String {
         val kind = scan.cardTypeHint
         return when {
-            "Classic" in kind -> "To back it up or copy it, choose MIFARE Classic Dict Dump."
+            "Classic" in kind -> "To back it up or copy it, choose Back up a key card."
             "DESFire" in kind || "EMV" in kind || "424" in kind || "Plus" in kind ->
-                "DESFire & EMV Deep Probe shows more. A card of this kind cannot be copied."
-            "NTAG" in kind || "Ultralight" in kind -> "To back it up or copy it, choose NTAG / Ultralight Full Dump."
-            "NfcV" in scan.techNames -> "To back it up, choose ISO 15693 (NfcV) Full Dump."
+                "Check a bank or transit card shows more. A card of this kind cannot be copied."
+            "NTAG" in kind || "Ultralight" in kind -> "To back it up or copy it, choose Back up a sticker or ticket."
+            "NfcV" in scan.techNames -> "To back it up, choose Back up a library tag or ski pass."
             else -> "The phone can identify this tag but has nothing more to do with it."
         }
     }
@@ -423,7 +423,7 @@ object PhoneNfcOperations {
         }
         val next = when {
             goneAt != null -> HOLD_STILL
-            saved.complete -> "Tap Inspect Dump to look at it. To copy it, choose Clone MIFARE → Gen2 / CUID."
+            saved.complete -> "Tap Inspect Dump to look at it. To copy it, choose Copy a backup onto a card."
             canSearch -> "Keep the card on the phone and tap Find the missing keys. It tries every key and takes longer."
             saved.dump != null -> "The missing keys are not in your dictionaries. Choose another one, or recover them with a Proxmark (autopwn)."
             else -> "This card uses keys your lists do not have. Add them to custom_keys under Cards → Dumps and keys, " +
@@ -584,7 +584,7 @@ object PhoneNfcOperations {
         return PhoneNfcOpResult(
             ok = false,
             headline = "Not an NTAG or Ultralight: ${scan.cardTypeHint}",
-            nextStep = "For a MIFARE Classic card use the MIFARE tools; Quick Identify Tag says what a card is.",
+            nextStep = "For a MIFARE Classic card use the MIFARE tools; Identify a tag says what a card is.",
             logText = "[-] ${scan.cardTypeHint} (SAK ${scan.sakHex}) is not an NTAG / Ultralight. Nothing was read or written.\n",
             scan = scan
         )
@@ -646,7 +646,7 @@ object PhoneNfcOperations {
         val next = when {
             result.passwordRejected -> "Check the password before trying again: wrong attempts can lock a tag for good."
             result.cardGone -> HOLD_STILL
-            result.complete -> "Tap Inspect Dump to look at it. To copy it, choose Write NTAG / Ultralight Dump."
+            result.complete -> "Tap Inspect Dump to look at it. To copy it, choose Copy a backup onto a sticker."
             total == null && file != null ->
                 "The tag's size could not be told, so the read is kept as partial. It may be all of it: " +
                     "tap Inspect Dump to check."

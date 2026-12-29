@@ -242,7 +242,7 @@ internal fun FieldModeScreen(
                     samples = model.waveformSamples,
                     demodBits = model.waveformDemodBits,
                     onRefresh = { model.refreshWaveform(autoShow = true) },
-                    onSaveWave = { traceNotice = savedTraceNotice(model.saveWaveformToVault()) },
+                    onSaveWave = { traceNotice = savedTraceNotice(model.saveWaveformToVault(), model.demo) },
                     onDismiss = { model.showWaveformPlot = false },
                     plot = model.controller.plotGraph,
                     onOpenPlot = { model.controller.plot.open() },
@@ -276,7 +276,8 @@ internal fun FieldModeScreen(
                         needsReader = step.needsReader && !model.connected,
                         extras = extras,
                         onRun = {
-                            if (step.isDestructive) pendingStep = step
+                            // a phone write is confirmed by the Phone NFC sheet before it arms the reader
+                            if (step.isDestructive && step.phoneNfcKind == null) pendingStep = step
                             else model.executeGuidedStep(step, switchToTerminal = false)
                         },
                         onEdit = {
@@ -377,11 +378,18 @@ private fun FieldTopBar(
             }
             val statusText = when {
                 model.connected -> "PM3 · ${model.linkLabel}" + (model.latency?.let { " · ${it}ms" } ?: "")
+                model.listening != null -> "Waiting for a reader · Stop"
                 model.connecting -> "Connecting…"
                 else -> "Phone NFC · Connect PM3"
             }
             Surface(
-                onClick = { if (model.connected) disconnecting = true else connect() },
+                onClick = {
+                    when {
+                        model.connected -> disconnecting = true
+                        model.listening != null -> model.cancelListen()
+                        else -> connect()
+                    }
+                },
                 shape = CircleShape,
                 color = colorScheme.surfaceContainerLowest,
                 border = BorderStroke(

@@ -175,5 +175,12 @@ def read_card(dev, pkt):
 @on("CMD_HF_MIFAREU_WRITEBL", "CMD_HF_MIFAREU_WRITEBL_COMPAT")
 def write_block(dev, pkt):
     _schann, page, keytype, _keylen, key, data = pkt.unpack("<?BBB16s16s")
+    if hasattr(dev.hf, "attempts"):  # for tests: every write tried, refused ones too
+        dev.hf.attempts.append(page)
     ok = _authorised(dev, keytype, key) and dev.hf.write(page, data[:4])
     dev.reply(pkt.cmd, status="PM3_SUCCESS" if ok else "PM3_ECARDEXCHANGE")
+
+
+@on("CMD_HF_MIFARE_READBL_EX")
+def read_block_ex(dev, pkt):
+    dev.reply(pkt.cmd, status="PM3_ECARDEXCHANGE")  # no magic tag's back door

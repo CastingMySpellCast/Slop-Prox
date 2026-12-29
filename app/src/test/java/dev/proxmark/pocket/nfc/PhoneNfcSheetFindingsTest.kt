@@ -136,7 +136,7 @@ class PhoneNfcSheetFindingsTest {
         ui.runOnIdle { model.phoneNfcSheet!!.progress = "Sector 3/16…" }
         ui.waitForIdle()
         ui.onNodeWithText("Close").performScrollTo().assertIsNotEnabled()
-        ui.onNodeWithText("MIFARE Classic Dict Dump").performTouchInput { swipeDown(startY = 0f, endY = 3000f) }
+        ui.onNodeWithText("Back up a key card").performTouchInput { swipeDown(startY = 0f, endY = 3000f) }
         ui.waitForIdle()
         assertNotNull(ui.runOnIdle { model.phoneNfcSheet })
         assertEquals(ActivityInfo.SCREEN_ORIENTATION_LOCKED, ui.activity.requestedOrientation)
@@ -166,7 +166,7 @@ class PhoneNfcSheetFindingsTest {
         ui.runOnIdle { model.refreshResourcesState(force = true) }
         awaitOnMain("the dictionaries") { "zz_mine" in model.dictionaries }
         suite()
-        press("MIFARE Classic Dict Dump")
+        press("Back up a key card")
         press(model.dictionaries.first().removeSuffix(".dic"))
         ui.onNodeWithText("zz_mine").performScrollTo().performClick()
         ui.waitForIdle()
@@ -176,7 +176,7 @@ class PhoneNfcSheetFindingsTest {
 
     @Test fun typedTextOutlivesARecreatedActivity() {
         suite()
-        press("Write NDEF Tag (URL / Text / Wi-Fi)")
+        press("Put a link, text or Wi-Fi on a tag")
         press(NdefDraftKind.WIFI.label)
         ui.onNode(hasSetTextAction() and hasText(NdefDraftKind.WIFI.primaryLabel)).performTextReplacement("HomeNet")
         ui.onNode(hasSetTextAction() and hasText("Wi-Fi Passphrase (blank for Open)")).performTextReplacement("secret-pass")
@@ -187,7 +187,7 @@ class PhoneNfcSheetFindingsTest {
 
     @Test fun aMalformedPasswordIsRefusedBeforeTheTap() {
         suite()
-        press("NTAG / Ultralight Full Dump")
+        press("Back up a sticker or ticket")
         ui.onNode(hasSetTextAction()).performTextReplacement("FFFF")
         ui.onNodeWithText("Tap NTAG to Dump").assertIsNotEnabled()
         ui.onNode(hasSetTextAction()).performTextReplacement("FFFF FFFF")
@@ -197,20 +197,20 @@ class PhoneNfcSheetFindingsTest {
     @Test fun emulationDoesNotStartWithNfcOff() {
         ui.runOnIdle { adapter.setEnabled(false) }
         suite()
-        press("Phone HCE Tag & HF Reader Probe")
+        press("Use this phone as a tag")
         ui.onNodeWithText("Start HCE Emulation").performScrollTo().assertIsNotEnabled()
     }
 
     @Test fun emulationDoesNotStartOnAPhoneThatCannotDoIt() {
         ui.runOnIdle { packages.setSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION, false) }
         suite()
-        press("Phone HCE Tag & HF Reader Probe")
+        press("Use this phone as a tag")
         ui.onNodeWithText("Start HCE Emulation").performScrollTo().assertIsNotEnabled()
     }
 
     @Test fun emulationIsShownEverywhereAndStopsWithOneTap() {
         suite()
-        press("Phone HCE Tag & HF Reader Probe")
+        press("Use this phone as a tag")
         press("Start HCE Emulation")
         val posted = notifications.allNotifications.single { it.actions?.any { a -> a.title == "Stop" } == true }
         // another page still says so
@@ -248,7 +248,7 @@ class PhoneNfcSheetFindingsTest {
     @Test fun aPhoneCloneCopiesTheKeysUnlessToldNotTo() {
         java.io.File(Pm3Resources.pm3Dir(ui.activity), "hf-mf-01020304-dump.bin").writeBytes(FakeClassicCard.blank(16))
         suite()
-        press("Clone MIFARE → Gen2 / CUID")
+        press("Copy a backup onto a card")
         // the list is read off the main thread
         ui.waitUntil(30_000) { exists("Continue") }
         ui.onNode(isToggleable() and hasText("Write Sector Trailers (Keys & Access Bits)", substring = true))
@@ -266,7 +266,7 @@ class PhoneNfcSheetFindingsTest {
 
     @Test fun theLinkWriterHasNothingToWriteUntilAnAddressIsTyped() {
         suite()
-        press("Write NDEF Tag (URL / Text / Wi-Fi)")
+        press("Put a link, text or Wi-Fi on a tag")
         ui.onNodeWithText("Continue").assertIsNotEnabled()
         assertFalse(exists("proxmark.org/"))
         assertFalse(exists("Finish the address."))
@@ -274,7 +274,7 @@ class PhoneNfcSheetFindingsTest {
 
     @Test fun tappingTheChosenTypeKeepsWhatWasTyped() {
         suite()
-        press("Write NDEF Tag (URL / Text / Wi-Fi)")
+        press("Put a link, text or Wi-Fi on a tag")
         press(NdefDraftKind.TEXT.label)
         ui.onNode(hasSetTextAction()).performTextReplacement("badge 42")
         press(NdefDraftKind.TEXT.label)
@@ -283,19 +283,19 @@ class PhoneNfcSheetFindingsTest {
 
     @Test fun noSheetShowsBackticks() {
         suite()
-        press("MIFARE Classic Dict Dump")
+        press("Back up a key card")
         assertFalse(exists("`"))
     }
 
     @Test fun theEmulatorSheetShowsNoBackticks() {
         suite()
-        press("Phone HCE Tag & HF Reader Probe")
+        press("Use this phone as a tag")
         assertFalse(exists("`"))
     }
 
     @Test fun afterStartingEmulationThePageSaysWhatToDo() {
         suite()
-        press("Phone HCE Tag & HF Reader Probe")
+        press("Use this phone as a tag")
         press("Start HCE Emulation")
         ui.onNodeWithText("Hold the back of this phone", substring = true).assertIsDisplayed()
     }
@@ -324,5 +324,23 @@ class PhoneNfcSheetFindingsTest {
         assertEquals("https://example.com/x", shadowOf(ui.activity).nextStartedActivity.dataString)
         press("Save to Cards")
         ui.runOnIdle { assertTrue(model.savedTags.any { it.uidOrId.replace(" ", "") == "04112233445566" }) }
+    }
+
+    @Test fun thePocketServiceIsPreferredOnlyWhileEmulatingInFront() {
+        fun preferred() = org.robolectric.shadows.ShadowCardEmulation.getPreferredService()?.className
+        val ours = PocketHceService::class.java.name
+        suite()
+        press("Use this phone as a tag")
+        press("Start HCE Emulation")
+        ui.waitForIdle()
+        assertEquals(ours, preferred())
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        assertEquals(null, preferred())
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        ui.waitForIdle()
+        assertEquals(ours, preferred())
+        ui.onNodeWithText("Stop emulating").performClick()
+        ui.waitForIdle()
+        assertEquals(null, preferred())
     }
 }

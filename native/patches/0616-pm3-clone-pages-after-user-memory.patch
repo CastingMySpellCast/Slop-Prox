@@ -1,0 +1,31 @@
+pm3-clone: the pages an Ultralight restore leaves, for NTAG203 and Ultralight C
+
+diff --git a/tools/pm3-clone.sh b/tools/pm3-clone.sh
+index e3e3737..13dcd80 100755
+--- a/tools/pm3-clone.sh
++++ b/tools/pm3-clone.sh
+@@ -483,15 +483,21 @@ while true; do
+     if [ "${ALLOW_UID_WRITE:-0}" != "1" ]; then
+       FROM=68
+     fi
+-    # lock and configuration pages at the end, by the size of the tags that have them
++    # the pages after the user memory, which restore does not write, by the size of the
++    # tags: lock and configuration pages, the NTAG203's counter, Ultralight C's keys
+     case $(((SRC_SIZE - 56) / 4)) in
+       20) CONFIG_PAGES=4 ;;
+       41|45|135|231) CONFIG_PAGES=5 ;;
++      42) CONFIG_PAGES=2 ;;
++      44) CONFIG_PAGES=4 ;;
++      48) CONFIG_PAGES=8 ;;
+       *) CONFIG_PAGES=0 ;;
+     esac
+     # with -s only the password and its answer stay unwritten
+-    if [ "${ALLOW_UID_WRITE:-0}" = "1" ] && [ "$CONFIG_PAGES" -gt 0 ]; then
+-      CONFIG_PAGES=2
++    if [ "${ALLOW_UID_WRITE:-0}" = "1" ]; then
++      case "$CONFIG_PAGES" in
++        4|5) if [ "$SRC_SIZE" -ne $((56 + 44 * 4)) ]; then CONFIG_PAGES=2; fi ;;
++      esac
+     fi
+     EXEMPT=$((TO - CONFIG_PAGES * 4))
+   else

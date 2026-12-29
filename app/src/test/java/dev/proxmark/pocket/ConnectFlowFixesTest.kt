@@ -18,6 +18,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -91,7 +93,8 @@ class ConnectFlowFixesTest {
             model.dismissPicker()
             model.showDevices()
         }
-        ui.onNodeWithText("Stop waiting").performSemanticsAction(SemanticsActions.OnClick)
+        // Home says it is waiting too; the sheet's own button is the one in the later window
+        ui.onAllNodesWithText("Stop waiting").onLast().performSemanticsAction(SemanticsActions.OnClick)
         ui.runOnIdle { assertTrue(model.listening == null) }
     }
 

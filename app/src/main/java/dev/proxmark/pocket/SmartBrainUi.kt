@@ -185,7 +185,7 @@ internal fun DumpIntelCard(
                 color = colorScheme.secondaryContainer.copy(alpha = 0.6f)
             ) {
                 Text(
-                    "Clone fit: ${intel.cloneRecommendation}",
+                    "Copying this card: ${intel.cloneRecommendation}",
                     Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                     style = typography.bodySmall,
                     fontWeight = FontWeight.Medium,

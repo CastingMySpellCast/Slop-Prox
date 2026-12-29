@@ -69,6 +69,8 @@ class VaultAction(
     val reads: Set<ClientFormat> = ClientFormat.DUMPS,
     /** Why the inputs, each valid on its own, give no command together. */
     val problem: (values: Map<String, String>) -> String? = { null },
+    /** What the chosen options put at risk, to be agreed to before writing. */
+    val risk: (values: Map<String, String>) -> String? = { null },
     private val builder: (values: Map<String, String>, newFile: (String, ByteArray) -> File) -> String?
 ) {
     /** The command line, using [newFile] for helper files the command needs (a key file, say). */
@@ -99,7 +101,9 @@ data class VaultFile(
     /** A Flipper `.rfid` credential, parsed. */
     val flipperKey: FlipperRfidCard? = null,
     /** The first block or page of a JSON dump the client cannot load, where it stops reading. */
-    val jsonStopsAt: Int? = null
+    val jsonStopsAt: Int? = null,
+    /** Those of [unknown] that the file holds as 00. */
+    val zeroFilled: Set<Int> = emptySet()
 )
 
 object VaultActions {
@@ -162,7 +166,12 @@ object VaultActions {
             val width = if (blocks) 16 else 4
             val rows = vault.unknown.map { it / width }.distinct().sorted()
             val listed = rows.take(12).joinToString() + if (rows.size > 12) " and ${rows.size - 12} more" else ""
-            val effect = if (ClientFormat.of(vault.file) != ClientFormat.JSON) {
+            val standIns = bytes != null && vault.zeroFilled.any { it < bytes.size && bytes[it] != 0.toByte() }
+            val effect = if (standIns) {
+                "The file holds stand-in values there (zeros or factory keys), and they are used as they are."
+            } else if (ClientFormat.of(vault.file) != ClientFormat.JSON ||
+                vault.jsonStopsAt == null && vault.zeroFilled.containsAll(vault.unknown)
+            ) {
                 "The client takes them as 00."
             } else if (vault.jsonStopsAt != null) {
                 "The client reads a JSON dump only up to the first of them: nothing from " +
@@ -178,6 +187,17 @@ object VaultActions {
             bytes.size >= 16 && DumpInspector.computeBcc(bytes) != bytes[4] && !hasSevenByteUid(bytes)
         ) {
             warnings += "Block 0 has a wrong BCC (UID check byte). Writing it can leave the card unreadable."
+        }
+        if (action.id in setOf("cload", "gload") && kind == DumpKind.MIFARE_CLASSIC && bytes != null) {
+            val unread = DumpInspector.unreadClassic(bytes).filter { it in vault.unknown }
+            if (unread.isNotEmpty()) {
+                warnings += "Sectors that were never read are written as zeros, access bits included. " +
+                    "Those sectors stay locked until the card is written again."
+            }
+        }
+        if (action.id == "restore" && (kind == DumpKind.HITAG2 || kind == DumpKind.HITAGS)) {
+            warnings += "Writing the password, key or configuration pages can lock a Hitag tag for good. " +
+                "Use a tag you can afford to lose unless you are sure of the dump."
         }
         if (action.writesCard && vault.identity.isGuess) {
             warnings += "Only the file size suggests this is a ${kind.label} dump."
@@ -516,7 +536,8 @@ object VaultActions {
         ) {
             return@runCatching null
         }
-        val keys = keyFileFromDump(dump.readBytes()) ?: return@runCatching null
+        val bytes = dump.readBytes()
+        val keys = keyFileFromDump(bytes, DumpInspector.unreadClassic(bytes)) ?: return@runCatching null
         val directory = dump.absoluteFile.parentFile ?: return@runCatching null
         val name = "hf-mf-${uid.uppercase(Locale.US)}-key.bin"
         val same = File(directory, name).takeIf { it.isFile && it.length() == keys.size.toLong() && it.readBytes().contentEquals(keys) }
@@ -654,6 +675,10 @@ object VaultActions {
                     "By default only user pages are written."
                 }
             ,
+                risk = {
+                    ("Writing the lock, OTP and configuration pages cannot be undone on a genuine tag. " +
+                        "Use this only on a magic tag.").takeIf { _ -> it["special"] != null }
+                },
                 problem = {
                     "Setting the password also needs \"Also write version and signature\"."
                         .takeIf { _ -> it["pwd"] != null && it["version"] == null }
@@ -759,9 +784,10 @@ object VaultActions {
         note: String? = null,
         reads: Set<ClientFormat> = ClientFormat.DUMPS,
         problem: (Map<String, String>) -> String? = { null },
+        risk: (Map<String, String>) -> String? = { null },
         command: (Map<String, String>) -> String?
     ) = VaultAction(
-        id, label, writesCard = true, inputs = inputs, note = note, reads = reads, problem = problem
+        id, label, writesCard = true, inputs = inputs, note = note, reads = reads, problem = problem, risk = risk
     ) { values, _ ->
         flags(inputs, values)?.let(command)
     }
