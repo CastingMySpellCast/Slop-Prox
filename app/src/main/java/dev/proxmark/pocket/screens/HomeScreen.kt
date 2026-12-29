@@ -17,6 +17,7 @@ import dev.proxmark.pocket.GuidedWorkflowSection
 import dev.proxmark.pocket.Page
 import dev.proxmark.pocket.PendingWrite
 import dev.proxmark.pocket.PickerTab
+import dev.proxmark.pocket.rememberPendingStep
 import dev.proxmark.pocket.nfc.PhoneNfcTask
 import dev.proxmark.pocket.ui.*
 
@@ -24,7 +25,8 @@ import dev.proxmark.pocket.ui.*
 @Composable
 fun HomeScreen(app: AppScope) {
     val model = app.model
-    var pendingWrite by remember { mutableStateOf<PendingWrite?>(null) }
+    val steps = remember(model.workflow, model.connected) { model.workflow.nextSteps(model.connected) }
+    var pendingStep by rememberPendingStep(steps)
     Body {
         if (model.showModel) ViewerLauncher({ app.open(Page.VIEWER) }, enabled = model.canOpen(Page.VIEWER), hide = {
             model.showModelOnHome(false)
@@ -36,17 +38,8 @@ fun HomeScreen(app: AppScope) {
             model = model,
             connect = app.connect,
             onRunStep = { step ->
-                if (step.isDestructive) {
-                    pendingWrite = PendingWrite(
-                        title = step.title,
-                        command = step.command,
-                        placementPrompt = step.placementPrompt,
-                        switchToTerminal = false,
-                        guidedStep = step
-                    )
-                } else {
-                    model.executeGuidedStep(step, switchToTerminal = false)
-                }
+                if (step.isDestructive) pendingStep = step
+                else model.executeGuidedStep(step, switchToTerminal = false)
             },
             onEditStep = { command ->
                 model.terminalInput = command
@@ -56,7 +49,12 @@ fun HomeScreen(app: AppScope) {
             showConnectHint = false
         )
     }
-    pendingWrite?.let { pending -> ConfirmWriteDialog(pending, model) { pendingWrite = null } }
+    pendingStep?.let { step ->
+        ConfirmWriteDialog(
+            PendingWrite(step.title, step.command, step.placementPrompt, switchToTerminal = false, guidedStep = step),
+            model
+        ) { pendingStep = null }
+    }
 }
 
 @Composable

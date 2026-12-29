@@ -18,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -32,6 +33,7 @@ import dev.proxmark.pocket.tools.DetectedTag
 import dev.proxmark.pocket.tools.NextStepAction
 import dev.proxmark.pocket.tools.SavedTag
 import dev.proxmark.pocket.tools.TagFamily
+import dev.proxmark.pocket.tools.TagParser
 import dev.proxmark.pocket.ui.Confirm
 import dev.proxmark.pocket.screens.cramped
 
@@ -47,7 +49,8 @@ internal fun GuidedWorkflowSection(
     val workflow = model.workflow
     val tag = workflow.detectedTag
     val steps = remember(workflow, model.connected) { workflow.nextSteps(model.connected) }
-    var savingTag by remember { mutableStateOf(false) }
+    var savingTag by rememberSaveable { mutableStateOf(false) }
+    var traceNotice by remember(model.waveformSamples) { mutableStateOf<String?>(null) }
     var keySyncNotice by remember(workflow.lastDumpFile, workflow.lastKeyFile) { mutableStateOf<String?>(null) }
 
     if (!model.connected && showConnectHint) {
@@ -63,7 +66,7 @@ internal fun GuidedWorkflowSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Connect a Proxmark for dual-band HF+LF attacks, or use Phone NFC below.",
+                    "Connect a Proxmark for LF cards and key recovery, or use Phone NFC below.",
                     Modifier.weight(1f),
                     style = typography.bodySmall,
                     color = colorScheme.onSecondaryContainer
@@ -187,11 +190,12 @@ internal fun GuidedWorkflowSection(
             samples = model.waveformSamples,
             demodBits = model.waveformDemodBits,
             onRefresh = { model.refreshWaveform(autoShow = true) },
-            onSaveWave = { model.saveWaveformToVault() },
+            onSaveWave = { traceNotice = savedTraceNotice(model.saveWaveformToVault()) },
             onDismiss = { model.showWaveformPlot = false },
             plot = model.controller.plotGraph,
             onOpenPlot = { model.controller.plot.open() }
         )
+        traceNotice?.let { Text(it, style = typography.bodySmall, color = colorScheme.primary) }
     }
     if (model.showTraceTimeline && model.traceFrames.isNotEmpty()) {
         Spacer(Modifier.height(10.dp))
@@ -211,14 +215,7 @@ internal fun GuidedWorkflowSection(
             dumpFile = workflow.lastDumpFile,
             keyFile = workflow.lastKeyFile,
             keySyncNotice = keySyncNotice,
-            onSyncKeys = {
-                val added = model.syncWorkflowRecoveredKeys()
-                keySyncNotice = if (added > 0) {
-                    "Synced $added new key(s) → custom_keys.dic"
-                } else {
-                    "All recovered keys already in custom_keys.dic"
-                }
-            },
+            onSyncKeys = { keySyncNotice = model.syncWorkflowKeysNotice() },
             onSave = { savingTag = true },
             onClear = model::clearWorkflowTag
         )
@@ -262,7 +259,9 @@ internal fun GuidedWorkflowSection(
             color = colorScheme.secondaryContainer.copy(alpha = 0.7f)
         ) {
             Text(
-                "Remembered LF credential: ${rememberedLf.title} (${rememberedLf.summaryBadge}). Swap to a blank T5577 and tap T5577 for 1-tap cloning.",
+                "Remembered LF credential: ${rememberedLf.title} (${rememberedLf.summaryBadge}). " +
+                    if (rememberedLf.cloneTarget == "T5577") "Swap to a blank T5577 and tap T5577 for 1-tap cloning."
+                    else otherBlankNeeded(rememberedLf),
                 Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 style = typography.bodySmall,
                 color = colorScheme.onSecondaryContainer
@@ -304,6 +303,7 @@ internal fun GuidedWorkflowSection(
                 GuidedStepCard(
                     step = step,
                     busy = model.busy,
+                    needsReader = step.needsReader && !model.connected,
                     onRun = { onRunStep(step) },
                     onEdit = { onEditStep(step.command) }
                 )
@@ -430,8 +430,8 @@ internal fun SaveTagDialog(
     onDismiss: () -> Unit,
     onSave: (label: String, notes: String) -> Unit
 ) {
-    var label by remember(defaultLabel) { mutableStateOf(defaultLabel) }
-    var notes by remember { mutableStateOf("") }
+    var label by rememberSaveable(defaultLabel) { mutableStateOf(defaultLabel) }
+    var notes by rememberSaveable { mutableStateOf("") }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -517,10 +517,12 @@ private fun DetectedTagBanner(
                     )
                 }
                 Spacer(Modifier.weight(1f))
-                TextButton(
-                    onClick = onSave,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                ) { Text("Save to Wallet", fontSize = 12.sp) }
+                if (tag.uidOrId != TagParser.T55XX_UNREAD) {
+                    TextButton(
+                        onClick = onSave,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) { Text("Save to Wallet", fontSize = 12.sp) }
+                }
                 TextButton(
                     onClick = onClear,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
@@ -718,13 +720,15 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 private fun GuidedStepCard(
     step: NextStepAction,
     busy: Boolean,
+    needsReader: Boolean,
     onRun: () -> Unit,
     onEdit: () -> Unit
 ) {
+    val enabled = !busy && !needsReader
     val border = if (step.isPrimary) BorderStroke(1.5.dp, colorScheme.primary.copy(alpha = 0.55f)) else null
     Surface(
-        onClick = { if (!busy) onRun() },
-        enabled = !busy,
+        onClick = { if (enabled) onRun() },
+        enabled = enabled,
         shape = RoundedCornerShape(20.dp),
         color = colorScheme.surfaceContainerLowest,
         border = border,
@@ -791,7 +795,10 @@ private fun GuidedStepCard(
                     color = colorScheme.onSurfaceVariant
                 )
             }
-            if (step.isPrimary) {
+            if (needsReader) {
+                Text("Needs a Proxmark reader.", Modifier.padding(top = 6.dp), style = typography.labelMedium,
+                    color = colorScheme.error)
+            } else if (step.isPrimary) {
                 Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = onRun,
@@ -919,17 +926,21 @@ private fun GuidedLiveConsole(model: PocketModel) {
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(
-                        onClick = model::sendTerminalEnter,
-                        colors = ButtonDefaults.textButtonColors(contentColor = extras.terminalAccent),
-                        contentPadding = PaddingValues(horizontal = 8.dp)
-                    ) { Text("Send Enter", fontSize = 12.sp) }
+                    if (model.inputPrompt != null || model.takesText) {
+                        TextButton(
+                            onClick = model::sendTerminalEnter,
+                            colors = ButtonDefaults.textButtonColors(contentColor = extras.terminalAccent),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) { Text("Send Enter", fontSize = 12.sp) }
+                    }
+                    val armed = forceResetArmed(model.cancelRequested)
                     if (model.cancelRequested) {
                         TextButton(
                             onClick = model::forceDisconnect,
+                            enabled = armed,
                             colors = ButtonDefaults.textButtonColors(contentColor = colorScheme.error),
                             contentPadding = PaddingValues(horizontal = 8.dp)
-                        ) { Text("Force Reset", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        ) { Text(if (armed) "Force Reset" else "Stopping…", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                     } else {
                         TextButton(
                             onClick = model::cancel,
@@ -965,3 +976,7 @@ private fun GuidedLiveConsole(model: PocketModel) {
         }
     }
 }
+
+/** For a credential a T5577 cannot hold. */
+internal fun otherBlankNeeded(tag: DetectedTag) =
+    "Copying it needs a ${tag.cloneTarget.replace("Hitag2", "Hitag 2")} blank, not a T5577."

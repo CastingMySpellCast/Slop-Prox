@@ -6,16 +6,20 @@ import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.proxmark.pocket.tools.NextStepAction
 import dev.proxmark.pocket.tools.VerifyOutcome
 import dev.proxmark.pocket.tools.VerifyResult
 import dev.proxmark.pocket.tools.WorkflowContext
 import dev.proxmark.pocket.ui.Confirm
 import dev.proxmark.pocket.ui.Corner
+import java.io.File
+import kotlinx.coroutines.delay
 
 /** What the last scan or check found that the card and its steps do not say by themselves. */
 @Composable
@@ -65,3 +69,40 @@ internal fun ConfirmDisconnect(model: PocketModel, dismiss: () -> Unit) {
         model.disconnect()
     }
 }
+
+/**
+ * True a moment after Stop was tapped. Force Reset takes Stop's place and drops the connection,
+ * so it must not answer the second tap of someone who tapped Stop twice.
+ */
+@Composable
+internal fun forceResetArmed(cancelRequested: Boolean): Boolean {
+    var armed by remember { mutableStateOf(false) }
+    LaunchedEffect(cancelRequested) {
+        armed = false
+        if (cancelRequested) {
+            delay(FORCE_RESET_DELAY_MS)
+            armed = true
+        }
+    }
+    return armed && cancelRequested
+}
+
+private const val FORCE_RESET_DELAY_MS = 2_000L
+
+/** The step to confirm, kept across a rotation by its id and command: it is dropped if no longer offered. */
+@Composable
+internal fun rememberPendingStep(steps: List<NextStepAction>): MutableState<NextStepAction?> {
+    val key = rememberSaveable { mutableStateOf<String?>(null) }
+    fun keyOf(step: NextStepAction) = "${step.id}\n${step.command}"
+    return object : MutableState<NextStepAction?> {
+        override var value: NextStepAction?
+            get() = steps.firstOrNull { keyOf(it) == key.value }
+            set(step) { key.value = step?.let(::keyOf) }
+        override fun component1() = value
+        override fun component2(): (NextStepAction?) -> Unit = { value = it }
+    }
+}
+
+/** Where a saved trace went, under the plot it was saved from. */
+internal fun savedTraceNotice(file: File?): String =
+    if (file != null) "Saved to Dumps and keys: ${file.name}" else "Could not save the trace."

@@ -804,6 +804,26 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         return totalAdded
     }
 
+    /** Copies the card's keys into `custom_keys.dic` and says what that came to. */
+    fun syncWorkflowKeysNotice(): String {
+        val files = listOfNotNull(workflow.lastKeyFile, workflow.lastDumpFile).map(::vaultPath).filter { it.isFile }
+        var found = 0
+        var added = 0
+        for (file in files) {
+            runCatching {
+                found += DumpInterop.extractKeysFromFile(file).size
+                added += cardVault().addKeysFrom(file)
+            }.onFailure { return "Could not save the keys of ${file.name}: ${it.message}" }
+        }
+        resourcesDirty = true
+        refreshResourcesState(force = true)
+        return when {
+            added > 0 -> "Added $added key(s) to custom_keys.dic"
+            found > 0 -> "These keys are already in custom_keys.dic"
+            else -> "No keys were found in this card's files"
+        }
+    }
+
     fun deleteWorkspaceEntry(entry: WorkspaceEntry) {
         viewModelScope.launch(Dispatchers.IO) {
             val deleted = runCatching { cardVault().delete(entry.file) }.getOrDefault(false)
