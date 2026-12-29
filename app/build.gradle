@@ -176,6 +176,8 @@ android {
         unitTests {
             includeAndroidResources = true
             all {
+                // CI logs then show why a test failed, not only where
+                testLogging { exceptionFormat = 'full' }
                 systemProperty 'pm3.host', pm3HostOut.asFile.absolutePath
                 systemProperty 'pm3.repository', rootProject.projectDir.absolutePath
                 // -Pscreens=build/screens saves a picture of every screen.

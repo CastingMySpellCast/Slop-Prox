@@ -4,6 +4,7 @@ import android.content.Intent
 import android.hardware.usb.UsbManager
 import android.net.Uri
 import android.os.Bundle
+import org.junit.Rule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -17,6 +18,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ManifestEntryTest {
+    @get:Rule(order = -2) val freshViewModels = FreshViewModels()
     private val MainActivity.model get() = androidx.lifecycle.ViewModelProvider(this)[PocketModel::class.java]
 
     @Test fun anAttachIntentWithSomethingElseAsTheDeviceIsIgnored() {

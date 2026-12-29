@@ -57,6 +57,7 @@ import org.robolectric.shadows.ShadowDialog
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class UiTest {
+    @get:Rule(order = -2) val freshViewModels = FreshViewModels()
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
     private fun screen(name: String) = save(name) { ui.activity.window.decorView }

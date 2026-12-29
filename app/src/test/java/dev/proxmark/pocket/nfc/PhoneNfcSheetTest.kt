@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
+import dev.proxmark.pocket.FreshViewModels
 import dev.proxmark.pocket.MainActivity
 import dev.proxmark.pocket.PhoneNfcScanResult
 import dev.proxmark.pocket.PhoneNfcScanner
@@ -39,6 +40,7 @@ import org.robolectric.shadows.ShadowNfcAdapter
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PhoneNfcSheetTest {
+    @get:Rule(order = -2) val freshViewModels = FreshViewModels()
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
     private val model get() = ViewModelProvider(ui.activity)[PocketModel::class.java]

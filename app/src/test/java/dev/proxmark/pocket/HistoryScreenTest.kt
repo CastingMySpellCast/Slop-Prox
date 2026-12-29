@@ -25,6 +25,7 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class HistoryScreenTest {
+    @get:Rule(order = -2) val freshViewModels = FreshViewModels()
     private val ui = createAndroidComposeRule<MainActivity>()
 
     private fun link(n: Int, samples: List<Int>) =

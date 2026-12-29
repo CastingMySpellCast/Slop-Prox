@@ -56,6 +56,7 @@ import org.robolectric.shadow.api.Shadow
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PocketTest {
+    @get:Rule(order = -2) val freshViewModels = FreshViewModels()
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
     @Before fun resetTestState() {
