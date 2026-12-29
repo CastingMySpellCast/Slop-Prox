@@ -122,8 +122,6 @@ object Iso15693Ops {
                     break
                 }
             }
-            if (blocks.size == MAX_BLOCKS) reachedEnd = true
-
             // Lock status of each block, where the tag offers it.
             var first = 0
             while (first < blocks.size) {

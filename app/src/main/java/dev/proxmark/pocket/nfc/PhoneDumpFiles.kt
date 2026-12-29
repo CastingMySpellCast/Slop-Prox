@@ -33,7 +33,9 @@ object PhoneDumpFiles {
         } else {
             val card = buildMap {
                 if (uidCompact.isNotBlank()) put("UID", uidTag(uidCompact))
-                atqaHex?.filter { !it.isWhitespace() }?.takeIf { it.length == 4 }?.let { put("ATQA", it) }
+                // The phone shows ATQA high byte first; the client's files hold it as the card sends it.
+                atqaHex?.filter { !it.isWhitespace() }?.takeIf { it.length == 4 }
+                    ?.let { put("ATQA", it.substring(2) + it.substring(0, 2)) }
                 sakHex?.filter { !it.isWhitespace() }?.takeIf { it.length == 2 }?.let { put("SAK", it) }
             }
             // A .bin cannot say which bytes were not read; the client stops loading this JSON at them.
