@@ -174,6 +174,23 @@ def _host_python_pin():
     return (name, sha, ["https://github.com/astral-sh/python-build-standalone/releases/download/20250409/" + name])
 
 
+# to edit the prebuilt libpython, a tool of this computer that is not shipped
+_HOST_PATCHELF = {
+    ("Linux", "x86_64"): (
+        "b3/d8/b261671a4064a145ae8129c5585ac79d121d852055043d03b66ee0aa4653/patchelf-0.19.3.0-py3-none-"
+        "manylinux1_x86_64.manylinux_2_5_x86_64.musllinux_1_1_x86_64.whl",
+        "1668a30fcc414debbb1604cd0a361b2f28a33a0ff6e74a74bc71766ee746e21f"),
+    ("Linux", "aarch64"): (
+        "3e/11/ae611ffc3ccf14bdf4baf5b22ddb853617376fe5aff132fa388bde06aad9/patchelf-0.19.3.0-py3-none-"
+        "manylinux2014_aarch64.manylinux_2_17_aarch64.musllinux_1_1_aarch64.whl",
+        "3c1cde40c0c5769415c29bcb510c6e529a061f4e11c91d4d74c367bf566d1d0c"),
+    **dict.fromkeys([("Darwin", "x86_64"), ("Darwin", "arm64")], (
+        "c3/6d/336e4a458bcd9465e185ad3c78d517af50a6d493561d636603571920cae7/patchelf-0.19.3.0-py3-none-"
+        "macosx_10_9_universal2.whl",
+        "2629e5caaba09fae3b577603c1729e56fe191382a8563dfa916b40167ca63045")),
+}
+
+
 # compiles every .py of the zips it is given, run by CPython 3.11
 _COMPILE_CHECK = """
 import sys, warnings, zipfile
@@ -1017,6 +1034,27 @@ class Builder:
 
     # ----------------------------------------------------------------- jniLibs
 
+    def patchelf(self):
+        entry = _HOST_PATCHELF.get((platform.system(), platform.machine()))
+        if entry is None:
+            raise SystemExit("no pinned patchelf for this computer")
+        path, sha = entry
+        root = self.work / "patchelf"
+        self.unpack((path.rsplit("/", 1)[1], sha, [_PYPI + path]), root)
+        binary = next(root.glob("*.data/scripts/patchelf"))
+        binary.chmod(0o755)
+        return binary
+
+    def name_python(self, library):
+        """Chaquopy's libpython has no SONAME, so Android's linker does not count it as loaded
+        when an extension module needs it.  It was found through LD_LIBRARY_PATH, which ARM
+        translation ignores.  The libraries the modules need are loaded with it, for the same
+        reason."""
+        needed = [arg for name in ("libcrypto_python.so", "libssl_python.so", "libsqlite3_python.so")
+                  for arg in ("--add-needed", name)]
+        self.run([self.patchelf(), "--page-size", "16384", "--set-soname", library.name,
+                  "--set-rpath", "$ORIGIN", *needed, library], "patchelf")
+
     def jni_libs(self, abi, keys):
         destination = self.out / "jniLibs" / abi
         python = self.work / abi / "python/jniLibs" / abi
@@ -1042,6 +1080,7 @@ class Builder:
                          f"{abi}-jnilibs")
             for name in libraries:
                 shutil.copy2(python / name, destination / name)
+            self.name_python(destination / f"libpython{PYTHON_TAG}.so")
 
         self.step(f"{abi}-jnilibs", keys, [destination / n for n in [*binaries, *libraries]], assemble)
 
