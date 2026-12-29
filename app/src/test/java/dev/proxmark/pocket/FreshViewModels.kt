@@ -13,9 +13,13 @@ import org.junit.rules.ExternalResource
  * command behind it, then waits for it forever. A phone does neither.
  */
 class FreshViewModels : ExternalResource() {
-    override fun before() {
-        ViewModelProvider.AndroidViewModelFactory::class.java.getDeclaredField("_instance")
-            .apply { isAccessible = true }
-            .set(null, null)
+    override fun before() = forget()
+
+    companion object {
+        fun forget() {
+            ViewModelProvider.AndroidViewModelFactory::class.java.getDeclaredField("_instance")
+                .apply { isAccessible = true }
+                .set(null, null)
+        }
     }
 }
