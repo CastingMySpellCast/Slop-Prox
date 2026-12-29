@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import dev.proxmark.pocket.nfc.PhoneNfcTask
 import dev.proxmark.pocket.nfc.PocketHceEngine
 import dev.proxmark.pocket.terminal.AnsiParser
+import dev.proxmark.pocket.tools.TagFrequency
 import dev.proxmark.pocket.tools.DetectedTag
 import dev.proxmark.pocket.tools.NextStepAction
 import dev.proxmark.pocket.tools.SavedTag
@@ -336,8 +337,12 @@ internal fun FieldModeScreen(
     }
 
     if (savingTag && tag != null) {
+        val earlier = model.savedEntry(tag.family, tag.uidOrId)
         SaveTagDialog(
-            defaultLabel = "${tag.title} (${tag.uidOrId})",
+            defaultLabel = earlier?.label ?: "${tag.title} (${tag.uidOrId})",
+            defaultNotes = earlier?.notes.orEmpty(),
+            // a fob is copied from its ID alone
+            idOnly = tag.frequency != TagFrequency.HF_13_56 && tag.cloneCommand != null,
             hasFiles = workflow.lastDumpFile != null || workflow.lastKeyFile != null,
             onDismiss = { savingTag = false },
             onSave = { label, notes ->

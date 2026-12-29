@@ -1994,10 +1994,14 @@ class SessionController(
                         liveTune = liveTune?.copy(active = false)
                     }
                     verdict?.let { said ->
-                        val line = "\u001B[${if (said.ok) 32 else 31}m[${if (said.ok) "+" else "!"}] ${said.message}\u001B[0m\n"
+                        // only the check step compares what is read with what was written
+                        val message = if (said.unchecked && workflow.expected != null) {
+                            "Sent to the card. Check it with Verify Written Tag."
+                        } else said.message
+                        val line = "\u001B[${if (said.ok) 32 else 31}m[${if (said.ok) "+" else "!"}] $message\u001B[0m\n"
                         appendNotice(line)
                         appendGuidedOutput(line)
-                        onOutcome?.invoke(said.message)
+                        onOutcome?.invoke(message)
                     }
                     val fullOut = combinedOutput.toString()
                     val lowerLast = lastSubCmd.lowercase()

@@ -53,6 +53,8 @@ A Proxmark5 scan, which dumps on its own, does not take over the dump of another
 (`writtenSinceDump`) a dump with the same ID may be the copy, so only a confirmed read of that ID takes
 its place. The IDs written from or over are kept in the preferences (`written_card_ids`), so this holds
 after a restart once the saved card is loaded again. A part read by phone never replaces a whole one.
+Every `script run` counts as a write unless `TagWorkflowEngine` knows the script writes no HF card
+(`scriptsThatWriteNoCard` and a few name prefixes). Add a new read-only upstream script there.
 
 ## Before the next release
 

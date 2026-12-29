@@ -194,12 +194,22 @@ class WorkflowSafetyTest {
         for (command in listOf("hf mf restore --1k -f a", "hf mf cload -f a", "hf mf gsetblk --blk 1 -d 00",
             "hf mfu setuid -u 04112233445566", "hf mf personalize -u", "script run hf_mf_format", "hf mf info; hf mf wipe",
             // typed short, scripts not named after the card, and NDEF writes
-            "hf mf wrb --blk 1", "hf mf rest -f a", "script run mfc_hammerlite", "nfc mf cwrite -d 00")) {
+            "hf mf wrb --blk 1", "hf mf rest -f a", "script run mfc_hammerlite", "nfc mf cwrite -d 00",
+            // as the Scripts page runs them, and as the client takes them shortened
+            "script run /data/user/0/app/files/luascripts/mfc_hammerlite.lua",
+            "script run /data/user/0/app/files/luascripts/hf_mf_format.lua -n 1", "sc r mfc_hammerlite",
+            "hf mf gdmsetu -u 11223344", "hf mfu otpt -p 00",
+            // one the app knows nothing about, as an imported one is
+            "script run /data/user/0/app/files/.proxmark3/cmdscripts/clone_badge.cmd")) {
             assertTrue(command, TagWorkflowEngine.mayChangeCard(command))
         }
         for (command in listOf("hf mf info", "hf search", "auto", "hf mf autopwn", "lf t55xx write -b 1 -d 00",
             "script run lf_em4x05_dump", "hf mf restore -h", "hf mf rdbl --blk 0", "hf mf gview", "hf 15 rdbl --blk 0",
-            "script run data_mf_bin2eml")) {
+            "script run data_mf_bin2eml",
+            "script run /data/user/0/app/files/luascripts/data_mf_bin2eml.lua -i a",
+            "script run /data/user/0/app/files/luascripts/lf_t55xx_reset.lua", "script run fm11rf08s_full",
+            "script run /data/user/0/app/files/luascripts/hf_mf_dump_luxeo.lua", "sc r lf_em4x05_dump",
+            "script run /data/user/0/app/files/pyscripts/read_t-union.py", "hf mf mad", "hf mf chk", "hf mfu info")) {
             assertFalse(command, TagWorkflowEngine.mayChangeCard(command))
         }
     }

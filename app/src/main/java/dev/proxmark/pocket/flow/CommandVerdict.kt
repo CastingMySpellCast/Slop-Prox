@@ -1,7 +1,8 @@
 package dev.proxmark.pocket.flow
 
 /** What a command did, in one sentence, for someone who does not read the client's output. */
-data class Verdict(val message: String, val ok: Boolean)
+/** [unchecked]: the client sent the write and cannot say whether the card took it. */
+data class Verdict(val message: String, val ok: Boolean, val unchecked: Boolean = false)
 
 object CommandVerdict {
     private val colors = Regex("\u001B\\[[0-9;]*[A-Za-z]")
@@ -84,7 +85,7 @@ object CommandVerdict {
                 false
             )
             "( ok )" in plain -> Verdict("Written.", true)
-            "Done!" in plain -> Verdict("Sent to the card. Scan it to check the result.", true)
+            "Done!" in plain -> Verdict("Sent to the card. Scan it to check the result.", true, unchecked = true)
             else -> null
         }
     }

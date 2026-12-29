@@ -1208,10 +1208,22 @@ internal object TagParser {
         writeCommands.any { lowerCmd == it || lowerCmd.startsWith("$it ") } ||
             (lowerCmd.startsWith("lf ") && lowerCmd.split(' ').contains("clone"))
 
-    /** Whether [lowerCmd] may be one of these typed short: the client takes any unambiguous start of a word. */
+    // more that write, looked for only to catch them typed short
+    private val otherWrites = listOf(
+        "hf mf encodehid", "hf mf gchpwd", "hf mf gdmload", "hf mf gdmsetcfg", "hf mf gdmsethidblk",
+        "hf mf gdmsetsig", "hf mf gdmsetuid", "hf mf gdmwipe", "hf mf gen3freeze", "hf mf madwrite",
+        "hf mf ndefformat", "hf mf ndefwrite", "hf mf personalize", "hf mf setmod", "hf mf value",
+        "hf mfu countertear", "hf mfu incr", "hf mfu ndefformat", "hf mfu ndefwrite", "hf mfu otptear",
+        "hf mfu setkey", "hf mfu tamper", "nfc mf cformat", "nfc mf cwrite", "nfc type2 format", "nfc type2 write",
+        "nfc type4a format", "nfc type4a write"
+    )
+
+    /** Whether [lowerCmd] may be a write typed short: the client takes any unambiguous start of a word. */
     fun mayBeShortWrite(lowerCmd: String): Boolean {
         val words = lowerCmd.split(' ').filter { it.isNotEmpty() }
-        return writeCommands.any { command ->
+        // `mad` reads: the client takes a whole name before the start of `madwrite`
+        if (words.take(3) == listOf("hf", "mf", "mad")) return false
+        return (writeCommands + otherWrites).any { command ->
             val named = command.split(' ')
             words.size >= named.size && named.indices.all { named[it].startsWith(words[it]) }
         }

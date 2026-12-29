@@ -15,8 +15,10 @@ import dev.proxmark.pocket.nativebridge.Pm3Observer
 import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nativebridge.Pm3Result
 import dev.proxmark.pocket.nativebridge.Pm3SessionManager
+import dev.proxmark.pocket.tools.DetectedTag
 import dev.proxmark.pocket.tools.HfDumpArtifact
 import dev.proxmark.pocket.tools.TagFamily
+import dev.proxmark.pocket.tools.TagFrequency
 import dev.proxmark.pocket.tools.TagWorkflowEngine
 import dev.proxmark.pocket.tools.WorkflowContext
 import java.io.File
@@ -111,6 +113,22 @@ class CommandOutcomeTest {
         await("auto") { !controller.busy }
         assertFalse(controller.showWaveformPlot)
         assertFalse(controller.plot.isOpen)
+    }
+
+    // the step that compares the read with what was written is the one to point at
+    @Test
+    fun aCopyTheClientCannotCheckPointsAtTheStepThatDoes() {
+        val fob = DetectedTag(
+            TagFamily.EM410X, TagFrequency.LF_125, "EM410x", "ID 0F0368568B", "0F0368568B",
+            cloneCommand = "lf em 410x clone --id 0F0368568B", readCommand = "lf em 410x reader"
+        )
+        controller.workflow = WorkflowContext(detectedTag = fob, lastCloneableLfTag = fob)
+        run("lf em 410x clone --id 0F0368568B", "[+] Done!\n")
+        assertTrue(controller.output, "Check it with Verify Written Tag" in controller.output)
+        // a write the app knows nothing about has no such step
+        controller.workflow = WorkflowContext()
+        run("lf em 410x clone --id 1111111111", "[+] Done!\n")
+        assertTrue(controller.output, "Scan it to check the result" in controller.output)
     }
 
     private fun savedCardOnScreen(): WorkflowContext {

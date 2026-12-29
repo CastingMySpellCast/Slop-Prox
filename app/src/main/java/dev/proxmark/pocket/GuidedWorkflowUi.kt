@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.proxmark.pocket.tools.TagFrequency
 import dev.proxmark.pocket.tools.DetectedTag
 import dev.proxmark.pocket.tools.NextStepAction
 import dev.proxmark.pocket.tools.SavedTag
@@ -350,8 +351,12 @@ internal fun GuidedWorkflowSection(
     }
 
     if (savingTag && tag != null) {
+        val earlier = model.savedEntry(tag.family, tag.uidOrId)
         SaveTagDialog(
-            defaultLabel = "${tag.title} (${tag.uidOrId})",
+            defaultLabel = earlier?.label ?: "${tag.title} (${tag.uidOrId})",
+            defaultNotes = earlier?.notes.orEmpty(),
+            // a fob is copied from its ID alone
+            idOnly = tag.frequency != TagFrequency.HF_13_56 && tag.cloneCommand != null,
             hasFiles = workflow.lastDumpFile != null || workflow.lastKeyFile != null,
             onDismiss = { savingTag = false },
             onSave = { label, notes ->
@@ -447,12 +452,14 @@ internal fun SavedTagWalletSection(
 @Composable
 internal fun SaveTagDialog(
     defaultLabel: String,
+    defaultNotes: String,
+    idOnly: Boolean,
     hasFiles: Boolean,
     onDismiss: () -> Unit,
     onSave: (label: String, notes: String) -> Unit
 ) {
     var label by rememberSaveable(defaultLabel) { mutableStateOf(defaultLabel) }
-    var notes by rememberSaveable { mutableStateOf("") }
+    var notes by rememberSaveable(defaultNotes) { mutableStateOf(defaultNotes) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -466,9 +473,13 @@ internal fun SaveTagDialog(
         ) {
             Text("Save to Tag Wallet", style = typography.headlineSmall)
             Text(
-                if (hasFiles) "Keeps this card’s ID, its copy and emulate commands, and its dump and key files."
-                else "Keeps this card’s ID and its copy and emulate commands. No dump or key file yet: read the " +
-                    "card first and save again to keep its contents too.",
+                when {
+                    hasFiles -> "Keeps this card’s ID, its copy and emulate commands, and its dump and key files."
+                    idOnly -> "Keeps this fob’s ID and its copy and emulate commands. The ID is all a copy needs, " +
+                        "so there is nothing more to read."
+                    else -> "Keeps this card’s ID and its copy and emulate commands. No dump or key file yet: read " +
+                        "the card first and save again to keep its contents too."
+                },
                 style = typography.bodySmall,
                 color = colorScheme.onSurfaceVariant
             )

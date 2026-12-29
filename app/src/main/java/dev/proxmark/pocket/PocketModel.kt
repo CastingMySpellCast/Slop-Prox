@@ -27,6 +27,7 @@ import dev.proxmark.pocket.terminal.Completion
 import dev.proxmark.pocket.terminal.TerminalLine
 import dev.proxmark.pocket.terminal.TerminalMacro
 import dev.proxmark.pocket.terminal.TerminalMacroStore
+import dev.proxmark.pocket.tools.TagFamily
 import dev.proxmark.pocket.tools.DumpDocument
 import dev.proxmark.pocket.tools.DumpInspector
 import dev.proxmark.pocket.tools.DumpInterop
@@ -680,12 +681,17 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 val askedUid = (task as? dev.proxmark.pocket.nfc.PhoneNfcTask.DumpMifareClassic)?.askedUid
                     ?: (task as? dev.proxmark.pocket.nfc.PhoneNfcTask.DumpNtagUltralight)?.askedUid
                 val asked = askedUid != null && sameCardId(askedUid, scan.uidHex)
-                nextWf = TagWorkflowEngine.adoptPhoneDump(
+                val resumed = (task as? dev.proxmark.pocket.nfc.PhoneNfcTask.DumpMifareClassic)?.resumeState?.uidCompact
+                // the person set out to finish the saved card's read, and held another card to the phone
+                val mixedUp = resumed != null && !sameCardId(resumed, scan.uidHex) &&
+                    nextWf.lastHfDump?.let { sameCardId(it.uidOrId, resumed) } == true
+                if (!mixedUp) nextWf = TagWorkflowEngine.adoptPhoneDump(
                     nextWf, f.name, result.savedKeyFile?.name, ev1 = f.length() == 1152L, asked = asked
                 )
                 val kept = nextWf.lastHfDump
                 if (nextWf.lastDumpFile != f.name && kept != null) {
-                    val why = if ("-partial" in f.name) "Only part of this card was read"
+                    val why = if (mixedUp) "This is not the card being resumed"
+                        else if ("-partial" in f.name) "Only part of this card was read"
                         else "This may be your copy"
                     note = "$why, so the card to copy is still the dump of ${kept.title} " +
                         "(UID ${kept.uidOrId}) read before. The new one is in the vault."
@@ -1014,6 +1020,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun importWorkspaceFile(picked: String, bytes: ByteArray): File? {
         val asKeys = importingKeys && picked.substringAfterLast('.', "").lowercase() in setOf("", "txt", "keys", "lst") &&
             String(bytes, Charsets.ISO_8859_1).lineSequence().any { KeyDictionaryStore.normalizeKey(it.substringBefore('#')) != null }
+        val forKeys = importingKeys
         importingKeys = false
         val name = if (asKeys) picked.substringBeforeLast('.') + ".dic" else picked
         val safeName = CardVault.safeName(name, "imported.bin")
@@ -1026,7 +1033,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             cardVault().import(folder, name, bytes)
         }
             .onSuccess { saved ->
-                if (saved.name != safeName) vaultNotice = "$safeName already exists, so the import is ${saved.name}."
+                if (forKeys && !saved.name.endsWith(".dic", ignoreCase = true)) {
+                    vaultNotice = "${saved.name} was not added as a key list, so it is under Workspace Files. " +
+                        "A key list is a .dic, .txt, .keys or .lst file with one key per line."
+                } else if (saved.name != safeName) vaultNotice = "$safeName already exists, so the import is ${saved.name}."
                 else if (folder != workspacePath) vaultNotice = "${saved.name} is now under Key Dictionaries."
                 else vaultNotice = "Imported ${saved.name}."
                 resourcesDirty = true
@@ -1042,7 +1052,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     private fun cardVault() = CardVault(Pm3Resources.pm3Dir(getApplication()))
 
-    fun saveCurrentTagToWallet(label: String, notes: String = ""): SavedTag? =
+    /** [notes] as the save sheet has them, empty included; null keeps what the card was saved with. */
+    fun saveCurrentTagToWallet(label: String, notes: String? = null): SavedTag? =
         saveToWallet(workflow, label, notes)
 
     /**
@@ -1057,17 +1068,22 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 "hf 14a info",
                 PhoneNfcScanner.toSyntheticScanOutput(scan.copy(ndefPreview = null))
             )
-        return saveToWallet(from, label, "")
+        val named = from.detectedTag?.let { savedEntry(it.family, it.uidOrId) }?.label
+        return saveToWallet(from, named ?: label, null)
     }
 
-    private fun saveToWallet(from: WorkflowContext, label: String, notes: String): SavedTag? {
-        val now = SavedTag.fromWorkflow(from, label, notes, demo = demo) ?: return null
+    /** The wallet's entry for a card, which saving it again updates. */
+    fun savedEntry(family: TagFamily, uid: String): SavedTag? =
+        visibleSavedTags.firstOrNull { it.family == family && it.uidOrId.equals(uid, ignoreCase = true) }
+
+    private fun saveToWallet(from: WorkflowContext, label: String, notes: String?): SavedTag? {
+        val now = SavedTag.fromWorkflow(from, label, notes.orEmpty(), demo = demo) ?: return null
         val list = if (demo) demoSavedTags else savedTags
         // saving a card again updates its entry, and does not lose the files saved with it before
-        val earlier = list.firstOrNull { it.family == now.family && it.uidOrId.equals(now.uidOrId, ignoreCase = true) }
+        val earlier = savedEntry(now.family, now.uidOrId)
         val saved = if (earlier == null) now else now.copy(
             id = earlier.id,
-            notes = now.notes.ifEmpty { earlier.notes },
+            notes = if (notes == null) earlier.notes else now.notes,
             dumpFile = now.dumpFile ?: earlier.dumpFile,
             keyFile = now.keyFile ?: earlier.keyFile
         )

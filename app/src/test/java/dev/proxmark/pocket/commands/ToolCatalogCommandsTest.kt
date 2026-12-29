@@ -1,6 +1,8 @@
 package dev.proxmark.pocket.commands
 
 import dev.proxmark.pocket.tools.ProxTool
+import dev.proxmark.pocket.tools.TagParser
+import dev.proxmark.pocket.tools.TagWorkflowEngine
 import dev.proxmark.pocket.tools.ToolCatalog
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -20,6 +22,24 @@ class ToolCatalogCommandsTest {
     }
 
     private fun tool(id: String) = ToolCatalog.tools.first { it.id == id }
+
+    // a write typed short counts as a write, so no command that only reads may be taken for one
+    @Test fun noReadCommandIsTakenForAShortWrite() {
+        val taken = catalog.commands.keys.filter {
+            TagParser.mayBeShortWrite(it) && !TagParser.isWriteCommand(it) && !CommandRisk.needsConfirmation(it)
+        }
+        assertEquals(emptyList<String>(), taken)
+    }
+
+    // a misspelt name here would leave a script judged the other way
+    @Test fun theScriptsJudgedByNameAreBundled() {
+        val client = File("../third_party/proxmark3/client")
+        val missing = TagWorkflowEngine.scriptsThatWriteNoCard.filterNot {
+            File(client, "luascripts/$it.lua").isFile || File(client, "pyscripts/$it.py").isFile ||
+                File(client, "cmdscripts/$it.cmd").isFile
+        }
+        assertEquals(emptyList<String>(), missing)
+    }
 
     private fun form(tool: ProxTool) = CommandFormParser.parse(catalog.commands.getValue(tool.name))
 

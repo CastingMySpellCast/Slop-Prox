@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.proxmark.pocket.tools.TagFrequency
 import dev.proxmark.pocket.tools.NextStepAction
 import dev.proxmark.pocket.tools.TagWorkflowEngine
 import dev.proxmark.pocket.tools.VerifyOutcome
@@ -40,7 +41,14 @@ internal fun WorkflowNotices(workflow: WorkflowContext) {
         Notice("Written, but not checked yet. The reader can report success when nothing reached the card, " +
             "so check the copy before you rely on it.", problem = false)
     }
-    workflow.verify?.let { Notice(verifyText(it), problem = it.outcome != VerifyOutcome.MATCH) }
+    workflow.verify?.let {
+        // only a T5577 copy is offered again from the T5577 check
+        val t5577 = workflow.expected?.let { tag -> tag.frequency != TagFrequency.HF_13_56 && tag.cloneTarget == "T5577" }
+        val again = if (it.outcome == VerifyOutcome.NOTHING_READ && t5577 == true) {
+            " If it still reads nothing, it may not have been written: tap T5577 to write it again."
+        } else ""
+        Notice(verifyText(it) + again, problem = it.outcome != VerifyOutcome.MATCH)
+    }
     workflow.detectedTag?.let(TagWorkflowEngine::cannotBeCopied)?.let { Notice(it, problem = false) }
 }
 

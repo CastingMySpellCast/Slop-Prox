@@ -277,15 +277,37 @@ object TagWorkflowEngine {
     /** Whether [command] may leave a HF card holding something else, so that a later dump is not the original's. */
     fun mayChangeCard(command: String): Boolean = command.lowercase().split(';').any { part ->
         val cmd = part.trim()
+        val words = cmd.split(whitespaceRe)
+        val script = scriptRun(words)
         // help text runs nothing
-        if (cmd.split(whitespaceRe).any { it == "-h" || it == "--help" }) false
-        // what a script writes is its own business; these kinds are known not to touch an HF card
-        else if (cmd.startsWith("script run ")) {
-            val script = cmd.removePrefix("script run ").trim()
-            listOf("lf_", "data_", "mem_").none(script::startsWith)
+        if (words.any { it == "-h" || it == "--help" }) false
+        else if (script != null) {
+            scriptKindsThatWriteNoCard.none(script::startsWith) && script !in scriptsThatWriteNoCard
         } else (cmd.startsWith("hf ") || cmd.startsWith("nfc ")) && (TagParser.isWriteCommand(cmd) ||
             TagParser.mayBeShortWrite(cmd) || CommandRisk.lineNeedsConfirmation(cmd))
     }
+
+    /** The script a `script run` names, without its folder, also when typed short as the client takes it. */
+    private fun scriptRun(words: List<String>): String? {
+        if (words.size < 3 || words[0].length < 2 || !"script".startsWith(words[0]) || !"run".startsWith(words[1])) {
+            return null
+        }
+        return words[2].substringAfterLast('/').substringBeforeLast('.')
+    }
+
+    // The bundled scripts that write no HF card: they read, imitate, convert or deal with LF or the reader. Every
+    // other one counts as writing, the user's own included: a wrong "may be your copy" only costs a question.
+    private val scriptKindsThatWriteNoCard = listOf("lf_", "data_", "mem_", "paxton_", "pm3_", "pm5_")
+    internal val scriptsThatWriteNoCard = setOf(
+        "hf_14a_read_ltocm", "hf_14a_simapdu", "hf_14b_calypso", "hf_14b_mobib", "hf_14b_simapdu", "hf_mf_autopwn",
+        "hf_mf_dump_luxeo", "hf_mf_em_util", "hf_mf_keycheck", "hf_mf_mini_dumpdecrypt", "hf_mf_sim_hid",
+        "hf_mf_tnp3_dump", "hf_mf_tnp3_sim", "hf_mf_uidbruteforce", "hf_mf_uidkeycalc", "hf_mf_uidkeycalc_mizip",
+        "hf_mfu_amiibo_sim", "hf_mfu_pwdgen_italy", "hf_ndef_dump", "hf_ntag_bruteforce", "amiibo_change_uid",
+        "dc34", "des_talk", "example", "findbits", "first_flash_update_bwm", "fm11rf08s_full",
+        "fm11rf08s_recovery", "init_rdv4", "intertic", "mf_backdoor_dump", "multi_bruteforce",
+        "niimbot_tag_patcher", "ntag_getsig", "parity", "rdv4_init_extflash", "read_t-union", "spi_flash_decode",
+        "test_psk_clone", "theremin", "update_bwm", "ws_console", "xorcheck"
+    )
 
     /** Whether a dump of [card] may be of the copy made from the saved one: the same ID, after a write. */
     private fun mayBeTheCopy(ctx: WorkflowContext, card: DetectedTag?): Boolean =

@@ -1,6 +1,8 @@
 package dev.proxmark.pocket
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -79,7 +81,41 @@ class SecondPassUiTest {
     @Test fun theSaveSheetPromisesOnlyWhatItKeeps() {
         show(WorkflowContext(detectedTag = em))
         ui.onNodeWithText("Save to Wallet").performScrollTo().performClick()
+        // a fob's ID is all there is: no read step is asked for
+        ui.onNodeWithText("there is nothing more to read", substring = true).assertExists()
+        ui.onNodeWithText("No dump or key file yet", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun theSaveSheetOfACardAsksForItsContents() {
+        show(WorkflowContext(detectedTag = DetectedTag(
+            TagFamily.MIFARE_CLASSIC, TagFrequency.HF_13_56, "MIFARE Classic 1K", "UID 04A1B2C3", "04A1B2C3"
+        )))
+        ui.onNodeWithText("Save to Wallet").performScrollTo().performClick()
         ui.onNodeWithText("No dump or key file yet", substring = true).assertExists()
+    }
+
+    @Test fun savingAKnownCardAgainStartsFromItsName() {
+        show(WorkflowContext(detectedTag = em))
+        ui.runOnIdle { model.saveCurrentTagToWallet("Office badge", "front door") }
+        show(WorkflowContext(detectedTag = em))
+        ui.onNodeWithText("Save to Wallet").performScrollTo().performClick()
+        // in the fields, not only in the wallet list behind the sheet
+        ui.onNode(hasSetTextAction() and hasText("Office badge")).assertExists()
+        ui.onNode(hasSetTextAction() and hasText("front door")).assertExists()
+    }
+
+    @Test fun notesClearedInTheSheetStayCleared() = ui.runOnIdle {
+        model.controller.workflow = WorkflowContext(detectedTag = em)
+        model.saveCurrentTagToWallet("Office", "front door")
+        model.saveCurrentTagToWallet("Office")
+        assertEquals("front door", model.visibleSavedTags.single().notes)
+        model.saveCurrentTagToWallet("Office", "")
+        assertEquals("", model.visibleSavedTags.single().notes)
+    }
+
+    @Test fun nothingReadFromAFobCopySaysHowToWriteItAgain() {
+        show(WorkflowContext(expected = em, verify = VerifyResult(VerifyOutcome.NOTHING_READ, "EM410x")))
+        shown("tap T5577 to write it again")
     }
 
     @Test fun homeOffersPhoneWritingAndEmulation() {

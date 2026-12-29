@@ -8,6 +8,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelProvider
 import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nativebridge.WorkspaceEntry
+import dev.proxmark.pocket.nfc.PartialMfcDumpState
 import dev.proxmark.pocket.nfc.PhoneNfcOpResult
 import dev.proxmark.pocket.nfc.PhoneNfcTask
 import dev.proxmark.pocket.tools.HfDumpArtifact
@@ -152,6 +153,40 @@ class CardStateFlowTest {
         assertEquals("hf-mf-04A1B2C3-dump.bin", model.workflow.lastHfDump?.dumpFile)
         assertNull(read("04A1B2C3"))
         assertEquals(copy.name, model.workflow.lastHfDump?.dumpFile)
+    }
+
+    @Test fun aResumeHeldToAnotherCardDoesNotTakeTheSavedOnesPlace() = ui.runOnIdle {
+        val partial = "hf-mf-04A1B2C3-phone-partial.bin"
+        val start = dumped("04A1B2C3")
+        model.controller.workflow = start.copy(lastHfDump = start.lastHfDump?.copy(dumpFile = partial))
+        val other = vault("hf-mf-55667788-phone-dump.bin").apply { writeBytes(ByteArray(1024)) }
+        val state = PartialMfcDumpState(
+            uidCompact = "04A1B2C3", sectorCount = 16, dumpBytes = ByteArray(1024), keyBin = ByteArray(192),
+            foundKeyAHex = List(16) { null }, foundKeyBHex = List(16) { null },
+            completedSectors = BooleanArray(16).also { it[0] = true }, discoveredKeys = emptySet(),
+            unknown = (64 until 1024).toSet()
+        )
+        val note = model.ingestPhoneNfcOpResult(
+            PhoneNfcOpResult(ok = true, headline = "Read", logText = "", scan = scan("55667788"), savedDumpFile = other),
+            PhoneNfcTask.DumpMifareClassic(null, resumeState = state)
+        )
+        assertTrue(note.orEmpty(), note.orEmpty().startsWith("This is not the card being resumed"))
+        assertEquals(partial, model.workflow.lastHfDump?.dumpFile)
+    }
+
+    @Test fun savingAPhoneScanOfAKnownCardKeepsItsName() = ui.runOnIdle {
+        model.savedTags.toList().forEach { model.deleteSavedTag(it.id) }
+        model.controller.workflow = WorkflowContext()
+        model.savePhoneScanToWallet(scan("04A1B2C3"), "Office badge")
+        model.savePhoneScanToWallet(scan("04A1B2C3"), "MIFARE Classic 1K (04A1B2C3)")
+        assertEquals(listOf("Office badge"), model.visibleSavedTags.map { it.label })
+    }
+
+    @Test fun aKeyFileImportedAsAKeyListSaysWhereItWent() = ui.runOnIdle {
+        model.importingKeys = true
+        val saved = model.importWorkspaceFile("hf-mf-04A1B2C3-key.bin", ByteArray(192))
+        assertNotNull(saved)
+        assertTrue(model.vaultNotice.orEmpty(), model.vaultNotice.orEmpty().contains("under Workspace Files"))
     }
 
     @Test fun aKnownDumpInAFolderOfItsOwnKeepsThatFolder() = ui.runOnIdle {
