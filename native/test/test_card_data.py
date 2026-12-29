@@ -430,6 +430,34 @@ class Stop(Base):
         self.assertNotIn("EF_SOD", output.split("aborted via keyboard")[1], "no further file is started")
 
 
+    def test_offline_info_after_a_stopped_read(self):
+        class SlowChip(Chip):
+            def apdu(self, command):
+                if command[1] == 0xB0:
+                    time.sleep(0.02)
+                return super().apdu(command)
+
+        files = {COM: ef_com([0x6D]), DG13: tlv(0x6D, bytes(65000)), SOD: ef_sod()}
+        server = serve_chip(SlowChip(files))
+        self.addCleanup(server.close)
+        (self.home / "dump").mkdir()
+        passport = self.home / "passport"
+        passport.mkdir()
+        for name, content in (("EF_COM", ef_com()), ("EF_DG1", EF_DG1), ("EF_SOD", ef_sod())):
+            (passport / f"{name}.bin").write_bytes(content)
+        env = {**os.environ, "HOME": str(self.home), "PM3_SHARE_DIR": str(BUILD / "share")}
+        env.pop("PM3_APP_MARKERS", None)
+        process = subprocess.Popen([str(BUILD / "proxmark3"), "-p", f"tcp:127.0.0.1:{server.getsockname()[1]}",
+                                    "-c", "hf emrtd dump --dir dump; hf emrtd info --dir passport"],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   env=env, cwd=self.home)
+        self.addCleanup(process.kill)
+        time.sleep(1.5)
+        output = process.communicate(b"\n", timeout=60)[0].decode(errors="replace")
+        self.assertIn("aborted via keyboard", output)
+        self.assertIn("ERIKSSON", output.split("aborted via keyboard")[1], output[-3000:])
+
+
 class Dump(Base):
     """`hf emrtd info --dir`, the same parsers on files."""
 
@@ -693,6 +721,14 @@ class Ndef(Base):
         for payload in (b"\x00", b"\x00\xc8acme", b"\x00\x01a\x01\x01b\x02\x01c\x03\x10tiny"):
             with self.subTest(payload=payload.hex()):
                 self.assertIn("cut short", self.decode(record(b"Di", payload)))
+
+    def test_device_information_without_the_optional_fields(self):
+        output = self.decode(record(b"Di", b"\x00\x04acme\x01\x02m1"))
+        self.assertNotIn("cut short", output)
+        self.assertIn("m1", output)
+        output = self.decode(record(b"Di", b"\x00\x04acme\x01\x02m1\x04\x031.5"))
+        self.assertNotIn("cut short", output)
+        self.assertRegex(output, r"Version\.+ \S*1\.5")
 
     def test_device_information_whole(self):
         payload = b"\x00\x04acme\x01\x02m1\x02\x01u\x03\x10" + bytes(range(16)) + b"\x04\x011"
