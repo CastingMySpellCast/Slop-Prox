@@ -657,6 +657,12 @@ class SessionController(
      * A line of the app's own. It goes below everything the client has printed, so it
      * cannot overwrite output wherever a script left the cursor.
      */
+    /** A note about Stop or Force Reset, said in the guided console as well as the terminal. */
+    private fun announce(text: String) {
+        appendNotice(text)
+        appendGuidedOutput(text)
+    }
+
     fun appendNotice(text: String) {
         flushPendingOutput()
         lineBuffer.moveToEnd()
@@ -1272,7 +1278,7 @@ class SessionController(
             else appendNotice("\n\u001B[33m[!] Force reset is disabled while firmware is being written.\u001B[0m\n")
             return
         }
-        appendNotice("\n\u001B[31m[!] Force reset requested — tearing down transport and resetting command state.\u001B[0m\n")
+        announce("\n\u001B[31m[!] Force reset requested — tearing down transport and resetting command state.\u001B[0m\n")
         onLog("Transport force-reset.")
         // for whoever holds the reader this is a Stop
         holderStop?.invoke(false)
@@ -1305,7 +1311,7 @@ class SessionController(
             cancelRequested = true
             val unanswered = session.enterAnswers()
             session.cancel()
-            appendNotice(
+            announce(
                 if (unanswered) {
                     "\n\u001B[33m[^C] This command asks questions, so it was ended without pressing Enter, " +
                         "which would answer one. The client starts again with the next command.\u001B[0m\n"

@@ -464,7 +464,7 @@ internal fun PhoneNfcTaskSheet(
                 onComplete = { res ->
                     sheet.progress = null
                     sheet.result = res
-                    model.ingestPhoneNfcOpResult(res)
+                    model.ingestPhoneNfcOpResult(res, activeTask)
                 }
             )
         } else {

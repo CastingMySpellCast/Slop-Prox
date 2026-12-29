@@ -313,7 +313,7 @@ internal fun ProxmarkLiveDeck(
             badge = "SNIFF",
             modifier = Modifier.weight(1f),
             enabled = !model.busy
-        ) { model.runTerminalCommand("hf 14a sniff", switchToTerminal = true) }
+        ) { model.runTerminalCommand("hf 14a sniff -i", switchToTerminal = true) }
         BenchActionTile(
             title = "Oscilloscope",
             subtitle = "LF Graph + Demod",

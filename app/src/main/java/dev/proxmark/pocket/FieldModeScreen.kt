@@ -909,7 +909,7 @@ private fun FieldThumbDock(
         chips = listOf(
             DockAction("HW Tune", idle, onClick = command("hw tune")),
             DockAction("LF Live", idle, onClick = command("lf tune")),
-            DockAction("Sniff 14A", idle, onClick = command("hf 14a sniff")),
+            DockAction("Sniff 14A", idle, onClick = command("hf 14a sniff -i")),
             DockAction("Scope", idle, onClick = command("lf read"))
         ) + pages
         scan = DockAction("SCAN AUTO", idle, 1.7f, onClick = command("auto"))

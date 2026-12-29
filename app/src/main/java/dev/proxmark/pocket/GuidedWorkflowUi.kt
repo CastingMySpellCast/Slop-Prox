@@ -310,7 +310,7 @@ internal fun GuidedWorkflowSection(
             }
         }
     } else if (tag == null) {
-        GuidedIntroCard()
+        GuidedIntroCard(model.connected)
     }
 
     // Persistent Saved Tag Wallet for 1-tap reload into Clone / Emulate / Dump Inspect
@@ -819,7 +819,7 @@ private fun GuidedStepCard(
 }
 
 @Composable
-private fun GuidedIntroCard() {
+private fun GuidedIntroCard(connected: Boolean) {
     Surface(
         Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
@@ -831,9 +831,12 @@ private fun GuidedIntroCard() {
                 style = typography.titleSmall,
                 fontWeight = FontWeight.SemiBold
             )
-            GuidedIntroStep("1", "Scan", "Tap Scan Tag (Auto) above. Pocket identifies HF (13.56 MHz) and LF (125/134 kHz) cards automatically.")
-            GuidedIntroStep("2", "Attack or Dump", "Only the attacks that apply to your exact card appear next, with card size, UID, and dictionaries pre-filled.")
-            GuidedIntroStep("3", "Clone & Verify", "After cracking/dumping, tap Step 2 to write onto a Gen1A, Gen2/CUID, or T5577 blank — then tap Step 3 to verify.")
+            val scan = if (connected) "Scan Tag (Auto)" else "Scan with Phone NFC"
+            val kinds = if (connected) "Pocket identifies HF (13.56 MHz) and LF (125/134 kHz) cards by itself."
+            else "Your phone reads 13.56 MHz cards. Connect a Proxmark for 125/134 kHz cards too."
+            GuidedIntroStep("1", "Scan", "Tap $scan above. $kinds")
+            GuidedIntroStep("2", "Read", "Only the actions that fit your card appear next, already filled in. Run the first one.")
+            GuidedIntroStep("3", "Copy and check", "Put a blank card on for the copy, then check it reads the same.")
         }
     }
 }

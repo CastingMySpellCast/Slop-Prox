@@ -558,7 +558,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                             sourceName = file.name,
                             dumpBytes = bytes,
                             writeBlock0Cuid = true,
-                            writeTrailers = false,
+                            writeTrailers = true,
                             dictName = null,
                             unknown = document.unknown
                         )
@@ -578,6 +578,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun ingestPhoneNfcScan(scan: PhoneNfcScanResult) {
+        // the running command's results belong to the card it started on
+        if (busy) return
         val text = PhoneNfcScanner.toSyntheticScanOutput(scan)
         controller.appendOutput(text)
         controller.setGuidedOutput(text)
@@ -590,12 +592,23 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    fun ingestPhoneNfcOpResult(result: dev.proxmark.pocket.nfc.PhoneNfcOpResult) {
+    fun ingestPhoneNfcOpResult(
+        result: dev.proxmark.pocket.nfc.PhoneNfcOpResult,
+        task: dev.proxmark.pocket.nfc.PhoneNfcTask? = null
+    ) {
         if (result.logText.isNotBlank()) {
             controller.appendOutput(result.logText)
-            controller.setGuidedOutput(result.logText)
+            if (!busy) controller.setGuidedOutput(result.logText)
         }
-        result.scan?.let { scan ->
+        val written = when (task) {
+            is dev.proxmark.pocket.nfc.PhoneNfcTask.WriteMifareClassic -> task.sourceName
+            is dev.proxmark.pocket.nfc.PhoneNfcTask.WriteNtagUltralight -> task.sourceName
+            else -> null
+        }
+        // A write's scan is of the card as it was before the write, so it does not become the card on
+        // screen; and while a command runs, the card on screen is the one it works on.
+        if (written != null && !busy) notePhoneWrite(result.ok, written, task)
+        result.scan?.takeIf { written == null && !busy }?.let { scan ->
             val synthetic = PhoneNfcScanner.toSyntheticScanOutput(scan.copy(ndefPreview = null))
             var nextWf = TagWorkflowEngine.ingest(controller.workflow, "hf 14a info", synthetic)
             result.savedDumpFile?.let { f ->
@@ -627,11 +640,28 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         refreshResourcesState(force = true)
     }
 
+    private fun notePhoneWrite(ok: Boolean, sourceName: String, task: dev.proxmark.pocket.nfc.PhoneNfcTask?) {
+        // only a MIFARE Classic write copies the UID, so only its copy can be told apart from the blank
+        val source = workflow.lastHfDump?.takeIf {
+            task is dev.proxmark.pocket.nfc.PhoneNfcTask.WriteMifareClassic && File(it.dumpFile).name == sourceName
+        }
+        controller.workflow = controller.workflow.copy(
+            lastWriteSucceeded = ok,
+            expected = source?.takeIf { ok }?.let { TagWorkflowEngine.writtenCard(it) },
+            verify = null,
+            scanMissed = false,
+            otherCardUid = null
+        )
+    }
+
     fun loadKnownVaultDump(known: dev.proxmark.pocket.tools.KnownVaultCard) = controller.loadKnownVaultDump(known)
     fun toggleHapticRadar() { controller.hapticRadarEnabled = !controller.hapticRadarEnabled }
 
     fun openVaultFile(file: File) {
-        if (!file.isFile) return
+        if (!file.isFile) {
+            actionFailed("${file.name} is no longer on this phone.")
+            return
+        }
         val base = Pm3Resources.pm3Dir(getApplication())
         val rel = runCatching { file.relativeTo(base).path }.getOrDefault(file.name)
         setFieldMode(false)
@@ -780,10 +810,24 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.Main) {
                 if (!deleted) vaultNotice = "Could not delete ${entry.name}. It may already be gone."
                 if (previewFile?.file == entry.file) closePreview()
+                if (deleted) forgetDeletedFiles()
                 resourcesDirty = true
                 refreshResourcesState(force = true)
             }
         }
+    }
+
+    /** The card on screen must not go on offering a dump or key file that has just been deleted. */
+    private fun forgetDeletedFiles() {
+        fun gone(name: String?) = name != null && !vaultPath(name).exists()
+        val now = controller.workflow
+        controller.workflow = now.copy(
+            lastDumpFile = now.lastDumpFile.takeUnless(::gone),
+            lastKeyFile = now.lastKeyFile.takeUnless(::gone),
+            lastHfDump = now.lastHfDump?.takeUnless { gone(it.dumpFile) }
+                ?.let { if (gone(it.keyFile)) it.copy(keyFile = null) else it }
+        )
+        if (controller.knownVaultCard?.dumpFile?.exists() == false) controller.knownVaultCard = null
     }
 
     fun importWorkspaceFile(name: String, bytes: ByteArray): File? {

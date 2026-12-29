@@ -1,0 +1,140 @@
+package dev.proxmark.pocket
+
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.ViewModelProvider
+import dev.proxmark.pocket.nativebridge.Pm3Resources
+import dev.proxmark.pocket.nativebridge.WorkspaceEntry
+import dev.proxmark.pocket.nfc.PhoneNfcOpResult
+import dev.proxmark.pocket.nfc.PhoneNfcTask
+import dev.proxmark.pocket.tools.HfDumpArtifact
+import dev.proxmark.pocket.tools.PhoneNfcStepKind
+import dev.proxmark.pocket.tools.TagFamily
+import dev.proxmark.pocket.tools.TagWorkflowEngine
+import dev.proxmark.pocket.tools.WorkflowContext
+import dev.proxmark.pocket.transport.TransportKind
+import java.io.File
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** What the card on screen is after a phone write, a deletion, or a scan during a command. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
+class CardStateFlowTest {
+    @get:Rule(order = -2) val freshViewModels = FreshViewModels()
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    private val model get() = ViewModelProvider(ui.activity)[PocketModel::class.java]
+
+    @Before fun reset() = ui.runOnIdle {
+        model.disconnect()
+        model.clearWorkflowTag()
+        model.activePhoneNfcTask = null
+        model.setFieldMode(false)
+        model.navigate(Page.HOME)
+    }
+
+    @After fun idle() = ui.runOnIdle {
+        model.controller.activeCommandLabel = null
+        model.controller.progress = null
+    }
+
+    private fun scan(uid: String) = PhoneNfcScanResult(
+        uidHex = uid, uidCompact = uid, ndefPreview = null,
+        techNames = listOf("MifareClassic", "NfcA"), atqaHex = "00 04", sakHex = "08",
+        cardTypeHint = "MIFARE Classic 1K"
+    )
+
+    private fun vault(name: String) = File(Pm3Resources.pm3Dir(ui.activity).apply { mkdirs() }, name)
+
+    private fun dumped(uid: String): WorkflowContext {
+        val name = "hf-mf-$uid-dump.bin"
+        vault(name).writeBytes(ByteArray(1024))
+        val tag = TagWorkflowEngine.writtenCard(HfDumpArtifact(TagFamily.MIFARE_CLASSIC, "MIFARE Classic 1K", uid, name,
+            mifareSizeFlag = "--1k"))
+        return WorkflowContext(detectedTag = tag, lastDumpFile = name,
+            lastHfDump = HfDumpArtifact(tag.family, tag.title, uid, name, mifareSizeFlag = "--1k"))
+    }
+
+    private fun phoneWrite(name: String) = PhoneNfcTask.WriteMifareClassic(
+        sourceName = name, dumpBytes = ByteArray(1024), writeBlock0Cuid = true, writeTrailers = true, dictName = null
+    )
+
+    @Test fun aPhoneWriteLeadsToCheckingTheCopyNotToWritingAgain() = ui.runOnIdle {
+        model.controller.workflow = dumped("04A1B2C3")
+        model.ingestPhoneNfcOpResult(
+            PhoneNfcOpResult(ok = true, headline = "Written", logText = "[+] done\n", scan = scan("11223344")),
+            phoneWrite("hf-mf-04A1B2C3-dump.bin")
+        )
+        // the blank as it was before the write is not the card on screen
+        assertEquals("04A1B2C3", model.workflow.detectedTag?.uidOrId)
+        assertEquals("04A1B2C3", model.workflow.expected?.uidOrId)
+        assertNotNull(model.workflow.nextSteps(false).firstOrNull { it.phoneNfcKind == PhoneNfcStepKind.IDENTIFY_VERIFY })
+    }
+
+    @Test fun thePhoneCloneCopiesTheKeysToo() {
+        ui.runOnIdle {
+            model.controller.workflow = dumped("04A1B2C3")
+            model.executeGuidedStep(
+                model.workflow.nextSteps(false).first { it.phoneNfcKind == PhoneNfcStepKind.WRITE_MIFARE_CLASSIC }
+            )
+        }
+        ui.waitUntil(5000) { model.activePhoneNfcTask != null }
+        assertTrue((model.activePhoneNfcTask as PhoneNfcTask.WriteMifareClassic).writeTrailers)
+        ui.runOnIdle { model.activePhoneNfcTask = null }
+    }
+
+    @Test fun aPhoneScanDuringACommandDoesNotChangeItsCard() = ui.runOnIdle {
+        model.controller.workflow = dumped("04A1B2C3")
+        model.controller.progress = "Running hf mf autopwn…"
+        model.controller.activeCommandLabel = "hf mf autopwn"
+        model.ingestPhoneNfcOpResult(
+            PhoneNfcOpResult(ok = true, headline = "Read", logText = "[+] read\n", scan = scan("11223344"))
+        )
+        assertEquals("04A1B2C3", model.workflow.detectedTag?.uidOrId)
+    }
+
+    @Test fun aDeletedDumpIsNoLongerOffered() {
+        ui.runOnIdle { model.controller.workflow = dumped("04A1B2C3") }
+        val file = vault("hf-mf-04A1B2C3-dump.bin")
+        ui.runOnIdle {
+            model.deleteWorkspaceEntry(
+                WorkspaceEntry(file.name, file.name, file, false, file.length(), file.lastModified())
+            )
+        }
+        ui.waitUntil(5000) { model.workflow.lastDumpFile == null }
+        assertNull(model.workflow.lastHfDump)
+    }
+
+    @Test fun openingAMissingDumpSaysSo() = ui.runOnIdle {
+        model.openVaultFile(vault("gone.bin"))
+        assertTrue(model.notice?.text.orEmpty().contains("gone.bin"))
+    }
+
+    @Test fun stopIsAnsweredInTheGuidedConsole() {
+        ui.runOnIdle {
+            model.controller.activeDeviceLabel = "PM3_RDV4.0"
+            model.controller.transport = TransportKind.USB_OTG
+            model.controller.progress = "Running hf mf autopwn…"
+            model.controller.activeCommandLabel = "hf mf autopwn"
+            model.cancel()
+        }
+        ui.runOnIdle { assertTrue(model.guidedLines.any { "Stop" in it.styled.text }) }
+    }
+
+    @Test fun theIntroNamesTheButtonThatIsThere() {
+        ui.onNodeWithText("Tap Scan with Phone NFC", substring = true).performScrollTo().assertExists()
+        assertTrue(ui.onAllNodesWithText("Scan Tag (Auto)", substring = true).fetchSemanticsNodes().isEmpty())
+    }
+}
