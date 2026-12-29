@@ -141,6 +141,8 @@ private const val STATE_PAGES = "pages"
 private const val STATE_FLASH_UNLOCK = "flash_unlock"
 private const val STATE_FLASH_FORCE = "flash_force"
 
+private const val ASKED_NOTIFICATIONS = "asked_notifications"
+
 class MainActivity : ComponentActivity() {
     private val model: PocketModel by viewModels()
     private var pendingFlashUnlock = false
@@ -249,6 +251,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // a rotation must not ask again right after the user said no
+        requestedNotifications = savedInstanceState?.getBoolean(ASKED_NOTIFICATIONS) == true
         savedInstanceState?.let { restore(it) }
         // Keep private content out of Overview while allowing intentional screenshots.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -341,6 +345,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean(ASKED_NOTIFICATIONS, requestedNotifications)
         outState.putStringArray(STATE_PAGES, model.openPages.map { it.name }.toTypedArray())
         outState.putBoolean(STATE_FLASH_UNLOCK, pendingFlashUnlock)
         outState.putBoolean(STATE_FLASH_FORCE, pendingFlashForce)
