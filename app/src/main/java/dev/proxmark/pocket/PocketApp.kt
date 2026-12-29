@@ -293,7 +293,8 @@ private fun SideMenu(model: PocketModel) = Row {
                     enabled = model.canOpen(page),
                     onClick = { model.navigate(page) },
                     icon = { Symbol(page.icon) },
-                    label = { Text(page.title) }
+                    // the rail is narrow: "Terminal" outgrows it past 1.3x text
+                    label = { CappedTextScale { Text(page.title, softWrap = false) } }
                 )
             }
         }
