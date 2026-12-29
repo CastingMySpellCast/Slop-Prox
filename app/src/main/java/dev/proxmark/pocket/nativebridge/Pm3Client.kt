@@ -265,6 +265,11 @@ class Pm3Client(
         return true
     }
 
+    /** Drops the commands still waiting their turn; the running one is left alone. */
+    fun dropQueued() {
+        lock.withLock { cancels++ }
+    }
+
     /** Stops the client without blocking. The next command starts a new one, offline. */
     fun kill() {
         kill(null)
