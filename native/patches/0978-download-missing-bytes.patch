@@ -1,0 +1,102 @@
+A download that lost a frame (Bluetooth, serial adapter, UDP) left zeros in
+dumps, traces and backups and still counted as success. Fail it instead.
+The device sends every chunk in order; only a flash read past the end of
+the chip is cut short on purpose, and then only what arrived is saved.
+
+diff --git a/client/src/comms.c b/client/src/comms.c
+index 2150605..55d17f1 100644
+--- a/client/src/comms.c
++++ b/client/src/comms.c
+@@ -98,6 +98,16 @@ static uint64_t last_packet_time;
+ 
+ static bool dl_it(uint8_t *dest, uint32_t bytes, PacketResponseNG *response, size_t ms_timeout, bool show_warning, bool show_progress, uint32_t rec_cmd, uint32_t req_cmd);
+ 
++// whether an address in the MCU flash can be where the flash ends: 64K, 128K, 256K ...
++static bool is_flash_size(uint64_t n) {
++    return n >= 0x10000 && (n & (n - 1)) == 0;
++}
++
++// the reason a transfer is refused, a frame got lost between the device and us
++static void print_incomplete(uint32_t received, uint32_t bytes) {
++    PrintAndLogEx(FAILED, "Download incomplete, received " _YELLOW_("%u") " of " _YELLOW_("%u") " bytes", received, bytes);
++}
++
+ // Wait until the comm thread has actually put a queued command on the wire.
+ // Callers used to sleep a fixed guess instead, which was reasonable when a
+ // command could sit in the buffer for a whole receive timeout; it is now sent
+@@ -1701,7 +1711,19 @@ bool GetFromDevice(DeviceMemType_t memtype, uint8_t *dest, uint32_t bytes, uint3
+         case MCU_MEM: {
+             uint32_t flags = (memtype == MCU_MEM) ? READ_MEM_DOWNLOAD_FLAG_RAW : 0;
+             SendCommandBL(CMD_READ_MEM_DOWNLOAD, start_index, bytes, flags, NULL, 0);
+-            return dl_it(dest, bytes, response, ms_timeout, show_warning, true, CMD_READ_MEM_DOWNLOADED, CMD_READ_MEM_DOWNLOAD);
++            if (dl_it(dest, bytes, response, ms_timeout, show_warning, true, CMD_READ_MEM_DOWNLOADED, CMD_READ_MEM_DOWNLOAD) == false) {
++                return false;
++            }
++            // oldarg[0] is how much arrived: less than asked for past the end of the flash
++            uint32_t received = response->oldarg[0];
++            if (received < bytes) {
++                if (memtype == MCU_MEM || is_flash_size((uint64_t)start_index + received) == false) {
++                    print_incomplete(received, bytes);
++                    return false;
++                }
++                PrintAndLogEx(WARNING, "The flash ends after " _YELLOW_("%u") " of the %u bytes asked for", received, bytes);
++            }
++            return true;
+         }
+     }
+     return false;
+@@ -1733,7 +1755,14 @@ static bool dl_it(uint8_t *dest, uint32_t bytes, PacketResponseNG *response, siz
+                 if (show_progress) {
+                     PrintAndLogEx(NORMAL, "");
+                 }
+-                return (response->status == PM3_SUCCESS);
++                if (response->status != PM3_SUCCESS) {
++                    return false;
++                }
++                if (bytes_completed != bytes) {
++                    print_incomplete(bytes_completed, bytes);
++                    return false;
++                }
++                return true;
+             }
+             // CMD_READ_MEM_DOWNLOAD is served by the bootrom, which only speaks
+             // OLD frames and still finishes with an anonymous ACK
+@@ -1741,6 +1770,8 @@ static bool dl_it(uint8_t *dest, uint32_t bytes, PacketResponseNG *response, siz
+                 if (show_progress) {
+                     PrintAndLogEx(NORMAL, "");
+                 }
++                // only the flash size is not known here, GetFromDevice judges a short read
++                response->oldarg[0] = bytes_completed;
+                 return true;
+             }
+ 
+@@ -1783,7 +1814,11 @@ static bool dl_it(uint8_t *dest, uint32_t bytes, PacketResponseNG *response, siz
+                 }
+ 
+                 memcpy(dest + offset, src, copy_bytes);
+-                bytes_completed += copy_bytes;
++                // chunks are sent in order, so only an unbroken run from the start
++                // counts: a lost or repeated frame must not add up to the full length
++                if (offset == bytes_completed) {
++                    bytes_completed += copy_bytes;
++                }
+ 
+                 if (show_progress && ((msclock() - last_update > 100) || (bytes_completed == bytes))) {
+                     PrintAndLogEx(INPLACE, "Received " _YELLOW_("%u") " / " _YELLOW_("%u") " bytes  (" _YELLOW_("%u") "%%)"
+diff --git a/client/src/proxmark3.c b/client/src/proxmark3.c
+index e8ccb02..fea0714 100644
+--- a/client/src/proxmark3.c
++++ b/client/src/proxmark3.c
+@@ -964,9 +964,10 @@ static int dumpmem_to_file(const char *filename, uint32_t addr, uint32_t len, bo
+     int res = PM3_EUNDEF;
+     size_t readlen = 0;
+     DeviceMemType_t type = raw ? MCU_MEM : MCU_FLASH;
+-    if (GetFromDevice(type, buffer, len, addr, NULL, 0, NULL, 1000, true)) {
++    PacketResponseNG resp = {0};
++    if (GetFromDevice(type, buffer, len, addr, NULL, 0, &resp, 1000, true)) {
+         res = PM3_SUCCESS;
+-        readlen = len; // GetFromDevice does not report the actual number of bytes received.
++        readlen = resp.oldarg[0]; // less than len when the flash ends first
+     }
+ 
+     if (res == PM3_SUCCESS) {

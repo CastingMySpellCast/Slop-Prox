@@ -1,6 +1,5 @@
 package dev.proxmark.pocket
 
-import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
 import android.view.View
@@ -248,17 +247,7 @@ private fun HtmlFileView(file: File) {
                 factory = { ctx ->
                     // WebView() throws while Android System WebView is disabled or being updated
                     try {
-                        WebView(ctx).apply {
-                            // the sheet scrolls too: a drag over a page that can scroll is the page's
-                            @SuppressLint("ClickableViewAccessibility")
-                            val keep = View.OnTouchListener { view, _ ->
-                                if (view.canScrollVertically(1) || view.canScrollVertically(-1)) {
-                                    view.parent?.requestDisallowInterceptTouchEvent(true)
-                                }
-                                false
-                            }
-                            setOnTouchListener(keep)
-                        }
+                        WebView(ctx)
                     } catch (_: RuntimeException) {
                         unavailable = true
                         View(ctx)
