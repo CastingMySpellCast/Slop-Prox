@@ -107,13 +107,14 @@ private fun Disconnected(app: AppScope) {
         TextButton(onClick = { app.connectTab(PickerTab.TCP) }, enabled = !model.busy) { Text("Wi-Fi") }
     }
     Text("Phone NFC Standalone", style = typography.titleMedium)
-    Note("Uses this phone's NFC, no Proxmark needed. These only read cards; nothing is written.")
+    Note("Uses this phone's NFC, no Proxmark needed. Reading never changes a card.")
     FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
         TextButton(onClick = { model.activePhoneNfcTask = PhoneNfcTask.Identify }) { Text("Identify a card") }
         TextButton(onClick = { model.activePhoneNfcTask = PhoneNfcTask.DumpMifareClassic(null) }) {
             Text("Read MIFARE Classic")
         }
         TextButton(onClick = { model.activePhoneNfcTask = PhoneNfcTask.DumpNtagUltralight(null) }) { Text("Read NTAG") }
+        TextButton(onClick = model::openPhoneNfcSuite) { Text("Write or emulate a tag") }
         TextButton(onClick = model::openPhoneNfcSuite) { Text("All NFC tools") }
     }
 }

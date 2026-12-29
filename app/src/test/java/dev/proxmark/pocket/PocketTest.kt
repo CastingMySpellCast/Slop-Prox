@@ -334,7 +334,8 @@ class PocketTest {
         ui.onNodeWithText("Dump: hf-mf-04A1B2C3-dump.bin").performScrollTo().assertIsDisplayed()
 
         // Step 2: Destructive clone shows card-swap placement guidance before running
-        ui.onNodeWithText("Swap Card & Write").performScrollTo().performClick()
+        ui.onNodeWithText("Check Your Blank Card").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Clone to Gen1A Magic Card").performScrollTo().performClick()
         ui.onNodeWithText("Confirm Clone to Gen1A Magic Card?").assertIsDisplayed()
         ui.onNodeWithText("Card & Antenna Placement").assertIsDisplayed()
         assertTrue(
@@ -356,6 +357,13 @@ class PocketTest {
         tap("Tools")
         ui.onNodeWithText("Try demo").assertDoesNotExist()
 
+        // Emulation is offered only by a phone that can do it, with NFC on
+        ui.runOnIdle {
+            val packages = shadowOf(ui.activity.packageManager)
+            packages.setSystemFeature(android.content.pm.PackageManager.FEATURE_NFC, true)
+            packages.setSystemFeature(android.content.pm.PackageManager.FEATURE_NFC_HOST_CARD_EMULATION, true)
+            shadowOf(android.nfc.NfcAdapter.getDefaultAdapter(ui.activity)).setEnabled(true)
+        }
         // The Phone NFC page exposes the full native Android NFC suite + HCE live toggle
         open("Phone NFC")
         ui.onNodeWithText("MIFARE Classic Dict Dump").performScrollTo().assertIsDisplayed()
@@ -588,6 +596,9 @@ class PocketTest {
         ui.onNodeWithText("Save to Tag Wallet").assertIsDisplayed()
         tap("Save")
         ui.onNodeWithText("Saved Tag Wallet (1)").performScrollTo().assertIsDisplayed()
+        // the confirmation is a snackbar, which would sit over the buttons tapped below
+        ui.onNodeWithText("Saved MIFARE Classic 1K (04A1B2C3) to the wallet.").assertIsDisplayed()
+        ui.runOnIdle { model.notice = null }
 
         // Clear active card and reload directly from Saved Tag Wallet on the Cards tab
         ui.onNodeWithText("Clear").performScrollTo().performClick()

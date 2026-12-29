@@ -340,6 +340,7 @@ internal fun GuidedWorkflowSection(
     if (savingTag && tag != null) {
         SaveTagDialog(
             defaultLabel = "${tag.title} (${tag.uidOrId})",
+            hasFiles = workflow.lastDumpFile != null || workflow.lastKeyFile != null,
             onDismiss = { savingTag = false },
             onSave = { label, notes ->
                 model.saveCurrentTagToWallet(label, notes)
@@ -434,6 +435,7 @@ internal fun SavedTagWalletSection(
 @Composable
 internal fun SaveTagDialog(
     defaultLabel: String,
+    hasFiles: Boolean,
     onDismiss: () -> Unit,
     onSave: (label: String, notes: String) -> Unit
 ) {
@@ -452,7 +454,9 @@ internal fun SaveTagDialog(
         ) {
             Text("Save to Tag Wallet", style = typography.headlineSmall)
             Text(
-                "Keep this card’s UID/ID, clone/sim command, and linked dump/key ready for 1-tap reuse.",
+                if (hasFiles) "Keeps this card’s ID, its copy and emulate commands, and its dump and key files."
+                else "Keeps this card’s ID and its copy and emulate commands. No dump or key file yet: read the " +
+                    "card first and save again to keep its contents too.",
                 style = typography.bodySmall,
                 color = colorScheme.onSurfaceVariant
             )

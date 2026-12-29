@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import android.os.Bundle
 import android.Manifest
 import android.app.Application
 import android.content.Context
@@ -426,6 +427,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     )
 
     init {
+        controller.onOutcome = { notice = Notice(it, null, {}) }
         controller.onResourcesChanged = {
             resourcesDirty = true
             refreshResourcesState(force = true)
@@ -768,6 +770,21 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    /** The open sheet and its unsaved edits, for Android ending the process behind the app. */
+    fun savePreview(): Bundle? {
+        val entry = previewFile ?: return null
+        return previewEdits.save()?.apply { putString("file", entry.file.absolutePath) }
+    }
+
+    fun restorePreview(state: Bundle) {
+        // a model that outlived the screen still has its own
+        if (previewFile != null) return
+        val file = state.getString("file")?.let { File(it) } ?: return
+        if (!file.isFile || !cardVault().isInside(file)) return
+        previewSavedCopy(file)
+        previewEdits.restore(state)
+    }
+
     fun closePreview() {
         previewEdits = InspectorEdits()
         previewFile = null
@@ -903,9 +920,16 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun importWorkspaceFile(name: String, bytes: ByteArray): File? {
         val safeName = CardVault.safeName(name, "imported.bin")
-        return runCatching { cardVault().import(workspacePath, name, bytes) }
+        // a key list imported at the top belongs where Key Dictionaries looks
+        val folder = if (workspacePath.isEmpty() && safeName.endsWith(".dic", ignoreCase = true)) "dictionaries"
+            else workspacePath
+        return runCatching {
+            if (folder != workspacePath) File(Pm3Resources.pm3Dir(getApplication()), folder).mkdirs()
+            cardVault().import(folder, name, bytes)
+        }
             .onSuccess { saved ->
                 if (saved.name != safeName) vaultNotice = "$safeName already exists, so the import is ${saved.name}."
+                else if (folder != workspacePath) vaultNotice = "${saved.name} is now under Key Dictionaries."
                 resourcesDirty = true
                 refreshResourcesState(force = true)
             }
@@ -916,14 +940,24 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     private fun cardVault() = CardVault(Pm3Resources.pm3Dir(getApplication()))
 
     fun saveCurrentTagToWallet(label: String, notes: String = ""): SavedTag? {
-        val saved = SavedTag.fromWorkflow(workflow, label, notes, demo = demo) ?: return null
+        val now = SavedTag.fromWorkflow(workflow, label, notes, demo = demo) ?: return null
+        val list = if (demo) demoSavedTags else savedTags
+        // saving a card again updates its entry, and does not lose the files saved with it before
+        val earlier = list.firstOrNull { it.family == now.family && it.uidOrId.equals(now.uidOrId, ignoreCase = true) }
+        val saved = if (earlier == null) now else now.copy(
+            id = earlier.id,
+            notes = now.notes.ifEmpty { earlier.notes },
+            dumpFile = now.dumpFile ?: earlier.dumpFile,
+            keyFile = now.keyFile ?: earlier.keyFile
+        )
+        val next = listOf(saved) + list.filter { it !== earlier }
         if (demo) {
-            demoSavedTags = listOf(saved) + demoSavedTags
+            demoSavedTags = next
         } else {
-            val next = listOf(saved) + savedTags
             savedTags = next
             walletStore.save(next)
         }
+        notice = Notice("Saved ${saved.label} to the wallet.", null) {}
         return saved
     }
 
@@ -1709,6 +1743,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                         else -> {
                             val r = session.execute("hw tune") {}
                             if (!r.ok && r.output.isBlank()) throw IOException(r.error ?: "Antenna test failed")
+                            // a tune that got no answer must not be kept as two dead antennas
+                            if (!ReportParser.hasAntennaReading(r.output)) {
+                                throw IOException("The antenna test got no reading. Check the connection and try again.")
+                            }
                             controller.ingestHardwareOutput("hw tune", r.output)
                             ReportParser.parseAntenna(deviceName, r.output, false)
                         }
@@ -1736,6 +1774,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             // Detach UI callbacks cleanly while keeping active hardware connections,
             // running RF/flash coroutines, live terminal buffer, and FGS alive!
             controller.onResourcesChanged = null
+            controller.onOutcome = null
             controller.onLastConnectionSaved = null
             controller.onRequestUsbPermission = null
             controller.onDemoExited = null

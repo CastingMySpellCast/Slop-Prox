@@ -27,6 +27,8 @@ import dev.proxmark.pocket.nativebridge.Pm3Runtime
 import dev.proxmark.pocket.nativebridge.Pm3FlashRequest
 import dev.proxmark.pocket.nativebridge.Pm3Graph
 import dev.proxmark.pocket.nativebridge.FirmwareMismatch
+import dev.proxmark.pocket.flow.CommandVerdict
+import dev.proxmark.pocket.flow.Verdict
 import dev.proxmark.pocket.nativebridge.Pm3ConnectException
 import dev.proxmark.pocket.nativebridge.Pm3Key
 import dev.proxmark.pocket.nativebridge.Pm3Resources
@@ -206,6 +208,11 @@ class SessionController(
     var activeCommandLabel by mutableStateOf<String?>(null)
     /** The command line the client is running now, one part of a chain at a time. */
     var runningCommand by mutableStateOf<String?>(null)
+        private set
+    /** Set by the screen's model: something to say where the user is looking, not only in the output. */
+    var onOutcome: ((String) -> Unit)? = null
+    /** The client has ended and nothing has been sent to a new one yet. */
+    var clientStopped = false
         private set
     /** What that command is asking, once its output has settled. */
     var inputPrompt by mutableStateOf<InputPrompt?>(null)
@@ -511,9 +518,13 @@ class SessionController(
         when (event) {
             is Pm3Event.Plot -> when (event.action) {
                 "show" -> {
-                    showWaveformPlot = true
-                    plot.onClientShow()
-                    refreshPlot()
+                    // a scan that finds nothing and the antenna test plot on the way; nobody asked
+                    val scanning = activeCommandLabel?.let { (runningCommand ?: it).trim().startsWith("auto") }
+                    if (scanning ?: (progress != null)) refreshPlot() else {
+                        showWaveformPlot = true
+                        plot.onClientShow()
+                        refreshPlot()
+                    }
                 }
                 "hide" -> {
                     showWaveformPlot = false
@@ -625,6 +636,7 @@ class SessionController(
     }
 
     private fun handleClientExit() {
+        clientStopped = true
         if (demo || connecting || flashing) return
         if (hardwareConnected) {
             appendNotice("\u001B[33m[!] The client stopped, so the reader was disconnected.\u001B[0m\n")
@@ -1343,6 +1355,9 @@ class SessionController(
             val stops = firmware.oneShot || firmware.waitingForEnter
             if (stops) firmwareStopped = true
             session.cancel()
+            if (!stops) onOutcome?.invoke(
+                "Stop does nothing while firmware is being written. Keep the reader connected until it finishes."
+            )
             appendFirmware(
                 if (stops) "\n\u001B[33m[^C] Stopping…\u001B[0m\n"
                 else "\n\u001B[33m[!] Stopping is ignored while firmware is being written.\u001B[0m\n"
@@ -1357,6 +1372,18 @@ class SessionController(
             // a second Stop must not go on to drop the link, that is what Force Reset is for
             if (cancelRequested) return
             cancelRequested = true
+            val running = (runningCommand ?: activeCommandLabel.orEmpty()).trim().lowercase()
+            if (!demo && running.startsWith("script run ")) {
+                // Enter ends only the line a command file is at, and the next ones go on writing
+                if (running.split(Regex("\\s+")).any { it.endsWith(".cmd") }) {
+                    endScript()
+                    return
+                }
+                stopScriptAfterGrace()
+            }
+            if (!demo && onlyTheButtonStops(running)) onOutcome?.invoke(
+                "This command only ends with the button on the reader. Press it there."
+            )
             val unanswered = session.enterAnswers()
             session.cancel()
             announce(
@@ -1396,6 +1423,30 @@ class SessionController(
             onLog("Cancelled.")
         }
     }
+
+    private fun endScript() {
+        announce(
+            "\n\u001B[33m[^C] A script can carry on after Stop, so the client was ended. " +
+                (if (hardwareConnected) "That closes the connection: connect again to go on."
+                else "It starts again with the next command.") + "\u001B[0m\n"
+        )
+        session.killClient()
+        disconnect()
+    }
+
+    // many scripts listen for Enter and finish tidily; one that does not is ended
+    private fun stopScriptAfterGrace() {
+        val generation = execGeneration
+        scope.launch {
+            delay(SCRIPT_STOP_GRACE_MS)
+            if (cancelRequested && activeCommandLabel != null && execGeneration == generation) endScript()
+        }
+    }
+
+    private fun onlyTheButtonStops(command: String): Boolean =
+        BUTTON_ONLY.any(command::startsWith) || lineBuffer.plainText().takeLast(1500).let { recent ->
+            "pressing the pm3 button" in recent || "press button to interrupt" in recent
+        }
 
     /**
      * Runs a screen's own client work as the running command: the reader counts as busy, the
@@ -1595,6 +1646,7 @@ class SessionController(
         val probe = probeJob?.takeIf { it.isActive }
         var probeFirst = probe != null && !probeSent
         if (probeFirst) probe?.cancel()
+        clientStopped = false
         val gen = ++execGeneration
         val header = "\u001B[1;36m[$promptTag] pm3 -->\u001B[0m $cmd\n"
         appendNotice(header)
@@ -1626,6 +1678,7 @@ class SessionController(
                 var lastRes = Pm3Result(0, "")
                 // the reader a chain moved to, whatever ran after that
                 var connectCmd: String? = null
+                var verdict: Verdict? = null
 
                 for ((idx, rawSub) in subCommands.withIndex()) {
                     if (execGeneration != gen || cancelRequested) break
@@ -1677,6 +1730,10 @@ class SessionController(
                         ?.let { ingestHardwareOutput("hw version", it.output) }
                     flushPendingOutput()
                     lastRes = res
+                    if (!cancelRequested) CommandVerdict.of(sub, res.output, res.ok)?.let {
+                        // a later step must not paper over one that failed
+                        if (verdict?.ok != false) verdict = it
+                    }
                     if (res.status == PM3_ETIMEOUT) verifyAfterCommand = true
                     if ("Annotation" in res.output) traceOutput = res.output
                     if (res.output.isNotEmpty()) {
@@ -1718,6 +1775,12 @@ class SessionController(
                     }
                     if (isTuneCmd) {
                         liveTune = liveTune?.copy(active = false)
+                    }
+                    verdict?.let { said ->
+                        val line = "\u001B[${if (said.ok) 32 else 31}m[${if (said.ok) "+" else "!"}] ${said.message}\u001B[0m\n"
+                        appendNotice(line)
+                        appendGuidedOutput(line)
+                        onOutcome?.invoke(said.message)
                     }
                     val fullOut = combinedOutput.toString()
                     val lowerLast = lastSubCmd.lowercase()
@@ -1767,7 +1830,8 @@ class SessionController(
                         checkKnownVaultUidAsync(workflow.detectedTag?.uidOrId, hasCurrentDump = false)
                     }
 
-                    val needsGraphFetch = showWaveformPlot ||
+                    // a closed card keeps its trace, which must not stay the one of an earlier capture
+                    val needsGraphFetch = showWaveformPlot || waveformSamples.isNotEmpty() ||
                         lowerLast.startsWith("lf read") ||
                         lowerLast.startsWith("data ") ||
                         lowerLast.startsWith("lf sniff")
@@ -2442,6 +2506,11 @@ class SessionController(
             }
             return false
         }
+        if (flashing && firmware.waitingForEnter) {
+            firmware.answered()
+            // the notification still says there is a question, and still offers Stop
+            syncForegroundService()
+        }
         // the terminal does not echo, so show the answer where a desktop would
         val atLineStart = lineBuffer.cursorColumn == 0
         if (line.isNotEmpty()) appendOutput("\u001B[33m${if (atLineStart) "> " else ""}$line\u001B[0m\n")
@@ -2503,6 +2572,8 @@ class SessionController(
     }
 
     companion object {
+        private const val SCRIPT_STOP_GRACE_MS = 3_000L
+        private val BUTTON_ONLY = listOf("hf 15 sniff", "lf em 4x50 brute")
         private const val TERMINAL_MAX_CHARS = 65_536
         private const val GUIDED_MAX_CHARS = 16_384
         private const val GUIDED_MAX_LINES = 64

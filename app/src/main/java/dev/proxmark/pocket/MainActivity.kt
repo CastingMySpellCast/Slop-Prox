@@ -138,6 +138,7 @@ internal object FileStaging {
 private const val STATE_PAGES = "pages"
 private const val STATE_FLASH_UNLOCK = "flash_unlock"
 private const val STATE_FLASH_FORCE = "flash_force"
+private const val STATE_PREVIEW = "preview"
 
 private const val ASKED_NOTIFICATIONS = "asked_notifications"
 
@@ -363,12 +364,14 @@ class MainActivity : ComponentActivity() {
         outState.putStringArray(STATE_PAGES, model.openPages.map { it.name }.toTypedArray())
         outState.putBoolean(STATE_FLASH_UNLOCK, pendingFlashUnlock)
         outState.putBoolean(STATE_FLASH_FORCE, pendingFlashForce)
+        model.savePreview()?.let { outState.putBundle(STATE_PREVIEW, it) }
     }
 
     private fun restore(state: Bundle) {
         // the file picker can outlive this activity; what was ticked before it opened still counts
         pendingFlashUnlock = state.getBoolean(STATE_FLASH_UNLOCK)
         pendingFlashForce = state.getBoolean(STATE_FLASH_FORCE)
+        state.getBundle(STATE_PREVIEW)?.let(model::restorePreview)
         // Android may end the process behind a camera or file picker. Reopen the pages, so that the
         // answer finds the screen that asked. A model that outlived the activity still has its own.
         if (model.openPages.size > 1) return

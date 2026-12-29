@@ -333,6 +333,7 @@ internal fun FieldModeScreen(
     if (savingTag && tag != null) {
         SaveTagDialog(
             defaultLabel = "${tag.title} (${tag.uidOrId})",
+            hasFiles = workflow.lastDumpFile != null || workflow.lastKeyFile != null,
             onDismiss = { savingTag = false },
             onSave = { label, notes ->
                 model.saveCurrentTagToWallet(label, notes)

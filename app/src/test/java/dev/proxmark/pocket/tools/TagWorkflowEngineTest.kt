@@ -80,19 +80,22 @@ class TagWorkflowEngineTest {
         )
 
         val step2 = afterAutopwn.nextSteps()
+        // the blank is checked first; the writes that follow are still offered
+        assertEquals("hf mf info", step2[0].command)
+        assertTrue(step2[0].isPrimary)
+        val cload = step2.first { it.id == "mf_step2_cload" }
         assertEquals(
             "hf mf cload -f /data/user/0/dev.proxmark.pocket/files/.proxmark3/hf-mf-DEADBEEF-dump.bin",
-            step2[0].command
+            cload.command
         )
-        assertTrue(step2[0].isPrimary)
-        assertTrue(step2[0].isDestructive)
-        assertTrue(step2[0].placementPrompt!!.contains("Gen1A"))
+        assertTrue(cload.isDestructive)
+        assertTrue(cload.placementPrompt!!.contains("Gen1A"))
 
         assertEquals(
             "hf mf restore --1k -f /data/user/0/dev.proxmark.pocket/files/.proxmark3/hf-mf-DEADBEEF-dump.bin -k /data/user/0/dev.proxmark.pocket/files/.proxmark3/hf-mf-DEADBEEF-key.bin",
-            step2[1].command
+            step2.first { it.id == "mf_step2_restore" }.command
         )
-        assertTrue(step2[1].isDestructive)
+        assertTrue(step2.first { it.id == "mf_step2_restore" }.isDestructive)
         // eload takes 1K unless told otherwise, so only other sizes are named
         assertTrue(
             step2.any {
@@ -316,8 +319,9 @@ class TagWorkflowEngineTest {
             lastKeyFile = "my card key.bin"
         )
         val steps = spacedCtx.nextSteps()
-        assertEquals("hf mf cload -f \"my card dump.bin\"", steps[0].command)
-        assertEquals("hf mf restore --1k -f \"my card dump.bin\" -k \"my card key.bin\"", steps[1].command)
+        fun command(id: String) = steps.first { it.id == id }.command
+        assertEquals("hf mf cload -f \"my card dump.bin\"", command("mf_step2_cload"))
+        assertEquals("hf mf restore --1k -f \"my card dump.bin\" -k \"my card key.bin\"", command("mf_step2_restore"))
         assertTrue(steps.any { it.command == "hf mf view -f \"my card dump.bin\"" })
     }
 

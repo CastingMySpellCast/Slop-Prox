@@ -108,8 +108,9 @@ object TagWorkflowEngine {
             } else {
                 next.lastCloneableLfTag
             }
+            // a chip that gave no ID is named after its kind, which says nothing about which one it is
             val sameCard = current.detectedTag?.uidOrId.equals(detected.uidOrId, ignoreCase = true) &&
-                current.detectedTag?.family == detected.family
+                current.detectedTag?.family == detected.family && detected.uidOrId != detected.chipset
             val updatedDump = if (sameCard || foundDump != null) next.lastDumpFile else null
             val updatedKey = if (sameCard || foundKey != null) next.lastKeyFile else null
             val hfDumpArtifact = if (foundDump != null &&
@@ -240,6 +241,16 @@ object TagWorkflowEngine {
         } else {
             read.family == expected.family && read.uidOrId.equals(expected.uidOrId, ignoreCase = true)
         }
+
+    /** Why [tag] cannot be copied, for a card built so that it can't be. */
+    fun cannotBeCopied(tag: DetectedTag): String? {
+        val smartcard = tag.family == TagFamily.ISO14443A_OTHER &&
+            tag.fields.firstOrNull { it.first == "SAK" }?.second?.trim()?.take(2)?.toIntOrNull(16)
+                ?.let { it and 0x20 != 0 } == true
+        if (tag.family != TagFamily.DESFIRE && !smartcard) return null
+        return "This is a secure card, the kind used by banks, transit and newer door systems. Its keys cannot " +
+            "be read out, so it cannot be copied. You can still look at what it shows openly."
+    }
 
     private fun describe(tag: DetectedTag): String = "${tag.title} (${tag.summaryBadge})"
 
@@ -551,6 +562,16 @@ object TagWorkflowEngine {
                     val safeDump = quoteArg(dump)
                     val keyArg = ctx.lastKeyFile?.takeIf { VaultActions.mayBeKeyFile(it, sectorsOf(tag.mifareSizeFlag)) }
                         ?.let { " -k ${quoteArg(it)}" }
+                    // which write works depends on the blank, so that comes first: its check offers the right one
+                    steps += NextStepAction(
+                        id = "mf_step2_blank",
+                        stepBadge = "Step 2 · Your blank",
+                        title = "Check Your Blank Card",
+                        subtitle = "Finds out what kind of blank you have and offers the write that works on it.",
+                        command = "hf mf info",
+                        placementPrompt = "Remove the original card and place your blank on the HF (flat) antenna.",
+                        isPrimary = !written
+                    )
                     steps += NextStepAction(
                         id = "mf_step2_cload",
                         stepBadge = "Step 2 · Clone (Gen1A)",
@@ -558,7 +579,6 @@ object TagWorkflowEngine {
                         subtitle = "Uses saved dump `$dump`. Best for Chinese Gen1A magic blanks." + blankIdNote(tag.uidOrId),
                         command = "hf mf cload ${loadSize(sizeFlag)}-f $safeDump",
                         placementPrompt = "Remove the original card and place a Gen1A magic blank on the HF (flat) antenna.",
-                        isPrimary = !written,
                         isDestructive = true,
                         swapsCard = true
                     )

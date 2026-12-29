@@ -67,6 +67,8 @@ class VaultAction(
     val caution: String? = null,
     /** The file formats the command's loader reads. */
     val reads: Set<ClientFormat> = ClientFormat.DUMPS,
+    /** Why the inputs, each valid on its own, give no command together. */
+    val problem: (values: Map<String, String>) -> String? = { null },
     private val builder: (values: Map<String, String>, newFile: (String, ByteArray) -> File) -> String?
 ) {
     /** The command line, using [newFile] for helper files the command needs (a key file, say). */
@@ -357,7 +359,11 @@ object VaultActions {
                     ActionInput.Hex("uid", "Tag UID (blank: scan)", "-u", setOf(8)),
                     ActionInput.Toggle("ua", "Unaddressed mode", "--ua"),
                     ActionInput.Toggle("opt", "OPTION flag (TI tags)", "-o")
-                )
+                ),
+                problem = {
+                    "A tag UID and Unaddressed mode cannot be used together. Clear one."
+                        .takeIf { _ -> !it["uid"].isNullOrBlank() && it["ua"] != null }
+                }
             ) { flags ->
                 if (flags.containsKey("uid") && flags.containsKey("ua")) null
                 else join("hf 15 restore", flags["uid"], flags["ua"], flags["opt"], "-f $path")
@@ -577,6 +583,10 @@ object VaultActions {
                         ActionInput.Toggle("ka", "The key file holds the card's current keys (--ka)", "--ka"),
                         ActionInput.Toggle("force", "Also write read-only access conditions (--force)", "--force")
                     ),
+                    problem = {
+                        "Not every key of this dump was read. Choose a key file."
+                            .takeIf { _ -> it["keys"] == KEYS_FROM_DUMP }
+                    },
                     note = "Writes to a card with keys FFFFFFFFFFFF unless --ka is set. Without --ka the key file's " +
                         "keys go into the sector trailers; with it the dump's keys do." +
                         if (size == 1152) " Sectors 16 and 17 of the EV1 dump are not restored." else ""
@@ -638,6 +648,11 @@ object VaultActions {
                 } else {
                     "By default only user pages are written."
                 }
+            ,
+                problem = {
+                    "Setting the password also needs \"Also write version and signature\"."
+                        .takeIf { _ -> it["pwd"] != null && it["version"] == null }
+                }
             ) {
                 if (it.containsKey("pwd") && !it.containsKey("version")) null
                 else join("hf mfu restore", it["key"], it["swap"], it["special"], it["version"], it["pwd"], "-f $path")
@@ -665,7 +680,18 @@ object VaultActions {
                     ActionInput.Toggle("elite", "Elite key computation", "--elite"),
                     ActionInput.Toggle("raw", "Raw key, no computation", "--raw")
                 ),
-                note = "Blocks 0 to 5 hold the serial number, configuration and keys."
+                note = "Blocks 0 to 5 hold the serial number, configuration and keys.",
+                problem = {
+                    val first = it["first"]?.toIntOrNull()
+                    val last = it["last"]?.toIntOrNull()
+                    val index = !it["ki"].isNullOrBlank()
+                    when {
+                        first != null && last != null && first > last -> "The first block is after the last block."
+                        index && !it["key"].isNullOrBlank() -> "Give a key or a stored key index, not both."
+                        !index && it["key"].isNullOrBlank() -> "Enter a key, or pick a stored key index."
+                        else -> null
+                    }
+                }
             ) {
                 val first = it["first"]?.substringAfter(' ')?.toIntOrNull()
                 val last = it["last"]?.substringAfter(' ')?.toIntOrNull()
@@ -727,8 +753,11 @@ object VaultActions {
         inputs: List<ActionInput> = emptyList(),
         note: String? = null,
         reads: Set<ClientFormat> = ClientFormat.DUMPS,
+        problem: (Map<String, String>) -> String? = { null },
         command: (Map<String, String>) -> String?
-    ) = VaultAction(id, label, writesCard = true, inputs = inputs, note = note, reads = reads) { values, _ ->
+    ) = VaultAction(
+        id, label, writesCard = true, inputs = inputs, note = note, reads = reads, problem = problem
+    ) { values, _ ->
         flags(inputs, values)?.let(command)
     }
 
