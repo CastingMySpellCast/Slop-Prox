@@ -1024,18 +1024,24 @@ class TearOff(Base):
 
 class Scripts(Base):
     def test_ntag_3d_writes_its_template(self):
-        written = []
+        class AnyPassword:
+            """The script derives it from the UID; the tag here takes it."""
 
-        def write(dev, packet):
-            written.append(packet.data)
-            dev.reply(packet.cmd)
+            def __eq__(self, other):
+                return True
 
-        port = serve(self, {"CMD_HF_MIFAREU_WRITEBL": write})
+        class Tag(ultralight.Ultralight):
+            password = property(lambda self: AnyPassword(), lambda self, value: None)
+
+        tag = Tag(45, "0004040201000f03", "e1101200")
+        written, write = [], tag.write
+        tag.write = lambda page, data: written.append(page) or write(page, data)
         code, output, _ = self.client(
-            "-p", port, "-c", "script run hf_ntag_3d -u 04112233445566 -c 46 -m 50 -p 5448 -s 4555 -l 200")
+            "-p", serve_card(self, tag), "-c",
+            "script run hf_ntag_3d -u 04112233445566 -c 46 -m 50 -p 5448 -s 4555 -l 200")
         self.assertSurvived(code, output)
         self.assertNotIn("invalid option", output, output[-2000:])
-        self.assertEqual(19, len(written), output[-2000:])  # pages 8 to 23, 42, 41 and 40
+        self.assertEqual([*range(8, 24), 42, 41, 40], written, output[-3000:])
 
     def legic(self, status):
         offsets = []
