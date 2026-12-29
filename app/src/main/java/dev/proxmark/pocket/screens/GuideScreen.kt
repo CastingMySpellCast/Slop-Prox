@@ -15,7 +15,7 @@ import dev.proxmark.pocket.ui.*
 
 private val steps = listOf(
     "Power up" to "Charge the battery, then switch on both power and Bluetooth on the adapter.",
-    "Pair in Android" to "Open Bluetooth settings and select PM3_RDV4.0. Use the PIN from your adapter’s manual if asked. The blue light can keep blinking after pairing.",
+    "Pair in Android" to "Open Bluetooth settings and select PM3_RDV4.0. If asked for a pairing code, a Blue Shark’s is 1234. The blue light can keep blinking after pairing.",
     "Connect in Pocket" to "Return to Home, tap Connect device and allow Nearby devices if prompted. Select your paired reader. Pocket runs the full RRG/Iceman handshake before showing Connected."
 )
 
