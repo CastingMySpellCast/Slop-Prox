@@ -1,6 +1,10 @@
 package dev.proxmark.pocket
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.selection.SelectionContainer
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -30,13 +34,14 @@ import dev.proxmark.pocket.tools.HostToolCatalog
  */
 internal fun LazyListScope.hostToolItems(
     toolNames: List<String>,
+    listed: Boolean,
     onSelect: (HostTool) -> Unit
 ) {
     if (toolNames.isEmpty()) {
         item(key = "host_tools_empty", contentType = "empty") {
             EmptyToolsCard(
                 "Host tools",
-                "No bundled native tools were found for this device's ABI."
+                if (listed) "No bundled native tools were found for this device's ABI." else "Looking for the bundled tools…"
             )
         }
         return
@@ -104,10 +109,20 @@ internal fun HostToolRunSheet(model: PocketModel, tool: HostTool, onDismiss: () 
     var runStartTotal by rememberSaveable(tool.binary) { mutableStateOf<Long?>(null) }
     var runSession by rememberSaveable(tool.binary) { mutableStateOf<String?>(null) }
     // A run that Android killed along with the app is over and its output gone: offer to run it again.
+    // a sheet closed while its tool ran comes back to the output and Stop
     val started = runStartTotal?.takeIf { runSession == model.controller.instanceId }
+        ?: model.lastHostRun?.takeIf { it.first == tool.binary && model.activeCommandLabel == tool.binary }?.second
     val running = started != null && model.activeCommandLabel == tool.binary
     val liveOutput = started?.let { AnsiParser.stripAnsi(model.outputSliceFrom(it)) } ?: ""
     val missing = tool.missingRequired(values)
+    val problems = tool.problems(values)
+    var confirmRun by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    fun start() {
+        runStartTotal = model.outputTotalChars
+        runSession = model.controller.instanceId
+        model.runHostTool(tool.binary, tool.buildArgs(values))
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -182,14 +197,11 @@ internal fun HostToolRunSheet(model: PocketModel, tool: HostTool, onDismiss: () 
                         color = colorScheme.error
                     )
                 }
+                problems.forEach { Text(it, style = typography.labelSmall, color = colorScheme.error) }
                 Spacer(Modifier.height(10.dp))
                 Button(
-                    onClick = {
-                        runStartTotal = model.outputTotalChars
-                        runSession = model.controller.instanceId
-                        model.runHostTool(tool.binary, tool.buildArgs(values))
-                    },
-                    enabled = !missing && !model.busy,
+                    onClick = { if (tool.runWarning != null) confirmRun = true else start() },
+                    enabled = !missing && problems.isEmpty() && !model.busy,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Run") }
             } else {
@@ -200,13 +212,21 @@ internal fun HostToolRunSheet(model: PocketModel, tool: HostTool, onDismiss: () 
                 ) {
                     val scroll = rememberScrollState()
                     LaunchedEffect(liveOutput) { scroll.animateScrollTo(scroll.maxValue) }
-                    Text(
-                        liveOutput.ifBlank { "Running ${tool.binary}…" },
-                        Modifier.padding(10.dp).verticalScroll(scroll),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = Color(0xFF69DB7C)
-                    )
+                    SelectionContainer {
+                        Text(
+                            liveOutput.ifBlank { "Running ${tool.binary}…" },
+                            Modifier.padding(10.dp).verticalScroll(scroll),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = Color(0xFF69DB7C)
+                        )
+                    }
+                }
+                if (liveOutput.isNotBlank()) {
+                    TextButton(onClick = {
+                        context.getSystemService(ClipboardManager::class.java)
+                            ?.setPrimaryClip(ClipData.newPlainText(tool.binary, liveOutput))
+                    }) { Text("Copy output") }
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -229,5 +249,17 @@ internal fun HostToolRunSheet(model: PocketModel, tool: HostTool, onDismiss: () 
                 }
             }
         }
+    }
+
+    if (confirmRun) {
+        AlertDialog(
+            onDismissRequest = { confirmRun = false },
+            title = { Text("Run ${tool.binary}?") },
+            text = { Text(tool.runWarning.orEmpty()) },
+            confirmButton = {
+                TextButton(onClick = { confirmRun = false; start() }) { Text("Run anyway", color = colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmRun = false }) { Text("Cancel") } }
+        )
     }
 }

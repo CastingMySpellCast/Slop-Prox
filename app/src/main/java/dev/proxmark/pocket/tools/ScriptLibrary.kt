@@ -117,6 +117,30 @@ object ScriptLibrary {
         }.getOrNull()
     }
 
+    /** The first line of what the script says about itself, or "" when it says nothing. */
+    fun describe(context: Context, fileName: String): String {
+        val kind = kindForFileName(fileName) ?: return ""
+        val source = resolve(context, kind, fileName)?.let { runCatching { readSource(it) }.getOrNull() }
+        return description(kind, source.orEmpty())
+    }
+
+    internal fun description(kind: ScriptKind, source: String): String {
+        val block = when (kind) {
+            ScriptKind.LUA -> Regex("""(?m)^\s*(?:local\s+)?desc\s*=\s*(?:\[\[([\s\S]*?)]]|["']([^"'\n]*)["'])""")
+            ScriptKind.PY -> Regex("""^(?:\s*#[^\n]*\n|\s*\n)*\s*(?:\""\"([\s\S]*?)\""\"|'''([\s\S]*?)''')""")
+            ScriptKind.CMD -> null
+        }?.find(source)?.groupValues?.drop(1)?.firstOrNull { it.isNotBlank() }
+        val comments = source.lineSequence().map { it.trim() }.filterNot { it.startsWith("#!") || it.isEmpty() }
+            .takeWhile { it.startsWith("#") || kind == ScriptKind.CMD && it.startsWith("rem ") }
+            .map { it.removePrefix("rem ").trimStart('#', ' ') }
+        val lines = block?.lineSequence() ?: comments
+        // licence headers and rules of dashes say nothing about what it does
+        return lines.map { it.trim() }.firstOrNull { line ->
+            line.length > 8 && line.any { it.isLetter() } && !line.startsWith("-*-") &&
+                listOf("copyright", "(c)", "license", "licence", "author", "coding", "===", "---").none { it in line.lowercase() }
+        }.orEmpty()
+    }
+
     /** Deletes a script the user imported. Refuses anything outside the user's own script folder,
      *  so a bundled share-dir script can never be removed this way. */
     fun deleteUserScript(context: Context, entry: ScriptEntry): Boolean {
