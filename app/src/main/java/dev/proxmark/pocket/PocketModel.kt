@@ -939,14 +939,24 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     private fun cardVault() = CardVault(Pm3Resources.pm3Dir(getApplication()))
 
     fun saveCurrentTagToWallet(label: String, notes: String = ""): SavedTag? {
-        val saved = SavedTag.fromWorkflow(workflow, label, notes, demo = demo) ?: return null
+        val now = SavedTag.fromWorkflow(workflow, label, notes, demo = demo) ?: return null
+        val list = if (demo) demoSavedTags else savedTags
+        // saving a card again updates its entry, and does not lose the files saved with it before
+        val earlier = list.firstOrNull { it.family == now.family && it.uidOrId.equals(now.uidOrId, ignoreCase = true) }
+        val saved = if (earlier == null) now else now.copy(
+            id = earlier.id,
+            notes = now.notes.ifEmpty { earlier.notes },
+            dumpFile = now.dumpFile ?: earlier.dumpFile,
+            keyFile = now.keyFile ?: earlier.keyFile
+        )
+        val next = listOf(saved) + list.filter { it !== earlier }
         if (demo) {
-            demoSavedTags = listOf(saved) + demoSavedTags
+            demoSavedTags = next
         } else {
-            val next = listOf(saved) + savedTags
             savedTags = next
             walletStore.save(next)
         }
+        notice = Notice("Saved ${saved.label} to the wallet.", null) {}
         return saved
     }
 

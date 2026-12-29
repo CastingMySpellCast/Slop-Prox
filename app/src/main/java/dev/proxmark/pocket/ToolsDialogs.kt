@@ -56,7 +56,7 @@ internal fun FirmwareFlashCard(
                 Column(Modifier.weight(1f)) {
                     Text("Firmware Flasher", style = typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Install the firmware that comes with this app, over USB.",
+                        "Install the firmware that comes with this app.",
                         style = typography.bodySmall,
                         color = colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                     )
