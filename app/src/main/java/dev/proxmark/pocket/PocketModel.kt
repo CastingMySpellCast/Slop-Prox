@@ -313,7 +313,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     val hapticRadarEnabled get() = controller.hapticRadarEnabled
     val autopwnStage get() = controller.autopwnStage
     val lastDumpIntel
-        get() = controller.lastDumpIntel?.takeIf { workflow.lastDumpFile != null || workflow.lastHfDump != null }
+        get() = controller.lastDumpIntel?.takeIf {
+            // the advice is about one card: the saved one is only spoken of over a card of its kind
+            workflow.lastDumpFile != null || workflow.lastHfDump?.family.let { it != null && it == workflow.detectedTag?.family }
+        }
     val lastAutoHarvestCount get() = controller.lastAutoHarvestCount
     /** Only for the card on screen: a saved dump of any other must not be offered for this one. */
     val knownVaultCard get() = controller.knownVaultCard?.takeIf { it.isOf(workflow.detectedTag) }
@@ -413,7 +416,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var previewStructuredDump by mutableStateOf<StructuredDump?>(null)
         private set
 
-    private var resourcesRefreshJob: kotlinx.coroutines.Job? = null
+    internal var resourcesRefreshJob: kotlinx.coroutines.Job? = null
+        private set
     private var lastResourcesRefreshMs: Long = 0L
     private var resourcesDirty: Boolean = true
     private var cachedVocabRef: List<String> = emptyList()
@@ -562,13 +566,17 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun executeGuidedStep(step: dev.proxmark.pocket.tools.NextStepAction, switchToTerminal: Boolean = false) {
         val phoneKind = step.phoneNfcKind
         if (phoneKind == null) {
+            // these look at the next blank, which is not held against the last write
+            if (!busy && step.id in setOf("mf_step2_blank", "mf_blank_check", "mf_step1_info")) {
+                controller.workflow = controller.workflow.copy(expected = null, verify = null)
+            }
             runTerminalCommand(step.command, switchToTerminal = switchToTerminal)
             return
         }
         when (phoneKind) {
             dev.proxmark.pocket.tools.PhoneNfcStepKind.IDENTIFY_VERIFY -> {
-                phoneVerify = true
                 activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.Identify
+                phoneNfcSheet?.verify = true
             }
             dev.proxmark.pocket.tools.PhoneNfcStepKind.DUMP_MIFARE_CLASSIC -> {
                 activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.DumpMifareClassic(null)
@@ -639,9 +647,6 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /** The next phone read was asked for by a Verify step. */
-    private var phoneVerify = false
-
     fun ingestPhoneNfcOpResult(
         result: dev.proxmark.pocket.nfc.PhoneNfcOpResult,
         task: dev.proxmark.pocket.nfc.PhoneNfcTask? = null
@@ -661,9 +666,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         result.scan?.takeIf { written == null && !busy }?.let { scan ->
             val synthetic = PhoneNfcScanner.toSyntheticScanOutput(scan.copy(ndefPreview = null))
             var nextWf = TagWorkflowEngine.ingest(
-                controller.workflow, "hf 14a info", synthetic, verifyRead = phoneVerify
+                controller.workflow, "hf 14a info", synthetic, verifyRead = phoneNfcSheet?.verify == true
             )
-            phoneVerify = false
             result.savedDumpFile?.let { f ->
                 nextWf = nextWf.copy(
                     lastDumpFile = f.name,

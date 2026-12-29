@@ -69,8 +69,14 @@ private fun Notice(text: String, problem: Boolean) {
 internal fun ConfirmDisconnect(model: PocketModel, dismiss: () -> Unit) {
     // a firmware write cannot be disconnected, so say that instead of asking
     if (model.flashing) {
-        Confirm("Firmware is being written", "Disconnecting now could leave the reader unable to start. " +
-            "Wait until it has finished.", confirm = "OK", dismiss = null, onDismiss = dismiss, onConfirm = dismiss)
+        // a backup or a reboot runs the same way but writes nothing
+        val oneShot = model.controller.firmware.oneShot
+        Confirm(
+            if (oneShot) "The reader is busy" else "Firmware is being written",
+            if (oneShot) "Stop the job on the Firmware page, or wait for it to finish."
+            else "Disconnecting now could leave the reader unable to start. Wait until it has finished.",
+            confirm = "OK", dismiss = null, onDismiss = dismiss, onConfirm = dismiss
+        )
         return
     }
     Confirm(

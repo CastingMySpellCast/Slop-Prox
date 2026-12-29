@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -536,8 +537,8 @@ internal fun FilePickerDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val userDir = remember { Pm3Resources.pm3Dir(context) }
-    var everything by remember { mutableStateOf(false) }
-    var filter by remember { mutableStateOf("") }
+    var everything by rememberSaveable { mutableStateOf(false) }
+    var filter by rememberSaveable { mutableStateOf("") }
     var failure by remember { mutableStateOf<String?>(null) }
     val files by produceState(emptyList<FileChoice>(), kind, everything) {
         value = withContext(Dispatchers.IO) {
@@ -576,7 +577,8 @@ internal fun FilePickerDialog(
                 failure?.let { Text(it, color = colorScheme.error, style = typography.bodySmall) }
                 val shown = files.filter { it.label.contains(filter.trim(), ignoreCase = true) }
                 if (shown.isEmpty()) Text("No files. Import one from the phone.", style = typography.bodySmall)
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                // the button below keeps its place in a short window
+                LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 320.dp)) {
                     items(shown) { choice ->
                         Column(Modifier.fillMaxWidth().clickable { onPick(choice.argument) }.padding(vertical = 8.dp)) {
                             Text(File(choice.label).name, fontFamily = FontFamily.Monospace, fontSize = 13.sp)

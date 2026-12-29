@@ -36,6 +36,17 @@ object CommandVerdict {
         return Refused(unnumbered + left.size, unnumbered == 0 && left == setOf("0") && written.isNotEmpty())
     }
 
+    // a block that was skipped, or never answered for, has no row that says so
+    private fun gaps(plain: String) = "Skipping," in plain || "command execution time out" in plain ||
+        "Dump file ends before" in plain || leftOut.containsMatchIn(plain)
+
+    /** A restore that wrote everything but the card number, which only a magic card lets change. */
+    fun refusedOnlyCardNumber(command: String, output: String): Boolean {
+        val plain = colors.replace(output, "")
+        return command.trim().lowercase().startsWith("hf mf restore") && failedParts(plain).onlyCardNumber &&
+            !gaps(plain)
+    }
+
     /** Null when there is nothing plain to say: the command reads, or the client did not tell. */
     fun of(command: String, output: String, ok: Boolean): Verdict? {
         val plain = colors.replace(output, "")
@@ -50,11 +61,9 @@ object CommandVerdict {
         if (!(line.startsWith("hf ") || line.startsWith("lf ")) || !CommandSafety.isDestructive(line)) return null
         val refused = failedParts(plain)
         val failed = refused.count
-        // a block that was skipped, or never answered for, has no row that says so
-        val gaps = "Skipping," in plain || "command execution time out" in plain ||
-            "Dump file ends before" in plain || leftOut.containsMatchIn(plain)
+        val gaps = gaps(plain)
         return when {
-            line.startsWith("hf mf restore") && refused.onlyCardNumber && !gaps -> Verdict(
+            refusedOnlyCardNumber(line, plain) -> Verdict(
                 "Written, except the card number (UID) in block 0. Only magic cards let that change.", true
             )
             failed > 0 -> Verdict(

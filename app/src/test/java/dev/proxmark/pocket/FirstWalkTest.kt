@@ -71,6 +71,28 @@ class FirstWalkTest {
         ui.runOnIdle { model.navigate(Page.HOME) }
     }
 
+    @Test fun aBackupOrRebootIsNotCalledAFirmwareWrite() {
+        ui.runOnIdle {
+            model.controller.activeDeviceLabel = "PM3"
+            model.controller.transport = dev.proxmark.pocket.transport.TransportKind.WIFI_TCP
+        }
+        ui.runOnIdle { model.navigate(Page.CARDS) }
+        ui.runOnIdle {
+            model.controller.flashing = true
+            model.controller.firmware.start("Memory backup", true)
+            model.controller.progress = "Saving the reader's memory…"
+        }
+        ui.onNodeWithText("TCP").performClick()
+        ui.onNodeWithText("The reader is busy").assertIsDisplayed()
+        ui.onNodeWithText("unable to start", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("Disconnect the reader?").assertDoesNotExist()
+        ui.onNodeWithText("OK").performClick()
+        ui.runOnIdle {
+            assertEquals(true, model.connected)
+            model.navigate(Page.HOME)
+        }
+    }
+
     @Test fun theGuideNamesTheButtonThatOpensBluetooth() {
         ui.runOnIdle { model.navigate(Page.GUIDE) }
         ui.onNodeWithText("tap Blue Shark", substring = true).assertExists()
