@@ -34,6 +34,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.proxmark.pocket.AppScope
 import dev.proxmark.pocket.PocketModel
 import dev.proxmark.pocket.R
 import dev.proxmark.pocket.startChooser
@@ -49,18 +50,21 @@ import java.io.File
  * scrolls itself; the shell supplies the title and the way out.
  */
 @Composable
-fun PassportPage(model: PocketModel) {
+fun PassportPage(app: AppScope) {
+    val model = app.model
     val context = LocalContext.current.applicationContext
     val controller = viewModel<PassportController>(factory = viewModelFactory {
         initializer {
             PassportController(Pm3Runtime(context), File(context.cacheDir, "passport"), passportReader(model))
         }
     })
-    PassportView(controller)
+    PassportView(controller) { ConnectActions(app) }
 }
 
 /** The model's reader. A read counts as its running command, with all that follows from it. */
 internal fun passportReader(model: PocketModel): PassportReaderLink = object : PassportReaderLink {
+    override val needsReader get() = !model.hardwareConnected
+
     override fun unavailable(): String? = when {
         !model.hardwareConnected -> "Connect a Proxmark3 to read a passport."
         model.busy -> "Another command is running on the reader."
@@ -86,7 +90,7 @@ private val ON_SHARE = { context: Context, file: File ->
 }
 
 @Composable
-internal fun PassportView(controller: PassportController) {
+internal fun PassportView(controller: PassportController, connect: @Composable () -> Unit = {}) {
     var deleting by remember { mutableStateOf<File?>(null) }
     val record = controller.record
     LaunchedEffect(Unit) { controller.refresh() }
@@ -109,7 +113,7 @@ internal fun PassportView(controller: PassportController) {
                 TextButton(onClick = { controller.error = null }) { Text("Dismiss") }
             }
         }
-        if (record == null) Entry(controller) { deleting = it } else Document(controller, record) { deleting = record.directory }
+        if (record == null) Entry(controller, connect) { deleting = it } else Document(controller, record) { deleting = record.directory }
     }
 
     deleting?.let { dir ->
@@ -126,7 +130,7 @@ internal fun PassportView(controller: PassportController) {
 }
 
 @Composable
-private fun Entry(controller: PassportController, delete: (File) -> Unit) {
+private fun Entry(controller: PassportController, connect: @Composable () -> Unit, delete: (File) -> Unit) {
     val context = LocalContext.current
     val key = controller.key
     val idle = controller.working == null
@@ -144,6 +148,14 @@ private fun Entry(controller: PassportController, delete: (File) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("passport_entry").padding(bottom = Space.section)) {
         Body(Modifier, content = {
             Note("Reads a passport or ID chip with the MRZ or CAN its holder provides. Everything stays on this phone.")
+            if (controller.needsReader) {
+                Banner(
+                    "Reading a chip needs a Proxmark3; this app cannot do it with the phone's own NFC. " +
+                        "Saved reads below still open.",
+                    icon = R.drawable.ic_info
+                )
+                connect()
+            }
             SectionTitle("Fill from the data page")
             Column(verticalArrangement = Arrangement.spacedBy(Space.gap)) {
                 Action("Scan MRZ with camera", quiet = true) {

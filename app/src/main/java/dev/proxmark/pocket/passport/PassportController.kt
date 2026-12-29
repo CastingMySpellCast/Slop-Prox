@@ -29,6 +29,9 @@ internal interface PassportReaderLink {
     /** Why a read cannot start now, or null. */
     fun unavailable(): String?
 
+    /** No Proxmark is connected, which the page says before anything is typed. */
+    val needsReader: Boolean get() = false
+
     suspend fun execute(command: String, onChunk: (String) -> Unit): Pm3Result
     fun cancel()
 
@@ -89,6 +92,8 @@ internal class PassportController(
     }
 
     fun unavailableReason(): String? = launcher.unavailableReason ?: reader.unavailable()
+
+    val needsReader: Boolean get() = reader.needsReader
 
     fun refresh() {
         viewModelScope.launch {

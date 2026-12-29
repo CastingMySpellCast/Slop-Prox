@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import dev.proxmark.pocket.AppScope
+import dev.proxmark.pocket.Page
 import dev.proxmark.pocket.R
 import dev.proxmark.pocket.Report
 import dev.proxmark.pocket.TestKind
@@ -25,7 +26,10 @@ fun CheckScreen(app: AppScope, kind: TestKind) {
     val report = model.result
     Body {
         if (model.demo || report?.demo == true) DemoNotice(Modifier.padding(bottom = 8.dp))
-        if (report != null) Reading(report) else {
+        if (report != null) {
+            Reading(report)
+            if (report.kind == TestKind.FIRMWARE) FirmwareNext(app)
+        } else {
             Text(kind.summary, style = typography.headlineSmall)
             Text(kind.hint, Modifier.padding(top = 8.dp, bottom = 24.dp), style = typography.bodyLarge,
                 color = colorScheme.onSurfaceVariant)
@@ -44,6 +48,20 @@ fun CheckScreen(app: AppScope, kind: TestKind) {
             }
         }
     }
+}
+
+/** Version numbers alone do not say whether to act, so say what does and where. */
+@Composable
+private fun FirmwareNext(app: AppScope) {
+    val warning = app.model.firmwareWarning
+    Spacer(Modifier.height(Space.section))
+    if (warning != null) Banner(warning.message, Modifier.padding(bottom = Space.gap), icon = R.drawable.ic_warning)
+    else Note(
+        "Pocket warns you when a connected reader's firmware does not match the app. " +
+            "The matching firmware can be flashed from the Firmware page.",
+        Modifier.padding(bottom = Space.gap)
+    )
+    Action("Open Firmware page", quiet = true) { app.model.navigate(Page.FIRMWARE) }
 }
 
 @Composable
