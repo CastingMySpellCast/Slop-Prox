@@ -146,6 +146,14 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
         ask(FirmwarePlanner.plan(job, bundle, traits, wirelessly, icopyxBundled), through)
     }
 
+    // "the reader in use" may still be the wireless one that just refused, so a plugged one is named
+    fun overUsb(job: FlashJob): FlashJob? {
+        if (model.demo || model.activeUsbDevice != null || job.target is FirmwareTarget.Usb) return job
+        val plugged = model.usbDevices.filter { it.adapter == null }
+        val reader = plugged.singleOrNull() ?: plugged.singleOrNull { it.isKnownProxmark }
+        return reader?.let { job.copy(target = FirmwareTarget.Usb(it.device)) }
+    }
+
     fun askReboot() {
         confirmation = Confirmation(
             title = "Reboot to bootloader?",
@@ -182,8 +190,16 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                     is Pm3OneShot.DumpMemory -> fun() { dump(operation) }
                     null -> null
                 }
-            NextStep.FORCE, NextStep.UNLOCK_BOOTLOADER, NextStep.FLASH_BOOTROM, NextStep.SKIP_UPGRADES,
-            NextStep.USE_USB -> last.job?.after(step)?.let { job -> fun() { confirmAgain(job) } }
+            NextStep.FORCE, NextStep.UNLOCK_BOOTLOADER, NextStep.SKIP_UPGRADES ->
+                last.job?.after(step)?.let { job -> fun() { confirmAgain(job) } }
+            NextStep.FLASH_BOOTROM -> last.job?.after(step)?.let { job -> fun() { confirmAgain(overUsb(job) ?: job) } }
+            NextStep.USE_USB -> last.job?.after(step)?.let { job ->
+                fun() {
+                    val cabled = overUsb(job)
+                    if (cabled != null) confirmAgain(cabled)
+                    else model.error = "Plug the reader in by USB, then tap Use USB again."
+                }
+            }
             NextStep.CHOOSE_IMAGE -> fun() { pickImages++ }
             // the backup has its own button, and pressing the reader's is for the user
             NextStep.SHARE_BACKUP, NextStep.PRESS_BUTTON -> null

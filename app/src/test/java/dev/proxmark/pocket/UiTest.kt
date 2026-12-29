@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Intent
 import android.graphics.Bitmap
+import android.hardware.usb.UsbDevice
 import android.view.View
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.graphics.Color
@@ -41,6 +42,7 @@ import dev.proxmark.pocket.firmware.StagedImage
 import dev.proxmark.pocket.nativebridge.FirmwareMismatch
 import dev.proxmark.pocket.screens.icon
 import dev.proxmark.pocket.transport.TransportKind
+import dev.proxmark.pocket.transport.UsbReaderDevice
 import dev.proxmark.pocket.ui.darkColors
 import dev.proxmark.pocket.ui.iconCatalog
 import dev.proxmark.pocket.ui.lightColors
@@ -55,9 +57,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.util.ReflectionHelpers
 
 /** Holds the framework described in docs/UI.md together. New pages are covered without editing this. */
 @RunWith(RobolectricTestRunner::class)
@@ -222,6 +226,39 @@ class UiTest {
         ui.onNodeWithText("Force skips the check", substring = true).assertExists()
         ui.onNodeWithText("Cancel").performClick()
         ui.runOnIdle { assertFalse(model.busy) }
+    }
+
+    /** The job that failed went over the air, and the reader in use still is that wireless one. */
+    @Test fun useUsbDoesNotFlashOverTheWirelessLinkAgain() {
+        ui.waitUntil(10_000) { !model.busy }
+        val image = StagedImage(File(ui.activity.cacheDir, "picked.elf"), ElfImage(ElfImage.Chip.AT91, false))
+        @Suppress("UNCHECKED_CAST")
+        fun <T> stateOf(owner: Any, name: String) = owner.javaClass.getDeclaredField("$name\$delegate")
+            .apply { isAccessible = true }.get(owner) as MutableState<T>
+        ui.runOnIdle {
+            model.controller.activeDeviceLabel = "PM3_RDV4.0"
+            model.controller.transport = TransportKind.BLUETOOTH_CLASSIC
+            model.controller.firmware.start("Flashing", false, FlashJob(FlashSource.Files(listOf(image))))
+            model.controller.firmware.finish(FirmwareStatus.Outcome(
+                false, "This reader's bootloader cannot be flashed over Bluetooth.",
+                next = listOf(NextStep.USE_USB)))
+            model.firmwareScreen = true
+        }
+        // nothing is plugged in yet, so there is nothing to ask about
+        ui.onNodeWithText(NextStep.USE_USB.label).performScrollTo().performClick()
+        ui.onNodeWithText("Flash your firmware?").assertDoesNotExist()
+        ui.runOnIdle {
+            assertTrue(model.error.orEmpty().contains("Plug the reader in by USB"))
+            model.error = null
+            val cabled = Shadow.newInstanceOf(UsbDevice::class.java)
+            // equality compares names, which the empty shadow does not have
+            ReflectionHelpers.setField(cabled, "mName", "/dev/bus/usb/001/002")
+            stateOf<List<UsbReaderDevice>>(model, "usbDevices").value =
+                listOf(UsbReaderDevice(cabled, "Cabled reader", "9AC4:4B8F", true))
+        }
+        ui.onNodeWithText(NextStep.USE_USB.label).performScrollTo().performClick()
+        ui.onNodeWithText("Flash your firmware?").assertIsDisplayed()
+        ui.onNodeWithText("Through: USB: Cabled reader", substring = true).assertExists()
     }
 
     @Test fun aFirmwareMismatchOffersTheFirmwarePage() {
