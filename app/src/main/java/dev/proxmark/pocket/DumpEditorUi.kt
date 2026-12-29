@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nativebridge.WorkspaceEntry
+import dev.proxmark.pocket.tools.VaultActions
 import dev.proxmark.pocket.tools.CardVault
 import dev.proxmark.pocket.tools.AccessBitsPreset
 import dev.proxmark.pocket.tools.DumpDiff
@@ -203,6 +204,8 @@ internal fun WorkspaceInspectorSheet(
             // this one shares a name with something in the workspace root (searchFinalFile tries
             // the current directory before luascripts/cmdscripts).
             val scriptRunPath = entry.file.absolutePath
+            // the same names the client actions below refuse: a ";" in one would start a second command
+            val nameable = VaultActions.unsendableReason(entry.file, DumpKind.UNKNOWN) == null
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -229,7 +232,7 @@ internal fun WorkspaceInspectorSheet(
                         label = { Text("Sync keys → .dic") }
                     )
                 }
-                if (!edited && ext in listOf("bin", "eml", "json", "mfd")) {
+                if (!edited && nameable && ext in listOf("bin", "eml", "json", "mfd")) {
                     AssistChip(
                         onClick = { onRunCommand("hf mf view -f $safePath") },
                         label = { Text("hf mf view") }
@@ -239,13 +242,13 @@ internal fun WorkspaceInspectorSheet(
                         label = { Text("nfc decode") }
                     )
                 }
-                if (!edited && ext == "trace") {
+                if (!edited && nameable && ext == "trace") {
                     AssistChip(
                         onClick = { onRunCommand("trace load -f $safePath") },
                         label = { Text("trace load") }
                     )
                 }
-                if (!edited && (ext == "lua" || ext == "cmd")) {
+                if (!edited && nameable && (ext == "lua" || ext == "cmd") && scriptRunPath.none { it.isWhitespace() }) {
                     AssistChip(
                         onClick = { onRunCommand("script run $scriptRunPath") },
                         label = { Text("script run") }

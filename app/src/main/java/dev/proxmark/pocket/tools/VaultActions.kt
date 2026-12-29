@@ -1,5 +1,6 @@
 package dev.proxmark.pocket.tools
 
+import dev.proxmark.pocket.commands.CommandLineBuilder
 import java.io.File
 import java.util.Locale
 
@@ -108,8 +109,8 @@ object VaultActions {
     fun unsendableReason(file: File, kind: DumpKind): String? {
         val path = file.absolutePath
         return when {
-            ';' in path || '"' in path || path.any { it == '\n' || it == '\r' } ->
-                "The client cannot be given a file name containing ; or \". Rename the file first."
+            CommandLineBuilder.unsafe(path) || '"' in path || CommandLineBuilder.quote(path) == null ->
+                "The client cannot be given a file name containing ; or quotes. Rename the file first."
             kind == DumpKind.SCRIPT && path.any { it.isWhitespace() } ->
                 "`script run` cannot take a path with spaces. Rename the script first."
             else -> null
@@ -158,6 +159,12 @@ object VaultActions {
             warnings += "${vault.unknown.size} bytes of this file were never read " +
                 "(${if (blocks) "blocks" else "pages"} $listed). $effect"
         }
+        // a magic card given a wrong BCC can stop answering, and then no reader can put it right
+        if (action.id in setOf("restore", "cload", "gload") && kind == DumpKind.MIFARE_CLASSIC && bytes != null &&
+            bytes.size >= 16 && DumpInspector.computeBcc(bytes) != bytes[4] && !hasSevenByteUid(bytes)
+        ) {
+            warnings += "Block 0 has a wrong BCC (UID check byte). Writing it can leave the card unreadable."
+        }
         if (action.writesCard && vault.identity.isGuess) {
             warnings += "Only the file size suggests this is a ${kind.label} dump."
         }
@@ -178,6 +185,10 @@ object VaultActions {
         }
         return warnings
     }
+
+    // NXP's 7 byte UIDs start with 04, and store no BCC in block 0
+    private fun hasSevenByteUid(block0: ByteArray): Boolean =
+        block0[0] == 0x04.toByte() && DumpInspector.mifareIdentity(block0)?.uid?.size == 7
 
     /**
      * The command line of [action], after writing the helper files it needs beside the dump (never over an

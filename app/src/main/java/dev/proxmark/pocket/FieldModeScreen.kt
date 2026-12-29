@@ -828,6 +828,7 @@ private fun FieldStepCard(
                         when {
                             step.phoneNfcKind != null && step.isDestructive -> "Tap Card to Write"
                             step.phoneNfcKind != null -> "Run with Phone NFC"
+                            step.id == "t55_chk_pwd" -> "Check Passwords"
                             step.isDestructive -> "Swap Card & Write"
                             else -> "Run Now"
                         },
