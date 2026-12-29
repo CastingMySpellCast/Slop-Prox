@@ -626,6 +626,8 @@ class PocketTest {
         }
         ui.onNodeWithText("24.58 V").assertIsDisplayed()
 
+        // the meter is up before its command has ended, and until then the next tap does nothing
+        ui.waitUntil(5000) { !model.busy }
         ui.onNodeWithText("lf read").performScrollTo().performClick()
         ui.waitUntil(5000) {
             ui.onAllNodesWithText("Captured signal").fetchSemanticsNodes().isNotEmpty()
