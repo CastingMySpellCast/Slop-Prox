@@ -123,6 +123,17 @@ object SmartKeyring {
             ordered.addAll(KeyDictionaryStore.read(kept).keys.filter(validHex12::matches))
         }
 
+        // Keys someone added to the merged file itself move to the personal list, or this rebuild would drop them
+        val writtenList = File(dictDir, "$SMART_DICT_NAME.generated")
+        if (smartFile.isFile && isGenerated(smartFile) && writtenList.isFile) {
+            val written = writtenList.readLines().toHashSet()
+            val added = KeyDictionaryStore.read(smartFile).keys.filter { validHex12.matches(it) && it !in written }
+            if (added.isNotEmpty()) {
+                if (!customFile.exists()) KeyDictionaryStore.createDictionary(dictDir, CUSTOM_DICT_NAME)
+                KeyDictionaryStore.addKeys(customFile, added.joinToString("\n"))
+            }
+        }
+
         // 1. User & auto-harvested keys FIRST
         if (customFile.isFile) {
             for (k in KeyDictionaryStore.read(customFile).keys) {
@@ -156,6 +167,7 @@ object SmartKeyring {
             for (k in ordered) appendLine(k)
         }
         SafeFiles.writeAtomic(smartFile, content.toByteArray(Charsets.UTF_8))
+        SafeFiles.writeAtomic(writtenList, ordered.joinToString("\n").toByteArray(Charsets.UTF_8))
 
         val res = SmartDictBuildResult(
             file = smartFile,
