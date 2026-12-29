@@ -53,7 +53,7 @@ class DumpDocument(
     /** True when [format] has no way to say that a byte was not read. */
     fun hidesUnknown(format: DumpExportFormat): Boolean =
         unknown.isNotEmpty() && format != DumpExportFormat.ICEMAN_JSON &&
-            format != DumpExportFormat.FLIPPER_NFC && format != DumpExportFormat.MCT
+            (format != DumpExportFormat.FLIPPER_NFC || isUltralight) && format != DumpExportFormat.MCT
 
     /** Returns a copy holding [updated]; bytes in [edited] were set by the user and are no longer unknown. */
     fun edited(updated: ByteArray, edited: IntRange): DumpDocument = DumpDocument(
