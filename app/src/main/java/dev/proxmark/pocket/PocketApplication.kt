@@ -9,6 +9,12 @@ import dev.proxmark.pocket.nativebridge.Pm3SessionManager
  * terminal output survive Activity recreation and ViewModel lifecycle teardown.
  */
 class PocketApplication : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        // before any client runs, so nothing is in use
+        dev.proxmark.pocket.plot.clearPictureCaches(this)
+    }
+
     val sessionController: SessionController by lazy {
         SessionController(applicationContext)
     }

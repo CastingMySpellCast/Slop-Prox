@@ -13,7 +13,6 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculateCentroidSize
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +21,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme.colorScheme
@@ -95,6 +97,7 @@ import dev.proxmark.pocket.PocketModel
 import dev.proxmark.pocket.R
 import dev.proxmark.pocket.Symbol
 import dev.proxmark.pocket.nativebridge.Pm3Graph
+import dev.proxmark.pocket.ui.Confirm
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -128,7 +131,9 @@ internal enum class TouchMode(val label: String) { PAN("Pan"), A("Marker A"), B(
 fun PlotWindows(model: PocketModel) {
     val controller = model.controller
     if (controller.plot.isOpen) {
-        FullScreenWindow(onDismiss = { controller.plot.close() }) { PlotScreen(controller.plot) }
+        FullScreenWindow(onDismiss = { controller.plot.close() }) {
+            PlotScreen(controller.plot) { model.runTerminalCommand(it) }
+        }
     }
     if (controller.gallery.shown && controller.gallery.pictures.isNotEmpty()) {
         FullScreenWindow(onDismiss = { controller.gallery.close() }) { PictureScreen(controller) }
@@ -145,7 +150,18 @@ internal fun FullScreenWindow(onDismiss: () -> Unit, content: @Composable () -> 
 }
 
 @Composable
-internal fun PlotScreen(plot: PlotSession) {
+internal fun PlotScreen(plot: PlotSession, run: (String) -> Unit = {}) {
+    var confirmTrim by remember { mutableStateOf<String?>(null) }
+    // every way to trim, keys included, asks first: the rest of an unsaved capture is gone for good
+    val act: (PlotShortcut) -> Unit = { shortcut ->
+        val graph = plot.graph
+        val plan = if (shortcut.action != PlotAction.TRIM || graph == null || graph.samples.isEmpty()) null
+            else PlotMath.planTrim(graph, PlotMath.clamp(plot.viewport, graph.samples.size, plot.width), plot.width)
+        if (plan == null) plot.perform(shortcut)
+        else confirmTrim = "Keep samples ${plan.from} to ${plan.to} and remove the other " +
+            "${graph!!.samples.size - (plan.to - plan.from)}? This cannot be undone. Save .pm3 first to keep " +
+            "the whole capture."
+    }
     val focus = remember { FocusRequester() }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var touch by rememberSaveable { mutableStateOf(TouchMode.PAN) }
@@ -155,7 +171,7 @@ internal fun PlotScreen(plot: PlotSession) {
     Surface(
         modifier = Modifier
             .fillMaxSize()
-            .onPreviewKeyEvent { handleKey(plot, it) }
+            .onPreviewKeyEvent { handleKey(it, act) }
             .focusRequester(focus)
             .focusable()
             .testTag("plot-window"),
@@ -166,16 +182,16 @@ internal fun PlotScreen(plot: PlotSession) {
             PlotNotices(plot)
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val controls: @Composable (Modifier) -> Unit = { modifier ->
-                    PlotControls(plot, tab, { tab = it }, touch, { touch = it }, byFive, { byFive = it }, modifier)
+                    PlotControls(plot, tab, { tab = it }, touch, { touch = it }, byFive, { byFive = it }, act, modifier)
                 }
                 if (maxWidth > maxHeight) {
                     Row {
-                        PlotArea(plot, touch, Modifier.weight(1f).fillMaxHeight())
+                        PlotArea(plot, touch, run, Modifier.weight(1f).fillMaxHeight())
                         controls(Modifier.width(260.dp).fillMaxHeight())
                     }
                 } else {
                     Column {
-                        PlotArea(plot, touch, Modifier.weight(1f).fillMaxWidth())
+                        PlotArea(plot, touch, run, Modifier.weight(1f).fillMaxWidth())
                         controls(Modifier.fillMaxWidth().heightIn(max = 220.dp))
                     }
                 }
@@ -183,14 +199,20 @@ internal fun PlotScreen(plot: PlotSession) {
         }
     }
     if (plot.helpShown) PlotHelp { plot.helpShown = false }
+    confirmTrim?.let { text ->
+        Confirm("Trim the capture?", text, "Trim", "Cancel", danger = true, onDismiss = { confirmTrim = null }) {
+            confirmTrim = null
+            plot.perform(PlotShortcut(PlotAction.TRIM))
+        }
+    }
 }
 
-private fun handleKey(plot: PlotSession, event: KeyEvent): Boolean {
+private fun handleKey(event: KeyEvent, act: (PlotShortcut) -> Unit): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
     val native = event.nativeKeyEvent
     val char = native.getUnicodeChar(native.metaState and AndroidKeyEvent.META_CTRL_MASK.inv())
     val shortcut = plotShortcut(native.keyCode, char, native.isShiftPressed, native.isCtrlPressed) ?: return false
-    plot.perform(shortcut)
+    act(shortcut)
     return true
 }
 
@@ -233,7 +255,7 @@ private fun PlotNotices(plot: PlotSession) {
 }
 
 @Composable
-private fun PlotArea(plot: PlotSession, touch: TouchMode, modifier: Modifier) {
+private fun PlotArea(plot: PlotSession, touch: TouchMode, run: (String) -> Unit, modifier: Modifier) {
     val graph = plot.graph?.takeIf { it.samples.isNotEmpty() }
     var size by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current.density
@@ -257,12 +279,20 @@ private fun PlotArea(plot: PlotSession, touch: TouchMode, modifier: Modifier) {
                 .onSizeChanged { size = it }
         ) {
             if (graph == null) {
-                Text(
-                    "Nothing in the graph buffer. Run lf read, data load or hw tune.",
-                    Modifier.align(Alignment.Center).padding(16.dp),
-                    color = Color.White,
-                    textAlign = TextAlign.Center
-                )
+                Column(Modifier.align(Alignment.Center).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        "No signal captured yet. Put a tag on the antenna and read it, or open a saved trace " +
+                            "from the terminal with data load.",
+                        color = Color.White,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Button(onClick = { run("lf read") }) { Text("Read a 125 kHz tag") }
+                    OutlinedButton(
+                        onClick = { run("hw tune") },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                    ) { Text("Check the antennas") }
+                }
             } else {
                 PlotCanvas(plot, graph, view, width, height, axis, touch)
             }
@@ -303,12 +333,6 @@ private fun PlotCanvas(
             .testTag("plot-canvas")
             .semantics { contentDescription = "Plot of ${graph.samples.size} samples" }
             .pointerInput(plot, axis) { mouseInput(plot, axis) }
-            .pointerInput(plot, axis, touch) {
-                detectTapGestures(
-                    onTap = { plot.placeMarker(if (touch == TouchMode.B) 1 else 0, it.x / density - axis) },
-                    onLongPress = { plot.placeMarker(1, it.x / density - axis) }
-                )
-            }
             .pointerInput(plot, axis, touch) { dragInput(plot, axis, touch) }
     ) {
         drawPlot(graph, view, width, height, axis, paint)
@@ -346,7 +370,8 @@ private suspend fun PointerInputScope.mouseInput(plot: PlotSession, axis: Int) {
     }
 }
 
-// one finger scrolls (or drags a marker), two pinch and scroll
+// A tap places a marker, a long press B; one finger scrolls (or drags a marker), two pinch and scroll.
+// The long press counts only when the finger is lifted where it went down, not before a drag.
 private suspend fun PointerInputScope.dragInput(plot: PlotSession, axis: Int, touch: TouchMode) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
@@ -358,10 +383,20 @@ private suspend fun PointerInputScope.dragInput(plot: PlotSession, axis: Int, to
         // the sample under the middle of the fingers, which stays there
         var anchor = 0.0
         var fingers = 0
+        var most = 1
         while (true) {
             val event = awaitPointerEvent()
             val pressed = event.changes.count { it.pressed }
-            if (pressed == 0 || event.changes.any { it.isConsumed }) break
+            most = max(most, pressed)
+            if (event.changes.any { it.isConsumed }) break
+            if (pressed == 0) {
+                if (!moving && most == 1) {
+                    val up = event.changes.first()
+                    val long = up.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
+                    plot.placeMarker(if (long || touch == TouchMode.B) 1 else 0, up.position.x / density - axis)
+                }
+                break
+            }
             if (!moving) {
                 travel += event.calculatePan()
                 spread *= event.calculateZoom()
@@ -370,7 +405,8 @@ private suspend fun PointerInputScope.dragInput(plot: PlotSession, axis: Int, to
                 moving = true
             }
             val x = event.calculateCentroid().x / density - axis
-            if (pressed == 1 && touch != TouchMode.PAN) {
+            // the finger left over from a pinch scrolls: it must not drag a marker to where it happens to be
+            if (pressed == 1 && most == 1 && touch != TouchMode.PAN) {
                 plot.placeMarker(if (touch == TouchMode.A) 0 else 1, x)
                 fingers = 0
             } else {
@@ -576,6 +612,7 @@ private fun PlotControls(
     onTouch: (TouchMode) -> Unit,
     byFive: Boolean,
     onByFive: (Boolean) -> Unit,
+    act: (PlotShortcut) -> Unit,
     modifier: Modifier
 ) {
     Column(modifier) {
@@ -596,7 +633,7 @@ private fun PlotControls(
             when (tab) {
                 0 -> ViewControls(plot)
                 1 -> MarkerControls(plot, touch, onTouch, byFive, onByFive)
-                2 -> EditControls(plot, byFive, onByFive)
+                2 -> EditControls(byFive, onByFive, act)
                 else -> SliderControls(plot)
             }
         }
@@ -667,9 +704,9 @@ private fun MarkerControls(
 }
 
 @Composable
-private fun EditControls(plot: PlotSession, byFive: Boolean, onByFive: (Boolean) -> Unit) {
+private fun EditControls(byFive: Boolean, onByFive: (Boolean) -> Unit, act: (PlotShortcut) -> Unit) {
     val step = if (byFive) 5 else 1
-    fun press(action: PlotAction) = plot.perform(PlotShortcut(action, ctrl = byFive))
+    fun press(action: PlotAction) = act(PlotShortcut(action, ctrl = byFive))
     Buttons {
         Action("Trim (T)") { press(PlotAction.TRIM) }
         Action("Demod ◀", "Move demodulation left") { press(PlotAction.DEMOD_LEFT) }
