@@ -924,8 +924,6 @@ class SessionController(
     }
 
     private fun syncConnectedCapabilities(fromNative: Boolean = session.hasNativeEngine) {
-        // the firmware answered, so the reader started: it is not half written
-        if (fromNative) setBootromRisk(false)
         val nativeFlash = fromNative && session.hasFlash()
         val nativeSmart = fromNative && session.hasSmartcard()
         val nativeRdv4Fw = fromNative && session.isRdv4Fw()
@@ -1092,6 +1090,11 @@ class SessionController(
     fun connectUsb(reader: UsbReaderDevice, onLog: (String) -> Unit = {}, baudRate: Int = UsbAdapters.DEFAULT_BAUD) {
         cancelListen()
         if (busy || connected) return
+        // connecting pings the bootloader, which an old one answers by restarting into the half-written bootrom
+        if (bootromAtRisk && reader.adapter == null) {
+            notDone(FirmwarePlanner.BOOTROM_UNFINISHED_BLOCKER)
+            return
+        }
         probeJob?.cancel()
         newAttempt()
         attempt = ConnectAttempt(TransportKind.USB_OTG, reader.adapter == null) { connectUsbAgain(reader, onLog, baudRate) }
@@ -1798,6 +1801,11 @@ class SessionController(
     fun executeCommand(cmd: String) {
         val subCommands = splitChainedCommands(cmd)
         if (subCommands.isEmpty()) return
+        // the client's own connect pings like the app's does, and takes shortened words
+        if (bootromAtRisk && !demo && subCommands.any { HW_CONNECT.containsMatchIn(it.trim()) }) {
+            notDone(FirmwarePlanner.BOOTROM_UNFINISHED_BLOCKER)
+            return
+        }
         // a command typed right after connecting must not lose the probe, and running it
         // afterwards could end a simulation: one still pending goes ahead of the command
         val probe = probeJob?.takeIf { it.isActive }
@@ -2299,8 +2307,10 @@ class SessionController(
     // the client's own messages say why, and what to do about it
     private fun failedJob(result: Pm3Result, fallback: String): FirmwareStatus.Outcome {
         val advice = FirmwareDiagnosis.explain(result.output)
+        // every remedy that moves the cable or the button is wrong while the bootrom is half written
+        val said = if (bootromAtRisk) advice?.problem else advice?.message
         return FirmwareStatus.Outcome(
-            false, advice?.message ?: result.error ?: fallback, next = advice?.next ?: listOf(NextStep.RETRY)
+            false, said ?: result.error ?: fallback, next = advice?.next ?: listOf(NextStep.RETRY)
         )
     }
 
@@ -2608,9 +2618,13 @@ class SessionController(
                 // whatever the next try ran into, pulling the cable is still not the answer
                 if (bootromAtRisk && !outcome.ok && outcome.message != warning) {
                     // without the sentences that send people to the cable
-                    val again = outcome.message.split(". ").filterNot { "replug" in it.lowercase() }
+                    val again = outcome.message.split(". ").filterNot(CABLE_ADVICE::containsMatchIn)
                         .joinToString(". ").removeSuffix(".") + "."
+                    val raised = outcome.message
                     outcome = FirmwareStatus.Outcome(false, "$warning The last try: $again", next = listOf(NextStep.RETRY))
+                    // the dialog must not keep the sentences the page dropped
+                    if (error == raised) error = outcome.message
+                    if (unlinkedError == raised) unlinkedError = outcome.message
                 }
                 // a fault elsewhere, such as in the full image, leaves only what was known before
                 FirmwarePreferences.setBootromAtRisk(appContext, bootromAtRisk)
@@ -2851,6 +2865,9 @@ class SessionController(
 
     companion object {
         private const val SCRIPT_STOP_GRACE_MS = 3_000L
+        private val CABLE_ADVICE =
+            Regex("replug|unplug|button|plug (it|the reader) back", RegexOption.IGNORE_CASE)
+        private val HW_CONNECT = Regex("^hw\\s+con", RegexOption.IGNORE_CASE)
         private const val DEMO_HAS_NO_TOOLS = "Host tools are not part of the demo. Leave the demo, then run it again."
         private const val PARTLY_WRITTEN =
             "The card may be only partly written: read it back before you use it."

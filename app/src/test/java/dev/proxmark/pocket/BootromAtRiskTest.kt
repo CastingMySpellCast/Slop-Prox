@@ -56,6 +56,16 @@ class BootromAtRiskTest {
         }
     }
 
+    @Test fun aReaderOnUsbIsNotConnected() {
+        open()
+        ui.runOnIdle {
+            val reader = dev.proxmark.pocket.transport.UsbReaderDevice(usbDevice(7, 0x9AC4, 0x4B8F), "PM3", "9AC4:4B8F", true)
+            model.connectUsb(reader)
+            assertEquals(FirmwarePlanner.BOOTROM_UNFINISHED_BLOCKER, model.error)
+            assertFalse(model.busy)
+        }
+    }
+
     @Test fun aRebootIsRefused() {
         open()
         ui.onNodeWithText("Reboot to bootloader").performScrollTo().performClick()

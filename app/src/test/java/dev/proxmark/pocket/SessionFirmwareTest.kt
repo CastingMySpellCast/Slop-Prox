@@ -3,6 +3,7 @@ package dev.proxmark.pocket
 import android.os.Looper
 import dev.proxmark.pocket.firmware.ElfImage
 import dev.proxmark.pocket.firmware.FirmwareDiagnosis
+import dev.proxmark.pocket.firmware.FirmwarePlanner
 import dev.proxmark.pocket.firmware.FirmwarePreferences
 import dev.proxmark.pocket.firmware.FlashParts
 import dev.proxmark.pocket.firmware.FirmwareStatus
@@ -229,8 +230,9 @@ class SessionFirmwareTest {
         client.status = 0
         restarted.connectTcp("10.0.0.5", 4321)
         await("the connect") { restarted.hardwareConnected }
-        assertFalse(restarted.bootromAtRisk || restarted.unfinishedBootrom)
-        assertFalse(FirmwarePreferences.bootromAtRisk(context))
+        // it may be any reader that answered: only the repair or the user drops the warning
+        assertTrue(restarted.bootromAtRisk)
+        assertTrue(FirmwarePreferences.bootromAtRisk(context))
     }
 
     @Test
@@ -251,6 +253,36 @@ class SessionFirmwareTest {
         controller.flashFirmware(FlashJob(FlashSource.Files(listOf(image))))
         val outcome = finished()
         assertTrue(outcome.message, "hold its button" in outcome.message)
+    }
+
+    private fun halfWritten() {
+        client.output = "[+]  0x00100000..0x001001ff [0x200 / 1 blocks]\n[!!] Error writing block 0 of 1\n"
+        client.status = 1
+        controller.flashFirmware(FlashJob(FlashSource.Files(listOf(image)), target = network))
+        finished()
+        assertTrue(controller.bootromAtRisk)
+    }
+
+    @Test
+    fun noLaterFailureSendsAHalfWrittenReaderToItsCableOrButton() {
+        halfWritten()
+        val cable = Regex("replug|unplug|button|plug (it|the reader) back", RegexOption.IGNORE_CASE)
+        for (mark in listOf(
+            "No reply from bootloader", "No ACK from bootloader", "Staying in the bootloader",
+            "Could not get device info", "Could not find Proxmark3", "Reset not sent"
+        )) {
+            client.output = "[!!] $mark\n"
+            controller.flashFirmware(FlashJob(FlashSource.Files(listOf(image)), target = network))
+            val said = finished().message.substringAfter("The last try:")
+            assertFalse("$mark: $said", cable.containsMatchIn(said))
+        }
+    }
+
+    @Test
+    fun aTypedConnectIsNotRunWhileTheBootromIsHalfWritten() {
+        halfWritten()
+        controller.executeCommand("hw con -p /dev/ttyACM0")
+        assertEquals(FirmwarePlanner.BOOTROM_UNFINISHED_BLOCKER, controller.error)
     }
 
     @Test
