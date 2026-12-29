@@ -90,6 +90,8 @@ class RecheckFindingsTest {
     }
 
     private fun start(command: String) {
+        // a fresh latch: an earlier stop has spent the last one, and the command would not wait
+        client.release = CountDownLatch(1)
         client.block = command
         controller.executeCommand(command)
         await(command) { command in client.executed }
@@ -412,7 +414,7 @@ class RecheckFindingsTest {
         val executed = CopyOnWriteArrayList<String>()
         val ports = CopyOnWriteArrayList<String>()
         val kills = AtomicInteger()
-        val release = CountDownLatch(1)
+        @Volatile var release = CountDownLatch(1)
 
         override val isNativeAvailable = true
         override fun ensureInitialized(homeDir: File) {}
