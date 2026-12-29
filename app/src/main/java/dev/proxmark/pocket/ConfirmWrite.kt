@@ -14,13 +14,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.proxmark.pocket.tools.NextStepAction
 
-/** A command that writes or erases, waiting for the person to agree to it. */
+/** A command that writes, erases or can damage a tag, waiting for the person to agree to it. */
 internal data class PendingWrite(
     val title: String,
     val command: String,
     val placementPrompt: String? = null,
     val switchToTerminal: Boolean = true,
-    val guidedStep: NextStepAction? = null
+    val guidedStep: NextStepAction? = null,
+    /** Said instead of "writes or erases", for a risk of another kind. */
+    val warning: String? = guidedStep?.warning
 )
 
 /** Says where the card goes and shows the exact command. Nothing runs until "Run". */
@@ -54,9 +56,9 @@ internal fun ConfirmWriteDialog(pending: PendingWrite, model: PocketModel, dismi
                     }
                 }
                 Text(
-                    "This command writes or erases tag/device memory:",
+                    pending.warning ?: "This command writes or erases tag/device memory:",
                     style = typography.bodySmall,
-                    color = colorScheme.onSurfaceVariant
+                    color = if (pending.warning != null) colorScheme.error else colorScheme.onSurfaceVariant
                 )
                 Surface(
                     shape = RoundedCornerShape(10.dp),
