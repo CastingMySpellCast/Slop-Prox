@@ -201,6 +201,13 @@ class UiTest {
         ui.onNode(hasSetTextAction() and hasText("A0A1A2A3", substring = true)).assertExists()
     }
 
+    @Test fun theConnectSheetOnHomeOutlivesATurnOfThePhone() {
+        ui.runOnIdle { model.showDevices(PickerTab.USB) }
+        ui.onNodeWithText("Connect Proxmark").assertExists()
+        ui.activityRule.scenario.recreate()
+        ui.onNodeWithText("Connect Proxmark").assertExists()
+    }
+
     @Test fun aFailedFirmwareJobOffersWhatToDoNext() {
         ui.waitUntil(10_000) { !model.busy }
         val image = StagedImage(File(ui.activity.cacheDir, "picked.elf"), ElfImage(ElfImage.Chip.AT91, false))
