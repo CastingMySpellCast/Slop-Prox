@@ -83,7 +83,7 @@ class HomeFindingsTest {
         }
         ui.onNodeWithText("Waiting for a reader…").assertIsDisplayed()
         ui.onNodeWithText("Connecting…").assertDoesNotExist()
-        ui.onNodeWithText("Stop waiting").performClick()
+        ui.onNodeWithText("Cancel waiting").performClick()
         ui.waitUntil(5000) { model.listening == null }
     }
 
