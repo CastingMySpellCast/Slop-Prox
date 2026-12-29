@@ -1306,7 +1306,8 @@ class SessionController(
         }
     }
 
-    fun disconnect() {
+    /** [forget] when the person asked: a link that is only lost keeps the job, its dump and its source. */
+    fun disconnect(forget: Boolean = false) {
         if (flashing || session.isFlashing) {
             val reason = if (firmware.oneShot) "The reader is busy. Stop the running job first."
             else "Firmware is being written. Wait for it to finish."
@@ -1363,7 +1364,8 @@ class SessionController(
         isPm5 = false
         latency = null
         transport = TransportKind.OFFLINE
-        workflow = WorkflowContext()
+        workflow = if (forget || demo) WorkflowContext()
+        else workflow.copy(capabilities = WorkflowContext().capabilities, lastTraceProtocol = null)
         telemetry = ProxmarkHardwareTelemetry()
         setGuidedOutput("")
         liveTune = liveTune?.copy(active = false)

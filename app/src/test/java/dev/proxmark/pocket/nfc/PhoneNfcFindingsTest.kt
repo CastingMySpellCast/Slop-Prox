@@ -369,4 +369,15 @@ class PhoneNfcFindingsTest {
         val manager = app.getSystemService(android.app.NotificationManager::class.java)
         assertEquals(null, org.robolectric.Shadows.shadowOf(manager).getNotification(HceNotice.ID))
     }
+
+    @Test
+    fun aDeepProbeKeepsTheCardsName() {
+        val named = desfire("9100")
+        assertTrue(named.scan!!.cardTypeHint, "DESFire" in named.scan!!.cardTypeHint)
+    }
+
+    @Test
+    fun aTypeBCardIsCalledTypeB() {
+        assertEquals("ISO 14443-B", dev.proxmark.pocket.PhoneNfcScanner.inferCardType(null, listOf("NfcB", "IsoDep"), null, null))
+    }
 }

@@ -955,10 +955,13 @@ object PhoneNfcOperations {
         sb.appendLine("[=] ISO-DEP Deep Probe · UID ${scan.uidHex}")
         var headline = "ISO-DEP Card (${scan.uidHex})"
 
+        // What the card turns out to be goes back with the scan, so the card page does not forget it.
+        var identified = scan
         onProgress("Checking MIFARE DESFire…")
         val df = probeDesfireOnOpenIsoDep(send)
         if (df != null) {
             headline = df.first.chipName
+            identified = scan.copy(cardTypeHint = df.first.chipName)
             sb.appendLine("[+] Chip: ${df.first.chipName}")
             sb.appendLine("[+] HW ${df.first.hwVersion} · SW ${df.first.swVersion} · ${df.first.productionInfo}")
             sb.appendLine("[+] 7-byte UID: ${df.first.uidHex}")
@@ -997,6 +1000,7 @@ object PhoneNfcOperations {
             val emv = PhoneNfcProtocol.extractEmvSummary(payloads)
             if (emv.apps.isNotEmpty()) {
                 headline = "EMV: ${emv.apps.first().label}"
+                identified = scan.copy(cardTypeHint = "EMV Contactless (${emv.apps.first().label})")
                 emv.apps.forEach { sb.appendLine("[+] EMV App: ${it.label}  AID=${it.aidHex}") }
                 emv.panMasked?.let { sb.appendLine("[+] PAN (masked): $it") }
                 emv.expiry?.let { sb.appendLine("[+] Expiry: $it") }
@@ -1008,7 +1012,7 @@ object PhoneNfcOperations {
             ok = !lost,
             headline = if (lost) "Card moved off the antenna. The probe is incomplete." else headline,
             logText = sb.toString(),
-            scan = scan,
+            scan = identified,
             tagLost = lost,
             nextStep = if (lost) HOLD_STILL else "This only reads what the card shows anyone; it cannot be copied."
         )
