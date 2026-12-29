@@ -242,7 +242,21 @@ class Pm3SessionManager(
     }
 
     suspend fun execute(command: String, onChunk: (String) -> Unit): Pm3Result =
-        unlessCancelled { engine.execute(command, onChunk) }
+        execute(command, null, {}, onChunk)
+
+    /** As [execute], after running [first] quietly on the same thread; Stop ends both. */
+    suspend fun execute(
+        command: String,
+        first: String?,
+        onFirst: (Pm3Result) -> Unit,
+        onChunk: (String) -> Unit
+    ): Pm3Result {
+        val asked = cancels.get()
+        return unlessCancelled {
+            if (first != null) onFirst(engine.execute(first) {})
+            if (cancels.get() != asked) Pm3Result(Pm3Client.ABORTED, "") else engine.execute(command, onChunk)
+        }
+    }
 
     // the hop to an IO thread takes a moment, a Stop tapped meanwhile has nothing to hit
     private suspend fun unlessCancelled(run: () -> Pm3Result): Pm3Result {
