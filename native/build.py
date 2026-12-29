@@ -51,6 +51,9 @@ API = 26
 # clang fuses a*b+c into one instruction on 64-bit ARM, which rounds differently from an x86 desktop
 FLOATS_AS_DESKTOP = "-ffp-contract=off"
 PYTHON_TAG = "3.11"
+# Programs that link the bundled Python look for it beside themselves.  LD_LIBRARY_PATH is not
+# enough: the ARM translation of x86 Chromebooks and emulators ignores it.
+BESIDE_ITSELF = "-Wl,-rpath,$ORIGIN"
 
 ABIS = {
     "arm64-v8a": {"clang": "aarch64-linux-android", "host": "aarch64-linux-android",
@@ -701,7 +704,8 @@ class Builder:
                       # char is signed as on x86 desktops, the client relies on it in places
                       f"-DCMAKE_C_FLAGS=-fsigned-char {FLOATS_AS_DESKTOP} -Wno-error=unused-but-set-variable",
                       f"-DCMAKE_CXX_FLAGS=-fsigned-char {FLOATS_AS_DESKTOP}",
-                      "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-z,max-page-size=16384"],
+                      # quoted for the shell ninja starts, which would expand $ORIGIN to nothing
+                      f"-DCMAKE_EXE_LINKER_FLAGS=-Wl,-z,max-page-size=16384 '{BESIDE_ITSELF}'"],
                      f"{abi}-client-{variant}", env=env)
             self.run([self.cmake, "--build", build, "--parallel", str(self.jobs), "--target", "proxmark3"],
                      f"{abi}-client-{variant}", env=env)
@@ -816,7 +820,8 @@ class Builder:
         def compile_launcher():
             self.run([self.cc(abi), "-O2", "-Wall", "-Wextra", "-Werror", "-fPIE", "-pie",
                       "-Wl,-z,max-page-size=16384", f"-I{python}/include/python{PYTHON_TAG}", source,
-                      f"-L{python}/jniLibs/{abi}", f"-lpython{PYTHON_TAG}", "-o", binary], f"{abi}-python3")
+                      f"-L{python}/jniLibs/{abi}", f"-lpython{PYTHON_TAG}", BESIDE_ITSELF, "-o", binary],
+                     f"{abi}-python3")
 
         return self.step(f"{abi}-python3", [sha256_file(source), deps_key], [binary], compile_launcher)
 
