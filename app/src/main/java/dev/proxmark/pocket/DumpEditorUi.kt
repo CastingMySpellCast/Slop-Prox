@@ -20,7 +20,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nativebridge.WorkspaceEntry
-import dev.proxmark.pocket.tools.VaultActions
 import dev.proxmark.pocket.tools.CardVault
 import dev.proxmark.pocket.tools.AccessBitsPreset
 import dev.proxmark.pocket.tools.DumpDiff
@@ -33,6 +32,7 @@ import dev.proxmark.pocket.tools.DumpType
 import dev.proxmark.pocket.tools.MifareAccess
 import dev.proxmark.pocket.tools.MifareDumpSummary
 import dev.proxmark.pocket.tools.StructuredDump
+import dev.proxmark.pocket.tools.VaultActions
 import dev.proxmark.pocket.tools.VaultFile
 import dev.proxmark.pocket.ui.Confirm
 import java.io.File
@@ -45,6 +45,12 @@ private enum class InspectorTab(val label: String) {
     EDIT("Edit"),
     DIFF("Diff"),
     RAW("Raw")
+}
+
+/** What the open inspector has changed but not saved. */
+internal class InspectorEdits {
+    var document by mutableStateOf<DumpDocument?>(null)
+    var dirty by mutableStateOf(false)
 }
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -64,6 +70,7 @@ internal fun WorkspaceInspectorSheet(
         name: String, bytes: ByteArray, structured: StructuredDump, unknown: Set<Int>, mfuHeader: ByteArray?
     ) -> Unit = { _, _, _, _, _ -> },
     busy: Boolean = false,
+    edits: InspectorEdits = remember(entry.file.absolutePath) { InspectorEdits() },
     onRunCommand: (String) -> Unit
 ) {
     val ext = entry.file.extension.lowercase()
@@ -78,8 +85,8 @@ internal fun WorkspaceInspectorSheet(
                 .getOrNull()
         }
     }
-    var editedDocument by remember(entry.file.absolutePath) { mutableStateOf<DumpDocument?>(null) }
-    var dirty by remember(entry.file.absolutePath) { mutableStateOf(false) }
+    var editedDocument by edits::document
+    var dirty by edits::dirty
     // The file on disk stays as it was, saved copy or not: whatever names it does not get the edits.
     val edited = editedDocument != null
     var confirmDiscard by remember(entry.file.absolutePath) { mutableStateOf(false) }
@@ -652,7 +659,7 @@ private fun MifareDumpEditor(
                     )
                     OutlinedTextField(
                         value = atqaInput,
-                        onValueChange = { atqaInput = it.uppercase().take(4) },
+                        onValueChange = { atqaInput = it.uppercase().take(5) },
                         label = { Text("ATQA") },
                         singleLine = true,
                         modifier = Modifier.weight(1.2f),
@@ -736,7 +743,7 @@ private fun MifareDumpEditor(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = keyAInput,
-                    onValueChange = { keyAInput = it.uppercase().take(12) },
+                    onValueChange = { keyAInput = it.uppercase().take(17) },
                     label = { Text("Key A (12 hex)") },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
@@ -744,7 +751,7 @@ private fun MifareDumpEditor(
                 )
                 OutlinedTextField(
                     value = keyBInput,
-                    onValueChange = { keyBInput = it.uppercase().take(12) },
+                    onValueChange = { keyBInput = it.uppercase().take(17) },
                     label = { Text("Key B (12 hex)") },
                     singleLine = true,
                     modifier = Modifier.weight(1f),

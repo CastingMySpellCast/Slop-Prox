@@ -355,6 +355,7 @@ internal fun FieldModeScreen(
                             }
                         }
                     }
+                    step.warning?.let { Text(it, style = typography.bodySmall, color = colorScheme.error) }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = extras.terminalBackground,
@@ -379,7 +380,7 @@ internal fun FieldModeScreen(
                     val chosen = step
                     pendingStep = null
                     model.executeGuidedStep(chosen, switchToTerminal = false)
-                }) { Text("Run Write", color = colorScheme.error) }
+                }) { Text(if (step.warning != null) "Run" else "Run Write", color = colorScheme.error) }
             }
         )
     }

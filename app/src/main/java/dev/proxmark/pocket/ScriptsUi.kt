@@ -83,7 +83,8 @@ internal fun ScriptActionSheet(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)
                 ) {
                     Text(
-                        entry?.let { ScriptLibrary.readSource(it) } ?: "Source not found.",
+                        remember(entry) { entry?.let { runCatching { ScriptLibrary.readSource(it) }.getOrNull() } }
+                            ?: "Source not found.",
                         Modifier
                             .padding(10.dp)
                             .verticalScroll(rememberScrollState()),

@@ -1,0 +1,83 @@
+diff --git a/client/src/cmdhfmfu.c b/client/src/cmdhfmfu.c
+index f8ab3e7..ba1a51f 100644
+--- a/client/src/cmdhfmfu.c
++++ b/client/src/cmdhfmfu.c
+@@ -348,6 +348,12 @@ static const char *getUlev1CardSizeStr(uint8_t fsize) {
+     static char buf[40];
+     memset(buf, 0, sizeof(buf));
+ 
++    // the card picks the byte, sizes it cannot have are not computed
++    if ((fsize >> 1) > 14) {
++        snprintf(buf, sizeof(buf), "%02X, (unknown)", fsize);
++        return buf;
++    }
++
+     uint16_t usize = 1 << ((fsize >> 1) + 1);
+     uint16_t lsize = 1 << (fsize >> 1);
+ 
+diff --git a/client/src/cmdlft55xx.c b/client/src/cmdlft55xx.c
+index 625934a..f0605fe 100644
+--- a/client/src/cmdlft55xx.c
++++ b/client/src/cmdlft55xx.c
+@@ -6070,7 +6070,7 @@ static int CmdT55xxChkPwds(const char *Cmd) {
+         }
+         PrintAndLogEx(NORMAL, "");
+         struct p {
+-            bool found;
++            uint8_t found;  // not bool: any byte can arrive
+             uint32_t candidate;
+         } PACKED;
+         struct p *packet = (struct p *)resp.data.asBytes;
+diff --git a/client/src/cmdsmartcard.c b/client/src/cmdsmartcard.c
+index b72ea2c..4b9c501 100644
+--- a/client/src/cmdsmartcard.c
++++ b/client/src/cmdsmartcard.c
+@@ -161,8 +161,12 @@ static float GetATRF(uint8_t *atr, size_t atrlen) {
+     return FArray[TA1 >> 4];  // The 4 high-order bits of TA1 (8th MSbit to 5th LSbit) encode fmax and Fi
+ }
+ 
+-static void PrintATR(uint8_t *atr, size_t atrlen) {
++static void PrintATR(const uint8_t *card_atr, size_t atrlen) {
+ 
++    // the card's bytes say which others follow, which may be more than it sent
++    uint8_t atr[256] = {0};
++    atrlen = MIN(atrlen, sizeof(atr) - 1);
++    memcpy(atr, card_atr, atrlen);
+     uint8_t T0 = atr[1];
+     uint8_t K = T0 & 0x0F;
+     uint8_t T1len = 0, TD1len = 0, TDilen = 0;
+diff --git a/include/iclass_cmd.h b/include/iclass_cmd.h
+index 22aa4f6..916951c 100644
+--- a/include/iclass_cmd.h
++++ b/include/iclass_cmd.h
+@@ -71,7 +71,7 @@ typedef struct {
+ 
+ // iCLASS read block response data structure
+ typedef struct {
+-    bool isOK;
++    uint8_t isOK;  // not bool: the client reads whatever byte arrives
+     uint8_t div_key[8];
+     uint8_t mac[4];
+     uint8_t data[8];
+@@ -242,7 +242,7 @@ typedef struct {
+ 
+ // Reply of CMD_HF_ICLASS_DUMP, the blocks stay in BigBuf at bb_offset
+ typedef struct {
+-    bool isOK;
++    uint8_t isOK;  // not bool: the client reads whatever byte arrives
+     uint16_t block_cnt;
+     uint32_t bb_offset;
+ } PACKED iclass_dump_resp_t;
+diff --git a/include/pm3_cmd.h b/include/pm3_cmd.h
+index e0d39aa..656fb68 100644
+--- a/include/pm3_cmd.h
++++ b/include/pm3_cmd.h
+@@ -1181,7 +1181,7 @@ typedef struct {
+ // Reply of CMD_HF_MIFARE_CHKKEYS
+ typedef struct {
+     uint8_t key[6];
+-    bool found;
++    uint8_t found;  // not bool: the client reads whatever byte arrives
+ } PACKED mf_chkkeys_resp_t;
+ 
+ // For CMD_HF_MIFARE_CHKKEYS_FILE

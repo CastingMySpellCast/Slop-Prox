@@ -40,7 +40,9 @@ data class ProxTool(
     val requiresDevice: Boolean = true,
     val destructive: Boolean = false,
     val hardwareScope: HardwareScope = HardwareScope.ANY,
-    val placementHint: String? = null
+    val placementHint: String? = null,
+    /** The risk the confirmation names, for a tool that is not a plain write. */
+    val warning: String? = null
 ) {
     /** The command without the options the tool always adds, such as `-i`. */
     val name: String get() = command.substringBefore(" -")
@@ -513,7 +515,8 @@ object ToolCatalog {
                 ToolParam("dict", "Password dictionary", "-f", defaultValue = "t55xx_default_pwds", fileKind = ParamFileKind.DICTIONARY)
             ),
             destructive = true,
-            placementHint = "Place only a password-protected T55xx tag on the LF (coil) antenna."
+            placementHint = "Place only a password-protected T55xx tag on the LF (coil) antenna.",
+            warning = T55XX_CHK_WARNING
         ),
         ProxTool(
             "lf_t55xx_read", "T55xx Read Block", "lf t55xx read",
