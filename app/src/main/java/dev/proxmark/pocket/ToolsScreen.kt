@@ -570,8 +570,9 @@ fun ColumnScope.ToolsScreen(
             onShare = { shareFile(entry.file) },
             onDelete = { model.deleteWorkspaceEntry(entry) },
             onSaveModifiedDump = { suggestedName, bytes, cloneCmd ->
-                model.saveModifiedDump(suggestedName, bytes, cloneCmd)
+                model.saveModifiedDump(suggestedName, bytes, cloneCmd, beside = entry.file)
             },
+            onOpenCopy = model::previewSavedCopy,
             onSyncKeysToDictionary = { file -> model.syncKeysFromFileToDictionary(file) },
             busy = model.busy,
             edits = model.previewEdits,

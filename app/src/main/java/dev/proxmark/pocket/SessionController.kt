@@ -1527,21 +1527,12 @@ class SessionController(
         return null
     }
 
-    /** Restarts the client after deleting [file], which it reads at start. Returns why not, or null. */
-    fun restartClientWithout(file: File): String? {
-        if (flashing) return "Wait for the firmware flash to finish."
-        if (activeCommandLabel != null || connecting) return "Wait for the running command to finish, or stop it first."
-        if (demo) file.delete() else restartOffline { file.delete() }
-        return null
-    }
-
-    private fun restartOffline(whileStopped: () -> Unit = {}) {
+    private fun restartOffline() {
         disconnect()
         val closing = disconnectJob
         disconnectJob = scope.launch {
             closing?.join()
             session.killClient()
-            whileStopped()
             if (!connected && !connecting) runCatching { session.openOffline() }
         }
     }

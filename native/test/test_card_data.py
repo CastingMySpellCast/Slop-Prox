@@ -14,6 +14,7 @@ import argparse
 import itertools
 import json
 import os
+import random
 import re
 import signal
 import socket
@@ -297,6 +298,37 @@ class IclassView(Base):
         code, output, _ = self.client("-c", "hf iclass view -f ic.bin")
         self.assertSurvived(code, output)
         self.assertRegex(output, r"254/0xFE \| FE FE")
+
+
+class Windows(Base):
+    """What the plot and picture windows of the app are fed."""
+
+    def test_apply_after_autocorrelation_found_nothing_keeps_the_trace(self):
+        noise = random.Random(1)
+        trace = "".join(f"{noise.randrange(-100, 100)}\n" for _ in range(2000))
+        (self.home / "noise.pm3").write_text(trace)
+        code, output, _ = self.client("-c", "data load -f noise.pm3; data gui autocorr 500; data gui apply; "
+                                            "data save -f out")
+        self.assertSurvived(code, output)
+        self.assertIn("No repeating pattern", output)
+        self.assertEqual((self.home / "out.pm3").read_text().split(), trace.split(), output)
+
+    def test_clearing_the_picture_window_deletes_its_pictures(self):
+        (self.home / "gui").mkdir()
+        face = tlv(0x65, tlv(0x5F40, b"\xff\xd8\xff\xe0" + bytes(100)))
+        for name, files in (("first", {"EF_COM": ef_com([0x65]), "EF_DG5": face}),
+                            ("second", {"EF_COM": ef_com([0x61]), "EF_DG1": EF_DG1})):
+            (self.home / name).mkdir()
+            for file, content in {**files, "EF_SOD": ef_sod()}.items():
+                (self.home / name / f"{file}.bin").write_bytes(content)
+        code, output, _ = self.client("-c", "hf emrtd info --dir first", environment={"PM3_GUI_DIR": str(self.home / "gui")})
+        self.assertSurvived(code, output)
+        self.assertEqual(len(list((self.home / "gui").glob("picture-*.jpg"))), 1, output)
+        (self.home / "gui" / "picture-1.jpg").unlink()
+        code, output, _ = self.client("-c", "hf emrtd info --dir first; hf emrtd info --dir second",
+                                      environment={"PM3_GUI_DIR": str(self.home / "gui")})
+        self.assertSurvived(code, output)
+        self.assertEqual(list((self.home / "gui").glob("picture-*")), [], output)
 
 
 class LiveChip(Base):

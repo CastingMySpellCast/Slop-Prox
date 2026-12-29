@@ -312,7 +312,15 @@ class PlotSession(
 
     /** Saves the client's graph buffer as [name].pm3. */
     fun save(name: String) {
-        if (graph?.samples?.isNotEmpty() == true) submit(PlotEdit.Save(name))
+        if (graph?.samples?.isNotEmpty() != true) {
+            message = PlotMessage("There is nothing in the graph buffer.", true)
+        } else if (queue.any { it is PlotEdit.Save }) {
+            message = PlotMessage("A save is already waiting.", false)
+        } else {
+            val later = !client.demo && (client.busy || !idle)
+            submit(PlotEdit.Save(name))
+            if (later) message = PlotMessage("Will save when the running command has finished.", false)
+        }
     }
 
     private fun signal(edit: PlotEdit.Signal) {
@@ -338,8 +346,10 @@ class PlotSession(
 
     private fun poke(current: Pm3Graph, operationBuffer: Boolean, delta: Int) {
         val index = current.markerA
-        if (index >= current.samples.size) {
-            message = PlotMessage("Marker A is past the last sample.", true)
+        if (index !in current.samples.indices) {
+            message = PlotMessage(
+                if (index < 0) "Marker A is before the first sample." else "Marker A is past the last sample.", true
+            )
             return
         }
         // the operation buffer starts out equal to the graph
@@ -398,11 +408,15 @@ class PlotSession(
     // one command at a time, and only while the client is free
     private suspend fun drain() {
         while (queue.isNotEmpty()) {
+            var waited = false
             while (client.busy && queue.isNotEmpty()) {
                 waiting = true
+                waited = true
                 delay(pollMillis)
             }
             waiting = false
+            // the command that was waited for may have put another capture in the graph
+            if (waited && queue.any { it.actsOnSamples }) client.export()?.let(::accept)
             val edit = queue.removeFirstOrNull() ?: break
             sending = edit
             val started = clients
@@ -421,8 +435,9 @@ class PlotSession(
             if (edit.changesData && started == clients && result.status != Pm3Client.EXITED) {
                 fresh = client.export()
             }
+            if (fresh != null && started == clients) accept(fresh, edit)
             sending = null
-            if (fresh != null && started == clients) accept(fresh) else recompute()
+            recompute()
         }
     }
 
@@ -442,7 +457,16 @@ class PlotSession(
         }
     }
 
-    private fun accept(fresh: Pm3Graph) {
+    /** [made] is the edit of ours that [fresh] is the result of. */
+    private fun accept(fresh: Pm3Graph, made: PlotEdit? = null) {
+        val before = base
+        if (before != null) {
+            val expected = made?.preview(before) ?: before
+            // edits by sample number were meant for the capture that was on screen
+            if (!fresh.samples.contentEquals(expected.samples) && queue.removeAll { it.actsOnSamples }) {
+                message = PlotMessage("The capture changed while a command ran, so the waiting edits were dropped.", true)
+            }
+        }
         val previous = graph
         if (previous != null) {
             if (fresh.gridLocked != previous.gridLocked || fresh.gridOffset != previous.gridOffset ||

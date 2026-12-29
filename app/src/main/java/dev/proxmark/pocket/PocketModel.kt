@@ -246,25 +246,15 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     /** Restarts the client with [options] and reconnects the reader that was in use. */
     fun applyStartOptions(options: ClientStartOptions) {
         if (options == startOptions) return
-        restartingClient {
-            controller.applyStartOptions(options).also {
-                if (it == null) {
-                    consoleHistory.reload()
-                    commandHistory = consoleHistory.entries
-                }
-            }
-        }
-    }
-
-    /** Runs [restart], which drops the reader, and connects it again. */
-    private fun restartingClient(restart: () -> String?) {
         val reconnect = hardwareConnected
         val endpoint = controller.networkEndpoint
-        val refused = restart()
+        val refused = controller.applyStartOptions(options)
         if (refused != null) {
             actionFailed(refused)
             return
         }
+        consoleHistory.reload()
+        commandHistory = consoleHistory.entries
         if (reconnect) {
             if (endpoint != null) controller.connectNetwork(endpoint, ::log) else reconnectLast()
         }
@@ -274,9 +264,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun clearCommandHistory() {
         consoleHistory.clear()
         commandHistory = consoleHistory.entries
-        val saved = File(Pm3Resources.pm3Dir(getApplication()), "history.txt")
-        // a running client would write the file again from memory, so it starts over
-        if (saved.exists()) restartingClient { controller.restartClientWithout(saved) }
+        // the client only ever appends to its file, so what is deleted stays deleted
+        File(Pm3Resources.pm3Dir(getApplication()), "history.txt").delete()
     }
     val isPm5 get() = controller.isPm5
     val clientVersion get() = controller.clientVersion
@@ -764,6 +753,14 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Turns the open sheet to a file saved from it. */
+    fun previewSavedCopy(file: File) {
+        val entry = cardVault().entry(file)
+        previewWorkspaceEntry(
+            WorkspaceEntry(file.name, entry.relativePath, file, false, entry.sizeBytes, entry.lastModified)
+        )
+    }
+
     fun closePreview() {
         previewEdits = InspectorEdits()
         previewFile = null
@@ -780,9 +777,16 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Saves next to any file of the same name, never over it; the result carries the name used. */
-    fun saveModifiedDump(suggestedName: String, bytes: ByteArray, cloneCommand: String? = null): File? {
+    fun saveModifiedDump(
+        suggestedName: String,
+        bytes: ByteArray,
+        cloneCommand: String? = null,
+        beside: File? = null
+    ): File? {
         val safeName = CardVault.safeName(suggestedName, "edited_dump.bin")
-        val base = Pm3Resources.pm3Dir(getApplication())
+        // a copy of a file in a folder stays with it
+        val base = beside?.absoluteFile?.parentFile?.takeIf { cardVault().isInside(it) }
+            ?: Pm3Resources.pm3Dir(getApplication())
         val saved = runCatching { SafeFiles.writeNew(base, safeName, bytes) }.getOrNull()
         if (saved != null) {
             resourcesDirty = true
@@ -826,7 +830,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun syncKeysFromFileToDictionary(sourceFile: File, dictName: String = "custom_keys"): Int {
         val added = runCatching { cardVault().addKeysFrom(sourceFile, dictName) }
             .onFailure { vaultNotice = "Could not add the keys of ${sourceFile.name}: ${it.message}" }
-            .getOrDefault(0)
+            .getOrDefault(-1)
         resourcesDirty = true
         refreshResourcesState(force = true)
         return added
@@ -839,7 +843,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             .filter { it.isFile }
         var totalAdded = 0
         for (file in candidates) {
-            totalAdded += syncKeysFromFileToDictionary(file, dictName)
+            totalAdded += syncKeysFromFileToDictionary(file, dictName).coerceAtLeast(0)
         }
         return totalAdded
     }

@@ -12,6 +12,9 @@ sealed interface PlotEdit {
     /** False for what only opens, closes or saves the window. */
     val changesData: Boolean get() = true
 
+    /** True when it names samples, or writes them out: it is only right for the capture it was asked for. */
+    val actsOnSamples: Boolean get() = false
+
     /** True when running it twice gives the same plot. */
     val repeatable: Boolean get() = false
 
@@ -33,6 +36,7 @@ sealed interface PlotEdit {
 
     data class Poke(val operationBuffer: Boolean, val index: Int, val delta: Int) : PlotEdit {
         override val command get() = "data gui poke ${if (operationBuffer) "op" else "graph"} $index $delta"
+        override val actsOnSamples get() = true
 
         override fun preview(graph: Pm3Graph): Pm3Graph {
             if (operationBuffer || index !in graph.samples.indices) return graph
@@ -47,6 +51,7 @@ sealed interface PlotEdit {
 
     data class Trim(val from: Int, val to: Int) : PlotEdit {
         override val command get() = "data gui trim $from $to"
+        override val actsOnSamples get() = true
 
         override fun preview(graph: Pm3Graph): Pm3Graph {
             if (from < 0 || to <= from || to > graph.samples.size) return graph
@@ -132,6 +137,7 @@ sealed interface PlotEdit {
     data class Save(val name: String) : PlotEdit {
         override val command get() = "data save -f ${fileName(name)}"
         override val changesData get() = false
+        override val actsOnSamples get() = true
 
         companion object {
             /** One word of one command: the client splits lines at ';' and words at spaces, and takes paths. */
