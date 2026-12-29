@@ -1,0 +1,270 @@
+package dev.proxmark.pocket
+
+import android.os.Looper
+import dev.proxmark.pocket.firmware.ElfImage
+import dev.proxmark.pocket.firmware.FirmwareTarget
+import dev.proxmark.pocket.firmware.FlashJob
+import dev.proxmark.pocket.firmware.FlashSource
+import dev.proxmark.pocket.firmware.StagedImage
+import dev.proxmark.pocket.flow.CommandVerdict
+import dev.proxmark.pocket.nativebridge.Pm3Engine
+import dev.proxmark.pocket.nativebridge.Pm3Event
+import dev.proxmark.pocket.nativebridge.Pm3Graph
+import dev.proxmark.pocket.nativebridge.Pm3Observer
+import dev.proxmark.pocket.nativebridge.Pm3Resources
+import dev.proxmark.pocket.nativebridge.Pm3Result
+import dev.proxmark.pocket.nativebridge.Pm3SessionManager
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class RecheckFindingsTest {
+    private val context = RuntimeEnvironment.getApplication()
+    private val client = Client()
+    private lateinit var controller: SessionController
+    private val said = CopyOnWriteArrayList<String>()
+
+    @Before
+    fun setUp() {
+        val session = Pm3SessionManager(
+            context,
+            nativeEngine = client,
+            resourceExtractor = { Pm3Resources.homeDir(it).apply { mkdirs() } }
+        )
+        controller = SessionController(context, session)
+        controller.onOutcome = { said.add(it) }
+        await("start up") { controller.resourcesReady && !controller.busy }
+    }
+
+    @After
+    fun tearDown() {
+        client.release.countDown()
+        controller.shutdown()
+    }
+
+    private fun await(what: String, condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + 10_000
+        while (!condition()) {
+            check(System.currentTimeMillis() < end) { "Timed out waiting for $what\n${controller.output}" }
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun connect() {
+        controller.connectTcp("10.0.0.5", 4321)
+        await("the connection") { controller.hardwareConnected && !controller.busy }
+    }
+
+    private fun run(command: String, output: String = "") {
+        client.output = output
+        controller.executeCommand(command)
+        await(command) { !controller.busy }
+    }
+
+    private fun start(command: String) {
+        client.block = command
+        controller.executeCommand(command)
+        await(command) { command in client.executed }
+    }
+
+    /** `hf mf restore` tries key B, then key A, and prints a row for each try. */
+    @Test
+    fun aRestoreThatGotInWithTheSecondKeyIsNotAFailure() {
+        val rows = (0..3).joinToString("\n") {
+            "[=]   $it | 00 11 22 33 44 55 66 77 88 99 AA BB CC DD EE FF | ( fail ) key B\n" +
+                "[=]   $it | 00 11 22 33 44 55 66 77 88 99 AA BB CC DD EE FF | ( ok )"
+        }
+        val verdict = CommandVerdict.of("hf mf restore --1k", "$rows\n[=] Done!\n", true)!!
+        assertEquals("Written.", verdict.message)
+        val failed = CommandVerdict.of(
+            "hf mf restore --1k",
+            "$rows\n[=]   4 | 00 | ( fail ) key B\n[=]   4 | 00 | ( fail ) key A\n", true
+        )!!
+        assertTrue(failed.message, "1 part " in failed.message)
+    }
+
+    @Test
+    fun aListenForgetsTheAddressOfAnEarlierReader() {
+        connect()
+        controller.disconnect()
+        await("the disconnect") { !controller.busy }
+        controller.listenForReader(18888)
+        assertNull(controller.attemptedConnection)
+    }
+
+    @Test
+    fun aTypedPortInTheFirmwareHostIsNotBracketedAsAnAddress() {
+        val image = StagedImage(File(context.cacheDir, "my.elf"), ElfImage(ElfImage.Chip.AT91, false))
+        controller.flashFirmware(
+            FlashJob(FlashSource.Files(listOf(image)), target = FirmwareTarget.Tcp("reader.local:4321", 18888))
+        )
+        await("the flash") { controller.firmware.outcome != null && !controller.flashing }
+        assertEquals(listOf("tcp:reader.local:4321"), client.ports.toList())
+    }
+
+    @Test
+    fun stoppingACommandThatAsksSaysThatTheConnectionClosed() {
+        connect()
+        client.asking = true
+        start("hf mf wipe")
+        controller.cancel()
+        await("the stop") { !controller.busy }
+        assertTrue("${controller.error}", controller.error?.startsWith("Stopping that command") == true)
+    }
+
+    @Test
+    fun stoppingAShellProgramSaysThatTheConnectionClosed() {
+        connect()
+        start("!sleep 60")
+        controller.cancel()
+        await("the stop") { !controller.busy }
+        assertTrue("${controller.error}", controller.error?.startsWith("Stopping that command") == true)
+    }
+
+    @Test
+    fun anEarlierCommandsButtonLineDoesNotLabelALaterStop() {
+        run("hf 14a sniff", "[=] Press pm3 button to abort sniffing\n")
+        said.clear()
+        start("hf 14a reader")
+        controller.cancel()
+        assertEquals(emptyList<String>(), said.toList())
+    }
+
+    @Test
+    fun anIclassSniffOnlyEndsWithTheButton() {
+        start("hf iclass sniff")
+        controller.cancel()
+        assertTrue(said.toString(), said.any { "button" in it })
+    }
+
+    @Test
+    fun aCommandFileNamedWithoutItsExtensionIsEndedAtOnce() {
+        File(Pm3Resources.pm3Dir(context), "cmdscripts").apply { mkdirs() }.resolve("wipe.cmd").writeText("hw ping\n")
+        start("sc r wipe")
+        controller.cancel()
+        assertTrue(client.kills.get() > 0)
+    }
+
+    @Test
+    fun theTraceOnTheCardOutlivesAStoppedClient() {
+        run("lf read")
+        client.observer!!.onClientExit(1)
+        shadowOf(Looper.getMainLooper()).idle()
+        client.samples = IntArray(0)
+        controller.refreshWaveform()
+        controller.plot.open()
+        repeat(40) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(5) }
+        assertEquals(listOf(1, 2, 3), controller.waveformSamples.toList())
+        assertNotNull(controller.plot.graph)
+        // and a restarted client with an empty buffer does not wipe it either
+        controller.showWaveformPlot = false
+        run("hf 14a reader")
+        assertEquals(listOf(1, 2, 3), controller.waveformSamples.toList())
+    }
+
+    @Test
+    fun theTuneCommandDoesNotPopThePlot() {
+        client.plotDuring = "hw tune"
+        run("hw tune")
+        assertFalse(controller.showWaveformPlot)
+        assertFalse(controller.plot.isOpen)
+    }
+
+    @Test
+    fun aDumpWithKeyInItsNameStaysADumpWhateverItsFormat() {
+        val dir = Pm3Resources.pm3Dir(context).apply { mkdirs() }
+        dir.resolve("office-key-card.json").writeText("{}")
+        dir.resolve("office-key-card.eml").writeText("00")
+        dir.resolve("hf-mf-01020304-key.bin").writeBytes(ByteArray(192))
+        assertTrue(Pm3Resources.listDumps(context).containsAll(listOf("office-key-card.json", "office-key-card.eml")))
+        assertEquals(listOf("hf-mf-01020304-key.bin"), Pm3Resources.listKeyFiles(context))
+    }
+
+    private class Client : Pm3Engine {
+        @Volatile var output = ""
+        @Volatile var samples = intArrayOf(1, 2, 3)
+        @Volatile var plotDuring: String? = null
+        @Volatile var block: String? = null
+        /** The running command waits at a question, so a stop ends the client. */
+        @Volatile var asking = false
+        @Volatile private var connected = false
+        @Volatile var observer: Pm3Observer? = null
+        val executed = CopyOnWriteArrayList<String>()
+        val ports = CopyOnWriteArrayList<String>()
+        val kills = AtomicInteger()
+        val release = CountDownLatch(1)
+
+        override val isNativeAvailable = true
+        override fun ensureInitialized(homeDir: File) {}
+        override fun observe(o: Pm3Observer?) {
+            observer = o
+        }
+        override fun open(port: String?, onChunk: (String) -> Unit): Pm3Result {
+            connected = port != null
+            return Pm3Result(0, "")
+        }
+        override fun close() {
+            connected = false
+        }
+        override fun isConnected() = connected
+        override fun isPm5() = false
+        override fun clientVersion() = "test"
+        override val enterAnswers get() = asking
+        override fun execute(command: String, onChunk: (String) -> Unit): Pm3Result {
+            executed.add(command)
+            if (command == plotDuring) observer?.onEvent(Pm3Event.Plot("show", 1))
+            if (command == block) release.await(20, TimeUnit.SECONDS)
+            onChunk(output)
+            return Pm3Result(0, output)
+        }
+        override fun graph() = Pm3Graph(
+            sequence = executed.size.toLong(), overlaysOn = false, gridLocked = false, samples = samples,
+            overlay = IntArray(0), demod = ByteArray(0), demodStart = 0, demodClock = 0, gridX = 0.0, gridY = 0.0,
+            defaultGridX = 0.0, defaultGridY = 0.0, gridOffset = 0.0, cursorScale = 1.0, cursorUnit = "", markerA = 0,
+            markerB = 0, markerC = 0, markerD = 0, tempMarkers = emptyList()
+        )
+        override fun sendInput(text: String) = true
+        override fun vocabulary(onlyAvailable: Boolean) = emptyList<String>()
+        // as the real client: a stop that has to end it reports the exit before it returns
+        override fun cancel() {
+            if (asking || block?.startsWith("!") == true) {
+                connected = false
+                release.countDown()
+                observer?.onClientExit(143)
+            }
+        }
+        override fun kill() {
+            kills.incrementAndGet()
+            release.countDown()
+        }
+        override fun flash(
+            port: String,
+            imagePaths: List<String>,
+            unlockBootloader: Boolean,
+            force: Boolean,
+            onChunk: (String) -> Unit
+        ): Pm3Result {
+            ports.add(port)
+            return Pm3Result(0, "")
+        }
+    }
+}
