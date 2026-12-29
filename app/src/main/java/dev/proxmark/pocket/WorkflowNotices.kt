@@ -108,12 +108,14 @@ private const val FORCE_RESET_DELAY_MS = 2_000L
 internal fun rememberPendingStep(steps: List<NextStepAction>): MutableState<NextStepAction?> {
     val key = rememberSaveable { mutableStateOf<String?>(null) }
     fun keyOf(step: NextStepAction) = "${step.id}\n${step.command}"
-    return object : MutableState<NextStepAction?> {
-        override var value: NextStepAction?
-            get() = steps.firstOrNull { keyOf(it) == key.value }
-            set(step) { key.value = step?.let(::keyOf) }
-        override fun component1() = value
-        override fun component2(): (NextStepAction?) -> Unit = { value = it }
+    return remember(steps, key) {
+        object : MutableState<NextStepAction?> {
+            override var value: NextStepAction?
+                get() = steps.firstOrNull { keyOf(it) == key.value }
+                set(step) { key.value = step?.let(::keyOf) }
+            override fun component1() = value
+            override fun component2(): (NextStepAction?) -> Unit = { value = it }
+        }
     }
 }
 
