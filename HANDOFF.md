@@ -32,7 +32,7 @@ python3 native/test/test_clone.py                      # the bundled pm3-clone.s
 ./gradlew assembleDebug                                # full app, needs the Android NDK
 ```
 
-There are 1314 app, 45 flashing, 13 client, 86 card data and 22 clone tests. CI runs these suites.
+There are 1324 app, 45 flashing, 13 client, 86 card data and 22 clone tests. CI runs these suites.
 26 of the app tests (`FlashPathTest`) skip unless the firmware has been built, which CI does.
 `differential.py`, `online.py` and `upstream.py` in `native/test/` need an Android system image and
 are not part of that. `online.py` and `online_cases.py` are a draft that was never reviewed or run.
