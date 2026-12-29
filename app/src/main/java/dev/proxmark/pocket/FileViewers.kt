@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
 import android.view.View
@@ -34,6 +35,7 @@ import dev.proxmark.pocket.plot.LoadedPicture
 import dev.proxmark.pocket.plot.decodePicture
 import dev.proxmark.pocket.tools.SampleTrace
 import dev.proxmark.pocket.tools.SampleTraceKind
+import dev.proxmark.pocket.tools.SampleTraceLibrary
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -204,7 +206,32 @@ internal fun WebView.showWorkspaceFile(file: File, onRendererGone: () -> Unit = 
             return true
         }
     }
-    loadUrl(page)
+    val report = clientReport(file)
+    if (report == null) {
+        loadUrl(page)
+    } else {
+        // The client's dump report builds itself with its own script. It runs with no file or network
+        // access, from an origin of its own, and under a policy that lets it fetch nothing.
+        settings.allowFileAccess = false
+        @Suppress("DEPRECATION")
+        settings.allowFileAccessFromFileURLs = false
+        @Suppress("DEPRECATION")
+        settings.allowUniversalAccessFromFileURLs = false
+        settings.javaScriptEnabled = true
+        loadDataWithBaseURL(null, report, "text/html", "utf-8", null)
+    }
+}
+
+private const val REPORT_POLICY = "<meta http-equiv=\"Content-Security-Policy\" " +
+    "content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'\">"
+
+/** The page to show when [file] is a `data mf_bin2html` / `mf_eml2html` report, or null. */
+private fun clientReport(file: File): String? {
+    if (!file.extension.startsWith("htm", ignoreCase = true) || !file.isFile || file.length() > 2_000_000) return null
+    val text = runCatching { file.readText() }.getOrNull() ?: return null
+    if ("var x = { data :" !in text || "handle(x);" !in text) return null
+    // ahead of everything else, so that the policy covers it all
+    return REPORT_POLICY + text
 }
 
 @Composable
@@ -221,7 +248,17 @@ private fun HtmlFileView(file: File) {
                 factory = { ctx ->
                     // WebView() throws while Android System WebView is disabled or being updated
                     try {
-                        WebView(ctx)
+                        WebView(ctx).apply {
+                            // the sheet scrolls too: a drag over a page that can scroll is the page's
+                            @SuppressLint("ClickableViewAccessibility")
+                            val keep = View.OnTouchListener { view, _ ->
+                                if (view.canScrollVertically(1) || view.canScrollVertically(-1)) {
+                                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                                }
+                                false
+                            }
+                            setOnTouchListener(keep)
+                        }
                     } catch (_: RuntimeException) {
                         unavailable = true
                         View(ctx)
@@ -316,7 +353,11 @@ internal fun LazyListScope.sampleTraceItems(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        if (sample.kind == SampleTraceKind.PROTOCOL) "trace load" else "data load",
+                        when {
+                            sample.kind == SampleTraceKind.ANALOG -> "Loads the signal for the plot"
+                            else -> SampleTraceLibrary.protocol(sample)
+                                ?.let { "Loads and decodes it as $it" } ?: "Loads it. Then try trace list -t 14a"
+                        },
                         style = typography.labelSmall,
                         color = colorScheme.onSurfaceVariant
                     )

@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.proxmark.pocket.ui.Confirm
 import dev.proxmark.pocket.tools.KeyDictionaryStore
 import dev.proxmark.pocket.tools.KeyDictionarySummary
 import dev.proxmark.pocket.tools.ParsedDictionary
@@ -182,8 +183,13 @@ internal fun LazyListScope.vaultSectionItems(
                     )
                 }
                 Spacer(Modifier.width(8.dp))
-                FilledTonalButton(onClick = onCreateDict) {
-                    Text("New .dic")
+                Column(horizontalAlignment = Alignment.End) {
+                    FilledTonalButton(onClick = onCreateDict) {
+                        Text("New .dic")
+                    }
+                    OutlinedButton(onClick = pickImportFile) {
+                        Text("Import")
+                    }
                 }
             }
         }
@@ -330,6 +336,7 @@ internal fun KeyDictionaryEditorSheet(
     var filter by remember(summary.file.absolutePath) { mutableStateOf("") }
     var feedback by remember(summary.file.absolutePath) { mutableStateOf<String?>(null) }
     var reloadNonce by remember(summary.file.absolutePath) { mutableIntStateOf(0) }
+    var removing by remember(summary.file.absolutePath) { mutableStateOf<String?>(null) }
 
     // Parse `.dic` file asynchronously on Dispatchers.IO so huge dictionaries never stutter the sheet open.
     val parsed by produceState(
@@ -369,8 +376,11 @@ internal fun KeyDictionaryEditorSheet(
                         color = colorScheme.onSurfaceVariant
                     )
                 }
-                FilledTonalButton(onClick = onUseWithAutopwn) {
-                    Text("Autopwn", fontSize = 12.sp)
+                // autopwn takes MIFARE Classic keys only
+                if (parsed.keys.any { it.length == 12 }) {
+                    FilledTonalButton(onClick = onUseWithAutopwn) {
+                        Text("Autopwn", fontSize = 12.sp)
+                    }
                 }
             }
 
@@ -454,10 +464,7 @@ internal fun KeyDictionaryEditorSheet(
                                     fontSize = 12.sp
                                 )
                                 IconButton(
-                                    onClick = {
-                                        onRemoveKey(key)
-                                        reloadNonce++
-                                    }
+                                    onClick = { removing = key }
                                 ) {
                                     Symbol(
                                         R.drawable.ic_delete_outline,
@@ -476,6 +483,17 @@ internal fun KeyDictionaryEditorSheet(
                 onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Done") }
+            removing?.let { key ->
+                Confirm(
+                    "Remove this key?",
+                    "$key is taken out of ${summary.name}.dic.",
+                    confirm = "Remove", dismiss = "Keep", onDismiss = { removing = null }
+                ) {
+                    removing = null
+                    onRemoveKey(key)
+                    reloadNonce++
+                }
+            }
         }
     }
 }
