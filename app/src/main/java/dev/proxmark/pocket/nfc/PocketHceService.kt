@@ -1,11 +1,21 @@
 package dev.proxmark.pocket.nfc
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.graphics.drawable.Icon
 import android.nfc.cardemulation.HostApduService
 import android.os.Bundle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.proxmark.pocket.MainActivity
+import dev.proxmark.pocket.R
 
 /**
  * Process-wide live state and pure Type 4 Tag APDU state machine for Android Host Card Emulation (HCE).
@@ -70,9 +80,13 @@ object PocketHceEngine {
         active = true
     }
 
+    /** Takes down what was put up to say that emulation is on. */
+    @Volatile var onStopped: (() -> Unit)? = null
+
     fun stop() {
         active = false
         selectedFile = SelectedFile.NONE
+        onStopped?.invoke()
     }
 
     fun resetSelection() {
@@ -160,5 +174,51 @@ class PocketHceService : HostApduService() {
 
     override fun onDeactivated(reason: Int) {
         PocketHceEngine.resetSelection()
+    }
+}
+
+/**
+ * The notification that says this phone is emulating a tag, with a one-tap Stop: emulation goes on after the
+ * app is left, the lock screen included.
+ */
+object HceNotice {
+    private const val CHANNEL = "hce"
+    const val ID = 4711
+
+    fun show(context: Context) {
+        val app = context.applicationContext
+        PocketHceEngine.onStopped = { cancel(app) }
+        val manager = app.getSystemService(NotificationManager::class.java) ?: return
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL, "Tag emulation", NotificationManager.IMPORTANCE_LOW)
+        )
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val stop = PendingIntent.getBroadcast(app, 0, Intent(app, HceStopReceiver::class.java), flags)
+        val open = PendingIntent.getActivity(
+            app, 0,
+            Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            flags
+        )
+        val notification = Notification.Builder(app, CHANNEL)
+            .setSmallIcon(R.drawable.ic_nfc)
+            .setContentTitle("This phone is emulating a tag")
+            // The payload is left out: it can be a Wi-Fi name, and this shows on the lock screen.
+            .setContentText("Readers can read it, also while the phone is locked.")
+            .setContentIntent(open)
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(Icon.createWithResource(app, R.drawable.ic_stop), "Stop", stop).build())
+            .build()
+        runCatching { manager.notify(ID, notification) }
+    }
+
+    fun cancel(context: Context) {
+        context.getSystemService(NotificationManager::class.java)?.cancel(ID)
+    }
+}
+
+class HceStopReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        PocketHceEngine.stop()
+        HceNotice.cancel(context)
     }
 }

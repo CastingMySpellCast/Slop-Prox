@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import android.os.Bundle
 import dev.proxmark.pocket.ui.CheckRow
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -62,6 +63,38 @@ internal class InspectorEdits {
     }
 
     fun applied(vararg fields: String) = fields.forEach { drafts.remove(it) }
+
+    /** What has not been saved, small enough to travel with the screen's saved state. Null when there is nothing. */
+    fun save(): Bundle? {
+        val kept = document?.takeIf { dirty }
+        if (kept == null && drafts.isEmpty()) return null
+        return Bundle().apply {
+            putStringArrayList("fields", ArrayList(drafts.keys))
+            putStringArrayList("values", ArrayList(drafts.values))
+            if (kept != null) {
+                putString("name", kept.sourceName)
+                putString("kind", kept.kind.name)
+                putByteArray("bytes", kept.bytes)
+                putByteArray("header", kept.mfuHeader)
+                // only to keep fields the editor does not show; too long a one would not fit
+                putString("json", kept.json?.takeIf { it.length <= 100_000 })
+                putIntArray("unknown", kept.unknown.toIntArray())
+            }
+        }
+    }
+
+    fun restore(state: Bundle) {
+        val fields = state.getStringArrayList("fields").orEmpty()
+        val values = state.getStringArrayList("values").orEmpty()
+        fields.zip(values).forEach { (field, value) -> drafts[field] = value }
+        val bytes = state.getByteArray("bytes") ?: return
+        val kind = DumpKind.entries.firstOrNull { it.name == state.getString("kind") } ?: return
+        document = DumpDocument(
+            state.getString("name").orEmpty(), kind, bytes, state.getByteArray("header"), state.getString("json"),
+            state.getIntArray("unknown")?.toSet().orEmpty()
+        )
+        dirty = true
+    }
 
     /** Names the parts holding typed changes, or null when there are none. */
     fun pending(): String? = drafts.keys.map { field ->

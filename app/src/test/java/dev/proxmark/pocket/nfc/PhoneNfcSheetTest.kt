@@ -70,6 +70,11 @@ class PhoneNfcSheetTest {
         ui.waitForIdle()
     }
 
+    private fun start() {
+        ui.onNodeWithText("Start writing").performScrollTo().performClick()
+        ui.waitForIdle()
+    }
+
     private fun recreate() {
         ui.activityRule.scenario.recreate()
         ui.waitForIdle()
@@ -81,6 +86,9 @@ class PhoneNfcSheetTest {
         ui.onAllNodes(isToggleable())[0].performClick()
         recreate()
         ui.onAllNodes(isToggleable())[0].assertIsOff()
+        // a write does nothing until Start
+        assertFalse(ui.runOnIdle { adapter.isInReaderMode })
+        start()
         assertTrue(ui.runOnIdle { adapter.isInReaderMode })
 
         tap()
@@ -89,8 +97,10 @@ class PhoneNfcSheetTest {
         ui.onNodeWithText("Target is not MIFARE Classic").assertExists()
         assertFalse(ui.runOnIdle { adapter.isInReaderMode })
 
-        ui.onNodeWithText("Scan Again").performScrollTo().performClick()
+        ui.onNodeWithText("Write again…").performScrollTo().performClick()
         ui.waitForIdle()
+        assertFalse(ui.runOnIdle { adapter.isInReaderMode })
+        start()
         assertTrue(ui.runOnIdle { adapter.isInReaderMode })
     }
 
