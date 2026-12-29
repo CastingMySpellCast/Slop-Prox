@@ -22,7 +22,9 @@ fun CardsScreen(app: AppScope) {
             Text("No saved cards yet", style = typography.titleMedium)
             Note("Scan any HF or LF tag on Home and tap Save to Wallet to clone or emulate it later.")
             Spacer(Modifier.height(Space.gap))
-            Action("Scan a tag", quiet = true) { model.startGuidedScan("auto") }
+            // without a reader there is nothing to scan with, so the next step is to connect one
+            if (model.connected) Action("Scan a tag", quiet = true) { model.startGuidedScan("auto") }
+            else ConnectActions(app)
         } else SavedTagWalletSection(
             tags = wallet,
             onLoad = model::loadSavedTagIntoWorkflow,

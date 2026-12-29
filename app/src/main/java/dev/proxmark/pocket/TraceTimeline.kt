@@ -83,7 +83,13 @@ fun TraceTimelineCard(
                     FilterChip(
                         selected = filter == f,
                         onClick = { filter = f },
-                        label = { Text(f.label, fontSize = 11.sp) }
+                        label = { Text(f.label, fontSize = 11.sp) },
+                        // the card is dark in every theme, so the chips cannot take the theme's text colour
+                        colors = FilterChipDefaults.filterChipColors(
+                            labelColor = Color(0xFFFFF8F4),
+                            selectedContainerColor = Color(0xFFFFB693),
+                            selectedLabelColor = Color(0xFF1A1614)
+                        )
                     )
                 }
             }

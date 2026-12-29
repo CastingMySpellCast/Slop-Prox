@@ -40,6 +40,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.proxmark.pocket.commands.CommandRisk
 import dev.proxmark.pocket.nativebridge.InputPrompts
 import dev.proxmark.pocket.nativebridge.Pm3Key
 import dev.proxmark.pocket.terminal.Completion
@@ -78,6 +79,7 @@ fun Commands(
     console: Modifier = Modifier
 ) {
     val status = when {
+        model.demo -> "Demo mode  ·  nothing is sent to a reader"
         model.connecting -> "Checking connection…"
         model.hardwareConnected -> "${model.deviceName}  ·  ${model.linkLabel}"
         else -> "Offline Iceman Engine  ·  ${model.clientVersion}"
@@ -85,6 +87,7 @@ fun Commands(
     var showQuickChecks by remember { mutableStateOf(false) }
     var showMacrosSheet by remember { mutableStateOf(false) }
     var pendingStep by remember { mutableStateOf<NextStepAction?>(null) }
+    var pendingMacro by remember { mutableStateOf<PendingWrite?>(null) }
     // with the keyboard up there is only room for the output and the input field
     @OptIn(ExperimentalLayoutApi::class)
     val typing = WindowInsets.isImeVisible
@@ -172,7 +175,8 @@ fun Commands(
             onDismiss = { model.showWaveformPlot = false },
             modifier = Modifier.padding(bottom = 8.dp),
             plot = model.controller.plotGraph,
-            onOpenPlot = { model.controller.plot.open() }
+            onOpenPlot = { model.controller.plot.open() },
+            onRead = { model.runTerminalCommand("lf read") }
         )
     }
 
@@ -531,12 +535,15 @@ fun Commands(
 
     Spacer(Modifier.height(6.dp))
 
-    // a chip for the reader leads to connecting it when there is none
-    fun runChip(command: String) {
+    // a chip for the reader leads to connecting it when there is none; one that writes asks first
+    fun runChip(command: String, title: String = command) {
         val needsReader = command in readerCommands || command.startsWith("hf mf autopwn")
         if (needsReader && !model.hardwareConnected && !model.demo) connect()
-        else model.runTerminalCommand(command)
+        else if (CommandRisk.lineNeedsConfirmation(command)) {
+            pendingMacro = PendingWrite(title, command, switchToTerminal = false)
+        } else model.runTerminalCommand(command)
     }
+    pendingMacro?.let { pending -> ConfirmWriteDialog(pending, model) { pendingMacro = null } }
 
     // One-tap saved macros + quick command chips
     if (!typing) Row(
@@ -547,7 +554,7 @@ fun Commands(
     ) {
         model.terminalMacros.take(4).forEach { macro ->
             FilledTonalButton(
-                onClick = { runChip(macro.command) },
+                onClick = { runChip(macro.command, macro.label) },
                 enabled = !model.busy,
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 modifier = Modifier.heightIn(min = 32.dp)
@@ -650,7 +657,7 @@ fun Commands(
             onDismiss = { showMacrosSheet = false },
             onRun = { cmd ->
                 showMacrosSheet = false
-                model.runTerminalCommand(cmd)
+                runChip(cmd)
             },
             onLoad = { cmd ->
                 showMacrosSheet = false

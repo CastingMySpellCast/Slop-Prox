@@ -35,6 +35,9 @@ import dev.proxmark.pocket.tools.TagWorkflowEngine
 import dev.proxmark.pocket.tools.ToolCatalog
 import dev.proxmark.pocket.tools.ToolCategory
 import java.io.File
+import dev.proxmark.pocket.tools.ScriptLibrary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun ColumnScope.ToolsScreen(
@@ -131,8 +134,18 @@ fun ColumnScope.ToolsScreen(
     }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(category, model.toolSearch) {
-        listState.scrollToItem(0)
+    // a notice sits at the top of the list, so go there when one arrives
+    LaunchedEffect(model.vaultNotice) {
+        if (model.vaultNotice != null && category == ToolCategory.VAULT) listState.animateScrollToItem(0)
+    }
+    // To the top for another category or search, not again when the page is rebuilt around the same one.
+    val shown = "${category.name}|${model.toolSearch}"
+    var scrolledFor by rememberSaveable { mutableStateOf(shown) }
+    LaunchedEffect(shown) {
+        if (shown != scrolledFor) {
+            scrolledFor = shown
+            listState.scrollToItem(0)
+        }
     }
 
     val query = if (browsing) model.toolSearch.trim() else ""
@@ -172,7 +185,9 @@ fun ColumnScope.ToolsScreen(
     val onSelectTool: (ProxTool) -> Unit = remember {
         { tool ->
             when {
-                tool.params.isNotEmpty() -> activeToolId = tool.id
+                // a sheet is where a tool without options says what to do first
+                tool.params.isNotEmpty() || tool.placementHint != null && !tool.destructive -> activeToolId = tool.id
+                tool.requiresDevice && !model.connected -> connect()
                 tool.destructive -> pendingDestructive = PendingWrite(
                     title = tool.title,
                     command = tool.command,
@@ -329,7 +344,7 @@ fun ColumnScope.ToolsScreen(
                         )
                     }
                 }
-                hostToolItems(model.hostToolNames) { tool -> hostBinary = tool.binary }
+                hostToolItems(model.hostToolNames, model.hostToolsListed) { tool -> hostBinary = tool.binary }
 
                 if (model.sampleTraces.isNotEmpty()) {
                     item(key = "sample_traces_hdr", contentType = "header") {
@@ -341,7 +356,7 @@ fun ColumnScope.ToolsScreen(
                         )
                     }
                     sampleTraceItems(model.sampleTraces) { sample ->
-                        model.runTerminalCommand(dev.proxmark.pocket.tools.SampleTraceLibrary.loadCommand(sample), switchToTerminal = true)
+                        model.runTerminalCommand(dev.proxmark.pocket.tools.SampleTraceLibrary.openCommand(sample), switchToTerminal = true)
                     }
                 }
 
@@ -502,7 +517,8 @@ fun ColumnScope.ToolsScreen(
                     activeToolId = null
                     model.runTerminalCommand(built, switchToTerminal = true)
                 }
-            }
+            },
+            connect = connect
         )
     }
 
@@ -561,8 +577,9 @@ fun ColumnScope.ToolsScreen(
             onShare = { shareFile(entry.file) },
             onDelete = { model.deleteWorkspaceEntry(entry) },
             onSaveModifiedDump = { suggestedName, bytes, cloneCmd ->
-                model.saveModifiedDump(suggestedName, bytes, cloneCmd)
+                model.saveModifiedDump(suggestedName, bytes, cloneCmd, beside = entry.file)
             },
+            onOpenCopy = model::previewSavedCopy,
             onSyncKeysToDictionary = { file -> model.syncKeysFromFileToDictionary(file) },
             busy = model.busy,
             edits = model.previewEdits,
@@ -700,6 +717,10 @@ internal fun LazyListScope.scriptsItems(
         key = { _, name -> "${prefix}_$name" },
         contentType = { _, _ -> "script_row" }
     ) { idx, name ->
+        val context = LocalContext.current
+        val about by produceState("", name) {
+            value = withContext(Dispatchers.IO) { ScriptLibrary.describe(context, name) }
+        }
         Surface(
             onClick = { onSelect(name) },
             shape = groupShape(idx, scripts.size),
@@ -714,14 +735,24 @@ internal fun LazyListScope.scriptsItems(
                     .padding(horizontal = 15.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    name,
-                    Modifier.weight(1f),
-                    fontFamily = FontFamily.Monospace,
-                    style = typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        name,
+                        fontFamily = FontFamily.Monospace,
+                        style = typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (about.isNotEmpty()) {
+                        Text(
+                            about,
+                            style = typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 Symbol(R.drawable.ic_play_arrow, tint = colorScheme.primary)
             }
         }

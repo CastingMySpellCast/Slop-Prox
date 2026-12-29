@@ -19,6 +19,14 @@ private val steps = listOf(
     "Connect in Pocket" to "Return to Home, tap Connect device and allow Nearby devices if prompted. Select your paired reader. Pocket runs the full RRG/Iceman handshake before showing Connected."
 )
 
+/** The other ways to plug a reader in, and what to do with it then. */
+private val connecting = listOf(
+    "USB cable" to "For an RDV4, PM3 Easy or Proxmark5. Plug it into the phone with a data cable or OTG adapter, tap Connect device on Home, choose USB OTG and allow access when Android asks.",
+    "Bluetooth LE (Proxmark5)" to "For a Proxmark5 with its wireless module. No pairing is needed: tap BLE on Home, allow the scan and choose your reader.",
+    "Wi-Fi" to "Join the reader’s network or put both on the same one, tap Wi-Fi on Home, enter its address and port, then Connect.",
+    "After connecting" to "Lay a card on the reader and tap Scan Tag (Auto) on Home. Pocket then offers only the steps that fit that card; run the first one. To copy it, use a blank of the right kind: a T5577 for most 125 kHz tags, a Gen2 / CUID or Gen1A magic card for MIFARE Classic, a writable NTAG for NTAG and Ultralight. Pocket tells you which when it can, and you can check the copy afterwards. Only copy cards you are allowed to."
+)
+
 private val topics = listOf(
     "Phone NFC and card emulation" to "Tools → Phone NFC (or Field Mode while disconnected) uses your phone’s 13.56 MHz NFC radio on its own: dictionary-dump MIFARE Classic cards and clone them onto Gen2/CUID blanks, dump and write NTAG213/215/216 pages, write URL, text and Wi-Fi NDEF tags, probe DESFire and EMV cards, dump ISO 15693 tags, run raw ISO-DEP APDUs, and emulate a Type 4 NDEF tag with Android HCE.",
     "Reader bench and Field Mode" to "A Proxmark3 RDV4, PM3 Easy or Proxmark5 on USB OTG, Blue Shark, BLE or Wi-Fi gives you Tools → Reader bench: LF 125 kHz and HF 13.56 MHz antenna meters, board details, and one-tap LF/T5577, MIFARE autopwn and hardnested, RF sniff and oscilloscope. Tap Field in the top bar for a one-handed cockpit.",
@@ -42,6 +50,10 @@ fun GuideScreen(app: AppScope) = Body {
     }
     Spacer(Modifier.height(Space.gap))
     Action("Bluetooth settings", quiet = true, onClick = app.openBluetooth)
+    connecting.forEach { (title, body) ->
+        SectionTitle(title)
+        Note(body)
+    }
     topics.forEach { (title, body) ->
         SectionTitle(title)
         Note(body)

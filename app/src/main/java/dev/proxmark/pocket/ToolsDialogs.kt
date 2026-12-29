@@ -20,6 +20,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
 import dev.proxmark.pocket.nativebridge.Pm3Resources
+import dev.proxmark.pocket.tools.DumpInspector
+import dev.proxmark.pocket.tools.DumpType
+import dev.proxmark.pocket.tools.DumpKind
 import dev.proxmark.pocket.tools.ParamFileKind
 import dev.proxmark.pocket.tools.ProxTool
 import java.util.Locale
@@ -53,32 +56,30 @@ internal fun FirmwareFlashCard(
                 Column(Modifier.weight(1f)) {
                     Text("Firmware Flasher", style = typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Flash bootrom.elf / fullimage.elf via USB OTG or Wi-Fi TCP using upstream pm3_flash.",
+                        "Install the firmware that comes with this app.",
                         style = typography.bodySmall,
                         color = colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                     )
                 }
             }
             Spacer(Modifier.height(8.dp))
+            Button(onClick = { model.firmwareScreen = true }, modifier = Modifier.fillMaxWidth()) {
+                Symbol(R.drawable.ic_flash, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Update or change firmware", textAlign = TextAlign.Center)
+            }
+            Text(
+                "For your own builds:",
+                Modifier.padding(top = 12.dp),
+                style = typography.labelLarge
+            )
             // Each box stays with its label; the second pair moves down when there isn't room.
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 CheckRow("Unlock bootloader (-b)", unlockBootloader, onUnlockChanged)
                 CheckRow("Force", forceFlash, onForceChanged)
             }
-            Spacer(Modifier.height(6.dp))
-            Button(
-                onClick = onPickAndFlash,
-                enabled = !model.busy,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Symbol(R.drawable.ic_flash, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
+            OutlinedButton(onClick = onPickAndFlash, enabled = !model.busy, modifier = Modifier.fillMaxWidth()) {
                 Text("Select .elf Firmware & Flash", textAlign = TextAlign.Center)
-            }
-            // with large text the labels wrap and the buttons would touch
-            Spacer(Modifier.height(4.dp))
-            OutlinedButton(onClick = { model.firmwareScreen = true }, modifier = Modifier.fillMaxWidth()) {
-                Text("Firmware options & standalone modes", textAlign = TextAlign.Center)
             }
         }
     }
@@ -91,28 +92,37 @@ internal fun ToolParamDialog(
     model: PocketModel,
     onDismiss: () -> Unit,
     onLoadInTerminal: (String) -> Unit,
-    onRun: (String) -> Unit
+    onRun: (String) -> Unit,
+    connect: () -> Unit
 ) {
     val workflow = model.workflow
-    var values by rememberSaveable(tool.id, workflow.lastDumpFile, workflow.lastKeyFile) {
-        mutableStateOf(
-            tool.params.associate { param ->
-                val initial = when {
-                    param.defaultValue.isNotBlank() -> param.defaultValue
-                    param.fileKind == ParamFileKind.DUMP && !workflow.lastDumpFile.isNullOrBlank() ->
-                        workflow.lastDumpFile
-                    param.fileKind == ParamFileKind.KEY && !workflow.lastKeyFile.isNullOrBlank() ->
-                        workflow.lastKeyFile
-                    param.fileKind == ParamFileKind.TRACE ->
-                        model.savedTraces.firstOrNull().orEmpty()
-                    else -> ""
-                }
-                param.id to initial
+    // Keyed on the tool alone: a dump saved by a command still running must not empty the sheet.
+    var values by rememberSaveable(tool.id) {
+        val defaults = tool.params.associate { param ->
+            val initial = when {
+                param.defaultValue.isNotBlank() -> param.defaultValue
+                // an optional file next to a field for pasted data would have both sent
+                param.fileKind == ParamFileKind.DUMP && param.required ->
+                    workflow.lastDumpFile?.takeIf { fitsTool(tool, model, it) }.orEmpty()
+                param.fileKind == ParamFileKind.KEY -> workflow.lastKeyFile.orEmpty()
+                param.fileKind == ParamFileKind.TRACE -> model.savedTraces.firstOrNull().orEmpty()
+                param.id == "buffer" && model.traceFromFile -> "true"
+                else -> ""
             }
-        )
+            param.id to initial
+        }
+        mutableStateOf(followDump(tool, model, defaults))
     }
     val built = tool.buildCommand(values)
-    val missingRequired = tool.params.any { it.required && values[it.id].isNullOrBlank() }
+    val problems = tool.problems(values)
+    val needsReader = tool.requiresDevice && !model.connected
+
+    /** A picked or typed dump brings its card size and its key file with it. */
+    fun set(id: String, value: String) {
+        val next = values + (id to value)
+        val isDump = tool.params.any { it.id == id && it.fileKind == ParamFileKind.DUMP }
+        values = if (isDump) followDump(tool, model, next) else next
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -153,20 +163,21 @@ internal fun ToolParamDialog(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 // no line means a value cannot be written on it; say which
-                Text(
-                    built.ifEmpty { tool.problems(values).joinToString("\n") },
-                    Modifier.padding(10.dp),
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    color = if (built.isEmpty()) Color(0xFFFF8787) else Color(0xFF69DB7C)
-                )
+                Column(Modifier.padding(10.dp)) {
+                    if (built.isNotEmpty()) {
+                        Text(built, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Color(0xFF69DB7C))
+                    }
+                    if (problems.isNotEmpty()) {
+                        Text(problems.joinToString("\n"), fontSize = 12.sp, color = Color(0xFFFF8787))
+                    }
+                }
             }
             Spacer(Modifier.height(12.dp))
             tool.params.forEach { param ->
                 when {
                     param.isFlagOnly -> {
                         CheckRow("${param.label} (${param.flag})", values[param.id] == "true", {
-                            values = values + (param.id to if (it) "true" else "false")
+                            set(param.id, if (it) "true" else "false")
                         }, Modifier.fillMaxWidth())
                     }
                     param.choices.isNotEmpty() -> {
@@ -181,8 +192,8 @@ internal fun ToolParamDialog(
                             param.choices.forEach { choice ->
                                 FilterChip(
                                     selected = values[param.id] == choice,
-                                    onClick = { values = values + (param.id to choice) },
-                                    label = { Text(choice.ifBlank { "Auto" }, fontFamily = FontFamily.Monospace) }
+                                    onClick = { set(param.id, choice) },
+                                    label = { Text(param.choiceLabels[choice] ?: choice.ifBlank { "Auto" }, fontFamily = FontFamily.Monospace) }
                                 )
                             }
                         }
@@ -190,7 +201,7 @@ internal fun ToolParamDialog(
                     else -> {
                         OutlinedTextField(
                             value = values[param.id].orEmpty(),
-                            onValueChange = { values = values + (param.id to it) },
+                            onValueChange = { set(param.id, it) },
                             label = {
                                 Text(if (param.required) "${param.label} *" else param.label)
                             },
@@ -215,7 +226,9 @@ internal fun ToolParamDialog(
                                 workflow.lastDumpFile,
                                 workflow.lastKeyFile
                             ) {
-                                model.filesForParam(param.fileKind).take(12)
+                                model.filesForParam(param.fileKind)
+                                    .filter { param.fileKind != ParamFileKind.DUMP || fitsTool(tool, model, it) }
+                                    .take(12)
                             }
                             if (fileChoices.isNotEmpty()) {
                                 val pickCaption = when (param.fileKind) {
@@ -243,7 +256,7 @@ internal fun ToolParamDialog(
                                         val displayLabel = fileItem.substringAfterLast('/')
                                         FilterChip(
                                             selected = values[param.id] == fileItem,
-                                            onClick = { values = values + (param.id to fileItem) },
+                                            onClick = { set(param.id, fileItem) },
                                             label = {
                                                 Text(
                                                     displayLabel,
@@ -270,14 +283,57 @@ internal fun ToolParamDialog(
                     enabled = built.isNotEmpty(),
                     modifier = Modifier.weight(1f)
                 ) { Text("Edit in Terminal") }
-                Button(
-                    onClick = { onRun(built) },
-                    enabled = !missingRequired && built.isNotEmpty(),
-                    modifier = Modifier.weight(1f)
-                ) { Text("Run") }
+                if (needsReader) {
+                    Button(onClick = connect, modifier = Modifier.weight(1f)) { Text("Connect reader") }
+                } else {
+                    Button(
+                        onClick = { onRun(built) },
+                        enabled = problems.isEmpty() && built.isNotEmpty(),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Run") }
+                }
             }
         }
     }
+}
+
+/** Whether [name] can be what [tool] works on; a file that cannot be identified is left to the user. */
+private fun fitsTool(tool: ProxTool, model: PocketModel, name: String): Boolean {
+    val wanted = when {
+        tool.id.startsWith("hf_mf_") -> DumpKind.MIFARE_CLASSIC
+        tool.id.startsWith("hf_mfu_") -> DumpKind.MIFARE_ULTRALIGHT
+        else -> return true
+    }
+    val file = model.vaultPath(name)
+    if (!file.isFile) return true
+    val kind = DumpType.identify(file).kind
+    return kind == wanted || kind == DumpKind.UNKNOWN
+}
+
+private val mifareSizeFlags = mapOf(320 to "--mini", 1024 to "--1k", 2048 to "--2k", 4096 to "--4k")
+private val clientCardFile = Regex("""^hf-mf-([0-9A-Fa-f]+)-""")
+
+private fun followDump(tool: ProxTool, model: PocketModel, values: Map<String, String>): Map<String, String> {
+    val dump = tool.params.firstOrNull { it.fileKind == ParamFileKind.DUMP }
+        ?.let { values[it.id] }?.trim().orEmpty()
+    if (dump.isEmpty() || !tool.id.startsWith("hf_mf_")) return values
+    var next = values
+    if (tool.params.any { it.id == "size" }) {
+        val file = model.vaultPath(dump)
+        val flag = if (file.isFile) DumpInspector.readDumpBytes(file)?.let { mifareSizeFlags[it.size] } else null
+        if (flag != null) next = next + ("size" to flag)
+    }
+    val uid = clientCardFile.find(dump.substringAfterLast('/'))?.groupValues?.get(1) ?: return next
+    tool.params.filter { it.fileKind == ParamFileKind.KEY }.forEach { param ->
+        fun uidOf(name: String) = clientCardFile.find(name.substringAfterLast('/'))?.groupValues?.get(1)
+        val current = next[param.id].orEmpty()
+        if (uid.equals(uidOf(current), ignoreCase = true)) return@forEach
+        val own = model.filesForParam(ParamFileKind.KEY).firstOrNull { uid.equals(uidOf(it), ignoreCase = true) }
+        // another card's key file must not stay; one the user named themselves may
+        if (own != null) next = next + (param.id to own)
+        else if (uidOf(current) != null) next = next + (param.id to "")
+    }
+    return next
 }
 
 // ScriptRunSheet used to live here. It always offered a "Script -h" button with no exception for

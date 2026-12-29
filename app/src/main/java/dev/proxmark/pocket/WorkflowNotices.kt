@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.proxmark.pocket.tools.NextStepAction
+import dev.proxmark.pocket.tools.TagWorkflowEngine
 import dev.proxmark.pocket.tools.VerifyOutcome
 import dev.proxmark.pocket.tools.VerifyResult
 import dev.proxmark.pocket.tools.WorkflowContext
@@ -34,11 +35,18 @@ internal fun WorkflowNotices(workflow: WorkflowContext) {
             problem = true
         )
     }
+    val written = workflow.expected
+    if (written != null && workflow.verify == null) {
+        Notice("Written, but not checked yet. The reader can report success when nothing reached the card, " +
+            "so check the copy before you rely on it.", problem = false)
+    }
     workflow.verify?.let { Notice(verifyText(it), problem = it.outcome != VerifyOutcome.MATCH) }
+    workflow.detectedTag?.let(TagWorkflowEngine::cannotBeCopied)?.let { Notice(it, problem = false) }
 }
 
 private fun verifyText(result: VerifyResult) = when (result.outcome) {
-    VerifyOutcome.MATCH -> "Copy checked: it reads the same as ${result.wrote}."
+    VerifyOutcome.MATCH -> "Copy checked: it reads the same as ${result.wrote}. " +
+        "Make sure the card on the antenna was the copy, not the original."
     VerifyOutcome.MISMATCH -> "The copy does not match. Written: ${result.wrote}. Read back: ${result.read}. " +
         "Write it again, or try another blank."
     VerifyOutcome.NOTHING_READ -> "Nothing was read from the copy. Place it flat and check it again."

@@ -67,3 +67,9 @@ def command(dev, pkt):
         dev.reply(pkt.cmd, status="PM3_ETIMEOUT")
     else:
         dev.reply(pkt.cmd, answer + crc16_x25(answer) if flags & READ_RESPONSE else b"")
+
+
+@on("CMD_HF_ISO15693_EML_SETMEM")
+def eml_set(dev, pkt):
+    """`hf 15 eload`: the upload before a simulation, taken and answered."""
+    dev.reply(pkt.cmd)

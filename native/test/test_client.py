@@ -232,7 +232,13 @@ class Connect(unittest.TestCase):
                 output = plain(client.communicate(timeout=90)[0].decode(errors="replace"))
         self.assertIn("Could not find Proxmark3", output)
 
+    def test_a_tool_that_starts_pm3_itself_gets_the_reader(self):
+        self.check_shell_command('!pm3_online_check.py -c "hw ping"')
+
     def test_a_shell_pm3_gets_the_reader_and_gives_it_back(self):
+        self.check_shell_command('!pm3 -c "hw ping"')
+
+    def check_shell_command(self, command):
         # the fake serves one client at a time, as the app's bridge does the reader
         name = f"pm3-test-{os.getpid()}-{self.port}"
         device = self.start([sys.executable, "-I", str(FAKE), "--socket", name],
@@ -242,13 +248,15 @@ class Connect(unittest.TestCase):
         tools = Path(self.home.name, "bin")
         tools.mkdir()
         (tools / "pm3").symlink_to(BUILD / "pm3pty")  # as the app links it
+        (tools / "pm3_online_check.py").write_text('#!/bin/sh\nexec pm3 "$@"\n')  # stands in: it starts `pm3`
+        (tools / "pm3_online_check.py").chmod(0o755)
         env = self.environment()
         env.update(PATH=f"{tools}{os.pathsep}{env['PATH']}", PM3_CLIENT=str(BUILD / "proxmark3"))
         terminal = Terminal(self.start([str(BUILD / "pm3pty"), "-n", "--", str(BUILD / "proxmark3")],
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, cwd=self.home.name))
         terminal.send(f"hw connect -p socket:{name}")
         terminal.wait_for("OS........ Iceman/fake")
-        terminal.send('!pm3 -c "hw ping"')
+        terminal.send(command)
         terminal.wait_for("Ping response received", timeout=20)
         terminal.send("hw ping")
         terminal.wait_for("Ping response received", count=2)

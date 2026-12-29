@@ -8,6 +8,8 @@ import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -193,7 +195,8 @@ internal fun GuidedWorkflowSection(
             onSaveWave = { traceNotice = savedTraceNotice(model.saveWaveformToVault()) },
             onDismiss = { model.showWaveformPlot = false },
             plot = model.controller.plotGraph,
-            onOpenPlot = { model.controller.plot.open() }
+            onOpenPlot = { model.controller.plot.open() },
+            onRead = { model.runTerminalCommand("lf read") }
         )
         traceNotice?.let { Text(it, style = typography.bodySmall, color = colorScheme.primary) }
     }
@@ -289,6 +292,16 @@ internal fun GuidedWorkflowSection(
         }
     }
 
+    // Progress, Stop and output of a step: next to the steps, and brought into view when a command starts
+    if (model.guidedLines.isNotEmpty() || model.busy) {
+        val console = remember { BringIntoViewRequester() }
+        LaunchedEffect(model.busy) {
+            if (model.busy) console.bringIntoView()
+        }
+        Spacer(Modifier.height(14.dp))
+        Box(Modifier.bringIntoViewRequester(console)) { GuidedLiveConsole(model = model) }
+    }
+
     // Contextual "If This → Then That" Next Steps
     Spacer(Modifier.height(14.dp))
     if (steps.isNotEmpty()) {
@@ -324,15 +337,10 @@ internal fun GuidedWorkflowSection(
         )
     }
 
-    // Inline Live ANSI Output Console so users stay in Guided view while steps run
-    if (model.guidedLines.isNotEmpty() || model.busy) {
-        Spacer(Modifier.height(14.dp))
-        GuidedLiveConsole(model = model)
-    }
-
     if (savingTag && tag != null) {
         SaveTagDialog(
             defaultLabel = "${tag.title} (${tag.uidOrId})",
+            hasFiles = workflow.lastDumpFile != null || workflow.lastKeyFile != null,
             onDismiss = { savingTag = false },
             onSave = { label, notes ->
                 model.saveCurrentTagToWallet(label, notes)
@@ -427,6 +435,7 @@ internal fun SavedTagWalletSection(
 @Composable
 internal fun SaveTagDialog(
     defaultLabel: String,
+    hasFiles: Boolean,
     onDismiss: () -> Unit,
     onSave: (label: String, notes: String) -> Unit
 ) {
@@ -445,7 +454,9 @@ internal fun SaveTagDialog(
         ) {
             Text("Save to Tag Wallet", style = typography.headlineSmall)
             Text(
-                "Keep this card’s UID/ID, clone/sim command, and linked dump/key ready for 1-tap reuse.",
+                if (hasFiles) "Keeps this card’s ID, its copy and emulate commands, and its dump and key files."
+                else "Keeps this card’s ID and its copy and emulate commands. No dump or key file yet: read the " +
+                    "card first and save again to keep its contents too.",
                 style = typography.bodySmall,
                 color = colorScheme.onSurfaceVariant
             )

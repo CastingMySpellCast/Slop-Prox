@@ -26,7 +26,14 @@ data class ToolParam(
     val required: Boolean = false,
     val isFlagOnly: Boolean = false,
     val choices: List<String> = emptyList(),
-    val fileKind: ParamFileKind = ParamFileKind.NONE
+    val fileKind: ParamFileKind = ParamFileKind.NONE,
+    /** Words for choices that are bare numbers. */
+    val choiceLabels: Map<String, String> = emptyMap(),
+    /** The number of hex digits the client needs here; 0 for any text. */
+    val hexDigits: Int = 0,
+    /** [fallback] is sent when this is left empty and one of these has a value. */
+    val fallbackWith: List<String> = emptyList(),
+    val fallback: String = ""
 )
 
 data class ProxTool(
@@ -42,7 +49,9 @@ data class ProxTool(
     val hardwareScope: HardwareScope = HardwareScope.ANY,
     val placementHint: String? = null,
     /** The risk the confirmation names, for a tool that is not a plain write. */
-    val warning: String? = null
+    val warning: String? = null,
+    /** A rule over several values, returning what is wrong with them. */
+    val check: ((Map<String, String>) -> String?)? = null
 ) {
     /** The command without the options the tool always adds, such as `-i`. */
     val name: String get() = command.substringBefore(" -")
@@ -54,7 +63,9 @@ data class ProxTool(
     fun buildCommand(values: Map<String, String>): String {
         val parts = mutableListOf(command)
         for (p in params) {
-            val value = entered(values, p)
+            val value = entered(values, p).ifEmpty {
+                if (p.fallbackWith.any { values[it]?.isNotBlank() == true }) p.fallback else ""
+            }
             if (p.isFlagOnly) {
                 if (value == "true") parts.add(p.flag)
             } else if (value.isNotEmpty()) {
@@ -75,8 +86,14 @@ data class ProxTool(
             CommandLineBuilder.unsafe(value) ->
                 "${p.label} cannot contain \";\", line breaks or control characters: they end the command"
             CommandLineBuilder.quote(value) == null -> "${p.label} cannot contain both spaces and quotes"
+            p.hexDigits > 0 && !isHex(value, p.hexDigits) -> "${p.label} must be ${p.hexDigits} hex digits (0-9, A-F)"
             else -> null
         }
+    } + listOfNotNull(check?.invoke(values))
+
+    private fun isHex(value: String, digits: Int): Boolean {
+        val packed = value.filterNot { it == ' ' }
+        return packed.length == digits && packed.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }
     }
 
     // quotes around a whole value are the builder's job
@@ -89,6 +106,19 @@ data class ProxTool(
  * Every action executes through the embedded native Iceman client and streams to Terminal.
  */
 object ToolCatalog {
+    /** The client takes raw hex or facility code with card number, never both and never neither. */
+    private fun hidCredential(values: Map<String, String>): String? {
+        val raw = !values["raw"].isNullOrBlank()
+        val formatted = listOf("fmt", "fc", "cn").any { !values[it].isNullOrBlank() }
+        return when {
+            raw && formatted -> "Give either the raw hex or the facility code and card number, not both"
+            raw -> null
+            values["fc"].isNullOrBlank() || values["cn"].isNullOrBlank() ->
+                "Enter the facility code and card number, or the raw hex"
+            else -> null
+        }
+    }
+
     val tools: List<ProxTool> = listOf(
         // ==================== QUICK SCAN & IDENTIFICATION ====================
         ProxTool(
@@ -289,11 +319,20 @@ object ToolCatalog {
             ToolCategory.HF, "Ultralight & NTAG"
         ),
         ProxTool(
-            "hf_mfu_sim", "Ultralight / NTAG Simulate", "hf mfu sim",
-            "Emulate an Ultralight or NTAG card",
+            "hf_mfu_eload", "Ultralight / NTAG Load to Emulator", "hf mfu eload",
+            "Copy a saved dump into the reader's emulator memory, ready to simulate",
             ToolCategory.HF, "Ultralight & NTAG",
             params = listOf(
-                ToolParam("type", "Tag type", "-t", defaultValue = "7", choices = listOf("2", "7"))
+                ToolParam("file", "Dump file", "-f", placeholder = "hf-mfu-UID-dump.bin", required = true, fileKind = ParamFileKind.DUMP)
+            )
+        ),
+        ProxTool(
+            "hf_mfu_sim", "Ultralight / NTAG Simulate", "hf mfu sim",
+            "Emulate the card in the reader's emulator memory (use Load to Emulator first). Stop ends it",
+            ToolCategory.HF, "Ultralight & NTAG",
+            params = listOf(
+                ToolParam("type", "Tag type", "-t", defaultValue = "7", choices = listOf("2", "7"),
+                    choiceLabels = mapOf("2" to "Ultralight (2)", "7" to "NTAG / EV1 (7)"))
             )
         ),
         ProxTool(
@@ -395,7 +434,7 @@ object ToolCatalog {
             "Write an EM410x 10-hex-digit ID onto a T5577 blank",
             ToolCategory.LF, "EM410x",
             params = listOf(
-                ToolParam("id", "EM410x ID (10 hex)", "--id", placeholder = "0F0368568B", required = true)
+                ToolParam("id", "EM410x ID (10 hex)", "--id", placeholder = "0F0368568B", required = true, hexDigits = 10)
             ),
             destructive = true,
             placementHint = "Place a blank T5577 fob/card on the LF (coil) antenna."
@@ -405,7 +444,7 @@ object ToolCatalog {
             "Emulate an EM410x ID on the LF coil (tap Stop to end)",
             ToolCategory.LF, "EM410x",
             params = listOf(
-                ToolParam("id", "EM410x ID (10 hex)", "--id", placeholder = "0F0368568B", required = true)
+                ToolParam("id", "EM410x ID (10 hex)", "--id", placeholder = "0F0368568B", required = true, hexDigits = 10)
             )
         ),
         ProxTool(
@@ -419,10 +458,12 @@ object ToolCatalog {
             ToolCategory.LF, "HID Prox",
             params = listOf(
                 ToolParam("raw", "Raw hex (optional)", "-r", placeholder = "2004CA2125"),
-                ToolParam("fmt", "Wiegand format (optional)", "-w", placeholder = "H10301"),
+                ToolParam("fmt", "Wiegand format (H10301 if empty)", "-w", placeholder = "H10301",
+                    fallbackWith = listOf("fc", "cn"), fallback = "H10301"),
                 ToolParam("fc", "Facility code", "--fc", placeholder = "101"),
                 ToolParam("cn", "Card number", "--cn", placeholder = "4242")
             ),
+            check = ::hidCredential,
             destructive = true,
             placementHint = "Place a blank T5577 fob/card on the LF (coil) antenna."
         ),
@@ -432,10 +473,12 @@ object ToolCatalog {
             ToolCategory.LF, "HID Prox",
             params = listOf(
                 ToolParam("raw", "Raw hex (optional)", "-r", placeholder = "2004CA2125"),
-                ToolParam("fmt", "Wiegand format (optional)", "-w", placeholder = "H10301"),
+                ToolParam("fmt", "Wiegand format (H10301 if empty)", "-w", placeholder = "H10301",
+                    fallbackWith = listOf("fc", "cn"), fallback = "H10301"),
                 ToolParam("fc", "Facility code", "--fc", placeholder = "101"),
                 ToolParam("cn", "Card number", "--cn", placeholder = "4242")
-            )
+            ),
+            check = ::hidCredential,
         ),
         ProxTool(
             "lf_awid_reader", "AWID Read", "lf awid reader",
@@ -504,7 +547,7 @@ object ToolCatalog {
             "Read all pages and blocks from a T5577 chip",
             ToolCategory.LF, "T55xx Workbench",
             params = listOf(
-                ToolParam("pwd", "Password (optional 8 hex)", "-p", placeholder = "00000000")
+                ToolParam("pwd", "Password (only for a locked tag)", "-p", placeholder = "leave empty", hexDigits = 8)
             )
         ),
         ProxTool(
@@ -524,7 +567,7 @@ object ToolCatalog {
             ToolCategory.LF, "T55xx Workbench",
             params = listOf(
                 ToolParam("blk", "Block number (0–7)", "-b", defaultValue = "0", required = true),
-                ToolParam("pwd", "Password (optional 8 hex)", "-p", placeholder = "00000000")
+                ToolParam("pwd", "Password (only for a locked tag)", "-p", placeholder = "leave empty", hexDigits = 8)
             )
         ),
         ProxTool(
@@ -533,8 +576,8 @@ object ToolCatalog {
             ToolCategory.LF, "T55xx Workbench",
             params = listOf(
                 ToolParam("blk", "Block number (0–7)", "-b", defaultValue = "1", required = true),
-                ToolParam("data", "32-bit hex data", "-d", placeholder = "00000000", required = true),
-                ToolParam("pwd", "Password (optional 8 hex)", "-p", placeholder = "00000000")
+                ToolParam("data", "32-bit hex data", "-d", placeholder = "00000000", required = true, hexDigits = 8),
+                ToolParam("pwd", "Password (only for a locked tag)", "-p", placeholder = "leave empty", hexDigits = 8)
             ),
             destructive = true,
             placementHint = "Place the target T5577 tag on the LF (coil) antenna."
@@ -551,7 +594,7 @@ object ToolCatalog {
             "Reset a password-protected T5577, which a plain wipe leaves as it is",
             ToolCategory.LF, "T55xx Workbench",
             params = listOf(
-                ToolParam("pwd", "Password of the tag", "-p", placeholder = "00000000", required = true)
+                ToolParam("pwd", "Password of the tag", "-p", placeholder = "00000000", required = true, hexDigits = 8)
             ),
             destructive = true,
             placementHint = "Place the T5577 tag to erase on the LF (coil) antenna."

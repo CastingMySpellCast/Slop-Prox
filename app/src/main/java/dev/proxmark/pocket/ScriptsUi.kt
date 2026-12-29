@@ -87,6 +87,10 @@ internal fun ScriptActionSheet(
                     color = if (entry?.isUserScript == true) colorScheme.secondary else colorScheme.onSurfaceVariant
                 )
             }
+            val about = remember(entry) {
+                ScriptLibrary.description(entry.kind, runCatching { ScriptLibrary.readSource(entry) }.getOrDefault(""))
+            }
+            if (about.isNotEmpty()) Text(about, style = typography.bodyMedium)
             if (showSource) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -177,6 +181,7 @@ internal fun ImportScriptButton(model: PocketModel, modifier: Modifier = Modifie
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var importError by remember { mutableStateOf<String?>(null) }
+    var importNotice by remember { mutableStateOf<String?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val name = queryDisplayName(context, uri) ?: uri.lastPathSegment.orEmpty()
@@ -190,8 +195,13 @@ internal fun ImportScriptButton(model: PocketModel, modifier: Modifier = Modifie
                 importError = "Couldn't read $name (scripts must be under ${MAX_SCRIPT_IMPORT_BYTES / (1024 * 1024)} MB)."
                 return@launch
             }
-            val imported = ScriptLibrary.importIntoUserDir(context, name, bytes)
-            importError = if (imported == null) "Couldn't import $name." else null
+            val saved = ScriptLibrary.importIntoUserDir(context, name, bytes)
+            importError = if (saved == null) "Couldn't import $name." else null
+            importNotice = saved?.let {
+                if (it.relativePath == name) "${it.relativePath} is in the ${it.kind.label} list."
+                else "$name was saved as ${it.relativePath}: spaces and other characters are not allowed, " +
+                    "and an existing script is not overwritten."
+            }
             model.refreshResourcesState(force = true)
         }
     }
@@ -199,6 +209,14 @@ internal fun ImportScriptButton(model: PocketModel, modifier: Modifier = Modifie
         onClick = { launcher.launch(arrayOf("*/*")) },
         modifier = modifier
     ) { Text("Import Script") }
+    importNotice?.let { message ->
+        AlertDialog(
+            onDismissRequest = { importNotice = null },
+            title = { Text("Script imported") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { importNotice = null }) { Text("OK") } }
+        )
+    }
     importError?.let { message ->
         AlertDialog(
             onDismissRequest = { importError = null },

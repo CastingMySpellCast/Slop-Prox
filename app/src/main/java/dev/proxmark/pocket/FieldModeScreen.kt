@@ -245,7 +245,8 @@ internal fun FieldModeScreen(
                     onSaveWave = { traceNotice = savedTraceNotice(model.saveWaveformToVault()) },
                     onDismiss = { model.showWaveformPlot = false },
                     plot = model.controller.plotGraph,
-                    onOpenPlot = { model.controller.plot.open() }
+                    onOpenPlot = { model.controller.plot.open() },
+                    onRead = { model.runTerminalCommand("lf read") }
                 )
                 traceNotice?.let { Text(it, style = typography.bodySmall, color = colorScheme.primary) }
             }
@@ -332,6 +333,7 @@ internal fun FieldModeScreen(
     if (savingTag && tag != null) {
         SaveTagDialog(
             defaultLabel = "${tag.title} (${tag.uidOrId})",
+            hasFiles = workflow.lastDumpFile != null || workflow.lastKeyFile != null,
             onDismiss = { savingTag = false },
             onSave = { label, notes ->
                 model.saveCurrentTagToWallet(label, notes)

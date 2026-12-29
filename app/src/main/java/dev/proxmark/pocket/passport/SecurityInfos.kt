@@ -88,7 +88,8 @@ internal object SecurityInfos {
                     append(" · key ").append(parameter)
                 }
                 pointBits(listOf(member))?.let { append(" · ").append(it).append(" bit") }
-                integers.firstOrNull()?.let { append(" · v").append(it) }
+                // a public key entry has no version, its one number is the key's id
+                integers.firstOrNull()?.let { append(if (id.startsWith("$BSI.1.")) " · key " else " · v").append(it) }
             }
         }
     }

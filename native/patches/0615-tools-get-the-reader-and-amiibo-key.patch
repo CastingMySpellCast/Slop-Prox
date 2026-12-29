@@ -1,0 +1,38 @@
+a shell tool that starts pm3 gets the reader; the amiibo restore finds its key without errors
+
+diff --git a/client/luascripts/hf_mfu_amiibo_restore.lua b/client/luascripts/hf_mfu_amiibo_restore.lua
+index 99b562c..b2a592e 100644
+--- a/client/luascripts/hf_mfu_amiibo_restore.lua
++++ b/client/luascripts/hf_mfu_amiibo_restore.lua
+@@ -133,7 +133,7 @@ local function main(args)
+ 
+     print('generating new Amiibo binary for NTAG215 '..ansicolors.green..uid)
+     core.clearCommandBuffer()
+-    core.console(('script run amiibo_change_uid %s %s %s %s'):format(uid, tmp, tmp2, core.search_file('client/resources/key_retail', '.bin') or core.search_file('key_retail', '.bin') or core.search_file('resources/key_retail', '.bin')))
++    core.console(('script run amiibo_change_uid %s %s %s %s'):format(uid, tmp, tmp2, core.search_file('resources/key_retail', '.bin') or core.search_file('client/resources/key_retail', '.bin')))
+ 
+     -- let's sanity check the output
+     hex, err = utils.ReadDumpFile(tmp2)
+diff --git a/client/src/cmdparser.c b/client/src/cmdparser.c
+index 29eb380..daa3bfe 100644
+--- a/client/src/cmdparser.c
++++ b/client/src/cmdparser.c
+@@ -336,11 +336,15 @@ static int execute_system_command(const char *command) {
+ 
+ 
+ #if !defined(_WIN32)
+-// whether a shell command runs a client of its own: pm3, proxmark3 or pm3-clone
++// whether a shell command runs a client of its own: pm3, proxmark3, pm3-clone or
++// one of the tools that start pm3 themselves
+ static bool starts_a_client(const char *command) {
+ 
+-    if (strstr(command, "pm3-clone") != NULL) {
+-        return true;
++    const char *starters[] = { "pm3-clone", "pm3_tears_for_fears.py", "pm3_online_check.py" };
++    for (size_t i = 0; i < sizeof(starters) / sizeof(starters[0]); i++) {
++        if (strstr(command, starters[i]) != NULL) {
++            return true;
++        }
+     }
+ 
+     const char *names[] = { "pm3", "proxmark3" };

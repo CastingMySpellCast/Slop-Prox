@@ -246,25 +246,15 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     /** Restarts the client with [options] and reconnects the reader that was in use. */
     fun applyStartOptions(options: ClientStartOptions) {
         if (options == startOptions) return
-        restartingClient {
-            controller.applyStartOptions(options).also {
-                if (it == null) {
-                    consoleHistory.reload()
-                    commandHistory = consoleHistory.entries
-                }
-            }
-        }
-    }
-
-    /** Runs [restart], which drops the reader, and connects it again. */
-    private fun restartingClient(restart: () -> String?) {
         val reconnect = hardwareConnected
         val endpoint = controller.networkEndpoint
-        val refused = restart()
+        val refused = controller.applyStartOptions(options)
         if (refused != null) {
             actionFailed(refused)
             return
         }
+        consoleHistory.reload()
+        commandHistory = consoleHistory.entries
         if (reconnect) {
             if (endpoint != null) controller.connectNetwork(endpoint, ::log) else reconnectLast()
         }
@@ -274,9 +264,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun clearCommandHistory() {
         consoleHistory.clear()
         commandHistory = consoleHistory.entries
-        val saved = File(Pm3Resources.pm3Dir(getApplication()), "history.txt")
-        // a running client would write the file again from memory, so it starts over
-        if (saved.exists()) restartingClient { controller.restartClientWithout(saved) }
+        // the client only ever appends to its file, so what is deleted stays deleted
+        File(Pm3Resources.pm3Dir(getApplication()), "history.txt").delete()
     }
     val isPm5 get() = controller.isPm5
     val clientVersion get() = controller.clientVersion
@@ -362,6 +351,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     // Tools, Wallet, Scripts & Workspace Vault state
     var toolCategory by mutableStateOf(ToolCategory.HF)
     var toolSearch by mutableStateOf("")
+    /** A trace loaded from a file is in the client's buffer, so listing it must not fetch the reader's. */
+    var traceFromFile by mutableStateOf(false)
+        private set
     var showAllHardwareTools by mutableStateOf(false)
     var savedTags by mutableStateOf(walletStore.load())
         private set
@@ -374,7 +366,13 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     var pyScripts by mutableStateOf<List<String>>(emptyList())
         private set
     var hostToolNames by mutableStateOf<List<String>>(emptyList())
+        internal set
+    /** False until the list has been read, so an empty one is not taken for "none". */
+    var hostToolsListed by mutableStateOf(false)
         private set
+    /** The host tool last started and where its output begins, so its sheet can be reopened. */
+    var lastHostRun: Pair<String, Long>? = null
+        internal set
     var sampleTraces by mutableStateOf<List<dev.proxmark.pocket.tools.SampleTrace>>(emptyList())
         private set
     var savedDumps by mutableStateOf<List<String>>(emptyList())
@@ -503,6 +501,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             cmdScripts = snap.cmd
             pyScripts = snap.py
             hostToolNames = snap.tools
+            hostToolsListed = true
             sampleTraces = snap.samples
             savedDumps = snap.dumps
             savedKeys = snap.keys
@@ -761,6 +760,14 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Turns the open sheet to a file saved from it. */
+    fun previewSavedCopy(file: File) {
+        val entry = cardVault().entry(file)
+        previewWorkspaceEntry(
+            WorkspaceEntry(file.name, entry.relativePath, file, false, entry.sizeBytes, entry.lastModified)
+        )
+    }
+
     fun closePreview() {
         previewEdits = InspectorEdits()
         previewFile = null
@@ -777,9 +784,16 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Saves next to any file of the same name, never over it; the result carries the name used. */
-    fun saveModifiedDump(suggestedName: String, bytes: ByteArray, cloneCommand: String? = null): File? {
+    fun saveModifiedDump(
+        suggestedName: String,
+        bytes: ByteArray,
+        cloneCommand: String? = null,
+        beside: File? = null
+    ): File? {
         val safeName = CardVault.safeName(suggestedName, "edited_dump.bin")
-        val base = Pm3Resources.pm3Dir(getApplication())
+        // a copy of a file in a folder stays with it
+        val base = beside?.absoluteFile?.parentFile?.takeIf { cardVault().isInside(it) }
+            ?: Pm3Resources.pm3Dir(getApplication())
         val saved = runCatching { SafeFiles.writeNew(base, safeName, bytes) }.getOrNull()
         if (saved != null) {
             resourcesDirty = true
@@ -823,7 +837,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun syncKeysFromFileToDictionary(sourceFile: File, dictName: String = "custom_keys"): Int {
         val added = runCatching { cardVault().addKeysFrom(sourceFile, dictName) }
             .onFailure { vaultNotice = "Could not add the keys of ${sourceFile.name}: ${it.message}" }
-            .getOrDefault(0)
+            .getOrDefault(-1)
         resourcesDirty = true
         refreshResourcesState(force = true)
         return added
@@ -836,7 +850,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             .filter { it.isFile }
         var totalAdded = 0
         for (file in candidates) {
-            totalAdded += syncKeysFromFileToDictionary(file, dictName)
+            totalAdded += syncKeysFromFileToDictionary(file, dictName).coerceAtLeast(0)
         }
         return totalAdded
     }
@@ -889,9 +903,16 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
 
     fun importWorkspaceFile(name: String, bytes: ByteArray): File? {
         val safeName = CardVault.safeName(name, "imported.bin")
-        return runCatching { cardVault().import(workspacePath, name, bytes) }
+        // a key list imported at the top belongs where Key Dictionaries looks
+        val folder = if (workspacePath.isEmpty() && safeName.endsWith(".dic", ignoreCase = true)) "dictionaries"
+            else workspacePath
+        return runCatching {
+            if (folder != workspacePath) File(Pm3Resources.pm3Dir(getApplication()), folder).mkdirs()
+            cardVault().import(folder, name, bytes)
+        }
             .onSuccess { saved ->
                 if (saved.name != safeName) vaultNotice = "$safeName already exists, so the import is ${saved.name}."
+                else if (folder != workspacePath) vaultNotice = "${saved.name} is now under Key Dictionaries."
                 resourcesDirty = true
                 refreshResourcesState(force = true)
             }
@@ -902,14 +923,24 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     private fun cardVault() = CardVault(Pm3Resources.pm3Dir(getApplication()))
 
     fun saveCurrentTagToWallet(label: String, notes: String = ""): SavedTag? {
-        val saved = SavedTag.fromWorkflow(workflow, label, notes, demo = demo) ?: return null
+        val now = SavedTag.fromWorkflow(workflow, label, notes, demo = demo) ?: return null
+        val list = if (demo) demoSavedTags else savedTags
+        // saving a card again updates its entry, and does not lose the files saved with it before
+        val earlier = list.firstOrNull { it.family == now.family && it.uidOrId.equals(now.uidOrId, ignoreCase = true) }
+        val saved = if (earlier == null) now else now.copy(
+            id = earlier.id,
+            notes = now.notes.ifEmpty { earlier.notes },
+            dumpFile = now.dumpFile ?: earlier.dumpFile,
+            keyFile = now.keyFile ?: earlier.keyFile
+        )
+        val next = listOf(saved) + list.filter { it !== earlier }
         if (demo) {
-            demoSavedTags = listOf(saved) + demoSavedTags
+            demoSavedTags = next
         } else {
-            val next = listOf(saved) + savedTags
             savedTags = next
             walletStore.save(next)
         }
+        notice = Notice("Saved ${saved.label} to the wallet.", null) {}
         return saved
     }
 
@@ -925,7 +956,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         show(Page.HOME)
     }
 
-    private fun vaultPath(name: String): File =
+    internal fun vaultPath(name: String): File =
         File(name).takeIf { it.isAbsolute } ?: File(Pm3Resources.pm3Dir(getApplication()), name)
 
     fun deleteSavedTag(id: String) {
@@ -1460,6 +1491,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val lowerCmd = cmd.lowercase()
+        if (lowerCmd.startsWith("trace load")) traceFromFile = true
+        else if (lowerCmd.startsWith("hf ") || lowerCmd.startsWith("lf ")) traceFromFile = false
         consoleHistory.record(cmd)
         commandHistory = consoleHistory.entries
         terminalRuns++
@@ -1611,6 +1644,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
      */
     fun runHostTool(binary: String, args: List<String>) {
         if (busy) return
+        lastHostRun = binary to outputTotalChars
         controller.runHostTool(binary, args, ::log)
     }
 
@@ -1692,6 +1726,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                         else -> {
                             val r = session.execute("hw tune") {}
                             if (!r.ok && r.output.isBlank()) throw IOException(r.error ?: "Antenna test failed")
+                            // a tune that got no answer must not be kept as two dead antennas
+                            if (!ReportParser.hasAntennaReading(r.output)) {
+                                throw IOException("The antenna test got no reading. Check the connection and try again.")
+                            }
                             controller.ingestHardwareOutput("hw tune", r.output)
                             ReportParser.parseAntenna(deviceName, r.output, false)
                         }

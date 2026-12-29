@@ -185,7 +185,7 @@ class PocketTest {
         ui.onNodeWithText("Phone NFC Standalone").assertIsDisplayed()
         screen("home")
         // Home's shortcuts lead to the pages Tools lists
-        open("All")
+        open("All NFC tools")
         assertEquals(Page.PHONE_NFC, model.page)
         back()
         tap("Tools")
@@ -334,7 +334,8 @@ class PocketTest {
         ui.onNodeWithText("Dump: hf-mf-04A1B2C3-dump.bin").performScrollTo().assertIsDisplayed()
 
         // Step 2: Destructive clone shows card-swap placement guidance before running
-        ui.onNodeWithText("Swap Card & Write").performScrollTo().performClick()
+        ui.onNodeWithText("Check Your Blank Card").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Clone to Gen1A Magic Card").performScrollTo().performClick()
         ui.onNodeWithText("Confirm Clone to Gen1A Magic Card?").assertIsDisplayed()
         ui.onNodeWithText("Card & Antenna Placement").assertIsDisplayed()
         assertTrue(
@@ -595,6 +596,9 @@ class PocketTest {
         ui.onNodeWithText("Save to Tag Wallet").assertIsDisplayed()
         tap("Save")
         ui.onNodeWithText("Saved Tag Wallet (1)").performScrollTo().assertIsDisplayed()
+        // the confirmation is a snackbar, which would sit over the buttons tapped below
+        ui.onNodeWithText("Saved MIFARE Classic 1K (04A1B2C3) to the wallet.").assertIsDisplayed()
+        ui.runOnIdle { model.notice = null }
 
         // Clear active card and reload directly from Saved Tag Wallet on the Cards tab
         ui.onNodeWithText("Clear").performScrollTo().performClick()
@@ -624,7 +628,7 @@ class PocketTest {
 
         ui.onNodeWithText("lf read").performScrollTo().performClick()
         ui.waitUntil(5000) {
-            ui.onAllNodesWithText("LF Waveform Plot (GraphBuffer)").fetchSemanticsNodes().isNotEmpty()
+            ui.onAllNodesWithText("Captured signal").fetchSemanticsNodes().isNotEmpty()
         }
         ui.onNodeWithText("4096 samples", substring = true).assertIsDisplayed()
         ui.onNodeWithText("Cursor A").performScrollTo().assertIsDisplayed()

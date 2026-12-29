@@ -34,6 +34,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.proxmark.pocket.AppScope
 import dev.proxmark.pocket.PocketModel
 import dev.proxmark.pocket.R
 import dev.proxmark.pocket.startChooser
@@ -49,18 +50,21 @@ import java.io.File
  * scrolls itself; the shell supplies the title and the way out.
  */
 @Composable
-fun PassportPage(model: PocketModel) {
+fun PassportPage(app: AppScope) {
+    val model = app.model
     val context = LocalContext.current.applicationContext
     val controller = viewModel<PassportController>(factory = viewModelFactory {
         initializer {
             PassportController(Pm3Runtime(context), File(context.cacheDir, "passport"), passportReader(model))
         }
     })
-    PassportView(controller)
+    PassportView(controller) { ConnectActions(app) }
 }
 
 /** The model's reader. A read counts as its running command, with all that follows from it. */
 internal fun passportReader(model: PocketModel): PassportReaderLink = object : PassportReaderLink {
+    override val needsReader get() = !model.hardwareConnected
+
     override fun unavailable(): String? = when {
         !model.hardwareConnected -> "Connect a Proxmark3 to read a passport."
         model.busy -> "Another command is running on the reader."
@@ -86,7 +90,7 @@ private val ON_SHARE = { context: Context, file: File ->
 }
 
 @Composable
-internal fun PassportView(controller: PassportController) {
+internal fun PassportView(controller: PassportController, connect: @Composable () -> Unit = {}) {
     var deleting by remember { mutableStateOf<File?>(null) }
     val record = controller.record
     LaunchedEffect(Unit) { controller.refresh() }
@@ -100,6 +104,7 @@ internal fun PassportView(controller: PassportController) {
             Body {
                 Progress(working)
                 if (controller.reading) TextButton(onClick = controller::cancel, enabled = !controller.stopped) { Text("Cancel") }
+                if (controller.importing) TextButton(onClick = controller::cancelImport) { Text("Cancel") }
             }
         }
         controller.error?.let { error ->
@@ -108,13 +113,14 @@ internal fun PassportView(controller: PassportController) {
                 TextButton(onClick = { controller.error = null }) { Text("Dismiss") }
             }
         }
-        if (record == null) Entry(controller) { deleting = it } else Document(controller, record) { deleting = record.directory }
+        if (record == null) Entry(controller, connect) { deleting = it } else Document(controller, record) { deleting = record.directory }
     }
 
     deleting?.let { dir ->
+        val named = controller.labels[dir]?.let { "${it.title}, ${it.detail}.\n" }.orEmpty()
         Confirm(
             "Delete this dump?",
-            "A dump holds the holder's photo, name and MRZ. Deleting removes its files from the workspace for good.",
+            named + "A dump holds the holder's photo, name and MRZ. Deleting removes its files from the workspace for good.",
             confirm = "Delete", dismiss = "Keep", danger = true, onDismiss = { deleting = null }
         ) {
             deleting = null
@@ -124,7 +130,7 @@ internal fun PassportView(controller: PassportController) {
 }
 
 @Composable
-private fun Entry(controller: PassportController, delete: (File) -> Unit) {
+private fun Entry(controller: PassportController, connect: @Composable () -> Unit, delete: (File) -> Unit) {
     val context = LocalContext.current
     val key = controller.key
     val idle = controller.working == null
@@ -142,6 +148,14 @@ private fun Entry(controller: PassportController, delete: (File) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("passport_entry").padding(bottom = Space.section)) {
         Body(Modifier, content = {
             Note("Reads a passport or ID chip with the MRZ or CAN its holder provides. Everything stays on this phone.")
+            if (controller.needsReader) {
+                Banner(
+                    "Reading a chip needs a Proxmark3; this app cannot do it with the phone's own NFC. " +
+                        "Saved reads below still open.",
+                    icon = R.drawable.ic_info
+                )
+                connect()
+            }
             SectionTitle("Fill from the data page")
             Column(verticalArrangement = Arrangement.spacedBy(Space.gap)) {
                 Action("Scan MRZ with camera", quiet = true) {
@@ -157,6 +171,11 @@ private fun Entry(controller: PassportController, delete: (File) -> Unit) {
             }
             SectionTitle("Key")
             Column(verticalArrangement = Arrangement.spacedBy(Space.gap)) {
+                Note(
+                    "The chip opens only with a key printed on the document. Fill in the number and both dates, or " +
+                        "MRZ line 2: the MRZ is the lines full of <<< at the foot of the photo page. Some ID cards " +
+                        "also print a CAN, a short number on the front, which works on its own."
+                )
                 CodeField(key.documentNumber, "Document number", Modifier.testTag("passport_number"), enabled = idle) {
                     controller.key = key.copy(documentNumber = PassportKey.documentInput(it))
                 }
@@ -176,6 +195,11 @@ private fun Entry(controller: PassportController, delete: (File) -> Unit) {
                     controller.key = key.copy(mode = it)
                 }
             }
+            Spacer(Modifier.height(Space.gap))
+            Note(
+                "Lay the passport on the reader's HF antenna and keep it still. If nothing answers, " +
+                    "try it open at the photo page, then at the back cover."
+            )
             val problem = key.problem()
             val unavailable = controller.unavailableReason()
             Spacer(Modifier.height(Space.section))
@@ -194,12 +218,14 @@ private fun Entry(controller: PassportController, delete: (File) -> Unit) {
         if (controller.dumps.isNotEmpty()) {
             SectionTitle("Saved reads", Modifier.padding(horizontal = Space.edge))
             RowList(controller.dumps) { dir ->
-                val name = if (dir == controller.store.userDir) "Workspace (terminal dump)" else dir.name
+                val label = controller.labels[dir] ?: SavedLabel("Passport dump", dir.name)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) {
-                        ListRow(R.drawable.ic_badge, name, "Passport dump") { if (idle) controller.open(dir) }
+                        ListRow(R.drawable.ic_badge, label.title, label.detail) { if (idle) controller.open(dir) }
                     }
-                    IconButton(onClick = { delete(dir) }) { Symbol(R.drawable.ic_delete_outline, "Delete $name") }
+                    IconButton(onClick = { delete(dir) }, enabled = idle) {
+                        Symbol(R.drawable.ic_delete_outline, "Delete ${label.title}, ${label.detail}")
+                    }
                 }
             }
         }
@@ -219,7 +245,9 @@ private fun Document(controller: PassportController, record: PassportRecord, del
             Body {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                     TextButton(onClick = controller::close) { Text("All reads") }
-                    TextButton(onClick = delete) { Text("Delete dump", color = colorScheme.error) }
+                    TextButton(onClick = delete, enabled = controller.working == null) {
+                        Text("Delete dump", color = colorScheme.error)
+                    }
                 }
                 Choice(Tab.entries, tab, Tab::title, Modifier.fillMaxWidth(), columns = 3) { tab = it }
                 Spacer(Modifier.height(Space.gap))
@@ -463,5 +491,5 @@ private fun Files(record: PassportRecord) {
             }
         }
     }
-    Note("Dump folder: ${record.directory.name}")
+    Note("Dump folder: ${folderOf(record.directory).name}")
 }

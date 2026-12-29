@@ -13,6 +13,8 @@ class PocketApplication : Application() {
         super.onCreate()
         // Emulation ends with the process; a notification left over from before must not claim otherwise.
         dev.proxmark.pocket.nfc.HceNotice.cancel(this)
+        // before any client runs, so nothing is in use
+        dev.proxmark.pocket.plot.clearPictureCaches(this)
     }
 
     val sessionController: SessionController by lazy {

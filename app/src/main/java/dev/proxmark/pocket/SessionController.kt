@@ -314,7 +314,8 @@ class SessionController(
     var unlinkedError by mutableStateOf<String?>(null)
         private set
     private var stopEndedClient = false
-    private var probeAwaited = false
+    /** The post-connect `hw version` has reached the client, so a command has to wait for it. */
+    private var probeSent = false
 
     // what an earlier attempt left to report or to retry no longer applies
     private fun newAttempt() {
@@ -880,11 +881,11 @@ class SessionController(
         probeJob?.cancel()
         if (!session.hasNativeEngine || !hardwareConnected || demo) return
         val probeGen = execGeneration
-        probeAwaited = false
+        probeSent = false
         probeJob = scope.launch {
             delay(80)
-            // a command typed meanwhile waits for this: running it afterwards could end a simulation
-            if (!hardwareConnected || !probeAwaited && (busy || execGeneration != probeGen)) return@launch
+            if (!hardwareConnected || busy || execGeneration != probeGen) return@launch
+            probeSent = true
             runCatching {
                 val res = session.execute("hw version") {}
                 if (res.ok && hardwareConnected) ingestHardwareOutput("hw version", res.output)
@@ -1527,21 +1528,12 @@ class SessionController(
         return null
     }
 
-    /** Restarts the client after deleting [file], which it reads at start. Returns why not, or null. */
-    fun restartClientWithout(file: File): String? {
-        if (flashing) return "Wait for the firmware flash to finish."
-        if (activeCommandLabel != null || connecting) return "Wait for the running command to finish, or stop it first."
-        if (demo) file.delete() else restartOffline { file.delete() }
-        return null
-    }
-
-    private fun restartOffline(whileStopped: () -> Unit = {}) {
+    private fun restartOffline() {
         disconnect()
         val closing = disconnectJob
         disconnectJob = scope.launch {
             closing?.join()
             session.killClient()
-            whileStopped()
             if (!connected && !connecting) runCatching { session.openOffline() }
         }
     }
@@ -1598,8 +1590,11 @@ class SessionController(
     fun executeCommand(cmd: String) {
         val subCommands = splitChainedCommands(cmd)
         if (subCommands.isEmpty()) return
+        // a command typed right after connecting must not lose the probe, and running it
+        // afterwards could end a simulation: one still pending goes ahead of the command
         val probe = probeJob?.takeIf { it.isActive }
-        probeAwaited = probe != null
+        var probeFirst = probe != null && !probeSent
+        if (probeFirst) probe?.cancel()
         val gen = ++execGeneration
         val header = "\u001B[1;36m[$promptTag] pm3 -->\u001B[0m $cmd\n"
         appendNotice(header)
@@ -1622,7 +1617,7 @@ class SessionController(
         task = scope.launch {
             try {
                 awaitPendingDisconnect()
-                probe?.join()
+                if (!probeFirst) probe?.join()
                 val pm3Dir = dev.proxmark.pocket.nativebridge.Pm3Resources.pm3Dir(appContext)
                 val combinedOutput = StringBuilder()
                 // of the last command that printed a trace table, so no other output joins it
@@ -1672,9 +1667,14 @@ class SessionController(
 
                     runningCommand = sub
                     if (subLower.startsWith("hw connect")) connectCmd = sub
-                    val res = session.execute(TuneStreamParser.withNumbers(sub)) { chunk ->
+                    var probed: Pm3Result? = null
+                    val first = "hw version".takeIf { probeFirst && !subLower.startsWith("hw ") }
+                    probeFirst = false
+                    val res = session.execute(TuneStreamParser.withNumbers(sub), first, { probed = it }) { chunk ->
                         enqueueStreamChunk(chunk, guidedGen = gen, isTuneCmd = subIsTune, trackHud = subTrackHud)
                     }
+                    probed?.takeIf { it.ok && hardwareConnected && execGeneration == gen }
+                        ?.let { ingestHardwareOutput("hw version", it.output) }
                     flushPendingOutput()
                     lastRes = res
                     if (res.status == PM3_ETIMEOUT) verifyAfterCommand = true

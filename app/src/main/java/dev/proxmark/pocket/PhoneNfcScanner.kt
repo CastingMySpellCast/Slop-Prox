@@ -137,8 +137,29 @@ object PhoneNfcScanner {
                 return String(payload, start, payload.size - start, Charsets.UTF_8).trim()
             }
         }
+        // binary, and it holds the password: only the network's name is shown
+        if (String(type, Charsets.US_ASCII).equals("application/vnd.wfa.wsc", ignoreCase = true)) {
+            val name = wifiName(payload)
+            return if (name == null) "Wi-Fi network (password hidden)" else "Wi-Fi network: $name (password hidden)"
+        }
         val ascii = String(payload, Charsets.UTF_8).filter { it.code in 32..126 }.trim()
         return ascii.takeIf { it.length >= 3 }
+    }
+
+    /** The SSID in Wi-Fi Simple Configuration data: attributes of two-byte type and length. */
+    private fun wifiName(data: ByteArray): String? {
+        var at = 0
+        while (at + 4 <= data.size) {
+            fun word(i: Int) = (data[i].toInt() and 0xFF shl 8) or (data[i + 1].toInt() and 0xFF)
+            val type = word(at)
+            val end = at + 4 + word(at + 2)
+            if (end > data.size) return null
+            val value = data.copyOfRange(at + 4, end)
+            if (type == 0x1045) return String(value, Charsets.UTF_8)
+            if (type == 0x100E) wifiName(value)?.let { return it }
+            at = end
+        }
+        return null
     }
 
     private fun uriPrefix(code: Int): String = when (code) {
