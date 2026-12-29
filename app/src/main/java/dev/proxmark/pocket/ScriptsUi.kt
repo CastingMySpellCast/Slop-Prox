@@ -206,7 +206,7 @@ internal fun ImportScriptButton(model: PocketModel, modifier: Modifier = Modifie
         }
     }
     TextButton(
-        onClick = { launcher.launch(arrayOf("*/*")) },
+        onClick = { launcher.launchOr(arrayOf("*/*")) { importError = NO_FILE_PICKER } },
         modifier = modifier
     ) { Text("Import Script") }
     importNotice?.let { message ->

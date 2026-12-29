@@ -35,8 +35,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.proxmark.pocket.AppScope
+import dev.proxmark.pocket.NO_FILE_PICKER
 import dev.proxmark.pocket.PocketModel
 import dev.proxmark.pocket.R
+import dev.proxmark.pocket.launchOr
 import dev.proxmark.pocket.startChooser
 import dev.proxmark.pocket.nativebridge.Pm3Launcher
 import dev.proxmark.pocket.passport.*
@@ -172,7 +174,7 @@ private fun Entry(controller: PassportController, connect: @Composable () -> Uni
                         }.onFailure { controller.scanNote = "No camera app is available." }
                     }
                 }
-                Action("Use a photo", quiet = true) { if (idle) picker.launch(arrayOf("image/*")) }
+                Action("Use a photo", quiet = true) { if (idle) picker.launchOr(arrayOf("image/*")) { controller.scanNote = NO_FILE_PICKER } }
                 if (controller.scanNote.isNotEmpty()) Banner(controller.scanNote)
             }
             SectionTitle("Key")

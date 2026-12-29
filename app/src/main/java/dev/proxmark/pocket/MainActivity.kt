@@ -220,9 +220,12 @@ class MainActivity : ComponentActivity() {
                 }
                 // never flash part of a selection, and nothing before the user confirms
                 val problem = images.error ?: model.offerFlash(images.images, unlock, force)
-                if (problem != null) model.actionFailed(problem) { pickFirmwareDocuments.launch(arrayOf("*/*")) }
+                if (problem != null) model.actionFailed(problem) { pickFirmware() }
             }
         }
+
+    private fun pickFirmware() =
+        pickFirmwareDocuments.launchOr(arrayOf("*/*")) { model.actionFailed(NO_FILE_PICKER) }
 
     /** System Bluetooth & USB attach/detach broadcasts (require RECEIVER_EXPORTED on Android 13+). */
     private val hardwareReceiver = object : BroadcastReceiver() {
@@ -340,11 +343,11 @@ class MainActivity : ComponentActivity() {
                 }
             },
             connectUsb = { reader -> requestAndConnectUsb(reader) },
-            pickImportFile = { importDocument.launch(arrayOf("*/*")) },
+            pickImportFile = { importDocument.launchOr(arrayOf("*/*")) { model.vaultNotice = NO_FILE_PICKER } },
             pickFirmwareFiles = { unlock, force ->
                 pendingFlashUnlock = unlock
                 pendingFlashForce = force
-                pickFirmwareDocuments.launch(arrayOf("*/*"))
+                pickFirmware()
             },
             share = { report -> sharePlainText(report.shareText(), "Share diagnostic report") },
             shareText = { text -> sharePlainText(text, "Share Proxmark output") },
