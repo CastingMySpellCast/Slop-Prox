@@ -471,7 +471,10 @@ class ProcessPm3Engine(
             .distinct()
             .toList()
         val reasons = problems.filterNot { problem -> GENERIC_CONNECT_PROBLEMS.any { it in problem } }
-        return reasons.ifEmpty { problems }.joinToString("\n").ifEmpty { null }
+        if (reasons.isNotEmpty()) return reasons.joinToString("\n")
+        val said = problems.joinToString("\n").ifEmpty { return null }
+        // the client only knows that nothing answered
+        return if ("cannot communicate with the Proxmark3" in said) "$said\n$NO_ANSWER_HINT" else said
     }
 
     private companion object {
@@ -489,6 +492,9 @@ class ProcessPm3Engine(
                 "Connect that reader first, or use USB."
         val NETWORK_PORT = Regex("^(tcp|udp|ws|bt|ble):")
         val QUESTION = Regex("CTRL-C to cancel[.\\s]*$")
+        const val NO_ANSWER_HINT =
+            "Check that the reader is switched on and that this is the Proxmark, not another device, " +
+                "then connect again."
         const val VERSION_MISMATCH = "with a version matching the client"
         const val MISMATCH_HINT = "$FIRMWARE_MISMATCH Connect again after you flash the firmware bundled with the app."
         val GENERIC_ENDINGS = listOf("Aborted on error", "The flashing procedure failed")
