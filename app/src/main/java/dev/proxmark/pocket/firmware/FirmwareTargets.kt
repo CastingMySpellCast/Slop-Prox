@@ -2,6 +2,8 @@ package dev.proxmark.pocket.firmware
 
 import dev.proxmark.pocket.LastConnection
 import dev.proxmark.pocket.Peer
+import dev.proxmark.pocket.transport.NetworkEndpoint
+import dev.proxmark.pocket.transport.NetworkProtocol
 import dev.proxmark.pocket.transport.TransportKind
 
 /** One way to reach a reader for a flash, reboot or backup. */
@@ -56,12 +58,9 @@ object FirmwareTargets {
                     FirmwareTarget.Ble(previous.address, previous.label), wireless = true
                 )
             )
-            TransportKind.WIFI_TCP -> add(
-                TargetChoice(
-                    "last", "Wi-Fi: ${previous.address}:${previous.port}", "Last connection",
-                    FirmwareTarget.Tcp(previous.address, previous.port), wireless = true
-                )
-            )
+            TransportKind.WIFI_TCP -> tcpAddress(previous.address, previous.port)?.let {
+                add(TargetChoice("last", "Wi-Fi: ${it.host}:${it.port}", "Last connection", it, wireless = true))
+            }
             else -> {}
         }
         paired.filter {
@@ -72,6 +71,16 @@ object FirmwareTargets {
         add(TargetChoice(TYPED, "Wi-Fi / TCP", "Proxmark5 wireless module or a serial bridge", null, wireless = true))
     }
 
+    /**
+     * The saved address of a network reader is its whole port spec. Null for one
+     * firmware jobs cannot use: UDP, WebSocket, or a reader that connected to the phone.
+     */
+    private fun tcpAddress(saved: String, port: Int): FirmwareTarget.Tcp? {
+        if (saved.startsWith("listen:", ignoreCase = true)) return null
+        val endpoint = NetworkEndpoint.fromPortSpec(saved) ?: return FirmwareTarget.Tcp(saved, port)
+        return if (endpoint.protocol == NetworkProtocol.TCP) FirmwareTarget.Tcp(endpoint.host, endpoint.port) else null
+    }
+
     /** Whether a job through [choice] goes over Bluetooth or the network. */
     fun isWireless(choice: TargetChoice, usbInUse: Boolean, transport: TransportKind): Boolean =
         choice.wireless || (choice.key == CURRENT && currentIsWireless(usbInUse, transport))
@@ -79,4 +88,28 @@ object FirmwareTargets {
     /** The same for [CURRENT], the reader in use. */
     fun currentIsWireless(usbInUse: Boolean, transport: TransportKind): Boolean =
         !usbInUse && transport in listOf(TransportKind.BLUETOOTH_CLASSIC, TransportKind.BLE, TransportKind.WIFI_TCP)
+}
+
+/**
+ * [target] as a job should keep it. A Proxmark5 flashed or rebooted over the air is no
+ * longer connected afterwards, so "the reader in use" would not find it again: its address
+ * is kept instead. Other readers stay [FirmwareTarget.Current], which refuses them before
+ * they are told to restart.
+ */
+fun pinned(
+    target: FirmwareTarget,
+    isPm5: Boolean,
+    usbInUse: Boolean,
+    transport: TransportKind,
+    address: String?,
+    name: String,
+    port: Int
+): FirmwareTarget {
+    if (target != FirmwareTarget.Current || !isPm5 || address == null) return target
+    if (!FirmwareTargets.currentIsWireless(usbInUse, transport)) return target
+    return when (transport) {
+        TransportKind.BLUETOOTH_CLASSIC -> FirmwareTarget.Bluetooth(Peer(name, address))
+        TransportKind.BLE -> FirmwareTarget.Ble(address, name)
+        else -> FirmwareTarget.Tcp(address, port)
+    }
 }

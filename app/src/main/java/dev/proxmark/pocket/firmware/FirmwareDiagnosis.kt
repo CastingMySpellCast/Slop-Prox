@@ -51,10 +51,17 @@ object FirmwareDiagnosis {
     // the first match wins, so causes come before the messages that follow from them
     private val rules = listOf(
         rule(
-            "cannot flash over a wireless link", "Wireless bootrom is not talking BWM",
+            "cannot flash over a wireless link",
             problem = "This reader's bootloader cannot be flashed over Bluetooth or the network. Nothing was written.",
             remedy = "Plug it in by USB and flash the bootrom once. A Proxmark5 with its wireless module can be flashed wirelessly after that.",
             next = listOf(NextStep.USE_USB, NextStep.FLASH_BOOTROM)
+        ),
+        // flash.c prints this for any timeout over a wireless link, not only for an old bootrom
+        rule(
+            "Wireless bootrom is not talking BWM",
+            problem = "The bootloader did not answer over Bluetooth or the network. Nothing was written.",
+            remedy = "Try again close to the reader. If it keeps happening, plug it in by USB and flash it there.",
+            next = listOf(NextStep.RETRY, NextStep.USE_USB)
         ),
         rule(
             "bootloader writes are not enabled",
@@ -169,9 +176,31 @@ object FirmwareDiagnosis {
         )
     )
 
+    // the ranges flash.c prints as it writes a segment or finds it damaged
+    private val RANGE = Regex("""0x([0-9a-fA-F]{8})\.\.0x[0-9a-fA-F]{8}""")
+    // flash.c's FLASH_START and BOOTLOADER_END, of the AT91 and the AT32
+    private val BOOTROM = listOf(0x0010_0000L until 0x0010_2000L, 0x0800_0000L until 0x0800_4000L)
+
+    // cutting the power now could leave a reader that no longer starts at all
+    private val BOOTROM_INTERRUPTED = FirmwareAdvice(
+        "Writing the bootrom failed partway. Do not unplug the reader, press its button or close the app.",
+        "It is still running its bootloader, so it can be repaired now, but it may not start again " +
+            "after losing power. Tap Try again straight away.",
+        listOf(NextStep.RETRY)
+    )
+
+    /** Whether the last thing written or found wrong was the bootrom. */
+    private fun bootromLeftHalfWritten(lines: List<String>): Boolean {
+        if (lines.any { "Reset not sent" in it || "Main firmware verified" in it }) return false
+        val start = lines.asReversed().firstNotNullOfOrNull { RANGE.find(it) }
+            ?.groupValues?.get(1)?.toLong(16) ?: return false
+        return BOOTROM.any { start in it }
+    }
+
     /** Null when the output holds no known cause; the engine's own message stands then. */
     fun explain(output: String): FirmwareAdvice? {
         val lines = AnsiParser.stripAnsi(output).lineSequence().map { it.trim() }.toList()
+        if (bootromLeftHalfWritten(lines)) return BOOTROM_INTERRUPTED
         for (rule in rules) {
             if (rule.also != null && lines.none { rule.also in it }) continue
             for (line in lines) {
