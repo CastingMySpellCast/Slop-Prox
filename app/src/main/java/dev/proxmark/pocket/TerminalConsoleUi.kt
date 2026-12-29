@@ -139,7 +139,7 @@ internal fun TerminalConsole(
                 TextButton(
                     onClick = {
                         context.getSystemService(ClipboardManager::class.java)?.let { clipboard ->
-                            clipboard.setPrimaryClip(ClipData.newPlainText("Proxmark Terminal", model.plainOutputText()))
+                            clipboard.setPrimaryClip(ClipData.newPlainText("Proxmark Terminal", forTransfer(model.plainOutputText())))
                             copied = true
                         }
                     },
