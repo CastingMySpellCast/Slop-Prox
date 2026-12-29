@@ -696,7 +696,7 @@ private fun MfcDumpConfigSheet(
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 26.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp).verticalScroll(rememberScrollState()).padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text("MIFARE Classic Dictionary Dump", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -747,7 +747,7 @@ private fun MfcWriteConfigSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 26.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp).verticalScroll(rememberScrollState()).padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text("Clone MIFARE Classic via Phone NFC", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -815,7 +815,7 @@ private fun NtagDumpConfigSheet(
     var pwd by remember { mutableStateOf("") }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 26.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp).verticalScroll(rememberScrollState()).padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text("Dump NTAG / Ultralight", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -853,7 +853,7 @@ private fun NtagWriteConfigSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 26.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp).verticalScroll(rememberScrollState()).padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text("Write NTAG / Ultralight Dump", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -905,7 +905,7 @@ private fun NtagWriteConfigSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun NdefWriterConfigSheet(
     onDismiss: () -> Unit,
@@ -917,11 +917,11 @@ private fun NdefWriterConfigSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 26.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp).verticalScroll(rememberScrollState()).padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text("Write NDEF Tag", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 NdefDraftKind.entries.forEach { opt ->
                     FilterChip(
                         selected = kind == opt,
@@ -984,7 +984,7 @@ internal fun ApduConsoleSheet(
     )
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 26.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp).verticalScroll(rememberScrollState()).padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text("Raw ISO-DEP APDU Runner", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -1019,7 +1019,7 @@ internal fun ApduConsoleSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun HceConfigSheet(onDismiss: () -> Unit) {
     var kind by remember { mutableStateOf(PocketHceEngine.kind) }
@@ -1028,7 +1028,7 @@ internal fun HceConfigSheet(onDismiss: () -> Unit) {
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 26.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp).verticalScroll(rememberScrollState()).padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text("Phone HCE Emulator & HF Reader Probe", style = typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -1037,7 +1037,7 @@ internal fun HceConfigSheet(onDismiss: () -> Unit) {
                 style = typography.bodySmall,
                 color = colorScheme.onSurfaceVariant
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 NdefDraftKind.entries.forEach { opt ->
                     FilterChip(
                         selected = kind == opt,
