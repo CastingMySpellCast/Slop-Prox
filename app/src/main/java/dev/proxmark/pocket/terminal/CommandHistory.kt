@@ -25,6 +25,14 @@ class CommandHistory(
         if (keeps()) prefs.edit().putString(KEY, JSONArray(entries).toString()).apply()
     }
 
+    /** Deletes every saved line, also in an incognito client that was showing none. */
+    fun clear() {
+        entries = emptyList()
+        shown = -1
+        draft = ""
+        prefs.edit().remove(KEY).apply()
+    }
+
     /** Reads the saved lines again, as after incognito mode was switched on or off. */
     fun reload() {
         entries = load()

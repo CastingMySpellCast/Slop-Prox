@@ -17,7 +17,7 @@ The app is organised around what a person wants to do with a card, not around co
 | Tools | Quick menu | **Search commands** and the command categories, which open **Commands and scripts**; the diagnostics. Under it: **Reader bench**, **Firmware**, **Passport**, **Phone NFC** |
 | Terminal | Quick menu | The console, macros, traces, the scope and the plotters |
 | Guide | Quick menu until switched off | Pairing steps, with **Hardware commands**, **Connection problems** and **Documentation** under it |
-| Settings | The gear in the top bar | Interface mode, appearance, palette, engine and data notes, the switches for Guide and the 3D model, About and licenses. Under it: **3D model** (also the card on Home) |
+| Settings | The gear in the top bar | Interface mode, appearance, palette, engine and data notes, incognito mode, clearing typed commands, **Client settings**, the switches for Guide and the 3D model, About and licenses. Under it: **3D model** (also the card on Home) |
 
 **Field** in the top bar of those pages replaces them with Field Mode, a one-screen cockpit. Settings, the Guide and the pages under them open over the cockpit, with Back to return to it. Debug builds add **UI kit** under Settings.
 
