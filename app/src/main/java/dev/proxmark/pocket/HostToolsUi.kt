@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -93,14 +94,14 @@ internal fun LazyListScope.hostToolItems(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun HostToolRunSheet(model: PocketModel, tool: HostTool, onDismiss: () -> Unit) {
-    var values by remember(tool.binary) {
+    var values by rememberSaveable(tool.binary) {
         mutableStateOf(tool.params.associate { it.id to "" } + ("args" to ""))
     }
     // A total-chars snapshot, not a plain string-length index: the terminal buffer truncates from
     // the front once it grows past TERMINAL_MAX_CHARS, which would silently invalidate a plain
     // index (model.output.substring(oldLength) can end up slicing the wrong run's output, or
     // none at all, once that happens). outputSliceFrom accounts for truncation correctly.
-    var runStartTotal by remember(tool.binary) { mutableStateOf<Long?>(null) }
+    var runStartTotal by rememberSaveable(tool.binary) { mutableStateOf<Long?>(null) }
     val running = runStartTotal != null && model.activeCommandLabel == tool.binary
     val liveOutput = runStartTotal?.let { AnsiParser.stripAnsi(model.outputSliceFrom(it)) } ?: ""
     val missing = tool.missingRequired(values)

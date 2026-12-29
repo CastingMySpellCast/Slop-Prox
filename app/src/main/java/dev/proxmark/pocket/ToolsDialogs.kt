@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import dev.proxmark.pocket.ui.CheckRow
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -17,6 +18,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextAlign
 import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.tools.ParamFileKind
 import dev.proxmark.pocket.tools.ProxTool
@@ -70,10 +72,12 @@ internal fun FirmwareFlashCard(
             ) {
                 Symbol(R.drawable.ic_flash, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Select .elf Firmware & Flash")
+                Text("Select .elf Firmware & Flash", textAlign = TextAlign.Center)
             }
+            // with large text the labels wrap and the buttons would touch
+            Spacer(Modifier.height(4.dp))
             OutlinedButton(onClick = { model.firmwareScreen = true }, modifier = Modifier.fillMaxWidth()) {
-                Text("Firmware options & standalone modes")
+                Text("Firmware options & standalone modes", textAlign = TextAlign.Center)
             }
         }
     }
@@ -89,7 +93,7 @@ internal fun ToolParamDialog(
     onRun: (String) -> Unit
 ) {
     val workflow = model.workflow
-    var values by remember(tool.id, workflow.lastDumpFile, workflow.lastKeyFile) {
+    var values by rememberSaveable(tool.id, workflow.lastDumpFile, workflow.lastKeyFile) {
         mutableStateOf(
             tool.params.associate { param ->
                 val initial = when {
