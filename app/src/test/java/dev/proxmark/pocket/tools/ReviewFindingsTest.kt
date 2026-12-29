@@ -89,4 +89,91 @@ class ReviewFindingsTest {
         val earlier = file("hf-mf-04112233-dump-key.bin", keys.readBytes())
         assertEquals(DumpKind.MIFARE_KEY_FILE, DumpType.identify(earlier).kind)
     }
+
+    private fun unread(range: IntRange) = range.toSet()
+
+    // dump-formats-5 and -8
+    @Test fun applyingAnUnreadBlockUnchangedKeepsItUnreadAndTypedZerosAreSaved() {
+        val document = DumpDocument("card.json", DumpKind.MIFARE_CLASSIC, classic().also { it.fill(0, 64, 80) }, unknown = unread(64 until 80))
+        assertEquals(unread(64 until 80), document.edited(document.bytes.copyOf(), 64 until 80).unknown)
+        val json = String(document.export(DumpExportFormat.ICEMAN_JSON)!!)
+        val loaded = DumpDocument.load(file("card.json", json))!!
+        assertEquals(unread(64 until 80), loaded.unknown)
+        val typed = loaded.typed(loaded.bytes.copyOf(), unread(64 until 80))
+        val saved = DumpDocument.load(file("typed.json", String(typed.export(DumpExportFormat.ICEMAN_JSON)!!)))!!
+        assertEquals(emptySet<Int>(), saved.unknown)
+    }
+
+    // dump-formats-4
+    @Test fun aWrongCheckByteIsShownAndNotTakenForASevenByteUid() {
+        val bytes = classic()
+        byteArrayOf(0x11, 0x22, 0x33, 0x44, 0x00, 0x08, 0x04, 0x00, 0x62, 0x63).copyInto(bytes)
+        assertNull(DumpInspector.mifareIdentity(bytes))
+        val summary = DumpInspector.inspectBytes(bytes)!!
+        assertEquals("11 22 33 44", summary.uidHex)
+        assertEquals(false, summary.bccValid)
+    }
+
+    // vault-4 = workflow-engine-9
+    @Test fun unreadBytesAreNotCountedAsData() {
+        val text = DumpInterop.toFlipperNfc(classic(), unknown = unread(64 until 1024))!!
+        val report = DumpIntelligence.analyzeFile(file("hf-mf-04112233-dump.nfc", text))!!
+        assertEquals(1, report.defaultKeySectors)
+        assertEquals(0, report.customKeySectors)
+        assertTrue(report.cloneRecommendation, report.cloneRecommendation.startsWith("Not all of this card was read"))
+        val shown = DumpInspector.masked(StructuredDump.Mifare(DumpInspector.inspectBytes(classic())!!), unread(64 until 1024))
+        val sector = (shown as StructuredDump.Mifare).summary.sectors[1]
+        assertEquals("????????????", sector.keyA)
+        assertEquals("Access bits were not read", sector.accessSummary)
+    }
+
+    // vault-5
+    @Test fun aJsonWithOnlyUnreadKeysIsNotCalledCutShort() {
+        val keys = unread(48 until 54)
+        fun warnings(unknown: Set<Int>): String {
+            val (vaultFile, action) = action(
+                file("hf-mf-04112233-dump-${unknown.size}.json", DumpInterop.toIcemanJson(classic(), unknown = unknown)!!), "restore"
+            )
+            return VaultActions.warnings(vaultFile, action).joinToString()
+        }
+        assertTrue(warnings(keys).contains("the whole card is loaded"))
+        assertTrue(warnings(unread(64 until 80)).contains("from block 4 on"))
+    }
+
+    // dump-formats-3 and -6
+    @Test fun flipperExportsCarryWhatItsLoaderRequires() {
+        val text = DumpInterop.toFlipperNfc(ByteArray(540), kind = DumpKind.MIFARE_ULTRALIGHT)!!
+        for (key in listOf("Data format version: 2", "NTAG/Ultralight type: NTAG215", "Signature:", "Mifare version:",
+            "Counter 2:", "Tearing 2:", "Pages total: 135", "Pages read: 135")) assertTrue(key, key in text)
+        val twoK = DumpDocument("card.bin", DumpKind.MIFARE_CLASSIC, ByteArray(2048))
+        assertFalse(DumpExportFormat.FLIPPER_NFC in twoK.formats)
+    }
+
+    // dump-formats-11
+    @Test fun anMctDumpOfTheLowSectorsIsNotTakenForAMini() {
+        val mct = DumpInterop.toMctText(classic())!!.substringBefore("+Sector: 4")
+        assertEquals(1024, DumpInterop.parseMctText(mct)!!.size)
+    }
+
+    // dump-formats-2 and -7, vault-7, parsers-6 and -7
+    @Test fun smallLayoutKeyAndCommandCorrections() {
+        assertEquals(4..55, MfuLayout.forPageCount(76)!!.userPages)
+        val trailer = DumpInspector.parseHexBytes("FFFFFFFFFFFF" + "FF078069" + "FFFFFFFFFFFF", 16)!!
+        // data block 0 in condition 001: C1=0, C2=0, C3=1
+        trailer[6] = 0xFF.toByte(); trailer[7] = 0x06; trailer[8] = 0x90.toByte()
+        assertTrue(MifareAccess.hasValidComplement(trailer))
+        assertEquals(1, MifareAccess.condition(trailer, 0))
+        assertTrue(MifareAccess.writeWarnings(trailer).any { "read-only" in it })
+
+        val dic = file("k.dic", "")
+        assertEquals(2, KeyDictionaryStore.addKeys(dic, "FFFFFFFFFFFF A0A1A2A3A4A5").first)
+        assertEquals(1, KeyDictionaryStore.addKeys(dic, "D3 F7 D3 F7 D3 F7").first)
+
+        val awid = TagParser.parseTag("[+] AWID - len: 36 FC: 1 Card: 2 - Wiegand: 1, Raw: 0124")!!
+        assertNull(awid.cloneCommand)
+        assertNull(awid.simCommand)
+        val motorola = TagParser.parseTag("[+] Motorola - fmt: 26 FC: 258 Card: 1, Raw: A0000000E308C0C1")!!
+        assertNull(motorola.simCommand)
+        assertNotNull(motorola.cloneCommand)
+    }
 }

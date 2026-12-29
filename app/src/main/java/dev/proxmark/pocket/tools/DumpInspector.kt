@@ -57,7 +57,9 @@ data class NtagDumpSummary(
     val staticLockHex: String,
     val capabilityContainerHex: String,
     val ndefPreview: String?,
-    val pages: List<NtagPage>
+    val pages: List<NtagPage>,
+    /** False when the bytes the two check bytes cover were not all read. */
+    val bccRead: Boolean = true
 )
 
 data class T55xxConfig(
@@ -230,19 +232,93 @@ object DumpInspector {
         48 to "T5577 Full Dump (48 B · Page 0 + Page 1)"
     )
 
-    fun readDumpBytes(file: File): ByteArray? {
+    fun readDumpBytes(file: File): ByteArray? = readDump(file)?.bytes
+
+    /** The card bytes of [file] and which of them it never read. */
+    fun readDump(file: File): ParsedDump? {
         if (!file.isFile || file.length() > 524_288L) return null
-        val ext = file.extension.lowercase()
-        val raw = when (ext) {
-            "bin", "mfd", "dump" -> runCatching { file.readBytes() }.getOrNull()
-                ?.let { DumpInterop.stripIcemanMfuHeaderIfPresent(it) }
-            "eml" -> runCatching { parseEmlBytes(file.readText()) }.getOrNull()
-            "json" -> runCatching { DumpInterop.parseIcemanJson(file.readText()) }.getOrNull()
-            "nfc" -> runCatching { DumpInterop.parseFlipperNfc(file.readText()) }.getOrNull()
-            "mct" -> runCatching { DumpInterop.parseMctText(file.readText()) }.getOrNull()
-            else -> null
+        return runCatching {
+            when (file.extension.lowercase()) {
+                "bin", "mfd", "dump" -> ParsedDump(DumpInterop.stripIcemanMfuHeaderIfPresent(file.readBytes()))
+                "eml" -> parseEmlBytes(file.readText())?.let { ParsedDump(it) }
+                "json" -> DumpInterop.parseIcemanJsonDetailed(file.readText())
+                "nfc" -> DumpInterop.parseFlipperNfcDetailed(file.readText())
+                "mct" -> DumpInterop.parseMctDetailed(file.readText())
+                else -> null
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * [dump] as it is shown: every value that rests on bytes in [unknown] reads `??`, so that the zeros
+     * standing in for them are never taken for the card's data.
+     */
+    fun masked(dump: StructuredDump, unknown: Set<Int>): StructuredDump {
+        if (unknown.isEmpty()) return dump
+        fun any(range: IntRange) = range.any { it in unknown }
+        fun spaced(shown: String, offset: Int) = shown.split(' ')
+            .mapIndexed { i, byte -> if (offset + i in unknown) "??" else byte }.joinToString(" ")
+        fun compact(shown: String, offset: Int) = shown.chunked(2)
+            .mapIndexed { i, byte -> if (offset + i in unknown) "??" else byte }.joinToString("")
+        return when (dump) {
+            is StructuredDump.Mifare -> {
+                val s = dump.summary
+                val block0 = any(0 until 10)
+                StructuredDump.Mifare(
+                    s.copy(
+                        uidHex = if (block0) spaced(s.uidHex, 0) else s.uidHex,
+                        bccValid = s.bccValid.takeUnless { any(0 until 5) },
+                        sakHex = if (block0) "??" else s.sakHex,
+                        atqaHex = if (block0) "?? ??" else s.atqaHex,
+                        sectors = s.sectors.map { sector ->
+                            val at = sector.trailerBlock * 16
+                            val access = any(at + 6 until at + 9)
+                            sector.copy(
+                                dataBlocks = sector.dataBlocks.map { (block, hex) -> block to spaced(hex, block * 16) },
+                                keyA = compact(sector.keyA, at),
+                                accessBytes = spaced(sector.accessBytes, at + 6),
+                                userByte = compact(sector.userByte, at + 9),
+                                keyB = compact(sector.keyB, at + 10),
+                                accessValid = sector.accessValid || access,
+                                accessSummary = if (access) "Access bits were not read" else sector.accessSummary
+                            )
+                        }
+                    )
+                )
+            }
+            is StructuredDump.Ntag -> {
+                val s = dump.summary
+                val uid = listOf(0, 1, 2, 4, 5, 6, 7)
+                StructuredDump.Ntag(
+                    s.copy(
+                        uidHex = s.uidHex.split(' ').mapIndexed { i, byte -> if (uid[i] in unknown) "??" else byte }
+                            .joinToString(" "),
+                        bccRead = !any(0 until 9),
+                        staticLockHex = spaced(s.staticLockHex, 10),
+                        capabilityContainerHex = spaced(s.capabilityContainerHex, 12),
+                        pages = s.pages.map { page ->
+                            page.copy(
+                                hex = spaced(page.hex, page.index * 4),
+                                ascii = page.ascii.mapIndexed { i, c -> if (page.index * 4 + i in unknown) '?' else c }
+                                    .joinToString("")
+                            )
+                        }
+                    )
+                )
+            }
+            is StructuredDump.T55xx -> {
+                val s = dump.summary
+                val config = if (!any(0 until 4)) s.config else T55xxConfig(
+                    rawHex = compact(s.config.rawHex, 0), bitrateLabel = "bit rate not read",
+                    modulationLabel = "modulation not read", maxBlock = 0, passwordMode = false,
+                    sequenceTerminator = false, xMode = false, aorMode = false, porDelay = false
+                )
+                StructuredDump.T55xx(
+                    s.copy(config = config, blocks = s.blocks.map { it.copy(hex = compact(it.hex, it.index * 4)) })
+                )
+            }
+            is StructuredDump.FlipperRfid -> dump
         }
-        return raw
     }
 
     fun inspectAnyFile(file: File): StructuredDump? {
@@ -317,7 +393,8 @@ object DumpInspector {
         return when {
             (at(0) xor at(1) xor at(2) xor at(3)) == at(4) && (at(6) and 0xC0) == 0 ->
                 MifareIdentity(block0.copyOfRange(0, 4), at(5), block0.copyOfRange(6, 8))
-            (at(8) and 0xC0) == 0x40 ->
+            // ATQA's high byte is 00 on every 7-byte MIFARE Classic; a 4-byte card has factory data there
+            (at(8) and 0xC0) == 0x40 && at(9) == 0 ->
                 MifareIdentity(block0.copyOfRange(0, 7), at(7), block0.copyOfRange(8, 10))
             else -> null
         }
@@ -370,7 +447,7 @@ object DumpInspector {
         val uid = parseHexBytes(uid7Hex, 7) ?: return null
         val sak = sakHex?.takeIf { it.isNotBlank() }?.let { parseHexBytes(it, 1) ?: return null }
         val atqa = atqaHex?.takeIf { it.isNotBlank() }?.let { parseHexBytes(it, 2) ?: return null }
-        if (atqa != null && (atqa[0].toInt() and 0xC0) != 0x40) return null
+        if (atqa != null && ((atqa[0].toInt() and 0xC0) != 0x40 || atqa[1].toInt() != 0)) return null
         val copy = bytes.copyOf()
         System.arraycopy(uid, 0, copy, 0, 7)
         if (sak != null) copy[7] = sak[0]
@@ -434,7 +511,7 @@ object DumpInspector {
         val identity = mifareIdentity(block0)
         // A block 0 that fits neither layout is shown with the 4-byte offsets, flagged by a null BCC.
         val bccMatches = computeBcc(block0) == block0[4]
-        val uid = identity?.uid ?: block0.copyOfRange(0, if (bccMatches) 4 else 7)
+        val uid = identity?.uid ?: block0.copyOfRange(0, 4)
         val uidHex = hexSpaced(uid, 0, uid.size)
         val sakHex = "%02X".format(identity?.sak ?: (block0[5].toInt() and 0xFF))
         val atqaHex = identity?.let { hexSpaced(it.atqa, 0, 2) } ?: hexSpaced(block0, 6, 2)
@@ -491,7 +568,7 @@ object DumpInspector {
             cardSizeLabel = label,
             totalBytes = bytes.size,
             uidHex = uidHex,
-            bccValid = if (uid.size == 4 && bccMatches) true else null,
+            bccValid = if (uid.size == 4) bccMatches else null,
             sakHex = sakHex,
             atqaHex = atqaHex,
             sectors = sectors
