@@ -1,8 +1,12 @@
 package dev.proxmark.pocket
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -19,7 +23,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -258,7 +265,8 @@ fun WaveformPlotCard(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     plot: Pm3Graph? = null,
-    onOpenPlot: (() -> Unit)? = null
+    onOpenPlot: (() -> Unit)? = null,
+    onRead: (() -> Unit)? = null
 ) {
     val total = samples.size
     var zoom by remember(total) { mutableFloatStateOf(1f) }
@@ -286,13 +294,13 @@ fun WaveformPlotCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "LF Waveform Plot (GraphBuffer)",
+                        "Captured signal",
                         style = typography.titleSmall,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        if (total == 0) "No samples in GraphBuffer — run `lf read` first."
+                        if (total == 0) "No signal captured yet. Put a tag on the antenna and read it."
                         else "$total samples  ·  [$startIdx..$endIdx]  ·  [$minVal..$maxVal]" +
                             if (demodBits.isNotEmpty()) "  ·  ${demodBits.size} demod bits" else "",
                         style = typography.labelSmall,
@@ -347,12 +355,16 @@ fun WaveformPlotCard(
 
             Spacer(Modifier.height(8.dp))
 
+            if (total == 0 && onRead != null) {
+                Button(onClick = onRead) { Text("Read a 125 kHz tag") }
+            }
             if (total >= 2) {
                 val dashed = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f) }
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(174.dp)
+                        .testTag("waveform")
                         .pointerInput(total, cursorTool, startIdx, endIdx) {
                             detectTapGestures { offset ->
                                 if (cursorTool != CursorTool.PAN && size.width > 0) {
@@ -365,7 +377,7 @@ fun WaveformPlotCard(
                             }
                         }
                         .pointerInput(total) {
-                            detectTransformGestures { _, pan, gestureZoom, _ ->
+                            detectSidewaysTransform { pan, gestureZoom ->
                                 val nextZoom = (zoom * gestureZoom).coerceIn(1f, (total / 48f).coerceAtLeast(1f))
                                 val nextVisible = (total / nextZoom).coerceAtLeast(32f)
                                 val samplesPerPx = nextVisible / size.width.coerceAtLeast(1)
@@ -459,7 +471,7 @@ fun WaveformPlotCard(
                 if (showDemod && demodBits.isNotEmpty()) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "DemodBuffer (${demodBits.size} bits): " +
+                        "Decoded bits (${demodBits.size}): " +
                             demodBits.take(48).joinToString("") { if (it.toInt() != 0) "1" else "0" } +
                             if (demodBits.size > 48) "…" else "",
                         fontFamily = FontFamily.Monospace,
@@ -567,6 +579,39 @@ fun WaveformPlotCard(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Pinch and sideways drag. A drag that starts up or down is left to the page, which
+ * could not be scrolled from here if the waveform took every one.
+ */
+private suspend fun PointerInputScope.detectSidewaysTransform(onGesture: (pan: Offset, zoom: Float) -> Unit) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false)
+        var travel = Offset.Zero
+        var spread = 1f
+        var ours = false
+        while (true) {
+            val event = awaitPointerEvent()
+            val pressed = event.changes.count { it.pressed }
+            if (pressed == 0 || event.changes.any { it.isConsumed }) break
+            val pan = event.calculatePan()
+            val zoom = event.calculateZoom()
+            if (!ours) {
+                travel += pan
+                spread *= zoom
+                val pinch = abs(1 - spread) * event.calculateCentroidSize(useCurrent = false)
+                ours = pressed > 1 && pinch >= viewConfiguration.touchSlop ||
+                    abs(travel.x) >= viewConfiguration.touchSlop && abs(travel.x) > abs(travel.y)
+                if (!ours) {
+                    if (pressed == 1 && abs(travel.y) >= viewConfiguration.touchSlop) break
+                    continue
+                }
+            }
+            onGesture(pan, zoom)
+            event.changes.forEach { if (it.positionChanged()) it.consume() }
         }
     }
 }

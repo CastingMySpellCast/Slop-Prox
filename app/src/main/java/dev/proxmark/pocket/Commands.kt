@@ -175,7 +175,8 @@ fun Commands(
             onDismiss = { model.showWaveformPlot = false },
             modifier = Modifier.padding(bottom = 8.dp),
             plot = model.controller.plotGraph,
-            onOpenPlot = { model.controller.plot.open() }
+            onOpenPlot = { model.controller.plot.open() },
+            onRead = { model.runTerminalCommand("lf read") }
         )
     }
 

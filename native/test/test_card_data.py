@@ -857,6 +857,15 @@ print('packed ' .. packed:gsub('.', function(c) return string.format('%02x', c:b
                       self.run_commands(f"script run {script}"))
 
     @unittest.skipUnless(os.path.exists("/proc/self/status"), "needs /proc")
+    def test_the_amiibo_restore_finds_its_key_without_errors(self):
+        source = (BUILD / "share/luascripts/hf_mfu_amiibo_restore.lua").read_text()
+        search = re.search(r"tmp, tmp2, (core\.search_file.*)\)\)$", source, re.M).group(1)
+        script = self.home / "key.lua"
+        script.write_text(f"print('key at', {search})\n")
+        output = self.run_commands(f"script run {script}")
+        self.assertRegex(output, r"key at\s+\S*key_retail\.bin")
+        self.assertNotIn("can't find", output)
+
     def test_programs_started_with_a_shell_escape_get_sigpipe(self):
         output = self.run_commands("!grep SigIgn /proc/self/status")
         ignored = int(re.search(r"SigIgn:\s*([0-9a-f]+)", output).group(1), 16)

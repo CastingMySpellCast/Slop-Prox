@@ -106,6 +106,14 @@ fun decodePicture(file: File, maxSide: Int = 4096): LoadedPicture? {
     return bitmap?.let { LoadedPicture(it, width, height) }
 }
 
+/**
+ * Removes the pictures of an earlier run: the client's own, which can be a passport's face
+ * and signature, and the copies made to share. A saved copy is in the workspace.
+ */
+fun clearPictureCaches(context: Context) {
+    for (name in listOf("pm3-gui", "shared-pictures")) File(context.cacheDir, name).deleteRecursively()
+}
+
 /** Copies [source] into [directory] under a name that is not taken. */
 @Throws(IOException::class)
 fun copyPicture(source: File, directory: File, name: String): File {
