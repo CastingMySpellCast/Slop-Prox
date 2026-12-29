@@ -402,4 +402,23 @@ class PhoneNfcSheetFindingsTest {
         press("Scan Again")
         assertEquals(null, (ui.runOnIdle { model.phoneNfcSheet!!.task } as PhoneNfcTask.DumpNtagUltralight).passwordHex)
     }
+
+    @Test fun theStickerWriteSaysTheUidStays() {
+        open(PhoneNfcTask.WriteNtagUltralight("a.bin", ByteArray(180), null, false))
+        assertTrue(exists("keeps its own UID"))
+    }
+
+    @Test fun aProtectedStickerCanBeReadWithAPasswordFromTheSameSheet() {
+        open(PhoneNfcTask.DumpNtagUltralight(null))
+        finish(PhoneNfcOpResult(ok = false, headline = "Partial dump", logText = "[=] partial\n"))
+        ui.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("01020304")
+        press("Read with password")
+        assertEquals("01020304", (ui.runOnIdle { model.phoneNfcSheet!!.task } as PhoneNfcTask.DumpNtagUltralight).passwordHex)
+    }
+
+    @Test fun thePhoneAsATagSheetSaysItIsNotACardCopy() {
+        suite()
+        press("Use this phone as a tag")
+        assertTrue(exists("cannot act as a card you have read"))
+    }
 }
