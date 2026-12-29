@@ -4,6 +4,7 @@ import dev.proxmark.pocket.tools.DumpInspector
 import dev.proxmark.pocket.tools.KeyDictionaryStore
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.Locale
 
 data class NtagVersionInfo(
     val chipName: String,
@@ -113,7 +114,7 @@ object PhoneNfcProtocol {
             sw == 0x91AE -> "91AE DESFire Auth Error"
             sw == 0x919D -> "919D DESFire Permission Denied"
             sw == 0x91A0 -> "91A0 DESFire App Not Found"
-            (sw and 0xFF00) == 0x6100 -> "%04X More bytes available (%d)".format(sw, sw2 and 0xFF)
+            (sw and 0xFF00) == 0x6100 -> "%04X More bytes available (%d)".format(Locale.US, sw, sw2 and 0xFF)
             sw == 0x6300 -> "6300 Verification failed"
             sw == 0x6700 -> "6700 Wrong length"
             sw == 0x6982 -> "6982 Security status not satisfied"

@@ -4,6 +4,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.Locale
 
 /** File writes that never silently replace a file, using the client's `name-001.ext` scheme. */
 object SafeFiles {
@@ -18,7 +19,7 @@ object SafeFiles {
         val ext = if (dot > 0) name.substring(dot) else ""
         var number = 1
         while (taken(candidate)) {
-            candidate = File(dir, "%s-%03d%s".format(stem, number, ext))
+            candidate = File(dir, "%s-%03d%s".format(Locale.US, stem, number, ext))
             number++
         }
         return candidate

@@ -177,6 +177,11 @@ jobs:
                       if name.rsplit("/", 1)[1] in ("libpm3.so", "libpm3icopyx.so", "libpm3python.so"):
                           assert b"$ORIGIN\0" in z.read(name), f"No $ORIGIN run path in {name} of {apk}"
                   for name in libs:
+                      if name.endswith("/libpython3.11.so"):
+                          open("/tmp/libpython.so", "wb").write(z.read(name))
+                          dynamic = subprocess.check_output(["readelf", "-dW", "/tmp/libpython.so"], text=True)
+                          assert "soname: [libpython3.11.so]" in dynamic, f"No SONAME in {name} of {apk}"
+                  for name in libs:
                       if "arm64-v8a" not in name:
                           continue
                       data = z.read(name)

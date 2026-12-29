@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextAlign
 import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.tools.ParamFileKind
 import dev.proxmark.pocket.tools.ProxTool
+import java.util.Locale
 
 /**
  * Reusable Tools modal sheets and cards extracted from [ToolsScreen]:
@@ -302,6 +303,6 @@ internal fun EmptyToolsCard(title: String, subtitle: String) {
 
 internal fun formatBytes(bytes: Long): String = when {
     bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> "%.1f KiB".format(bytes / 1024.0)
-    else -> "%.2f MiB".format(bytes / (1024.0 * 1024.0))
+    bytes < 1024 * 1024 -> "%.1f KiB".format(Locale.US, bytes / 1024.0)
+    else -> "%.2f MiB".format(Locale.US, bytes / (1024.0 * 1024.0))
 }

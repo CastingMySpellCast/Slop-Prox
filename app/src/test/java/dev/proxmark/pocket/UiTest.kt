@@ -7,12 +7,15 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Intent
 import android.graphics.Bitmap
+import android.hardware.usb.UsbDevice
 import android.view.View
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsOff
@@ -30,6 +33,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.core.view.drawToBitmap
 import androidx.lifecycle.ViewModelProvider
 import dev.proxmark.pocket.firmware.ElfImage
@@ -41,6 +46,7 @@ import dev.proxmark.pocket.firmware.StagedImage
 import dev.proxmark.pocket.nativebridge.FirmwareMismatch
 import dev.proxmark.pocket.screens.icon
 import dev.proxmark.pocket.transport.TransportKind
+import dev.proxmark.pocket.transport.UsbReaderDevice
 import dev.proxmark.pocket.ui.darkColors
 import dev.proxmark.pocket.ui.iconCatalog
 import dev.proxmark.pocket.ui.lightColors
@@ -55,9 +61,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.util.ReflectionHelpers
 
 /** Holds the framework described in docs/UI.md together. New pages are covered without editing this. */
 @RunWith(RobolectricTestRunner::class)
@@ -80,6 +88,22 @@ class UiTest {
     }
 
     private val model get() = ViewModelProvider(ui.activity)[PocketModel::class.java]
+
+    /** The texts on screen that are laid out right to left, where digit groups swap places. */
+    private fun rightToLeftTexts(): List<String> {
+        ui.waitForIdle()
+        return ui.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true)
+            .fetchSemanticsNodes()
+            .mapNotNull { node ->
+                val results = mutableListOf<TextLayoutResult>()
+                ui.runOnIdle { node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(results) }
+                results.firstOrNull()?.takeIf { layout ->
+                    (0 until layout.lineCount).any {
+                        layout.getParagraphDirection(layout.getLineStart(it)) == ResolvedTextDirection.Rtl
+                    }
+                }?.layoutInput?.text?.text
+            }
+    }
     private fun inMenu(page: Page) = ui.onNode(hasText(page.title) and hasClickAction())
 
     @Before fun reset() = ui.runOnIdle {
@@ -197,6 +221,13 @@ class UiTest {
         ui.onNode(hasSetTextAction() and hasText("A0A1A2A3", substring = true)).assertExists()
     }
 
+    @Test fun theConnectSheetOnHomeOutlivesATurnOfThePhone() {
+        ui.runOnIdle { model.showDevices(PickerTab.USB) }
+        ui.onNodeWithText("Connect Proxmark").assertExists()
+        ui.activityRule.scenario.recreate()
+        ui.onNodeWithText("Connect Proxmark").assertExists()
+    }
+
     @Test fun aFailedFirmwareJobOffersWhatToDoNext() {
         ui.waitUntil(10_000) { !model.busy }
         val image = StagedImage(File(ui.activity.cacheDir, "picked.elf"), ElfImage(ElfImage.Chip.AT91, false))
@@ -222,6 +253,39 @@ class UiTest {
         ui.onNodeWithText("Force skips the check", substring = true).assertExists()
         ui.onNodeWithText("Cancel").performClick()
         ui.runOnIdle { assertFalse(model.busy) }
+    }
+
+    /** The job that failed went over the air, and the reader in use still is that wireless one. */
+    @Test fun useUsbDoesNotFlashOverTheWirelessLinkAgain() {
+        ui.waitUntil(10_000) { !model.busy }
+        val image = StagedImage(File(ui.activity.cacheDir, "picked.elf"), ElfImage(ElfImage.Chip.AT91, false))
+        @Suppress("UNCHECKED_CAST")
+        fun <T> stateOf(owner: Any, name: String) = owner.javaClass.getDeclaredField("$name\$delegate")
+            .apply { isAccessible = true }.get(owner) as MutableState<T>
+        ui.runOnIdle {
+            model.controller.activeDeviceLabel = "PM3_RDV4.0"
+            model.controller.transport = TransportKind.BLUETOOTH_CLASSIC
+            model.controller.firmware.start("Flashing", false, FlashJob(FlashSource.Files(listOf(image))))
+            model.controller.firmware.finish(FirmwareStatus.Outcome(
+                false, "This reader's bootloader cannot be flashed over Bluetooth.",
+                next = listOf(NextStep.USE_USB)))
+            model.firmwareScreen = true
+        }
+        // nothing is plugged in yet, so there is nothing to ask about
+        ui.onNodeWithText(NextStep.USE_USB.label).performScrollTo().performClick()
+        ui.onNodeWithText("Flash your firmware?").assertDoesNotExist()
+        ui.runOnIdle {
+            assertTrue(model.error.orEmpty().contains("Plug the reader in by USB"))
+            model.error = null
+            val cabled = Shadow.newInstanceOf(UsbDevice::class.java)
+            // equality compares names, which the empty shadow does not have
+            ReflectionHelpers.setField(cabled, "mName", "/dev/bus/usb/001/002")
+            stateOf<List<UsbReaderDevice>>(model, "usbDevices").value =
+                listOf(UsbReaderDevice(cabled, "Cabled reader", "9AC4:4B8F", true))
+        }
+        ui.onNodeWithText(NextStep.USE_USB.label).performScrollTo().performClick()
+        ui.onNodeWithText("Flash your firmware?").assertIsDisplayed()
+        ui.onNodeWithText("Through: USB: Cabled reader", substring = true).assertExists()
     }
 
     @Test fun aFirmwareMismatchOffersTheFirmwarePage() {
@@ -433,5 +497,21 @@ class UiTest {
         ui.onNodeWithText("BarChart").assertIsDisplayed()
         ui.onNodeWithText("wifi").assertIsDisplayed() // the last icon
         screen("ui-kit")
+    }
+
+    // The app is in English. Mirrored for a right-to-left language, it drew "04 12 34 56" as "56 34 12 04".
+    @Config(qualifiers = "ar-rEG-ldrtl-w412dp-h892dp-xxhdpi")
+    @Test fun textStaysLeftToRightOnARightToLeftPhone() {
+        assertEquals("not mirrored", View.LAYOUT_DIRECTION_LTR, ui.activity.window.decorView.layoutDirection)
+        ui.runOnIdle { model.startDemo() }
+        for (page in Page.entries) {
+            ui.runOnIdle {
+                model.navigate(Page.start)
+                model.navigate(page)
+            }
+            assertEquals(page.name, emptyList<String>(), rightToLeftTexts())
+        }
+        ui.runOnIdle { model.showDevices(null) }
+        assertEquals("device picker", emptyList<String>(), rightToLeftTexts())
     }
 }

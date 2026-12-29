@@ -18,8 +18,7 @@ class TerminalMacroStore(private val prefs: SharedPreferences) {
     fun load(): List<TerminalMacro> = runCatching {
         val raw = prefs.getString(KEY, null) ?: return defaultMacros()
         val arr = JSONArray(raw)
-        List(arr.length()) { i ->
-            val o = arr.getJSONObject(i)
+        List(arr.length()) { arr.optJSONObject(it) }.filterNotNull().map { o ->
             TerminalMacro(
                 id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
                 label = o.optString("label"),

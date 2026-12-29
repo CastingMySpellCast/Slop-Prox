@@ -1,6 +1,7 @@
 package dev.proxmark.pocket.passport
 
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.math.BigInteger
 import java.security.MessageDigest
 import java.security.cert.CertificateFactory
@@ -96,7 +97,7 @@ internal object Sod {
         runCatching {
             val content = signed.children[2].children[1].children.single()
             // an OCTET STRING, possibly in BER pieces
-            val bytes = if (content.constructed) content.children.fold(ByteArray(0)) { a, b -> a + b.value } else content.value
+            val bytes = if (content.constructed) joined(content.children) else content.value
             val security = Tlv.parse(bytes).single()
             ldsVersion = BigInteger(security.children[0].value).toString()
             val oid = SecurityInfos.oid(security.children[1].children[0].value)
@@ -125,6 +126,12 @@ internal object Sod {
             validTo = certificate?.let { date(it.notAfter) }.orEmpty(),
             hashes = hashes
         )
+    }
+
+    private fun joined(pieces: List<Tlv>): ByteArray {
+        val out = ByteArrayOutputStream()
+        pieces.forEach { out.write(it.value) }
+        return out.toByteArray()
     }
 
     private fun digestName(oid: String) = DIGESTS[oid] ?: oid

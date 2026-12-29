@@ -202,6 +202,12 @@ class ProcessPm3Engine(
         client.kill()
     }
 
+    override fun dropQueued() = client.dropQueued()
+
+    override fun killRunningCommand() {
+        if (client.isBusy) client.kill()
+    }
+
     override fun sendInput(text: String): Boolean {
         val running = tool ?: return client.sendInput(text)
         // a flasher reads its one answer when it asks: input before then would answer it unseen

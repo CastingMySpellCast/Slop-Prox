@@ -78,6 +78,10 @@ interface Pm3Engine {
     fun interrupt() = cancel()
     /** Stops the client; the next command starts a fresh one. */
     fun kill() {}
+    /** Drops the commands still waiting their turn; the running one is left alone. */
+    fun dropQueued() {}
+    /** Ends a command that did not stop when asked, with the client. Host tools go on. */
+    fun killRunningCommand() {}
     /** One line for the running command, Enter alone when empty; false if nothing would read it. */
     fun sendInput(text: String): Boolean
     /** A key for the running command; only one that reads keys takes more than Enter. */

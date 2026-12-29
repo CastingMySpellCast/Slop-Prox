@@ -10,6 +10,7 @@ import dev.proxmark.pocket.transport.TransportKind
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -454,6 +455,8 @@ class Pm3SessionManager(
     fun abortBridgeNonBlocking() {
         if (isFlashing) return
         aborts.incrementAndGet()
+        // meant for the reader being left, they must not run after it
+        runCatching { engine.dropQueued() }
         dropLink()
     }
 
@@ -480,10 +483,12 @@ class Pm3SessionManager(
     private fun closeInternal() {
         if (isFlashing) return
         abortBridgeNonBlocking()
-        if (!linkLock.tryLock()) {
-            // makes a connect in flight return
-            runCatching { engine.close() }
-            linkLock.lock()
+        // A connect in flight holds the lock. The abort above asked it to stop, but one waiting
+        // for a reader takes no notice, and one that had not reached the client yet starts
+        // after it. So look again until the lock is free.
+        while (!linkLock.tryLock(STOP_GRACE_MS, TimeUnit.MILLISECONDS)) {
+            if (isFlashing) return
+            runCatching { engine.killRunningCommand() }
         }
         try {
             closeLocked()
@@ -500,5 +505,9 @@ class Pm3SessionManager(
         runCatching { currentEngine.close() }
         activeTransport = TransportKind.OFFLINE
         usingDemo = false
+    }
+
+    private companion object {
+        const val STOP_GRACE_MS = 3_000L
     }
 }

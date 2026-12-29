@@ -7,6 +7,7 @@ import dev.proxmark.pocket.nativebridge.Pm3Resources
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -40,6 +41,18 @@ class CardVaultTest {
         File(root, name).apply { parentFile!!.mkdirs(); writeBytes(bytes) }
 
     private fun file(name: String, text: String) = file(name, text.toByteArray())
+
+    @Test
+    fun numberedNamesUseAsciiDigitsInAnyLanguage() {
+        val before = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("ar-EG"))
+            file("dump.bin", "x")
+            assertEquals("dump-001.bin", SafeFiles.uniqueFile(root, "dump.bin").name)
+        } finally {
+            Locale.setDefault(before)
+        }
+    }
 
     /** A MIFARE Classic 1K with the given Key A in every trailer. */
     private fun classic(keyA: Byte): ByteArray {
