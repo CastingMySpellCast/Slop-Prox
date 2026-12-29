@@ -127,12 +127,14 @@ object TagWorkflowEngine {
     private fun identifiedTag(known: DetectedTag?, cmd: String, clean: String): DetectedTag? {
         // an automation rule can chain commands, whose output comes in one piece
         val commands = cmd.split(';').map { part -> part.trim().split(whitespaceRe).takeWhile { !it.startsWith("-") } }
-        if (commands.any(::identifies)) return TagParser.parseTag(clean)
+        // the output of several commands comes in one piece, so only a command on its own says more
+        val only = commands.singleOrNull()?.joinToString(" ").orEmpty()
+        if (commands.any(::identifies)) return TagParser.parseTag(clean, only)
         // A dump or autopwn keeps a card it could have read. With none shown, or another kind of
         // card, its output says which card it was.
         val read = commands.firstOrNull { it.lastOrNull() == "autopwn" || it.lastOrNull() == "dump" } ?: return null
         if (known != null && isReadBy(read, known)) return null
-        return TagParser.parseTag(clean)?.takeIf { isReadBy(read, it) }
+        return TagParser.parseTag(clean, only)?.takeIf { isReadBy(read, it) }
     }
 
     private fun identifies(words: List<String>): Boolean {

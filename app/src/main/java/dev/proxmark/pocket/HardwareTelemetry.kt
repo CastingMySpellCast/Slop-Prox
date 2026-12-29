@@ -85,7 +85,7 @@ object HardwareTelemetryParser {
         """Smartcard(?:\s+reader|\s+module)?(?:\s*[.:]+\s*|\s+)(present|detected|absent|not\s+present)""",
         RegexOption.IGNORE_CASE
     )
-    private val btAddonRe = Regex("""(?:Blue\s*Shark|FPC\s+USART\s+.*(?:enabled|present)|Communicating\s+with\s+PM3\s+over\s+FPC\s+UART|BT\s+add-?on\s*[.:]+\s*present)""", RegexOption.IGNORE_CASE)
+    private val btAddonRe = Regex("""(?:Blue\s*Shark|FPC\s+USART\s+for\s+BT\s+add-?on\s*[.:]+\s*present|Communicating\s+with\s+PM3\s+over\s+FPC\s+UART|BT\s+add-?on\s*[.:]+\s*present)""", RegexOption.IGNORE_CASE)
 
     fun ingest(current: ProxmarkHardwareTelemetry, rawOutput: String, command: String = ""): ProxmarkHardwareTelemetry {
         val text = TagParser.boundLines(AnsiParser.stripAnsi(rawOutput))
