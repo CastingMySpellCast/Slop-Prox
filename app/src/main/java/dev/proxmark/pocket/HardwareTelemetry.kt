@@ -146,7 +146,9 @@ object HardwareTelemetryParser {
         // The last reading of a live `lf tune` / `hf tune` also goes into the meters
         val live = if (TuneStreamParser.isLiveTune(command)) TuneStreamParser.extractReadings(rawOutput).lastOrNull() else null
         if (live != null) {
-            next = if (lowerCommand(command).startsWith("hf")) next.copy(hfMv = live.mv) else next.copy(lf125Mv = live.mv)
+            // a verdict of an earlier `hw tune` says nothing about this reading
+            next = if (lowerCommand(command).startsWith("hf")) next.copy(hfMv = live.mv, hfVerdict = null)
+            else next.copy(lf125Mv = live.mv, lfVerdict = null)
         }
 
         return next
