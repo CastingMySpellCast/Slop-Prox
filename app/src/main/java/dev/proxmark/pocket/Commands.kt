@@ -35,6 +35,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,6 +52,20 @@ import kotlinx.coroutines.launch
 private val quickTerminalCommands = listOf(
     "help", "auto", "lf search", "hf search", "hf mf autopwn",
     "trace list -t 14a", "lf tune", "hf tune", "lf read", "hw version", "hw tune", "script list"
+)
+
+// what a novice most likely wants next, ahead of the alphabet
+private val commonWords = listOf(
+    "search", "info", "reader", "read", "mf", "mfu", "15", "14a", "iclass", "mfdes", "autopwn", "dump",
+    "list", "help", "t55xx", "em", "hid", "tune", "version", "status"
+)
+
+internal fun <T> commonFirst(candidates: List<T>, word: (T) -> String): List<T> =
+    candidates.sortedBy { candidate -> commonWords.indexOf(word(candidate)).let { if (it < 0) commonWords.size else it } }
+
+// without a reader the client answers these as if offline, which tells a novice nothing
+private val readerCommands = setOf(
+    "auto", "lf search", "hf search", "hf mf autopwn", "lf tune", "hf tune", "lf read", "hw version", "hw tune"
 )
 
 /** The terminal's parts, one under another. [console] sizes the output, which takes the room that's left. */
@@ -215,7 +231,7 @@ fun Commands(
                     label = { Text("↺ $line", fontFamily = FontFamily.Monospace, fontSize = 12.sp, maxLines = 1) }
                 )
             }
-            completion.candidates.take(12).forEach { candidate ->
+            commonFirst(completion.candidates) { it.label }.take(40).forEach { candidate ->
                 SuggestionChip(
                     onClick = { model.terminalInput = candidate.line },
                     label = {
@@ -399,9 +415,17 @@ fun Commands(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                // a line put there by a chip or the history is continued at its end
+                var field by remember { mutableStateOf(TextFieldValue()) }
+                val shown = if (field.text == model.terminalInput) field
+                    else TextFieldValue(model.terminalInput, TextRange(model.terminalInput.length))
+                SideEffect { field = shown }
                 OutlinedTextField(
-                    value = model.terminalInput,
-                    onValueChange = { model.terminalInput = it },
+                    value = shown,
+                    onValueChange = {
+                        field = it
+                        model.terminalInput = it.text
+                    },
                     modifier = Modifier.weight(1f),
                     enabled = !model.connecting,
                     singleLine = true,
@@ -507,6 +531,13 @@ fun Commands(
 
     Spacer(Modifier.height(6.dp))
 
+    // a chip for the reader leads to connecting it when there is none
+    fun runChip(command: String) {
+        val needsReader = command in readerCommands || command.startsWith("hf mf autopwn")
+        if (needsReader && !model.hardwareConnected && !model.demo) connect()
+        else model.runTerminalCommand(command)
+    }
+
     // One-tap saved macros + quick command chips
     if (!typing) Row(
         Modifier
@@ -516,7 +547,7 @@ fun Commands(
     ) {
         model.terminalMacros.take(4).forEach { macro ->
             FilledTonalButton(
-                onClick = { model.runTerminalCommand(macro.command) },
+                onClick = { runChip(macro.command) },
                 enabled = !model.busy,
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 modifier = Modifier.heightIn(min = 32.dp)
@@ -526,7 +557,7 @@ fun Commands(
         }
         quickTerminalCommands.forEach { cmd ->
             AssistChip(
-                onClick = { model.runTerminalCommand(cmd) },
+                onClick = { runChip(cmd) },
                 enabled = !model.busy,
                 label = {
                     Text(cmd, fontFamily = FontFamily.Monospace, fontSize = 12.sp)

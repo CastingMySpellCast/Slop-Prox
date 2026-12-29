@@ -33,6 +33,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.proxmark.pocket.terminal.TerminalMacro
+import dev.proxmark.pocket.terminal.TerminalMacroStore
+import dev.proxmark.pocket.ui.Confirm
+import dev.proxmark.pocket.ui.Note
 import dev.proxmark.pocket.terminal.followOutput
 import dev.proxmark.pocket.terminal.rememberTerminalUriHandler
 import kotlinx.coroutines.launch
@@ -64,7 +67,8 @@ internal fun TerminalConsole(
         if (q.isEmpty()) emptyList()
         else lines.indices.filter { idx -> lines[idx].styled.text.contains(q, ignoreCase = true) }
     }
-    LaunchedEffect(matchingIndices.size, findQuery) {
+    // only a new search moves the view; matches that arrive later must not drag it around
+    LaunchedEffect(findQuery, matchingIndices.isEmpty()) {
         if (matchingIndices.isNotEmpty()) {
             activeMatchCursor = activeMatchCursor.coerceIn(0, matchingIndices.lastIndex)
             listState.scrollToItem(matchingIndices[activeMatchCursor])
@@ -84,13 +88,31 @@ internal fun TerminalConsole(
         }
     }
     var followTail by remember { mutableStateOf(true) }
+    var seenRuns by remember { mutableIntStateOf(model.terminalRuns) }
     LaunchedEffect(listState.isScrollInProgress, atBottom) {
         if (listState.isScrollInProgress) {
             followTail = atBottom
         }
     }
-    LaunchedEffect(lines.size, lines.lastOrNull()?.raw, screenStart) {
+    // a new command, or an emptied console, is what the user wants to see now
+    LaunchedEffect(model.terminalRuns, model.busy, lines.isEmpty()) {
+        if (model.busy || lines.isEmpty() || model.terminalRuns > seenRuns) followTail = true
+        seenRuns = model.terminalRuns
+    }
+    // the last line's id, not the count, which stops changing once the console is full
+    LaunchedEffect(
+        lines.lastOrNull()?.id, lines.lastOrNull()?.raw, screenStart, followTail, findOpen,
+        model.terminalFontSizeSp, model.terminalWordWrap
+    ) {
         if (followTail && !findOpen) listState.followOutput(lines.size, screenStart)
+    }
+    // the keyboard and the parts around the console change how much of it shows
+    val latest by rememberUpdatedState(Triple(lines.size, screenStart, followTail && !findOpen))
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.layoutInfo.viewportSize }.collect {
+            val (count, start, follow) = latest
+            if (follow) listState.followOutput(count, start)
+        }
     }
 
     val extras = LocalPocketExtras.current
@@ -163,15 +185,22 @@ internal fun TerminalConsole(
                 tool("Clear", lines.isNotEmpty() && !model.busy, onClick = model::clearOutput)
                 tool(if (findOpen) "Close Find" else "Find", lines.isNotEmpty()) {
                     findOpen = !findOpen
-                    if (!findOpen) findQuery = ""
+                    if (!findOpen) {
+                        findQuery = ""
+                        followTail = true
+                    }
                 }
-                tool(if (model.terminalWordWrap) "Wrap" else "Wide") {
-                    model.terminalWordWrap = !model.terminalWordWrap
-                }
+                tool(if (model.terminalWordWrap) "Wrap ✓" else "Wrap", onClick = model::toggleTerminalWrap)
                 tool("A−", model.terminalFontSizeSp > 10, "Smaller text", model::decreaseTerminalFont)
                 tool("A+", model.terminalFontSizeSp < 18, "Larger text", model::increaseTerminalFont)
                 tool(if (savedToast) "Saved log" else "Save log", lines.isNotEmpty()) {
-                    if (model.saveTranscriptToVault() != null) savedToast = true
+                    val file = model.saveTranscriptToVault()
+                    if (file != null) {
+                        savedToast = true
+                        model.notice = Notice("Saved as logs/${file.name} in Dumps and keys.", null) {}
+                    } else {
+                        model.error = "The log could not be saved. Free some storage and try again."
+                    }
                 }
             }
             }
@@ -240,7 +269,7 @@ internal fun TerminalConsole(
                     SelectionContainer(Modifier.fillMaxSize()) {
                         if (lines.isEmpty()) {
                             Text(
-                                "Ready. Run any RRG/Iceman command below (type `help` or tap a chip).\n" +
+                                "Ready. Run any RRG/Iceman command below (try `help`) or tap a suggestion.\n" +
                                     "Offline tools, Lua scripts, Wiegand, trace and dump analyzers work without hardware.",
                                 Modifier
                                     .fillMaxSize()
@@ -324,6 +353,8 @@ internal fun CommandMacrosSheet(
 ) {
     var label by remember { mutableStateOf("") }
     var command by remember(initialCommand) { mutableStateOf(initialCommand) }
+    var deleting by remember { mutableStateOf<TerminalMacro?>(null) }
+    val full = macros.size >= TerminalMacroStore.LIMIT
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -373,9 +404,10 @@ internal fun CommandMacrosSheet(
                             label = ""
                             command = ""
                         },
-                        enabled = label.isNotBlank() && command.isNotBlank(),
+                        enabled = !full && label.isNotBlank() && command.isNotBlank(),
                         modifier = Modifier.align(Alignment.End)
                     ) { Text("Save Macro") }
+                    if (full) Note("${TerminalMacroStore.LIMIT} macros is the most. Delete one to save another.")
                 }
             }
 
@@ -405,11 +437,20 @@ internal fun CommandMacrosSheet(
                         IconButton(onClick = { onLoad(macro.command) }) {
                             Symbol(R.drawable.ic_commands, "Load into input", tint = colorScheme.onSurfaceVariant)
                         }
-                        IconButton(onClick = { onDelete(macro.id) }) {
+                        IconButton(onClick = { deleting = macro }) {
                             Symbol(R.drawable.ic_delete_outline, "Delete macro", tint = colorScheme.onSurfaceVariant)
                         }
                     }
                 }
+            }
+        }
+        deleting?.let { macro ->
+            Confirm(
+                "Delete macro?", "${macro.label}: ${macro.command}",
+                confirm = "Delete", dismiss = "Cancel", danger = true, onDismiss = { deleting = null }
+            ) {
+                deleting = null
+                onDelete(macro.id)
             }
         }
     }

@@ -207,7 +207,9 @@ internal class UsbBulkInputStream(
     private val nanoClock: () -> Long = System::nanoTime,
     private val sleepMs: (Long) -> Unit = { Thread.sleep(it) }
 ) : InputStream() {
-    private val packetBuf = ByteArray(maxOf(packetBufferSize, 4096))
+    // One packet for each transfer. usbfs throws away what a transfer had received when it times
+    // out, so a longer request loses the start of a reply whenever the reader pauses inside it.
+    private val packetBuf = ByteArray(packetBufferSize.coerceAtLeast(1))
     private var pos = 0
     private var limit = 0
     private var consecutiveImmediateErrors = 0

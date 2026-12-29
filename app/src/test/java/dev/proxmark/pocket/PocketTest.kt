@@ -605,9 +605,9 @@ class PocketTest {
 
         // 2. Terminal: test Wrap/Wide toggle, Live RF Tune Meter (`lf tune`), and Waveform Plot (`lf read`)
         tap("Terminal")
+        ui.onNodeWithText("Wrap ✓").assertIsDisplayed().performClick()
         ui.onNodeWithText("Wrap").assertIsDisplayed().performClick()
-        ui.onNodeWithText("Wide").assertIsDisplayed().performClick()
-        ui.onNodeWithText("Wrap").assertIsDisplayed()
+        ui.onNodeWithText("Wrap ✓").assertIsDisplayed()
 
         ui.onNodeWithText("lf tune").performScrollTo().performClick()
         ui.waitUntil(5000) {

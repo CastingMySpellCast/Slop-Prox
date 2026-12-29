@@ -123,6 +123,10 @@ object VaultActions {
     fun blockedReason(vault: VaultFile): String? = unsendableReason(vault.file, vault.identity.kind) ?: when {
         ClientFormat.of(vault.file) == ClientFormat.MCT && vault.unknown.isNotEmpty() ->
             "The client cannot read an MCT file with unread (--) blocks. Open it and save it as JSON first."
+        // it zeroes from the first ?? to the end of the line, which makes a sector trailer unusable
+        ClientFormat.of(vault.file) == ClientFormat.NFC && vault.unknown.isNotEmpty() ->
+            "The client would take the unread (??) parts of this Flipper file as 00, keys and access bits " +
+                "included. Open it and save it as JSON first."
         else -> null
     }
 
@@ -514,11 +518,31 @@ object VaultActions {
     fun usableKeyFiles(keyFiles: List<File>, sectors: Int): List<File> =
         keyFiles.filter { it.length() >= sectors * 12L && it.length() % 12L == 0L && unsendableReason(it, DumpKind.MIFARE_KEY_FILE) == null }
 
-    /** The key file that was written alongside [dump]: its name carries the same card UID. */
-    fun matchingKeyFile(dump: File, keyFiles: List<File>): File? {
+    /** The key files written for the card of [dump], newest first: their names carry the same UID. */
+    private fun keyFilesOfCard(dump: File, keyFiles: List<File>): List<File> {
         val uid = Regex("""(?i)-([0-9A-F]{8}|[0-9A-F]{14}|[0-9A-F]{20})(?=[-._])""").find(dump.name)?.groupValues?.get(1)
-            ?: return null
-        return keyFiles.firstOrNull { it.name.contains(uid, ignoreCase = true) }
+            ?: return emptyList()
+        return keyFiles.filter { it.name.contains(uid, ignoreCase = true) }
+    }
+
+    /**
+     * The newest key file of this card whose keys are the dump's own. Without `--ka` the key file's keys are
+     * written into the trailers, so one with other keys would undo a change made to the dump.
+     */
+    private fun matchingKeyFile(vault: VaultFile, keyFiles: List<File>): File? {
+        val bytes = vault.cardBytes ?: return null
+        val dump = keyFileFromDump(bytes, vault.unknown) ?: return null
+        // which of the table's bytes the dump really holds
+        val read = keyFileFromDump(ByteArray(bytes.size) { 1 }, vault.unknown) ?: return null
+        val sectors = dump.size / 12
+        return keyFilesOfCard(vault.file, keyFiles).firstOrNull { file ->
+            val table = runCatching { file.readBytes() }.getOrNull() ?: return@firstOrNull false
+            val stored = table.size / 12
+            (0 until minOf(sectors, stored) * 6).all { i ->
+                (read[i] != 1.toByte() || table[i] == dump[i]) &&
+                    (read[sectors * 6 + i] != 1.toByte() || table[stored * 6 + i] == dump[sectors * 6 + i])
+            }
+        }
     }
 
     private fun mifareClassic(vault: VaultFile, path: String): List<VaultAction> {
@@ -526,7 +550,7 @@ object VaultActions {
         val flag = mifareSizeFlag(size) ?: return listOf(view("hf mf view -f $path"))
         val sectors = sectorCount(size!!)
         val keys = usableKeyFiles(vault.keyFiles, if (size == 1152) 16 else sectors)
-        val match = matchingKeyFile(vault.file, keys)
+        val match = matchingKeyFile(vault, keys)
         val keyOptions = buildList {
             add(KEYS_FROM_DUMP to "Keys from this dump")
             keys.forEach { add(it.absolutePath to it.name) }
@@ -557,7 +581,8 @@ object VaultActions {
                         KEYS_FROM_DUMP -> {
                             val bytes = keyFileFromDump(dumpBytes ?: return@VaultAction null, vault.unknown)
                                 ?: return@VaultAction null
-                            "-k " + quote(newFile("${vault.file.nameWithoutExtension}-key.bin", bytes).absolutePath)
+                            val name = vault.file.nameWithoutExtension.removeSuffix("-dump") + "-restore-key.bin"
+                            "-k " + quote(newFile(name, bytes).absolutePath)
                         }
                         else -> "-k " + quote(choice)
                     }

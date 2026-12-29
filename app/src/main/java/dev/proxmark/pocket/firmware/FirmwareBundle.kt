@@ -10,7 +10,13 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
 
-data class StandaloneMode(val name: String, val description: String, val file: String = "$name.elf")
+data class StandaloneMode(
+    val name: String,
+    val description: String,
+    val file: String = "$name.elf",
+    /** What the build says to check before using this mode, such as the antenna it needs. */
+    val warning: String? = null
+)
 
 /** A standalone mode the build left out of a platform, and why. */
 data class UnavailableMode(val name: String, val reason: String)
@@ -34,7 +40,9 @@ data class FirmwarePlatform(
     val files: Map<FirmwareImage, String> = emptyMap(),
     val standaloneArchive: String = "standalone.tar.xz",
     /** What the build says to check before flashing this platform, such as an untested port. */
-    val warning: String? = null
+    val warning: String? = null,
+    /** The mode the regular full image has built in, or null for none. */
+    val defaultStandalone: String? = null
 ) {
     val isPm5: Boolean get() = if (chip != null) chip == ElfImage.Chip.AT32 else id.startsWith("pm5")
     val isRdv4: Boolean get() = rdv4 ?: id.startsWith("rdv4")
@@ -76,7 +84,8 @@ data class FirmwareManifest(val version: String, val platforms: List<FirmwarePla
                 StandaloneMode(
                     name,
                     details?.string("description").orEmpty(),
-                    details?.segment("file") ?: "$name.elf"
+                    details?.segment("file") ?: "$name.elf",
+                    details?.string("warning")?.ifBlank { null }
                 )
             }
             val unavailable = entry.optJSONArray("standalone_unavailable").objects().mapNotNull { mode ->
@@ -99,7 +108,13 @@ data class FirmwareManifest(val version: String, val platforms: List<FirmwarePla
                 bluetooth = entry.flag("bluetooth"),
                 files = files,
                 standaloneArchive = entry.segment("standalone_archive") ?: "standalone.tar.xz",
-                warning = entry.string("warning").ifBlank { null }
+                warning = entry.string("warning").ifBlank { null },
+                // older manifests say nothing: the 256K builds have no mode, the others this one
+                defaultStandalone = if (entry.has("default_standalone")) {
+                    entry.string("default_standalone").ifBlank { null }
+                } else {
+                    "LF_SAMYRUN".takeUnless { id.endsWith("256") }
+                }
             )
         }
 

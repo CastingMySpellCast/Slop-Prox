@@ -205,8 +205,18 @@ class TagWalletStore(private val prefs: SharedPreferences) {
             magicType = MagicCardType.entries.firstOrNull { it.name == obj.optString("magicType") },
             passwordLocked = obj.optBoolean("passwordLocked"),
             t55xxPassword = obj.optString("t55xxPassword").takeIf { it.isNotEmpty() }
-        )
+        ).let(::repaired)
     }.getOrNull()
+
+    /** Earlier versions saved Jablotron commands that write another credential; they are rebuilt from the frame. */
+    private fun repaired(tag: SavedTag): SavedTag {
+        if (tag.family != TagFamily.JABLOTRON) return tag
+        val data = tag.rawHex?.let(TagParser::jablotronData)
+        return tag.copy(
+            cloneCommand = data?.let { "lf jablotron clone --cn $it" },
+            simCommand = data?.let { "lf jablotron sim --cn $it" }
+        )
+    }
 
     companion object {
         private const val KEY_WALLET = "saved_tag_wallet"

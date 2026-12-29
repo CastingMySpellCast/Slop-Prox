@@ -91,12 +91,12 @@ class TagParserNewLfFamiliesTest {
     }
 
     @Test fun jablotron() {
-        val tag = TagParser.parseTag("[+] Jablotron - Card: 1b669, Raw: 00011b6699887766")
+        val tag = TagParser.parseTag("[+] Jablotron - Card: 1b669, Raw: FFFF00001122335C")
         assertNotNull(tag)
         assertEquals(TagFamily.JABLOTRON, tag!!.family)
         assertEquals("01B669", tag.uidOrId)
-        assertEquals("lf jablotron clone --cn 01B669", tag.cloneCommand)
-        assertEquals("lf jablotron sim --cn 01B669", tag.simCommand)
+        assertEquals("lf jablotron clone --cn 0000112233", tag.cloneCommand)
+        assertEquals("lf jablotron sim --cn 0000112233", tag.simCommand)
     }
 
     @Test fun keriScrambledMs() {
