@@ -8,13 +8,16 @@ import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.proxmark.pocket.tools.CardVault
 import dev.proxmark.pocket.tools.NextStepAction
+import dev.proxmark.pocket.tools.VaultActions
 
 /** A command that writes, erases or can damage a tag, waiting for the person to agree to it. */
 internal data class PendingWrite(
@@ -65,6 +68,10 @@ internal fun ConfirmWriteDialog(
                     }
                 }
                 pending.guidedStep?.let(::consequence)?.let { Text(it, style = typography.bodyMedium) }
+                val gaps = remember(pending.command) {
+                    pending.guidedStep?.let { dumpWarnings(it, model) }.orEmpty()
+                }
+                gaps.forEach { Text(it, style = typography.bodyMedium, color = colorScheme.error) }
                 Text(
                     pending.warning ?: "This command writes or erases tag/device memory:",
                     style = typography.bodySmall,
@@ -112,4 +119,18 @@ private fun consequence(step: NextStepAction): String? = when {
     step.swapsCard -> "Whatever card is on the antenna is overwritten, and this cannot be undone. " +
         "Take the original away first, so that only the blank is there."
     else -> "What the card on the antenna holds is overwritten. This cannot be undone."
+}
+
+/** What the vault would say about the dump [step] writes: unread parts, or a block 0 that can brick. */
+private fun dumpWarnings(step: NextStepAction, model: PocketModel): List<String> {
+    if (!step.isDestructive) return emptyList()
+    val match = Regex("""\s-f\s+(?:"([^"]+)"|(\S+))""").find(step.command) ?: return emptyList()
+    val file = model.vaultPath(match.groupValues[1].ifEmpty { match.groupValues[2] })
+    if (!file.isFile) return emptyList()
+    val words = step.command.split(' ')
+    return runCatching {
+        val vault = CardVault(file.absoluteFile.parentFile!!).open(file).vaultFile
+        VaultActions.forFile(vault).firstOrNull { it.writesCard && it.id in words }
+            ?.let { action -> VaultActions.warnings(vault, action).filter { it != action.caution } }
+    }.getOrNull().orEmpty()
 }

@@ -9,6 +9,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelProvider
 import dev.proxmark.pocket.nativebridge.Pm3Resources
 import dev.proxmark.pocket.nfc.PhoneNfcTask
+import dev.proxmark.pocket.tools.DumpGaps
 import dev.proxmark.pocket.tools.HfDumpArtifact
 import dev.proxmark.pocket.tools.KnownVaultCard
 import dev.proxmark.pocket.tools.MagicCardType
@@ -86,6 +87,19 @@ class CardSafetyUiTest {
     @Test fun aPhoneWriteOnHomeIsAskedOnce() = phoneWriteGoesToItsSheet(field = false)
 
     @Test fun aPhoneWriteInFieldModeIsAskedOnce() = phoneWriteGoesToItsSheet(field = true)
+
+    @Test fun aGuidedWriteOfAPartialReadSaysWhatWasNeverRead() {
+        usbReader()
+        val dump = dumpFile("hf-mf-04A1B2C3-dump.bin")
+        // as cmdhfmf.c reports a partial read; the file itself holds stand-ins there
+        DumpGaps.record(
+            "[-] Sector  1... no working key\n[+] Saved 1024 bytes to binary file `${dump.absolutePath}`\n"
+        )
+        dumpFile("hf-mf-04A1B2C3-key.bin")
+        load(card("04A1B2C3").copy(keyFile = "hf-mf-04A1B2C3-key.bin"))
+        ui.onNodeWithText("Restore to Gen2 / CUID Blank").performScrollTo().performClick()
+        ui.onNodeWithText("were never read (blocks 4, 5, 6, 7)", substring = true).assertExists()
+    }
 
     @Test fun fieldModeNamesAWriteThatKeepsTheCardInPlace() {
         usbReader()
