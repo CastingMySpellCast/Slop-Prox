@@ -291,8 +291,9 @@ fun WaveformPlotCard(
         contentColor = Color(0xFFFFF8F4)
     ) {
         Column(Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
+            // the buttons have their own line: beside the title they leave it no room on a small phone
+            Column {
+                Column {
                     Text(
                         "Captured signal",
                         style = typography.titleSmall,
@@ -308,30 +309,32 @@ fun WaveformPlotCard(
                         color = Color(0xFFB5A9A1)
                     )
                 }
-                if (onSaveWave != null && total > 0) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    if (onSaveWave != null && total > 0) {
+                        TextButton(
+                            onClick = onSaveWave,
+                            colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF69DB7C)),
+                            contentPadding = PaddingValues(horizontal = 6.dp)
+                        ) { Text("Save .pm3", fontSize = 11.sp) }
+                    }
+                    if (onOpenPlot != null && total > 0) {
+                        TextButton(
+                            onClick = onOpenPlot,
+                            colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF69DB7C)),
+                            contentPadding = PaddingValues(horizontal = 6.dp)
+                        ) { Text("Full plot", fontSize = 11.sp) }
+                    }
                     TextButton(
-                        onClick = onSaveWave,
-                        colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF69DB7C)),
+                        onClick = onRefresh,
+                        colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFFB693)),
                         contentPadding = PaddingValues(horizontal = 6.dp)
-                    ) { Text("Save .pm3", fontSize = 11.sp) }
-                }
-                if (onOpenPlot != null && total > 0) {
+                    ) { Text("Reload", fontSize = 11.sp) }
                     TextButton(
-                        onClick = onOpenPlot,
-                        colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF69DB7C)),
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFFB693)),
                         contentPadding = PaddingValues(horizontal = 6.dp)
-                    ) { Text("Full plot", fontSize = 11.sp) }
+                    ) { Text("Close", fontSize = 11.sp) }
                 }
-                TextButton(
-                    onClick = onRefresh,
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFFB693)),
-                    contentPadding = PaddingValues(horizontal = 6.dp)
-                ) { Text("Reload", fontSize = 11.sp) }
-                TextButton(
-                    onClick = onDismiss,
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFFB693)),
-                    contentPadding = PaddingValues(horizontal = 6.dp)
-                ) { Text("Close", fontSize = 11.sp) }
             }
 
             // A/B Cursor measurement readout bar
