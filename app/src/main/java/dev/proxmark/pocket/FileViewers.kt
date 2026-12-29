@@ -2,6 +2,8 @@ package dev.proxmark.pocket
 
 import android.content.Intent
 import android.net.Uri
+import android.view.View
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -133,7 +135,7 @@ internal fun ProducedFileViewerSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
             Text(file.name, fontFamily = FontFamily.Monospace, style = typography.titleLarge)
             Text(
                 formatBytes(file.length()),
@@ -183,7 +185,7 @@ private fun MonospaceTextView(text: String) {
  * Shows an HTML or SVG file. The workspace also holds imported files, so the page may not run
  * scripts, load anything from the network or go anywhere else.
  */
-internal fun WebView.showWorkspaceFile(file: File) {
+internal fun WebView.showWorkspaceFile(file: File, onRendererGone: () -> Unit = {}) {
     val page = Uri.fromFile(file).toString()
     settings.apply {
         allowFileAccess = true
@@ -195,18 +197,40 @@ internal fun WebView.showWorkspaceFile(file: File) {
         // only jumps within the page: a link or redirect would leave the app for a browser
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
             request.url.toString().substringBefore('#') != page
+
+        // a file too big for the renderer must not end the app, and the reader session with it
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            onRendererGone()
+            return true
+        }
     }
     loadUrl(page)
 }
 
 @Composable
 private fun HtmlFileView(file: File) {
+    var unavailable by remember(file) { mutableStateOf(false) }
     Surface(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(420.dp)) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx -> WebView(ctx) },
-            update = { webView -> webView.showWorkspaceFile(file) }
-        )
+        if (unavailable) {
+            Box(contentAlignment = Alignment.Center) {
+                Text("This page can't be shown here. Try Open With.", color = colorScheme.onSurfaceVariant)
+            }
+        } else {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    // WebView() throws while Android System WebView is disabled or being updated
+                    try {
+                        WebView(ctx)
+                    } catch (_: RuntimeException) {
+                        unavailable = true
+                        View(ctx)
+                    }
+                },
+                update = { view -> (view as? WebView)?.showWorkspaceFile(file) { unavailable = true } },
+                onRelease = { (it as? WebView)?.destroy() }
+            )
+        }
     }
 }
 

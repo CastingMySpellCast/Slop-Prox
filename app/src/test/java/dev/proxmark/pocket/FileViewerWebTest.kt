@@ -2,6 +2,7 @@ package dev.proxmark.pocket
 
 import android.app.Application
 import android.net.Uri
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import java.io.File
@@ -39,5 +40,19 @@ class FileViewerWebTest {
         assertTrue(follows("$page#sector-3"))
         assertFalse(follows("https://example.com/track"))
         assertFalse(follows("file:///data/other.html"))
+    }
+
+    @Test fun aPageThatEndsTheRendererDoesNotEndTheApp() {
+        val web = WebView(RuntimeEnvironment.getApplication())
+        var gone = false
+        web.showWorkspaceFile(File("/data/huge.svg")) { gone = true }
+
+        val handled = web.webViewClient.onRenderProcessGone(web, object : RenderProcessGoneDetail() {
+            override fun didCrash() = false
+            override fun rendererPriorityAtExit() = 0
+        })
+
+        assertTrue(handled)
+        assertTrue(gone)
     }
 }

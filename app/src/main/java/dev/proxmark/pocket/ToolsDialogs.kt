@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import dev.proxmark.pocket.ui.CheckRow
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -58,14 +59,8 @@ internal fun FirmwareFlashCard(
             Spacer(Modifier.height(8.dp))
             // Each box stays with its label; the second pair moves down when there isn't room.
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = unlockBootloader, onCheckedChange = onUnlockChanged)
-                    Text("Unlock bootloader (-b)", style = typography.bodySmall)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = forceFlash, onCheckedChange = onForceChanged)
-                    Text("Force", style = typography.bodySmall)
-                }
+                CheckRow("Unlock bootloader (-b)", unlockBootloader, onUnlockChanged)
+                CheckRow("Force", forceFlash, onForceChanged)
             }
             Spacer(Modifier.height(6.dp))
             Button(
@@ -165,18 +160,9 @@ internal fun ToolParamDialog(
             tool.params.forEach { param ->
                 when {
                     param.isFlagOnly -> {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(
-                                checked = values[param.id] == "true",
-                                onCheckedChange = {
-                                    values = values + (param.id to if (it) "true" else "false")
-                                }
-                            )
-                            Text("${param.label} (${param.flag})", style = typography.bodyMedium)
-                        }
+                        CheckRow("${param.label} (${param.flag})", values[param.id] == "true", {
+                            values = values + (param.id to if (it) "true" else "false")
+                        }, Modifier.fillMaxWidth())
                     }
                     param.choices.isNotEmpty() -> {
                         Text(param.label, style = typography.labelLarge, modifier = Modifier.padding(top = 6.dp))

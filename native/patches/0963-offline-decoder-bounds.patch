@@ -1,0 +1,89 @@
+diff --git a/client/src/cmdlfindala.c b/client/src/cmdlfindala.c
+index 0726e51..e503e00 100644
+--- a/client/src/cmdlfindala.c
++++ b/client/src/cmdlfindala.c
+@@ -473,12 +473,12 @@ static int CmdIndalaDemodAlt(const char *Cmd) {
+ 
+     // PrintAndLogEx(NORMAL, "Expecting a bit less than %d raw bits", g_GraphTraceLen / 32);
+     // loop through raw signal - since we know it is psk1 rf/32 fc/2 skip every other value (+=2)
+-    for (i = 0; i < datasize - 1; i += 2) {
++    for (i = 0; i + 1 < datasize; i += 2) {
+         count += 1;
+         if ((data[i] > data[i + 1]) && (state != 1)) {
+             // appears redundant - marshmellow
+             if (state == 0) {
+-                for (j = 0; j <  count - 8; j += 16) {
++                for (j = 0; j <  count - 8 && rawbit < (int)sizeof(rawbits); j += 16) {
+                     rawbits[rawbit++] = 0;
+                 }
+                 if ((abs(count - j)) > worst) {
+@@ -491,7 +491,7 @@ static int CmdIndalaDemodAlt(const char *Cmd) {
+         } else if ((data[i] < data[i + 1]) && (state != 0)) {
+             //appears redundant
+             if (state == 1) {
+-                for (j = 0; j <  count - 8; j += 16) {
++                for (j = 0; j <  count - 8 && rawbit < (int)sizeof(rawbits); j += 16) {
+                     rawbits[rawbit++] = 1;
+                 }
+                 if ((abs(count - j)) > worst) {
+diff --git a/client/src/loclass/elite_crack.c b/client/src/loclass/elite_crack.c
+index 9b95835..e11737f 100644
+--- a/client/src/loclass/elite_crack.c
++++ b/client/src/loclass/elite_crack.c
+@@ -231,11 +231,7 @@ int bruteforceItem(loclass_dumpdata_t item, uint16_t keytable[]) {
+             continue;
+         }
+ 
+-        bytes_to_recover[numbytes_to_recover++] = key_index[i];
+-
+-        keytable[key_index[i]] |= LOCLASS_BEING_CRACKED;
+-
+-        if (numbytes_to_recover > 3) {
++        if (numbytes_to_recover == sizeof(bytes_to_recover)) {
+             PrintAndLogEx(FAILED, "The CSN requires > 3 byte bruteforce, not supported");
+             PrintAndLogEx(INFO, "CSN..... %s", sprint_hex_inrow(item.csn, 8));
+             PrintAndLogEx(INFO, "HASH1... %s", sprint_hex_inrow(key_index, 8));
+@@ -246,6 +242,9 @@ int bruteforceItem(loclass_dumpdata_t item, uint16_t keytable[]) {
+             keytable[bytes_to_recover[2]]  &= ~LOCLASS_BEING_CRACKED;
+             return PM3_ESOFT;
+         }
++
++        bytes_to_recover[numbytes_to_recover++] = key_index[i];
++        keytable[key_index[i]] |= LOCLASS_BEING_CRACKED;
+     }
+ 
+     if (numbytes_to_recover == 0) {
+@@ -549,7 +548,8 @@ int bruteforceDump(uint8_t dump[], size_t dumpsize, uint16_t keytable[]) {
+     int res = 0;
+ 
+     uint64_t t1 = msclock();
+-    for (uint16_t i = 0 ; i * itemsize < dumpsize ; i++) {
++    // whole records only: a cut file ends with part of one
++    for (size_t i = 0 ; (i + 1) * itemsize <= dumpsize ; i++) {
+ 
+         memcpy(attack, dump + i * itemsize, itemsize);
+ 
+diff --git a/common/lfdemod.c b/common/lfdemod.c
+index 6e974b3..a35a889 100644
+--- a/common/lfdemod.c
++++ b/common/lfdemod.c
+@@ -1209,7 +1209,8 @@ int DetectPSKClock(uint8_t *dest, size_t size, int clock, size_t *firstPhaseShif
+ // detects the bit clock for FSK given the high and low Field Clocks
+ uint8_t detectFSKClk(const uint8_t *bits, size_t size, uint8_t fcHigh, uint8_t fcLow, int *firstClockEdge) {
+ 
+-    if (size == 0)
++    // the loops below stop 20 samples before the end
++    if (size < 20)
+         return 0;
+ 
+     uint8_t clk[] = {8, 16, 32, 40, 50, 64, 100, 128, 0};
+@@ -1345,6 +1346,9 @@ static bool findST(int *stStopLoc, int *stStartIdx,
+ // attempt to identify a Sequence Terminator in ASK modulated raw wave
+ bool DetectST(uint8_t *buffer, size_t *size, int *foundclock, size_t *ststart, size_t *stend) {
+     size_t bufsize = *size;
++    // too short for one wave, and the arrays below would have no size
++    if (bufsize < LOWEST_DEFAULT_CLOCK)
++        return false;
+     //need to loop through all samples and identify our clock, look for the ST pattern
+     int clk = 0;
+     int tol = 0;

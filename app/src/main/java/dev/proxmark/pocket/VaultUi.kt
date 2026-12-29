@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,6 +61,8 @@ internal fun LazyListScope.vaultSectionItems(
     }
 
     item(key = "vault_tabs", contentType = "vault_tabs") {
+        // capped, or "Dictionaries" breaks mid-word in half of a narrow phone
+        CappedTextScale(1.3f) {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
             VaultTab.entries.forEachIndexed { idx, tab ->
                 SegmentedButton(
@@ -68,9 +71,10 @@ internal fun LazyListScope.vaultSectionItems(
                     shape = SegmentedButtonDefaults.itemShape(idx, VaultTab.entries.size),
                     icon = {}
                 ) {
-                    Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(tab.label, textAlign = TextAlign.Center)
                 }
             }
+        }
         }
     }
 
@@ -92,7 +96,7 @@ internal fun LazyListScope.vaultSectionItems(
                     Modifier.weight(1f),
                     fontFamily = FontFamily.Monospace,
                     style = typography.labelLarge,
-                    maxLines = 1,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
                 FilledTonalButton(onClick = pickImportFile) {
@@ -346,7 +350,7 @@ internal fun KeyDictionaryEditorSheet(
     ) {
         Column(
             Modifier
-                .fillMaxWidth()
+                .fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -453,8 +457,7 @@ internal fun KeyDictionaryEditorSheet(
                                     onClick = {
                                         onRemoveKey(key)
                                         reloadNonce++
-                                    },
-                                    modifier = Modifier.size(30.dp)
+                                    }
                                 ) {
                                     Symbol(
                                         R.drawable.ic_delete_outline,

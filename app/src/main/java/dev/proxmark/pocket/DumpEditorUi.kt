@@ -1,5 +1,6 @@
 package dev.proxmark.pocket
 
+import dev.proxmark.pocket.ui.CheckRow
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -52,7 +53,7 @@ internal class InspectorEdits {
     var dirty by mutableStateOf(false)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun WorkspaceInspectorSheet(
     entry: WorkspaceEntry,
@@ -211,6 +212,8 @@ internal fun WorkspaceInspectorSheet(
             // this one shares a name with something in the workspace root (searchFinalFile tries
             // the current directory before luascripts/cmdscripts).
             val scriptRunPath = entry.file.absolutePath
+            // the same names the client actions below refuse: a ";" in one would start a second command
+            val nameable = VaultActions.unsendableReason(entry.file, DumpKind.UNKNOWN) == null
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -237,9 +240,7 @@ internal fun WorkspaceInspectorSheet(
                         label = { Text("Sync keys → .dic") }
                     )
                 }
-                // a name the client would split into two commands is not sent to it
-                val sendable = VaultActions.unsendableReason(entry.file, DumpKind.UNKNOWN) == null
-                if (!edited && sendable && ext in listOf("bin", "eml", "json", "mfd")) {
+                if (!edited && nameable && ext in listOf("bin", "eml", "json", "mfd")) {
                     AssistChip(
                         onClick = { onRunCommand("hf mf view -f $safePath") },
                         label = { Text("hf mf view") }
@@ -249,15 +250,13 @@ internal fun WorkspaceInspectorSheet(
                         label = { Text("nfc decode") }
                     )
                 }
-                if (!edited && sendable && ext == "trace") {
+                if (!edited && nameable && ext == "trace") {
                     AssistChip(
                         onClick = { onRunCommand("trace load -f $safePath") },
                         label = { Text("trace load") }
                     )
                 }
-                if (!edited && (ext == "lua" || ext == "cmd") &&
-                    VaultActions.unsendableReason(entry.file, DumpKind.SCRIPT) == null
-                ) {
+                if (!edited && nameable && (ext == "lua" || ext == "cmd") && scriptRunPath.none { it.isWhitespace() }) {
                     AssistChip(
                         onClick = { onRunCommand("script run $scriptRunPath") },
                         label = { Text("script run") }
@@ -504,9 +503,10 @@ internal fun WorkspaceInspectorSheet(
             }
 
             Spacer(Modifier.height(14.dp))
-            Row(
+            // wraps, or large text pushes the last button off the sheet
+            FlowRow(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
             ) {
                 TextButton(onClick = { confirmDelete = true }) {
                     Text("Delete", color = colorScheme.error)
@@ -903,10 +903,7 @@ private fun MifareDumpEditor(
 private fun IrreversibleNotice(warnings: List<String>, accepted: Boolean, onAccept: (Boolean) -> Unit) {
     if (warnings.isEmpty()) return
     warnings.forEach { Text(it, style = typography.labelSmall, color = colorScheme.error) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked = accepted, onCheckedChange = onAccept)
-        Text("I understand", style = typography.labelMedium)
-    }
+    CheckRow("I understand", accepted, onAccept)
 }
 
 @Composable
