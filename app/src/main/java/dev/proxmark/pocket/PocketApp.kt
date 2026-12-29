@@ -46,15 +46,22 @@ fun PocketApp(app: AppScope) {
     var stopping by remember(model.progress != null) { mutableStateOf(false) }
     // Back asks before leaving a running command: a diagnostic, the terminal, or a page that can't be opened
     // meanwhile (the command was started there). From a page that was only visited it just goes back.
+    // Stop does nothing while firmware is being written, so it is not offered then
+    val askStop = {
+        val firmware = model.controller.firmware
+        if (model.flashing && !firmware.oneShot && !firmware.waitingForEnter) {
+            model.actionFailed("Firmware is being written. Wait for it to finish.")
+        } else stopping = true
+    }
     val back = {
         val runsHere = model.test != null || !model.detail && (page == Page.COMMANDS || !page.whileBusy)
-        if (model.progress != null && runsHere) stopping = true else model.back()
+        if (model.progress != null && runsHere) askStop() else model.back()
     }
 
     // Field Mode's one-handed cockpit stands in for the pages, but not for a diagnostic, Settings or the guide.
     if (model.fieldMode && !model.detail && !page.besideCockpit) {
         BackHandler {
-            if (model.progress != null) stopping = true else model.setFieldMode(false)
+            if (model.progress != null) askStop() else model.setFieldMode(false)
         }
         Box {
             FieldModeScreen(
@@ -76,6 +83,8 @@ fun PocketApp(app: AppScope) {
             onOpenSavedFile = { saved -> model.openVaultFile(saved) }
         )
     }
+    // a reader that was waited for has arrived
+    LaunchedEffect(model.hardwareConnected) { if (model.hardwareConnected) model.dismissPicker() }
     if (model.picker != Picker.NONE) {
         DevicePicker(
             model = model,
@@ -125,18 +134,21 @@ fun PocketApp(app: AppScope) {
         Confirm("Update the firmware", warning.message, confirm = "Open Firmware", dismiss = "Later", onDismiss = close) {
             close()
             model.setFieldMode(false)
-            app.open(Page.FIRMWARE)
+            // straight to the firmware that comes with the app, not the page that asks for files
+            model.firmwareScreen = true
         }
     } else model.error?.let { message ->
         val close = { model.error = null }
         // a refused flash, for one, is reported with the reader still there
+        val unlinked = message == model.unlinkedError
         val title = when {
             model.connected -> "Not done"
             message == model.connectError -> "Couldn’t connect"
+            unlinked -> "Not done"
             else -> "Connection ended"
         }
         // the guide is for a reader that is gone, and cannot be opened over a host tool that runs on
-        if (!model.connected && model.canOpen(Page.GUIDE)) {
+        if (!model.connected && !unlinked && model.canOpen(Page.GUIDE)) {
             Confirm(title, message, confirm = "Pairing guide", dismiss = "Close", onDismiss = close) {
                 close()
                 model.setFieldMode(false)
@@ -222,14 +234,23 @@ private fun Shell(app: AppScope, pageStates: SaveableStateHolder, back: () -> Un
 @Composable
 private fun ConnectionChip(app: AppScope, cramped: Boolean) {
     val model = app.model
-    val connect = { if (!model.connected) app.connect() }
+    var disconnecting by remember { mutableStateOf(false) }
+    if (disconnecting) ConfirmDisconnect(model) { disconnecting = false }
+    val connect = {
+        if (!model.connected) app.connect()
+        // a firmware write cannot be disconnected
+        else if (!model.flashing) disconnecting = true
+    }
+    val waiting = model.listening != null
     val label = when {
-        model.connected -> model.transport.shortLabel
+        model.demo -> model.transport.shortLabel
+        model.connected -> model.linkLabel
+        waiting -> "Waiting"
         model.connecting -> "Connecting"
         else -> "Connect"
     }
     // Nothing can be connected while an offline command runs.
-    val usable = model.connected || !model.busy
+    val usable = model.connected || waiting || !model.busy
     val dimmed = Modifier.alpha(if (usable) 1f else .5f)
     if (cramped) IconButton(onClick = connect, modifier = dimmed, enabled = usable) {
         Symbol(if (model.connected) model.transport.icon else R.drawable.ic_link,

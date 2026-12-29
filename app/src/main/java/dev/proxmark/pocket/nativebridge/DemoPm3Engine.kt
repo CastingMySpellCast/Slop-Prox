@@ -145,7 +145,8 @@ class DemoPm3Engine : Pm3Engine {
                     "\u001B[32m[+]\u001B[0m Target: MIFARE Classic 1K (16 sectors)\n" +
                     "[+] Dictionary check: 32/32 keys found (FFFFFFFFFFFF)\n" +
                     "[+] Saved 192 bytes to binary file `hf-mf-04A1B2C3-key.bin`\n" +
-                    "\u001B[32m[+]\u001B[0m Saved 1024 bytes to binary file `hf-mf-04A1B2C3-dump.bin`\n"
+                    "\u001B[32m[+]\u001B[0m Saved 1024 bytes to binary file `hf-mf-04A1B2C3-dump.bin`\n" +
+                    "[=] Demo: the file names are samples, nothing was saved on this phone\n"
             lower.startsWith("mem info") ->
                 "\u001B[32m[+]\u001B[0m RDV4 Flash Memory Information (demo)\n" +
                     "[+]  JEDEC ID: EF 40 12 (Winbond W25Q20CL, 256 KiB)\n"
