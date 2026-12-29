@@ -1,6 +1,9 @@
 package dev.proxmark.pocket
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -48,6 +51,89 @@ class ToolsFindingsTest {
     private fun scrollTo(text: String) =
         ui.onNode(hasTestTag("tools_lazy_list")).performScrollToNode(hasText(text))
 
+    private fun vault(name: String, bytes: ByteArray) =
+        File(Pm3Resources.pm3Dir(RuntimeEnvironment.getApplication()), name).apply {
+            parentFile!!.mkdirs()
+            writeBytes(bytes)
+        }
+
+    private fun openTool(id: String, lastDump: String? = null, lastKey: String? = null, reader: Boolean = false) {
+        val tool = ToolCatalog.tools.first { it.id == id }
+        if (reader) ui.runOnIdle { model.startDemo() }
+        openCatalog(tool.category)
+        ui.waitUntil(10_000) { !model.busy }
+        ui.runOnIdle { model.controller.workflow = model.workflow.copy(lastDumpFile = lastDump, lastKeyFile = lastKey) }
+        ui.waitUntil(10_000) { runCatching { scrollTo(tool.title) }.isSuccess }
+        ui.onNodeWithText(tool.title).performClick()
+    }
+
+    private fun preview(text: String) = ui.onAllNodes(hasText(text, substring = true)).onFirst().assertExists()
+
+    private fun classicDumps() {
+        vault("hf-mf-AAAAAAAA-dump.bin", ByteArray(4096))
+        vault("hf-mf-AAAAAAAA-key.bin", ByteArray(480))
+        vault("hf-mf-BBBBBBBB-dump.bin", ByteArray(1024))
+        vault("hf-mf-BBBBBBBB-key.bin", ByteArray(192))
+    }
+
+    @Test fun restoreTakesTheSizeAndKeyFileOfThePickedDump() {
+        classicDumps()
+        openTool("hf_mf_restore", lastDump = "hf-mf-BBBBBBBB-dump.bin", lastKey = "hf-mf-BBBBBBBB-key.bin")
+        ui.waitUntil(10_000) { model.savedDumps.size >= 2 }
+        ui.onAllNodes(hasText("hf-mf-AAAAAAAA-dump.bin")).onLast().performScrollTo().performClick()
+        preview("hf mf restore --4k -f hf-mf-AAAAAAAA-dump.bin -k hf-mf-AAAAAAAA-key.bin")
+    }
+
+    @Test fun anNtagDumpIsNotOfferedToMifareRestore() {
+        classicDumps()
+        vault("hf-mfu-04010203040506-dump.bin", ByteArray(188))
+        openTool("hf_mf_restore")
+        ui.waitUntil(10_000) { model.savedDumps.size >= 3 }
+        ui.onAllNodes(hasText("hf-mf-AAAAAAAA-dump.bin")).onFirst().assertExists()
+        ui.onAllNodes(hasText("hf-mfu-04010203040506-dump.bin")).assertCountEquals(0)
+    }
+
+    @Test fun hidCloneNeedsACredential() {
+        openTool("lf_hid_clone", reader = true)
+        ui.onNodeWithText("Run").performScrollTo().assertIsNotEnabled()
+        ui.onNode(hasSetTextAction() and hasText("Facility code")).performScrollTo().performTextReplacement("101")
+        ui.onNodeWithText("Run").performScrollTo().assertIsNotEnabled()
+        ui.onNode(hasSetTextAction() and hasText("Card number")).performScrollTo().performTextReplacement("4242")
+        preview("lf hid clone -w H10301 --fc 101 --cn 4242")
+    }
+
+    @Test fun aShortPasswordIsNotRun() {
+        openTool("lf_t55xx_wipe_locked", reader = true)
+        ui.onNode(hasSetTextAction() and hasText("Password of the tag *")).performTextReplacement("1234")
+        preview("8 hex digits")
+        ui.onNodeWithText("Run").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test fun aReaderToolWithoutAReaderOffersToConnect() {
+        openTool("lf_em_clone")
+        ui.onNodeWithText("Connect reader").assertExists()
+        ui.onAllNodes(hasText("Run")).assertCountEquals(0)
+    }
+
+    @Test fun theAntennaTuneSaysToClearTheAntennasFirst() {
+        openTool("hw_tune")
+        ui.onNodeWithText("Placement: Move all cards, tags, and metal away from both antennas.").assertExists()
+    }
+
+    @Test fun aNewDumpDoesNotEmptyTheOpenSheet() {
+        openTool("wiegand_decode")
+        ui.onNode(hasSetTextAction() and hasText("Raw hex *")).performTextReplacement("2004CA2125")
+        ui.runOnIdle { model.controller.workflow = model.workflow.copy(lastDumpFile = "hf-mf-AAAAAAAA-dump.bin") }
+        preview("wiegand decode --raw 2004CA2125")
+    }
+
+    @Test fun ndefDecodeTakesPastedHexWithADumpAround() {
+        classicDumps()
+        openTool("nfc_decode", lastDump = "hf-mf-AAAAAAAA-dump.bin")
+        ui.onNode(hasSetTextAction() and hasText("Hex payload (optional)")).performTextReplacement("D101")
+        ui.onAllNodes(hasText("nfc decode -d D101")).onFirst().assertExists()
+    }
+
     @Test fun aScriptDoesNotRunWithoutAYes() {
         val script = File(Pm3Resources.pm3Dir(RuntimeEnvironment.getApplication()), "luascripts/wipe_all.lua")
         script.parentFile!!.mkdirs()
@@ -66,6 +152,7 @@ class ToolsFindingsTest {
     @Test fun cancellingAWriteKeepsWhatWasTyped() {
         val tool = ToolCategory.entries.flatMap { ToolCatalog.byCategory(it) }
             .first { it.destructive && it.params.any { p -> !p.isFlagOnly && p.choices.isEmpty() && p.fileKind == ParamFileKind.NONE } }
+        ui.runOnIdle { model.startDemo() }
         openCatalog(tool.category)
         scrollTo(tool.title)
         ui.onNodeWithText(tool.title).performClick()

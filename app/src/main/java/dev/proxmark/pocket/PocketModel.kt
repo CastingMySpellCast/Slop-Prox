@@ -351,6 +351,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     // Tools, Wallet, Scripts & Workspace Vault state
     var toolCategory by mutableStateOf(ToolCategory.HF)
     var toolSearch by mutableStateOf("")
+    /** A trace loaded from a file is in the client's buffer, so listing it must not fetch the reader's. */
+    var traceFromFile by mutableStateOf(false)
+        private set
     var showAllHardwareTools by mutableStateOf(false)
     var savedTags by mutableStateOf(walletStore.load())
         private set
@@ -750,6 +753,14 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Turns the open sheet to a file saved from it. */
+    fun previewSavedCopy(file: File) {
+        val entry = cardVault().entry(file)
+        previewWorkspaceEntry(
+            WorkspaceEntry(file.name, entry.relativePath, file, false, entry.sizeBytes, entry.lastModified)
+        )
+    }
+
     fun closePreview() {
         previewEdits = InspectorEdits()
         previewFile = null
@@ -766,9 +777,16 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Saves next to any file of the same name, never over it; the result carries the name used. */
-    fun saveModifiedDump(suggestedName: String, bytes: ByteArray, cloneCommand: String? = null): File? {
+    fun saveModifiedDump(
+        suggestedName: String,
+        bytes: ByteArray,
+        cloneCommand: String? = null,
+        beside: File? = null
+    ): File? {
         val safeName = CardVault.safeName(suggestedName, "edited_dump.bin")
-        val base = Pm3Resources.pm3Dir(getApplication())
+        // a copy of a file in a folder stays with it
+        val base = beside?.absoluteFile?.parentFile?.takeIf { cardVault().isInside(it) }
+            ?: Pm3Resources.pm3Dir(getApplication())
         val saved = runCatching { SafeFiles.writeNew(base, safeName, bytes) }.getOrNull()
         if (saved != null) {
             resourcesDirty = true
@@ -812,7 +830,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     fun syncKeysFromFileToDictionary(sourceFile: File, dictName: String = "custom_keys"): Int {
         val added = runCatching { cardVault().addKeysFrom(sourceFile, dictName) }
             .onFailure { vaultNotice = "Could not add the keys of ${sourceFile.name}: ${it.message}" }
-            .getOrDefault(0)
+            .getOrDefault(-1)
         resourcesDirty = true
         refreshResourcesState(force = true)
         return added
@@ -825,7 +843,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             .filter { it.isFile }
         var totalAdded = 0
         for (file in candidates) {
-            totalAdded += syncKeysFromFileToDictionary(file, dictName)
+            totalAdded += syncKeysFromFileToDictionary(file, dictName).coerceAtLeast(0)
         }
         return totalAdded
     }
@@ -914,7 +932,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         show(Page.HOME)
     }
 
-    private fun vaultPath(name: String): File =
+    internal fun vaultPath(name: String): File =
         File(name).takeIf { it.isAbsolute } ?: File(Pm3Resources.pm3Dir(getApplication()), name)
 
     fun deleteSavedTag(id: String) {
@@ -1449,6 +1467,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val lowerCmd = cmd.lowercase()
+        if (lowerCmd.startsWith("trace load")) traceFromFile = true
+        else if (lowerCmd.startsWith("hf ") || lowerCmd.startsWith("lf ")) traceFromFile = false
         consoleHistory.record(cmd)
         commandHistory = consoleHistory.entries
         terminalRuns++
