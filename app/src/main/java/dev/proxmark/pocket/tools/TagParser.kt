@@ -694,7 +694,7 @@ internal object TagParser {
             family = TagFamily.T55XX,
             frequency = TagFrequency.LF_125,
             title = "T55xx Not Read",
-            summaryBadge = "No tag in place, or password locked",
+            summaryBadge = "No answer: no tag, not a T5577, or password locked",
             uidOrId = T55XX_UNREAD,
             fields = listOfNotNull(
                 "Status" to "No modulation found: password locked, out of place, or not a T55xx",
@@ -1198,7 +1198,7 @@ internal object TagParser {
         "hf mf cload", "hf mf restore", "hf mf csetuid", "hf mf csetblk", "hf mf wrbl", "hf mf wrsc",
         "hf mf gload", "hf mf gsetblk", "hf mf gen3uid", "hf mf gen3blk", "hf mf gdmsetblk", "hf mf wipe",
         "hf mf cwipe", "hf mfu restore", "hf mfu wrbl", "hf mfu setuid", "hf mfu wipe",
-        "hf 15 restore", "hf 15 wrbl", "hf 15 csetuid", "hf iclass restore", "hf iclass wrbl",
+        "hf 15 restore", "hf legic restore", "hf 15 wrbl", "hf 15 csetuid", "hf iclass restore", "hf iclass wrbl",
         "lf t55xx wipe", "lf t55xx write", "lf t55xx restore",
         "lf em 4x05 write", "lf em 4x05 restore", "lf em 4x05 wipe", "lf em 4x50 wrbl",
         "lf hitag wrbl"

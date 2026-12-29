@@ -796,7 +796,12 @@ class SessionController(
             lastKeyFile = null,
             lastTraceProtocol = null,
             hasRawLfSamples = false,
-            lastWriteSucceeded = false
+            lastWriteSucceeded = false,
+            expected = null,
+            verify = null,
+            scanMissed = false,
+            otherCardUid = null,
+            ev1Dump = null
         )
         lastDumpIntel = null
         lastAutoHarvestCount = 0
@@ -1930,7 +1935,7 @@ class SessionController(
                         analyzeDumpFileAsync(f)
                         knownVaultCard = null
                     } else {
-                        lastDumpIntel = null
+                        if (workflow.lastHfDump == null) lastDumpIntel = null
                         checkKnownVaultUidAsync(workflow.detectedTag?.uidOrId, hasCurrentDump = false)
                     }
 

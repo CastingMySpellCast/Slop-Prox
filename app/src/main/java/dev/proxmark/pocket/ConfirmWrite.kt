@@ -67,7 +67,7 @@ internal fun ConfirmWriteDialog(
                         }
                     }
                 }
-                pending.guidedStep?.let(::consequence)?.let { Text(it, style = typography.bodyMedium) }
+                pending.guidedStep?.let { consequence(it, model.workflow.detectedTag?.uidOrId) }?.let { Text(it, style = typography.bodyMedium) }
                 val gaps = remember(pending.command) {
                     pending.guidedStep?.let { dumpWarnings(it, model) }.orEmpty()
                 }
@@ -112,13 +112,14 @@ internal fun ConfirmWriteDialog(
 }
 
 /** In plain words what a card write costs, above the command that does it. */
-private fun consequence(step: NextStepAction): String? = when {
+private fun consequence(step: NextStepAction, uid: String?): String? = when {
     // trying passwords writes nothing on purpose: its warning says what it risks
     !step.isDestructive || step.id == "t55_chk_pwd" || step.id == "mf_step1_autopwn" -> null
     "wipe" in step.id -> "Everything on the card on the antenna is erased. This cannot be undone."
     step.swapsCard -> "Whatever card is on the antenna is overwritten, and this cannot be undone. " +
-        "Take the original away first, so that only the blank is there."
-    else -> "What the card on the antenna holds is overwritten. This cannot be undone."
+        "Take the original${uid?.let { " (UID $it)" }.orEmpty()} away first, so that only the blank is there."
+    else -> "What the card on the antenna${uid?.let { " (UID $it)" }.orEmpty()} holds is overwritten. " +
+        "This cannot be undone."
 }
 
 /** What the vault would say about the dump [step] writes: unread parts, or a block 0 that can brick. */

@@ -94,7 +94,8 @@ internal fun GuidedWorkflowSection(
                         color = colorScheme.onPrimaryContainer
                     )
                     Text(
-                        if (model.connected) "Hold the card flat on the reader. The next steps follow from what it finds."
+                        if (model.connected) "Hold the card flat on the reader. The next steps follow from what it finds. " +
+                            "A MIFARE Classic is also tried with the standard keys, which takes a moment."
                         else "Tap Phone NFC to read/dump HF cards directly, or connect a Proxmark for HF+LF.",
                         style = typography.bodySmall,
                         color = colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
@@ -257,7 +258,7 @@ internal fun GuidedWorkflowSection(
         ) {
             Text(
                 "Remembered LF credential: ${rememberedLf.title} (${rememberedLf.summaryBadge}). " +
-                    if (rememberedLf.cloneTarget == "T5577") "Swap to a blank T5577 and tap T5577 for 1-tap cloning."
+                    if (rememberedLf.cloneTarget == "T5577") "Swap to a blank T5577 and tap T5577: the write is offered there, and asks first."
                     else otherBlankNeeded(rememberedLf),
                 Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 style = typography.bodySmall,
@@ -278,7 +279,7 @@ internal fun GuidedWorkflowSection(
             color = colorScheme.secondaryContainer.copy(alpha = 0.7f)
         ) {
             Text(
-                "Ready HF dump: ${rememberedHf.title} (${rememberedHf.dumpFile.substringAfterLast('/')}). Swap to a blank card and tap HF to clone in 1 tap.",
+                "Ready HF dump: ${rememberedHf.title} (${rememberedHf.dumpFile.substringAfterLast('/')}). Swap to a blank card and tap HF to check it and see the write that fits.",
                 Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 style = typography.bodySmall,
                 color = colorScheme.onSecondaryContainer

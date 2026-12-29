@@ -37,7 +37,7 @@ object CommandVerdict {
     fun of(command: String, output: String, ok: Boolean): Verdict? {
         val plain = colors.replace(output, "")
         // `auto` says this when neither band found a card, then records the raw signal
-        if ("save a trace for you" in plain) {
+        if ("save a trace for you" in plain || "Failed both LF / HF SEARCH" in plain) {
             return Verdict(
                 "No card was found. Lay it flat on the antenna, try the other side of the reader, then scan again.",
                 false
@@ -50,7 +50,8 @@ object CommandVerdict {
             failed > 0 -> Verdict(
                 "The write failed: $failed ${if (failed == 1) "part" else "parts"} of the card " +
                     "${if (failed == 1) "was" else "were"} not written. Check that the card lies flat on the " +
-                    "antenna and can be written, then try again.",
+                    "antenna and can be written, then try again." +
+                    if (line.startsWith("hf mf restore")) " A card used before may have keys of its own." else "",
                 false
             )
             !ok || "Can't " in plain -> Verdict("The write failed. The reason is in the output.", false)
