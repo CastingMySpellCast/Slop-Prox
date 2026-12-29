@@ -289,9 +289,41 @@ class RecheckFindingsTest {
         assertEquals("10.0.0.5", controller.attemptedConnection?.address)
     }
 
+    @Test
+    fun theStopNotesStayInTheGuidedConsole() {
+        connect()
+        controller.forceReset()
+        await("the reset") { !controller.busy && !controller.hardwareConnected }
+        assertTrue(guided(), "Force reset requested" in guided())
+        connect()
+        start("script run wipe.cmd")
+        controller.cancel()
+        await("the stop") { !controller.busy }
+        assertTrue(guided(), "the client was ended" in guided())
+    }
+
+    private fun guided() = controller.guidedLines.joinToString("\n") { it.raw }
+
+    @Test
+    fun aRefusedWifiReaderIsNotFlashedOverTheAir() {
+        client.openFailure = "[!!] Capabilities structure version sent by Proxmark3 is not the one expected by this client! (v9 != v14)\n"
+        controller.connectTcp("10.0.0.5", 4321)
+        await("the refusal") { !controller.busy && controller.error != null }
+        assertNotNull(controller.firmwareWarning)
+        val image = StagedImage(File(context.cacheDir, "my.elf"), ElfImage(ElfImage.Chip.AT91, false))
+        val source = FlashSource.Files(listOf(image))
+        assertNull(controller.wirelessCurrentReader(source))
+        assertEquals("10.0.0.5:4321", controller.wirelessCurrentReader(Pm3OneShot.RebootToBootloader))
+        controller.flashFirmware(FlashJob(source))
+        await("the flash") { controller.firmware.outcome != null && !controller.flashing }
+        assertEquals(emptyList<String>(), client.ports.toList())
+        assertTrue(controller.firmware.outcome!!.message, "USB" in controller.firmware.outcome!!.message)
+    }
+
     private class Client : Pm3Engine {
         @Volatile var output = ""
         @Volatile var flashStatus = 0
+        @Volatile var openFailure: String? = null
         @Volatile var samples = intArrayOf(1, 2, 3)
         @Volatile var plotDuring: String? = null
         @Volatile var block: String? = null
@@ -310,6 +342,7 @@ class RecheckFindingsTest {
             observer = o
         }
         override fun open(port: String?, onChunk: (String) -> Unit): Pm3Result {
+            if (port != null) openFailure?.let { return Pm3Result(-1, it, "Proxmark3 did not answer.") }
             connected = port != null
             return Pm3Result(0, "")
         }

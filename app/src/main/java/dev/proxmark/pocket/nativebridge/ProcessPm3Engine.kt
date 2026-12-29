@@ -38,8 +38,9 @@ class ProcessPm3Engine(
     // the reader of the last link open() made. Flashing closes that link first, and a reader
     // in its bootloader can't be asked, so it is remembered here
     @Volatile private var linked: LinkedReader? = null
-    // a flash without a cable failed: going offline after it must not forget what was verified
-    @Volatile private var flashFailed = false
+    // a job without a cable may have left the reader in its bootloader, where it can't be asked
+    // again: what was verified is then kept until another connect
+    @Volatile private var keepLinked = false
 
     private class LinkedReader(val port: String, val capabilities: Pm3Capabilities?)
 
@@ -85,8 +86,8 @@ class ProcessPm3Engine(
 
     override fun open(port: String?, onChunk: (String) -> Unit): Pm3Result {
         unavailable()?.let { return it }
-        if (port != null || !flashFailed) linked = null
-        flashFailed = false
+        if (port != null) keepLinked = false
+        if (!keepLinked) linked = null
         val collector = StreamingUtf8Collector(onChunk)
         val sink: (ByteArray) -> Unit = { collector.onOutputBytes(it, it.size) }
         return try {
@@ -367,7 +368,7 @@ class ProcessPm3Engine(
         flashing = true
         return try {
             runOnce(program, args, extra, onChunk).also {
-                flashFailed = !it.ok && (request.wireless || NETWORK_PORT.containsMatchIn(request.port))
+                keepLinked = !it.ok && (request.wireless || NETWORK_PORT.containsMatchIn(request.port))
             }
         } finally {
             flashing = false
@@ -383,6 +384,7 @@ class ProcessPm3Engine(
         return try {
             close()
             val extra = if (wireless) mapOf("PM3_WIRELESS_LINK" to "1") else emptyMap()
+            if (wireless || NETWORK_PORT.containsMatchIn(port)) keepLinked = true
             runOnce(clientProgram(iCopyX), operation.arguments(port), extra, onChunk)
         } finally {
             toolTaken.set(false)

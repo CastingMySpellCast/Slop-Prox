@@ -1410,7 +1410,6 @@ class SessionController(
             else appendNotice("\n\u001B[33m[!] Force reset is disabled while firmware is being written.\u001B[0m\n")
             return
         }
-        announce("\n\u001B[31m[!] Force reset requested — tearing down transport and resetting command state.\u001B[0m\n")
         onLog("Transport force-reset.")
         // for whoever holds the reader this is a Stop
         holderStop?.invoke(false)
@@ -1418,6 +1417,8 @@ class SessionController(
         toolRun = null
         session.killClient()
         disconnect()
+        // after disconnect(), which clears the guided console
+        announce("\n\u001B[31m[!] Force reset requested — tearing down transport and resetting command state.\u001B[0m\n")
     }
 
     fun cancel(onLog: (String) -> Unit = {}) {
@@ -1505,13 +1506,15 @@ class SessionController(
     }
 
     private fun endScript() {
-        announce(
-            "\n\u001B[33m[^C] A script can carry on after Stop, so the client was ended. " +
-                (if (hardwareConnected) "That closes the connection: connect again to go on."
-                else "It starts again with the next command.") + "\u001B[0m\n"
-        )
+        val wasConnected = hardwareConnected
         session.killClient()
         disconnect()
+        // after disconnect(), which clears the guided console
+        announce(
+            "\n\u001B[33m[^C] A script can carry on after Stop, so the client was ended. " +
+                (if (wasConnected) "That closes the connection: connect again to go on."
+                else "It starts again with the next command.") + "\u001B[0m\n"
+        )
     }
 
     // many scripts listen for Enter and finish tidily; one that does not is ended
@@ -1590,7 +1593,7 @@ class SessionController(
         cancelRequested = true
         stop(false)
         session.cancel()
-        appendNotice("\n\u001B[33m[^C] Stop requested… (tap Force Reset if the reader is stuck)\u001B[0m\n")
+        announce("\n\u001B[33m[^C] Stop requested… (tap Force Reset if the reader is stuck)\u001B[0m\n")
         // the notification says it is stopping and no longer offers Stop
         syncForegroundService()
     }
@@ -2302,7 +2305,7 @@ class SessionController(
     fun wirelessCurrentReader(attempt: Any?): String? {
         if (demo || hardwareConnected) return null
         if (UsbSerialFinder.connectedDevices(appContext).any { it.isKnownProxmark }) return null
-        refusedReader?.let { return it.label }
+        refusedReader?.let { return it.label.takeUnless { attempt is FlashSource } }
         return when (val route = failedRoute?.takeIf { it.first == attempt }?.second) {
             is ReaderRoute.Tcp -> "${route.host}:${route.port}"
             is ReaderRoute.Wireless -> route.address ?: "the last wireless reader"
@@ -2326,8 +2329,9 @@ class SessionController(
                         plugged.firstOrNull()?.device
                     }
                 // a refused TCP reader: the failed attempt's own disconnect() already reset
-                // transport to OFFLINE, so only refusedReader still names it
-                val refusedTcp = refusedReader?.takeIf { !hardwareConnected }
+                // transport to OFFLINE, so only refusedReader still names it. A reboot or backup
+                // may go there; the client never flashes a reader it did not accept
+                val refusedTcp = refusedReader?.takeIf { !hardwareConnected && attempt !is FlashSource }
                 val again = failedRoute?.takeIf { !hardwareConnected && it.first == attempt }?.second
                 when {
                     usb != null -> ReaderRoute.Usb(usb)
@@ -2337,7 +2341,9 @@ class SessionController(
                     refusedTcp != null -> ReaderRoute.Tcp(refusedTcp.address, refusedTcp.port)
                     again != null -> again
                     else -> throw IOException(
-                        if (UsbSerialFinder.connectedDevices(appContext).any { it.adapter != null }) {
+                        if (attempt is FlashSource && refusedReader != null) {
+                            "The reader that was refused can't be flashed over Wi-Fi. Plug it in by USB."
+                        } else if (UsbSerialFinder.connectedDevices(appContext).any { it.adapter != null }) {
                             UsbAdapters.FLASH_REFUSED
                         } else {
                             "Plug the reader in by USB, or connect it first."
