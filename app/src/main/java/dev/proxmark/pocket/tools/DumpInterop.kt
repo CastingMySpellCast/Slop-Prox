@@ -290,7 +290,8 @@ object DumpInterop {
         val sectors = LinkedHashMap<Int, MutableList<String>>()
         var currentSector: Int? = null
 
-        for (rawLine in text.lineSequence()) {
+        // a Windows editor puts a byte order mark before the first line, which is sector 0's
+        for (rawLine in text.removePrefix("\uFEFF").lineSequence()) {
             val line = rawLine.trim()
             if (line.isEmpty() || line.startsWith("#")) continue
             val m = sectorRe.matchEntire(line)
