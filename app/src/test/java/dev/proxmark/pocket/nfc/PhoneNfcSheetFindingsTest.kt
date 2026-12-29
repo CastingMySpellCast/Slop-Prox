@@ -395,4 +395,11 @@ class PhoneNfcSheetFindingsTest {
         ui.waitForIdle()
         assertFalse(screenKeptOn)
     }
+
+    @Test fun aCompleteDumpCanBeScannedAgainWithoutTheRefusedPassword() {
+        open(PhoneNfcTask.DumpNtagUltralight("FFFFFFFF"))
+        finish(PhoneNfcOpResult(ok = true, headline = "Dumped", logText = "[+] dumped\n", passwordRejected = true))
+        press("Scan Again")
+        assertEquals(null, (ui.runOnIdle { model.phoneNfcSheet!!.task } as PhoneNfcTask.DumpNtagUltralight).passwordHex)
+    }
 }
