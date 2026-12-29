@@ -5,7 +5,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -18,6 +21,7 @@ import androidx.compose.material3.*
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +51,8 @@ import dev.proxmark.pocket.firmware.StagedImage
 import dev.proxmark.pocket.firmware.StagedImages
 import dev.proxmark.pocket.firmware.TargetChoice
 import dev.proxmark.pocket.firmware.UsbChoice
+import dev.proxmark.pocket.firmware.newStagingDirectory
+import dev.proxmark.pocket.firmware.pinned
 import dev.proxmark.pocket.firmware.stageImages
 import dev.proxmark.pocket.nativebridge.ClientVariant
 import dev.proxmark.pocket.nativebridge.Pm3OneShot
@@ -68,6 +74,7 @@ private class Confirmation(
 )
 
 /** Firmware, standalone modes, reboot and memory backup: the client's `--flash` family of modes. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back: () -> Unit) {
     BackHandler(onBack = back)
@@ -95,7 +102,13 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
     var tcpPort by rememberSaveable { mutableStateOf(model.tcpPort) }
     var confirmation by remember { mutableStateOf<Confirmation?>(null) }
 
-    val traits = controller.readerTraits
+    // after a flash, reboot or backup the reader is gone for a while: what it said stays in
+    // force, so the chosen platform and its warnings do not change behind the user's back
+    val live = controller.readerTraits
+    var held by rememberSaveable(stateSaver = TraitsSaver) { mutableStateOf<ReaderTraits?>(null) }
+    LaunchedEffect(live) { if (live.connected) held = live }
+    val traits = if (live.connected) live else held ?: live
+    val recalled = !live.connected && held != null
     val suggested = PlatformAdvisor.suggest(traits, bundle?.manifest?.platforms.orEmpty(), icopyx, remembered)
     val platform = bundle?.manifest?.platform(chosenPlatform ?: suggested)
     val icopyxBundled = remember { ClientVariant.icopyxBundled(app) }
@@ -104,6 +117,27 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
     val choice = choices.firstOrNull { it.key == targetKey } ?: choices.first()
     fun target(): FirmwareTarget =
         choice.target ?: FirmwareTarget.Tcp(tcpHost.trim(), tcpPort.trim().toIntOrNull() ?: 0)
+    // see [pinned]: how a job finds this reader again once it has left
+    fun kept(way: FirmwareTarget): FirmwareTarget {
+        val link = controller.attemptedConnection?.takeIf { it.kind == model.transport && model.hardwareConnected }
+        return pinned(
+            way, traits.isPm5, model.activeUsbDevice != null, model.transport,
+            link?.address, link?.label.orEmpty(), link?.port ?: FlashJob.DEFAULT_TCP_PORT
+        )
+    }
+    /** Which reader and address a job would reach, for its confirmation. */
+    fun describe(way: FirmwareTarget): String = when {
+        way == FirmwareTarget.Current && !model.hardwareConnected -> "the one on USB"
+        else -> choices.firstOrNull { it.target == way }?.let { "${it.label} (${it.detail})" }
+            ?: when (way) {
+                is FirmwareTarget.Tcp -> "${way.host}:${way.port}"
+                is FirmwareTarget.Bluetooth -> "Bluetooth: ${way.peer.name} (${way.peer.address})"
+                is FirmwareTarget.Ble -> "Bluetooth LE: ${way.name} (${way.address})"
+                else -> "the same connection as before"
+            }
+    }
+    // the way the last reboot or backup took, which "Try again" and "Flash firmware" keep
+    var oneShotWay by remember { mutableStateOf<FirmwareTarget?>(null) }
     val modelPort = model.tcpPort.toIntOrNull() ?: FlashJob.DEFAULT_TCP_PORT
     val wireless = FirmwareTargets.isWireless(choice, model.activeUsbDevice != null, model.transport)
 
@@ -121,16 +155,23 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
             title = plan.title,
             text = "Images: ${plan.images.joinToString(", ")}\nThrough: $through\n\n" +
                 "Keep the reader connected and the app open until it finishes.",
-            warnings = plan.warnings,
+            warnings = plan.warnings + listOfNotNull(
+                "The platform was chosen for the reader that was connected before. Check this is still that one."
+                    .takeIf { recalled && plan.job.platform != null }
+            ),
             action = "Flash",
             reader = controller.readerKey
         ) {
             plan.job.platform?.let { remembered = it }
-            controller.flashFirmware(plan.job)
+            controller.flashFirmware(plan.job.copy(target = kept(plan.job.target)))
         }
     }
 
-    fun confirmFlash(source: FlashSource) = ask(plan(source), "${choice.label} (${choice.detail})")
+    fun confirmFlash(source: FlashSource) = ask(
+        plan(source),
+        if (choice.target == FirmwareTarget.Current && !model.hardwareConnected) "${choice.label} (${choice.detail})"
+        else describe(target())
+    )
 
     // a job the last run's outcome proposes keeps that run's images and way to the reader
     fun confirmAgain(job: FlashJob) {
@@ -140,9 +181,11 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
             is FirmwareTarget.Usb -> false
             else -> true
         }
-        val through = if (way is FirmwareTarget.Tcp) "${way.host}:${way.port}"
-            else choices.firstOrNull { it.target == way }?.let { "${it.label} (${it.detail})" }
-                ?: "the same connection as before"
+        val through = if (way == FirmwareTarget.Current) {
+            choices.firstOrNull { it.target == way }?.let { "${it.label} (${it.detail})" }.orEmpty()
+        } else {
+            describe(way)
+        }
         ask(FirmwarePlanner.plan(job, bundle, traits, wirelessly, icopyxBundled), through)
     }
 
@@ -154,22 +197,32 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
         return reader?.let { job.copy(target = FirmwareTarget.Usb(it.device)) }
     }
 
-    fun askReboot() {
+    fun askReboot(way: FirmwareTarget = target()) {
         confirmation = Confirmation(
             title = "Reboot to bootloader?",
-            text = "The reader stops working until it is flashed, replugged or its button is pressed.",
+            text = "Reader: ${describe(way)}\n\n" +
+                "The reader stops working until it is flashed, replugged or its button is pressed.",
             warnings = if (wireless && !traits.isPm5) {
                 listOf("Only a Proxmark5's bootloader answers over Bluetooth or its Wi-Fi module. Others need USB.")
             } else emptyList(),
             action = "Reboot",
             reader = controller.readerKey
-        ) { controller.runOneShot(Pm3OneShot.RebootToBootloader, target(), model.tcpHost, modelPort) }
+        ) {
+            val through = kept(way)
+            oneShotWay = through
+            controller.runOneShot(Pm3OneShot.RebootToBootloader, through, model.tcpHost, modelPort)
+        }
     }
 
-    fun dump(operation: Pm3OneShot.DumpMemory) =
-        controller.runOneShot(operation, target(), model.tcpHost, modelPort)
+    fun dump(operation: Pm3OneShot.DumpMemory, way: FirmwareTarget = target()) {
+        val through = kept(way)
+        oneShotWay = through
+        controller.runOneShot(operation, through, model.tcpHost, modelPort)
+    }
 
     var pickImages by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    val platformView = remember { BringIntoViewRequester() }
 
     /** What tapping a proposed [step] does, or null when there is nothing to tap for it. */
     fun action(step: NextStep): (() -> Unit)? {
@@ -183,11 +236,18 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                 back()
                 model.runTerminalCommand("hw standalone", switchToTerminal = true)
             }
-            NextStep.FLASH -> platform?.let { fun() { confirmFlash(FlashSource.Bundled(it.id, parts)) } }
+            NextStep.FLASH -> platform?.let {
+                fun() {
+                    val source = FlashSource.Bundled(it.id, parts)
+                    val way = oneShotWay
+                    if (way == null || way == FirmwareTarget.Current) confirmFlash(source)
+                    else confirmAgain(plan(source).job.copy(target = way))
+                }
+            }
             NextStep.RETRY -> last.job?.let { job -> fun() { confirmAgain(job) } }
                 ?: when (val operation = last.operation) {
-                    Pm3OneShot.RebootToBootloader -> fun() { askReboot() }
-                    is Pm3OneShot.DumpMemory -> fun() { dump(operation) }
+                    Pm3OneShot.RebootToBootloader -> fun() { askReboot(oneShotWay ?: target()) }
+                    is Pm3OneShot.DumpMemory -> fun() { dump(operation, oneShotWay ?: target()) }
                     null -> null
                 }
             NextStep.FORCE, NextStep.UNLOCK_BOOTLOADER, NextStep.SKIP_UPGRADES ->
@@ -200,9 +260,23 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                     else model.error = "Plug the reader in by USB, then tap Use USB again."
                 }
             }
-            NextStep.CHOOSE_IMAGE -> fun() { pickImages++ }
+            // for bundled firmware the wrong choice is the platform, not a file
+            NextStep.CHOOSE_IMAGE -> if (last.job?.platform == null) fun() { pickImages++ }
+                else fun() { scope.launch { platformView.bringIntoView() } }
             // the backup has its own button, and pressing the reader's is for the user
             NextStep.SHARE_BACKUP, NextStep.PRESS_BUTTON -> null
+        }
+    }
+
+    // progress, the result and the flasher's question are at the top: show them when they change
+    val scroll = rememberScrollState()
+    val status = controller.firmware
+    val news = "${status.title}|${status.waitingForEnter}|${status.outcome?.message}"
+    var seen by rememberSaveable { mutableStateOf(news) }
+    LaunchedEffect(news) {
+        if (news != seen) {
+            seen = news
+            scroll.animateScrollTo(0)
         }
     }
 
@@ -221,13 +295,16 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                     .align(Alignment.CenterHorizontally)
                     .widthIn(max = 560.dp)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scroll)
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 22.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                JobSection(model, shareFile, ::action)
-                ReaderSection(model, traits, bundle?.manifest?.version)
+                JobSection(model, shareFile, ::action) { step ->
+                    if (step == NextStep.CHOOSE_IMAGE && controller.firmware.job?.platform != null) "Check the platform"
+                    else step.label
+                }
+                ReaderSection(model, live, bundle?.manifest?.version)
                 TargetSection(
                     choices = choices,
                     selected = choice.key,
@@ -240,28 +317,38 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                 if (choice.target == FirmwareTarget.Current) model.flashRefusal()?.let { Warning(it) }
 
                 Section("Flasher options") {
-                    Check(unlock, { unlock = it }, "Unlock bootloader", "--unlock-bootloader, needed to write the bootrom")
+                    Check(unlock, { unlock = it }, "Unlock bootloader",
+                        "Needed to write the bootrom, the reader's start-up code (--unlock-bootloader)")
                     if (unlock) {
                         Warning("The bootrom can be overwritten. If that fails or the image is wrong, only a JTAG programmer can restore the reader.")
                     }
                     Check(force, { force = it }, "Force", "Flash even if the image was not built for this client")
                     if (platform?.isPm5 == true || traits.isPm5) {
-                        Check(skipFpga, { skipFpga = it }, "Skip FPGA", "Do not update the PM5 FPGA after flashing")
-                        Check(skipBwm, { skipBwm = it }, "Skip BWM", "Do not update the wireless module after flashing")
+                        Check(skipFpga, { skipFpga = it }, "Skip FPGA", "Leave the Proxmark5's radio chip (FPGA) as it is after flashing")
+                        Check(skipBwm, { skipBwm = it }, "Skip BWM", "Leave the Proxmark5's wireless module (BWM) as it is after flashing")
                     }
                 }
 
                 val current = bundle
                 if (bundleLoaded && current == null) {
-                    Section("Bundled firmware") {
+                    Section("Bundled firmware", Modifier.bringIntoViewRequester(platformView)) {
                         Note("This build has no bundled firmware. Your own .elf files can still be flashed below.")
                     }
                 }
                 if (current != null) {
-                    Section("Platform") {
+                    Section("Platform", Modifier.bringIntoViewRequester(platformView)) {
+                        Note(
+                            "Your reader's hardware. Connect it first and the matching one is marked. " +
+                                "RDV4 and Proxmark5 have the name printed on them; most others, " +
+                                "such as the Proxmark3 Easy, are generic or Easy boards."
+                        )
                         current.manifest.platforms.forEach { entry ->
                             val mark = when (entry.id) {
-                                suggested -> if (traits.connected) "Matches the connected reader" else "Flashed last"
+                                suggested -> when {
+                                    live.connected -> "Matches the connected reader"
+                                    recalled -> "Matches the reader connected before"
+                                    else -> "Flashed last"
+                                }
                                 else -> null
                             }
                             Choice(platform?.id == entry.id, { chosenPlatform = entry.id }, entry.name, mark)
@@ -275,7 +362,12 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                         Section("Flash bundled firmware") {
                             Note("Version ${current.manifest.version}")
                             FlashParts.entries.forEach { entry ->
-                                Choice(parts == entry, { parts = entry }, entry.title, entry.script)
+                                val what = when (entry) {
+                                    FlashParts.FULLIMAGE -> "The usual update"
+                                    FlashParts.BOOTROM -> "Only the start-up code; needs Unlock bootloader"
+                                    FlashParts.ALL -> "Both; needs Unlock bootloader"
+                                }
+                                Choice(parts == entry, { parts = entry }, entry.title, "$what (${entry.script})")
                             }
                             blocker?.let { Warning(it) }
                             Button(
@@ -294,13 +386,14 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                     }
                 }
 
-                OwnImagesSection(app, !model.busy, pickImages) { images -> confirmFlash(FlashSource.Files(images)) }
+                val keep = (controller.firmware.job?.source as? FlashSource.Files)?.images?.map { it.file }.orEmpty()
+                OwnImagesSection(app, !model.busy, pickImages, keep) { images -> confirmFlash(FlashSource.Files(images)) }
                 ToolsSection(
                     app = app,
                     traits = traits,
                     enabled = !model.busy,
-                    onReboot = ::askReboot,
-                    onDump = ::dump
+                    onReboot = { askReboot() },
+                    onDump = { dump(it) }
                 )
                 if (icopyxBundled) {
                     Section("Client") {
@@ -359,7 +452,14 @@ private fun targetChoices(model: PocketModel): List<TargetChoice> {
         else runCatching { model.controller.radio.paired() }.getOrDefault(emptyList())
     }
     return FirmwareTargets.list(
-        connected = if (model.hardwareConnected) "${model.deviceName} · ${model.transport.shortLabel}" else null,
+        connected = if (!model.hardwareConnected) null else listOfNotNull(
+            model.deviceName,
+            model.transport.shortLabel,
+            // two wireless readers can share a name
+            model.controller.attemptedConnection?.takeIf {
+                it.kind == model.transport && model.activeUsbDevice == null
+            }?.address
+        ).joinToString(" · "),
         activeUsbId = model.activeUsbDevice?.deviceId,
         // the bootloader only answers on the Proxmark's own port, never through a serial adapter
         usb = model.usbDevices.filter { it.adapter == null }.map {
@@ -373,7 +473,12 @@ private fun targetChoices(model: PocketModel): List<TargetChoice> {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun JobSection(model: PocketModel, shareFile: (File) -> Unit, action: (NextStep) -> (() -> Unit)?) {
+private fun JobSection(
+    model: PocketModel,
+    shareFile: (File) -> Unit,
+    action: (NextStep) -> (() -> Unit)?,
+    label: (NextStep) -> String
+) {
     val status = model.controller.firmware
     if (status.title == null && status.outcome == null) return
     val extras = LocalPocketExtras.current
@@ -395,7 +500,7 @@ private fun JobSection(model: PocketModel, shareFile: (File) -> Unit, action: (N
                 fontWeight = FontWeight.SemiBold
             )
             it.file?.let { file -> OutlinedButton(onClick = { shareFile(file) }) { Text("Share backup") } }
-            val offers = it.next.mapNotNull { step -> action(step)?.let { run -> step.label to run } }
+            val offers = it.next.mapNotNull { step -> action(step)?.let { run -> label(step) to run } }
             if (offers.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 offers.forEach { (label, run) ->
                     OutlinedButton(onClick = run, enabled = !model.busy) { Text(label) }
@@ -509,10 +614,13 @@ private fun StandaloneSection(
             )
             return@Section
         }
-        Note("A full image with the mode built in; the regular one has LF_SAMYRUN. Hold the reader's button for a second to start it.")
+        val regular = platform.defaultStandalone?.let { "the regular one has $it" }
+            ?: "the regular one has no mode built in"
+        Note("A full image with the mode built in; $regular. Hold the reader's button for a second to start it.")
         var selected by rememberSaveable(platform.id) { mutableStateOf<String?>(null) }
         platform.standalone.forEach { mode ->
-            Choice(selected == mode.name, { selected = mode.name }, mode.name, mode.description.ifBlank { null })
+            val detail = listOfNotNull(mode.description.ifBlank { null }, mode.warning).joinToString("\n")
+            Choice(selected == mode.name, { selected = mode.name }, mode.name, detail.ifBlank { null })
         }
         val mode = selected
         Button(
@@ -524,17 +632,21 @@ private fun StandaloneSection(
 }
 
 @Composable
-private fun OwnImagesSection(app: Context, enabled: Boolean, pick: Int, onFlash: (List<StagedImage>) -> Unit) {
+private fun OwnImagesSection(
+    app: Context,
+    enabled: Boolean,
+    pick: Int,
+    keep: List<File>,
+    onFlash: (List<StagedImage>) -> Unit
+) {
     val scope = rememberCoroutineScope()
     var staged by remember { mutableStateOf<StagedImages?>(null) }
-    var round by rememberSaveable { mutableStateOf(0) }
+    val kept by rememberUpdatedState(keep)
     val picker = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
         if (uris.isNullOrEmpty()) return@rememberLauncherForActivityResult
-        round++
         scope.launch {
             staged = withContext(Dispatchers.IO) {
-                val directory = File(app.cacheDir, "pm3-flash/screen-$round")
-                directory.deleteRecursively()
+                val directory = newStagingDirectory(File(app.cacheDir, "pm3-flash/picked"), kept)
                 stageImages(app.contentResolver, uris, directory)
             }
         }
@@ -576,7 +688,8 @@ private fun ToolsSection(
         Text("Back up flash memory", style = typography.titleSmall)
         val detected = traits.flashKb?.let { "${it}K" }
         var address by rememberSaveable { mutableStateOf("0") }
-        var length by rememberSaveable(detected) { mutableStateOf(detected ?: "512K") }
+        // a guessed length would report part of a bigger flash as a complete backup
+        var length by rememberSaveable(detected) { mutableStateOf(detected.orEmpty()) }
         var raw by rememberSaveable { mutableStateOf(false) }
         var name by rememberSaveable { mutableStateOf(FlashBackups.defaultName()) }
         val workspace = remember { Pm3Resources.pm3Dir(app) }
@@ -587,6 +700,7 @@ private fun ToolsSection(
                 onValueChange = { address = it },
                 label = { Text(if (raw) "Address" else "Offset") },
                 isError = request.addressError != null,
+                supportingText = request.addressError?.let { error -> { Text(error) } },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
@@ -594,7 +708,8 @@ private fun ToolsSection(
                 value = length,
                 onValueChange = { length = it },
                 label = { Text("Length") },
-                isError = request.lengthError != null,
+                isError = request.lengthError != null && length.isNotBlank(),
+                supportingText = request.lengthError?.takeIf { length.isNotBlank() }?.let { error -> { Text(error) } },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
@@ -603,9 +718,14 @@ private fun ToolsSection(
             value = name,
             onValueChange = { name = it },
             label = { Text("File name") },
+            isError = request.nameError != null,
+            supportingText = request.nameError?.let { error -> { Text(error) } },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
+        if (detected == null && length.isBlank()) {
+            Note("The flash size is not known. Connect the reader to fill it in, or type it: 256K or 512K for a Proxmark3.")
+        }
         Check(raw, { raw = it }, "Raw address", "Read any address, not only flash (--dumpraw)")
         Note("Saved to ${FlashBackups.FOLDER} in your files. Reads past the end of the flash are zeros.")
         Button(
@@ -617,9 +737,9 @@ private fun ToolsSection(
 }
 
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+private fun Section(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Surface(
-        Modifier.fillMaxWidth(),
+        modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         color = colorScheme.surfaceContainerLowest
     ) {
@@ -665,6 +785,24 @@ private fun Check(checked: Boolean, onChange: (Boolean) -> Unit, title: String, 
         }
     }
 }
+
+private val TraitsSaver = listSaver<ReaderTraits?, Any>(
+    save = { traits ->
+        if (traits == null) emptyList() else listOf(
+            traits.isPm5, traits.isRdv4, traits.hasBwm, traits.hasBtAddon, traits.hasFlash, traits.hasSmartcard,
+            traits.flashKb ?: -1, traits.fpga?.name.orEmpty()
+        )
+    },
+    restore = { saved ->
+        ReaderTraits(
+            connected = true,
+            isPm5 = saved[0] as Boolean, isRdv4 = saved[1] as Boolean, hasBwm = saved[2] as Boolean,
+            hasBtAddon = saved[3] as Boolean, hasFlash = saved[4] as Boolean, hasSmartcard = saved[5] as Boolean,
+            flashKb = (saved[6] as Int).takeIf { it >= 0 },
+            fpga = ReaderTraits.Fpga.entries.firstOrNull { it.name == saved[7] }
+        )
+    }
+)
 
 @Composable
 private fun Note(text: String) {

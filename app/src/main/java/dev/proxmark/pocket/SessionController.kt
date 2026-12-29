@@ -623,7 +623,6 @@ class SessionController(
         val combined = output + chunk
         outputTotalChars += chunk.length
         output = if (combined.length > TERMINAL_MAX_CHARS) {
-            outputDroppedChars += combined.length - TERMINAL_MAX_CHARS
             combined.takeLast(TERMINAL_MAX_CHARS)
         } else {
             combined
@@ -643,15 +642,14 @@ class SessionController(
     /** Tells this process's [output] from that of one before it, which saved screen state can outlive. */
     val instanceId: String = java.util.UUID.randomUUID().toString()
 
-    /** How many leading characters [output] has lost to [TERMINAL_MAX_CHARS] truncation so far. */
-    private var outputDroppedChars: Long = 0L
-
     /** Slices [output] to show everything appended since [totalCharsAtStart] (an earlier
      *  [outputTotalChars] snapshot), correct even if truncation has since dropped some or all
      *  of it from the front — in that case this simply returns the whole current [output], which
      *  at that point *is* exactly "everything still kept since then". */
     fun outputSliceFrom(totalCharsAtStart: Long): String {
-        val start = (totalCharsAtStart - outputDroppedChars).coerceIn(0L, output.length.toLong()).toInt()
+        // everything no longer there, whether truncated, cleared or left with the demo
+        val dropped = outputTotalChars - output.length
+        val start = (totalCharsAtStart - dropped).coerceIn(0L, output.length.toLong()).toInt()
         return output.substring(start)
     }
 
