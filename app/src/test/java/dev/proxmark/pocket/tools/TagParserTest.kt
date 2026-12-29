@@ -46,9 +46,8 @@ class TagParserTest {
             Lf("indala", TagFamily.INDALA, "A0000000AF49D2A2", "lf indala clone -r A0000000AF49D2A2"),
             Lf("indala224", TagFamily.INDALA, "80000001B23523A6C2E31EBA3CBEE4AFB3C6AD1FCF649393928C14E5",
                 "lf indala clone -r 80000001B23523A6C2E31EBA3CBEE4AFB3C6AD1FCF649393928C14E5"),
-            // "Card:" is printed with %PRIx64 (no zero-padding); clone/sim need whole bytes, as the
-            // client's own usage example shows ("lf jablotron clone --cn 01b669").
-            Lf("jablotron", TagFamily.JABLOTRON, "01B669", "lf jablotron clone --cn 01B669"),
+            // "Card:" is a decimal reading of the data; `--cn` takes the frame's 40 data bits themselves.
+            Lf("jablotron", TagFamily.JABLOTRON, "01B669", "lf jablotron clone --cn 0000112233"),
             // both fixtures are "KERI - Internal ID:" format; `-t i` is required (MS and Internal are
             // both 8 raw bytes, so a bare `--raw` would be ambiguous between them).
             Lf("keri", TagFamily.KERI, "E000000080003039", "lf keri clone -t i --cn 12345"),
