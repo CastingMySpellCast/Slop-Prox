@@ -338,7 +338,8 @@ internal class PassportController(
     fun fill(result: MrzText.Result) {
         val mrz = result.mrz
         if (mrz == null) {
-            scanNote = result.reason
+            scanNote = "${result.reason} Take it again closer, flat and without glare, with both <<< lines " +
+                "whole, or type the key below."
             return
         }
         val number = mrz.documentNumber.value

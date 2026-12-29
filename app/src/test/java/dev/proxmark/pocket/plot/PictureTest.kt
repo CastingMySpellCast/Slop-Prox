@@ -68,6 +68,32 @@ class PictureTest {
     }
 
     @Test
+    fun picturesLeaveThePhoneWhenTheyLeaveTheGallery() {
+        var incognito = false
+        val gallery = PictureGallery(directory) { incognito }
+        fun face() = File(directory, "picture-1.jpg").apply { writeText("face") }
+        fun shown() = face().also { add(gallery, it.name) }
+
+        var file = shown()
+        gallery.close()
+        assertTrue("closing keeps them to look at again", file.exists())
+        gallery.reset()
+        assertFalse("a disconnect", file.exists())
+
+        file = shown()
+        // what a clear left behind goes with the next reset
+        gallery.onEvent(Pm3Event.Picture("clear"))
+        gallery.reset()
+        assertFalse(file.exists())
+
+        incognito = true
+        file = shown()
+        gallery.close()
+        assertFalse(file.exists())
+        assertEquals(emptyList<Any>(), gallery.pictures)
+    }
+
+    @Test
     fun onlyTheClientsOwnFileNamesAreShown() {
         val gallery = PictureGallery(directory)
         listOf(

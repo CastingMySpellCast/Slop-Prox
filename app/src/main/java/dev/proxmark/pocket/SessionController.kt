@@ -242,7 +242,7 @@ class SessionController(
     /** The client's plot window, as far as it has been exported. */
     var plotGraph by mutableStateOf<Pm3Graph?>(null)
     /** The picture window. */
-    internal val gallery = PictureGallery(guiDir)
+    internal val gallery = PictureGallery(guiDir) { startOptions.incognito }
     /** The full plot window. */
     internal val plot = PlotSession(scope, SessionPlotClient(this))
     var flashPercent by mutableStateOf<Int?>(null)
