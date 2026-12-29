@@ -177,3 +177,8 @@ def write_block(dev, pkt):
     _schann, page, keytype, _keylen, key, data = pkt.unpack("<?BBB16s16s")
     ok = _authorised(dev, keytype, key) and dev.hf.write(page, data[:4])
     dev.reply(pkt.cmd, status="PM3_SUCCESS" if ok else "PM3_ECARDEXCHANGE")
+
+
+@on("CMD_HF_MIFARE_READBL_EX")
+def read_block_ex(dev, pkt):
+    dev.reply(pkt.cmd, status="PM3_ECARDEXCHANGE")  # no magic tag's back door
