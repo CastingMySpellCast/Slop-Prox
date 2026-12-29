@@ -989,6 +989,32 @@ class CardWipeTool(Base):
         self.assertEqual(2, len((self.home / "commands").read_text().splitlines()))
 
 
+class TearOff(Base):
+    def test_the_em4x05_script_writes_without_a_password_and_disarms(self):
+        seen = []
+
+        def tearoff(dev, packet):
+            _, _, on, off = struct.unpack_from("<Hb??", packet.data)
+            seen.append("on" if on else "off" if off else "delay")
+            dev.reply(packet.cmd)
+
+        def write(dev, packet):
+            seen.append("write")
+            dev.reply(packet.cmd)
+
+        def read(dev, packet):
+            # no tag: the script gives up here, with the hook it armed
+            dev.reply(packet.cmd, status="PM3_ENODATA")
+
+        port = serve(self, {"CMD_SET_TEAROFF": tearoff, "CMD_LF_EM4X_WRITEWORD": write,
+                            "CMD_LF_EM4X_READWORD": read})
+        code, output, _ = self.client("-p", port, "-c", "script run lf_em_tearoff -s 200 -e 300")
+        self.assertSurvived(code, output)
+        self.assertIn("write", seen, output[-2000:])
+        self.assertIn("on", seen, output[-2000:])
+        self.assertEqual("off", seen[-1], f"{seen}")
+
+
 class Fixes(Base):
     """Card bytes and option values the client used to mishandle."""
 
