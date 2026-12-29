@@ -120,7 +120,7 @@ internal fun ProducedFileViewerSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
             Text(file.name, fontFamily = FontFamily.Monospace, style = typography.titleLarge)
             Text(
                 formatBytes(file.length()),

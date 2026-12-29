@@ -46,7 +46,7 @@ private enum class InspectorTab(val label: String) {
     RAW("Raw")
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun WorkspaceInspectorSheet(
     entry: WorkspaceEntry,
@@ -493,9 +493,10 @@ internal fun WorkspaceInspectorSheet(
             }
 
             Spacer(Modifier.height(14.dp))
-            Row(
+            // wraps, or large text pushes the last button off the sheet
+            FlowRow(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
             ) {
                 TextButton(onClick = { confirmDelete = true }) {
                     Text("Delete", color = colorScheme.error)

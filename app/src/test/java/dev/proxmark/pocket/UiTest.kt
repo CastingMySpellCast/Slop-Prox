@@ -11,6 +11,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsOff
@@ -319,6 +320,41 @@ class UiTest {
         ui.runOnIdle { model.error = "Example" }
         ui.onNodeWithText("Pairing guide").performClick()
         ui.runOnIdle { assertEquals(Page.GUIDE, model.page) }
+    }
+
+    /** A screen reader needs words for whatever can be pressed. */
+    @Test @Config(qualifiers = "w360dp-h3000dp-xhdpi") fun everyControlHasAName() {
+        val unnamed = sortedSetOf<String>()
+        fun check(where: String) {
+            ui.waitForIdle()
+            for (node in ui.onAllNodes(hasClickAction()).fetchSemanticsNodes()) {
+                val named = listOf(SemanticsProperties.Text, SemanticsProperties.ContentDescription,
+                    SemanticsProperties.EditableText).any { it in node.config }
+                if (!named) unnamed += "$where at ${node.boundsInRoot}"
+            }
+        }
+        for (demo in listOf(false, true)) {
+            if (demo) ui.runOnIdle { model.startDemo() }
+            for (page in Page.entries) {
+                ui.runOnIdle { model.navigate(Page.start); model.navigate(page) }
+                check(page.name)
+            }
+            ui.runOnIdle { model.navigate(Page.start); model.setFieldMode(true) }
+            check("Field Mode")
+            ui.runOnIdle { model.setFieldMode(false) }
+        }
+        assertEquals(emptySet<String>(), unnamed)
+    }
+
+    /** The buttons beside the link's details were once pushed off the card by large text. */
+    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi", fontScale = 2f)
+    fun theReaderCardKeepsItsButtonsWithLargeText() {
+        ui.runOnIdle {
+            model.startDemo()
+            model.navigate(Page.READER)
+        }
+        ui.onNodeWithContentDescription("Explore in 3D").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Refresh hardware status").assertIsDisplayed()
     }
 
     // The picture in docs/UI.md.

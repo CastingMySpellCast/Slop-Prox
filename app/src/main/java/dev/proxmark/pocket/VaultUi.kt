@@ -349,7 +349,7 @@ internal fun KeyDictionaryEditorSheet(
     ) {
         Column(
             Modifier
-                .fillMaxWidth()
+                .fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
