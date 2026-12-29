@@ -9,6 +9,7 @@
 PM3_HOST and PM3_FIRMWARE name other build directories.
 """
 
+import itertools
 import os
 import re
 import struct
@@ -21,7 +22,7 @@ import uuid
 import zlib
 from pathlib import Path
 
-from fake_bootloader import MAGIC_PM3V, Profile, Reader
+from fake_bootloader import CMD_READ_MEM_DOWNLOADED, MAGIC_PM3V, Profile, Reader
 
 ROOT = Path(__file__).resolve().parents[2]
 HOST = Path(os.environ.get("PM3_HOST", ROOT / "app/build/pm3-host"))
@@ -362,6 +363,32 @@ class Proxmark3(FlashTest):
                 self.assertEqual(self.pristine, Path(f"{target}.bin").read_bytes())
                 self.assertNothingWritten()
                 self.assertEqual(mode, self.reader.mode)
+
+    def test_dumpmem_of_a_smaller_chip_saves_what_it_has(self):
+        self.start(flash_kb=256)
+        target = Path(self.home, "dump")
+        code, client = self.run_client("--dumpmem", str(target))
+        self.assertEqual(0, code, client.output)
+        self.assertIn("The flash ends after 262144", client.output)
+        self.assertEqual(self.pristine, Path(f"{target}.bin").read_bytes())
+
+    def test_dumpmem_with_a_lost_frame_saves_nothing(self):
+        for lost in (3, 1023):  # in the middle, and the last one
+            with self.subTest(lost=lost):
+                self.name += "x"
+                reader = self.start()
+                send, chunk = reader._send_old, itertools.count()
+
+                def lossy(conn, cmd, *args, **kwargs):
+                    if cmd != CMD_READ_MEM_DOWNLOADED or next(chunk) != lost:
+                        send(conn, cmd, *args, **kwargs)
+
+                reader._send_old = lossy
+                target = Path(self.home, f"lost-{lost}")
+                code, client = self.run_client("--dumpmem", str(target))
+                self.assertNotEqual(0, code, client.output)
+                self.assertIn("Download incomplete", client.output)
+                self.assertFalse(Path(f"{target}.bin").exists())
 
 
 class ICopyX(FlashTest):

@@ -265,6 +265,7 @@ class SessionController(
         private set
 
     fun dismissFirmwareWarning() {
+        firmwareReminder = firmwareWarning?.takeIf { hardwareConnected }
         firmwareWarning = null
     }
 
@@ -325,7 +326,26 @@ class SessionController(
     private var probeSent = false
 
     // what an earlier attempt left to report or to retry no longer applies
+    /** A way into a reader, kept so that a failed one can be offered again. */
+    class ConnectAttempt(val kind: TransportKind, val firmwareHelp: Boolean, val retry: () -> Unit)
+
+    private var attempt: ConnectAttempt? = null
+    /** What [connectError] is about, when it came from a connect. */
+    var failedAttempt: ConnectAttempt? by mutableStateOf(null)
+        private set
+    /** A firmware warning that was put off, to be brought up again from the top bar. */
+    var firmwareReminder: FirmwareWarning? by mutableStateOf(null)
+        private set
+
+    fun showFirmwareReminder() {
+        firmwareWarning = firmwareReminder ?: return
+        firmwareReminder = null
+    }
+
     private fun newAttempt() {
+        attempt = null
+        failedAttempt = null
+        firmwareReminder = null
         error = null
         connectError = null
         unlinkedError = null
@@ -792,6 +812,16 @@ class SessionController(
         )
         knownVaultCard = null
         analyzeDumpFileAsync(known.dumpFile)
+        // said now, not only when the card has been written and found to be half a copy
+        scope.launch {
+            val advice = withContext(Dispatchers.IO) {
+                dev.proxmark.pocket.tools.DumpIntelligence.analyzeFile(known.dumpFile)?.cloneRecommendation
+            }
+            if (advice != null && advice.startsWith("Not all of this card was read")) {
+                appendGuidedOutput("\u001B[33m[!] $advice\u001B[0m\n")
+                onOutcome?.invoke(advice)
+            }
+        }
     }
 
     /** Runs offline `< 5 ms` post-dump intelligence analysis on Dispatchers.IO. */
@@ -967,6 +997,7 @@ class SessionController(
         if (busy || connected) return
         probeJob?.cancel()
         newAttempt()
+        attempt = ConnectAttempt(TransportKind.BLUETOOTH_CLASSIC, false) { connectClassic(device, onLog) }
         clearOutput()
         peer = device
         activeDeviceLabel = device.name
@@ -1012,6 +1043,7 @@ class SessionController(
         if (busy || connected) return
         probeJob?.cancel()
         newAttempt()
+        attempt = ConnectAttempt(TransportKind.USB_OTG, reader.adapter == null) { connectUsb(reader, onLog, baudRate) }
         clearOutput()
         val adapter = reader.adapter?.let { ActiveAdapter(it, reader.port, baudRate) }
         linkedAddress = null
@@ -1064,6 +1096,7 @@ class SessionController(
         if (busy || connected) return
         probeJob?.cancel()
         newAttempt()
+        attempt = ConnectAttempt(TransportKind.BLE, false) { connectBle(device, onLog) }
         clearOutput()
         activeDeviceLabel = device.name
         transport = TransportKind.BLE
@@ -1108,6 +1141,7 @@ class SessionController(
         if (busy || connected) return
         probeJob?.cancel()
         newAttempt()
+        attempt = ConnectAttempt(TransportKind.WIFI_TCP, false) { connectNetwork(endpoint, onLog) }
         clearOutput()
         networkEndpoint = endpoint
         linkedAddress = null
@@ -1151,6 +1185,7 @@ class SessionController(
         }
         probeJob?.cancel()
         newAttempt()
+        attempt = ConnectAttempt(TransportKind.WIFI_TCP, false) { listenForReader(port, onLog) }
         clearOutput()
         activeDeviceLabel = listenLabel(port)
         transport = TransportKind.WIFI_TCP
@@ -2048,11 +2083,15 @@ class SessionController(
             if (result.ok) {
                 // this flash may be exactly what the warning (if any) was about
                 firmwareWarning = null
+                firmwareReminder = null
                 val next = listOfNotNull(
                     NextStep.CONNECT,
                     NextStep.START_STANDALONE.takeIf { job?.source is FlashSource.Standalone }
                 )
-                FirmwareStatus.Outcome(true, "Firmware flash finished. Reconnect to resume.", next = next)
+                val howTo = if (NextStep.START_STANDALONE !in next) "" else
+                    " To run the standalone mode, disconnect and hold the reader's button for about a second, " +
+                        "or connect and tap Start the standalone mode."
+                FirmwareStatus.Outcome(true, "Firmware flash finished. Reconnect to resume.$howTo", next = next)
             } else {
                 failedJob(result, "Flash failed")
             }
@@ -2406,7 +2445,9 @@ class SessionController(
         syncForegroundService()
         task = scope.launch {
             try {
-                val res = session.runTool(name, args) { chunk -> enqueueStreamChunk(chunk) }
+                // the demo may still be starting, when the session does not know of it yet
+                val res = if (demo) Pm3Result(-1, "", DEMO_HAS_NO_TOOLS)
+                else session.runTool(name, args) { chunk -> enqueueStreamChunk(chunk) }
                 flushPendingOutput()
                 if (!res.ok) {
                     appendNotice(
@@ -2435,8 +2476,14 @@ class SessionController(
     }
 
     fun connectFailed(message: String) {
+        failedAttempt = null
         connectError = message
         error = message
+    }
+
+    private fun attemptFailed(message: String) {
+        connectFailed(message)
+        failedAttempt = attempt
     }
 
     internal fun launchAction(onLog: (String) -> Unit = {}, action: suspend () -> Unit) {
@@ -2462,7 +2509,7 @@ class SessionController(
                 val reason = e.message?.takeIf { it.isNotBlank() }
                     ?: "The reader stopped responding. Reconnect and try again."
                 val message = if (dropped) "The reader link closed while connecting.\n$reason" else reason
-                if (attempt) connectFailed(message) else error = message
+                if (attempt) attemptFailed(message) else error = message
                 if (!attempt && !wasLinked) unlinkedError = message
             } catch (_: SecurityException) {
                 if (!isActive) return@launch
@@ -2470,7 +2517,7 @@ class SessionController(
                 val attempt = connecting
                 disconnect()
                 val message = "Allow Nearby devices in Android settings to use Bluetooth."
-                if (attempt) connectFailed(message) else error = message
+                if (attempt) attemptFailed(message) else error = message
             } catch (e: CancellationException) {
                 throw e
             } catch (e: RuntimeException) {
@@ -2481,7 +2528,7 @@ class SessionController(
                 val attempt = connecting
                 disconnect()
                 val message = "The reader could not be reached. Reconnect it and try again."
-                if (attempt) connectFailed(message) else error = message
+                if (attempt) attemptFailed(message) else error = message
             }
         }
     }
@@ -2577,6 +2624,7 @@ class SessionController(
 
     companion object {
         private const val SCRIPT_STOP_GRACE_MS = 3_000L
+        private const val DEMO_HAS_NO_TOOLS = "Host tools are not part of the demo. Leave the demo, then run it again."
         private val BUTTON_ONLY = listOf("hf 15 sniff", "lf em 4x50 brute")
         private const val TERMINAL_MAX_CHARS = 65_536
         private const val GUIDED_MAX_CHARS = 16_384

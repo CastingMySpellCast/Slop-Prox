@@ -242,7 +242,7 @@ internal fun FieldModeScreen(
                     samples = model.waveformSamples,
                     demodBits = model.waveformDemodBits,
                     onRefresh = { model.refreshWaveform(autoShow = true) },
-                    onSaveWave = { traceNotice = savedTraceNotice(model.saveWaveformToVault()) },
+                    onSaveWave = { traceNotice = savedTraceNotice(model.saveWaveformToVault(), model.demo) },
                     onDismiss = { model.showWaveformPlot = false },
                     plot = model.controller.plotGraph,
                     onOpenPlot = { model.controller.plot.open() },

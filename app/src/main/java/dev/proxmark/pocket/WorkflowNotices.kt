@@ -112,5 +112,8 @@ internal fun rememberPendingStep(steps: List<NextStepAction>): MutableState<Next
 }
 
 /** Where a saved trace went, under the plot it was saved from. */
-internal fun savedTraceNotice(file: File?): String =
-    if (file != null) "Saved to Dumps and keys: ${file.name}" else "Could not save the trace."
+internal fun savedTraceNotice(file: File?, demo: Boolean = false): String = when {
+    file != null -> "Saved to Dumps and keys: ${file.name}"
+    demo -> "The demo saves nothing."
+    else -> "Could not save the trace."
+}
