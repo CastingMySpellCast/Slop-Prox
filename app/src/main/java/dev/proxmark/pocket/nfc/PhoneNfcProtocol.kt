@@ -301,6 +301,29 @@ object PhoneNfcProtocol {
             )
         }
 
+    /** The largest message the emulated Type 4 tag can hold: its 1024-byte file starts with a 2-byte length. */
+    const val HCE_MAX_MESSAGE = 1022
+
+    /** Why this draft cannot be written or emulated, or null. A blank field only disables the button. */
+    fun draftProblem(kind: NdefDraftKind, primaryValue: String, secondaryValue: String = ""): String? = when (kind) {
+        NdefDraftKind.URL ->
+            if (Regex("(?i)[a-z][a-z0-9+.-]*:(//)?(www\\.)?").matches(primaryValue.trim())) "Finish the address." else null
+        NdefDraftKind.TEXT -> null
+        NdefDraftKind.WIFI -> when {
+            primaryValue.trim().toByteArray(Charsets.UTF_8).size > 32 -> "A network name is at most 32 bytes."
+            secondaryValue.isNotEmpty() && secondaryValue.toByteArray(Charsets.UTF_8).size !in 8..64 ->
+                "A Wi-Fi passphrase is 8 to 63 characters. Leave it empty for an open network."
+            else -> null
+        }
+    }
+
+    /** [draftProblem], plus what only the emulated tag is limited by. */
+    fun emulationProblem(kind: NdefDraftKind, primaryValue: String, secondaryValue: String = ""): String? =
+        draftProblem(kind, primaryValue, secondaryValue) ?: run {
+            val size = buildNdefMessageBytes(kind, primaryValue.trim(), secondaryValue).size
+            if (size > HCE_MAX_MESSAGE) "Too long to emulate: $size bytes, at most $HCE_MAX_MESSAGE." else null
+        }
+
     /** Wraps raw NDEF message bytes into an NFC Forum Type 2 Tag TLV (`03 <len> <msg> FE`). */
     fun wrapType2NdefTlv(ndefBytes: ByteArray): ByteArray {
         val out = ByteArrayOutputStream()
