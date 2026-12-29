@@ -188,6 +188,8 @@ def _iso14a_exchange(dev, cmd):
     card_ = dev.hf
     if card_ is None:
         return b""
+    if hasattr(card_, "raw"):  # a card model that answers for itself
+        return card_.raw(cmd)
     if cmd[:1] == b"\xe0":  # RATS
         ats = bytes([0x05, 0x78, 0x77, 0x80, 0x02])  # TL, T0(TA/TB/TC absent), historical...
         from .core import crc16_a
