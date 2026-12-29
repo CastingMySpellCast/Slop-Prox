@@ -1022,6 +1022,47 @@ class TearOff(Base):
         self.assertEqual("off", seen[-1], f"{seen}")
 
 
+class Scripts(Base):
+    def test_ntag_3d_writes_its_template(self):
+        written = []
+
+        def write(dev, packet):
+            written.append(packet.data)
+            dev.reply(packet.cmd)
+
+        port = serve(self, {"CMD_HF_MIFAREU_WRITEBL": write})
+        code, output, _ = self.client(
+            "-p", port, "-c", "script run hf_ntag_3d -u 04112233445566 -c 46 -m 50 -p 5448 -s 4555 -l 200")
+        self.assertSurvived(code, output)
+        self.assertNotIn("invalid option", output, output[-2000:])
+        self.assertEqual(19, len(written), output[-2000:])  # pages 8 to 23, 42, 41 and 40
+
+    def legic(self, status):
+        offsets = []
+
+        def info(dev, packet):
+            # a MIM256 is on the antenna
+            dev.reply(packet.cmd, struct.pack("<4sIBBH", b"\x9a\x0b\x0c\x0d", 1, 6, 8, 256))
+
+        def write(dev, packet):
+            offsets.append(struct.unpack_from("<H", packet.data)[0])
+            dev.reply(packet.cmd, status=status)
+
+        port = serve(self, {"CMD_HF_LEGIC_INFO": info, "CMD_HF_LEGIC_WRITER": write})
+        code, output, _ = self.client("-p", port, "-c", "script run hf_legic_buffer2card")
+        self.assertSurvived(code, output)
+        return offsets, output
+
+    def test_legic_buffer2card_writes_the_offsets_it_means(self):
+        offsets, output = self.legic("PM3_SUCCESS")
+        self.assertEqual(list(range(7, 256)), offsets, output[-2000:])
+
+    def test_legic_buffer2card_stops_when_a_write_fails(self):
+        offsets, output = self.legic("PM3_EFAILED")
+        self.assertEqual([7], offsets, output[-2000:])
+        self.assertIn("stopping", output)
+
+
 class OnlineCases(unittest.TestCase):
     def test_the_cases_of_online_py_load(self):
         here = str(ROOT / "native/test")
