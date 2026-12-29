@@ -95,6 +95,37 @@ class CardStateFlowTest {
         ui.runOnIdle { model.activePhoneNfcTask = null }
     }
 
+    /** A written copy waiting to be checked, with the sheet its Verify step opens. */
+    private fun openPhoneVerify() {
+        model.controller.workflow = dumped("04A1B2C3")
+        model.ingestPhoneNfcOpResult(
+            PhoneNfcOpResult(ok = true, headline = "Written", logText = "", scan = scan("11223344")),
+            phoneWrite("hf-mf-04A1B2C3-dump.bin")
+        )
+        model.executeGuidedStep(
+            model.workflow.nextSteps(false).first { it.phoneNfcKind == PhoneNfcStepKind.IDENTIFY_VERIFY }
+        )
+    }
+
+    private fun phoneRead(uid: String) = model.ingestPhoneNfcOpResult(
+        PhoneNfcOpResult(ok = true, headline = "Read", logText = "", scan = scan(uid)), PhoneNfcTask.Identify
+    )
+
+    @Test fun aClosedVerifySheetDoesNotJudgeALaterRead() = ui.runOnIdle {
+        openPhoneVerify()
+        model.activePhoneNfcTask = null
+        model.activePhoneNfcTask = PhoneNfcTask.Identify
+        phoneRead("55667788")
+        assertNull(model.workflow.verify)
+    }
+
+    @Test fun aRetryInTheVerifySheetStillChecksTheCopy() = ui.runOnIdle {
+        openPhoneVerify()
+        model.phoneNfcSheet!!.restart(PhoneNfcTask.Identify)
+        phoneRead("55667788")
+        assertNotNull(model.workflow.verify)
+    }
+
     @Test fun aPhoneScanDuringACommandDoesNotChangeItsCard() = ui.runOnIdle {
         model.controller.workflow = dumped("04A1B2C3")
         model.controller.progress = "Running hf mf autopwn…"

@@ -69,8 +69,14 @@ private fun Notice(text: String, problem: Boolean) {
 internal fun ConfirmDisconnect(model: PocketModel, dismiss: () -> Unit) {
     // a firmware write cannot be disconnected, so say that instead of asking
     if (model.flashing) {
-        Confirm("Firmware is being written", "Disconnecting now could leave the reader unable to start. " +
-            "Wait until it has finished.", confirm = "OK", dismiss = null, onDismiss = dismiss, onConfirm = dismiss)
+        // a backup or a reboot runs the same way but writes nothing
+        val oneShot = model.controller.firmware.oneShot
+        Confirm(
+            if (oneShot) "The reader is busy" else "Firmware is being written",
+            if (oneShot) "Stop the job on the Firmware page, or wait for it to finish."
+            else "Disconnecting now could leave the reader unable to start. Wait until it has finished.",
+            confirm = "OK", dismiss = null, onDismiss = dismiss, onConfirm = dismiss
+        )
         return
     }
     Confirm(
@@ -108,12 +114,14 @@ private const val FORCE_RESET_DELAY_MS = 2_000L
 internal fun rememberPendingStep(steps: List<NextStepAction>): MutableState<NextStepAction?> {
     val key = rememberSaveable { mutableStateOf<String?>(null) }
     fun keyOf(step: NextStepAction) = "${step.id}\n${step.command}"
-    return object : MutableState<NextStepAction?> {
-        override var value: NextStepAction?
-            get() = steps.firstOrNull { keyOf(it) == key.value }
-            set(step) { key.value = step?.let(::keyOf) }
-        override fun component1() = value
-        override fun component2(): (NextStepAction?) -> Unit = { value = it }
+    return remember(steps, key) {
+        object : MutableState<NextStepAction?> {
+            override var value: NextStepAction?
+                get() = steps.firstOrNull { keyOf(it) == key.value }
+                set(step) { key.value = step?.let(::keyOf) }
+            override fun component1() = value
+            override fun component2(): (NextStepAction?) -> Unit = { value = it }
+        }
     }
 }
 

@@ -342,9 +342,9 @@ class RecheckFindingsTest {
         await("the reset") { !controller.busy && !controller.hardwareConnected }
         assertNull(controller.error)
         connect()
-        client.block = "quit"
-        controller.executeCommand("quit")
-        await("quit") { "quit" in client.executed }
+        // the worst order, which the real client's threads can produce: the command is over
+        // before its client is heard to have ended
+        run("quit")
         client.observer!!.onClientExit(0)
         shadowOf(Looper.getMainLooper()).idle()
         assertNull(controller.error)

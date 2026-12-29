@@ -334,6 +334,7 @@ class SessionController(
         private set
     private var stopEndedClient = false
     private var endingClient = false
+    private var quitAsked = false
     private var commandStartChars = 0L
     /** The post-connect `hw version` has reached the client, so a command has to wait for it. */
     private var probeSent = false
@@ -362,6 +363,7 @@ class SessionController(
     }
 
     private fun newAttempt() {
+        quitAsked = false
         // the address belongs to the attempt that named it, not to a later reader
         attemptedConnection = null
         attempt = null
@@ -684,7 +686,7 @@ class SessionController(
         if (demo || connecting || flashing) return
         if (hardwareConnected) {
             val line = (runningCommand ?: activeCommandLabel).orEmpty().trim().lowercase()
-            val asked = endingClient || cancelRequested || line.substringBefore(' ') in setOf("quit", "exit")
+            val asked = endingClient || cancelRequested || quitAsked
             val writing = isWrite(line)
             appendNotice("\u001B[33m[!] The client stopped, so the reader was disconnected.\u001B[0m\n")
             disconnect()
@@ -1885,6 +1887,8 @@ class SessionController(
                     }
 
                     runningCommand = sub
+                    // kept after the command: the client's exit can be heard only once it is over
+                    quitAsked = subLower.substringBefore(' ') in setOf("quit", "exit")
                     if (subLower.startsWith("hw connect")) connectCmd = sub
                     var probed: Pm3Result? = null
                     val first = "hw version".takeIf { probeFirst && !subLower.startsWith("hw ") }

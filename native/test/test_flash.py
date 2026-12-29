@@ -22,7 +22,7 @@ import uuid
 import zlib
 from pathlib import Path
 
-from fake_bootloader import CMD_READ_MEM_DOWNLOADED, MAGIC_PM3V, Profile, Reader
+from fake_bootloader import CMD_CHIP_INFO, CMD_DEVICE_INFO, CMD_READ_MEM_DOWNLOADED, MAGIC_PM3V, Profile, Reader
 
 ROOT = Path(__file__).resolve().parents[2]
 HOST = Path(os.environ.get("PM3_HOST", ROOT / "app/build/pm3-host"))
@@ -197,6 +197,31 @@ class Proxmark3(FlashTest):
         self.assertIn("bootloader writes are not enabled", client.output)
         self.assertNothingWritten()
         self.assertEqual("os", self.reader.mode, "the reader is left in the bootloader")
+
+    def assertRepairKeptInBootloader(self, platform="rdv4", **fault):
+        # the bootrom in flash may be half written: a reset would boot it, and so would the button
+        self.start(start_mode="boot", **fault)
+        code, client = self.flash(image(platform, "bootrom"), options=["--unlock-bootloader"])
+        self.assertNotEqual(0, code, client.output)
+        self.assertNothingWritten()
+        self.assertEqual([], self.reader.named("reset"), client.output)
+        self.assertEqual("boot", self.reader.mode)
+        self.assertIn("rerun the flash", client.output)
+        self.assertNotIn("Short-press", client.output)
+        self.assertNotIn("pressing the pm3 button", client.output)
+
+    def test_lost_reply_before_a_bootrom_write_does_not_reset(self):
+        self.assertRepairKeptInBootloader(mute=CMD_CHIP_INFO)
+        self.assertTrue(self.reader.named("muted"))
+
+    def test_lost_first_reply_before_a_bootrom_write_does_not_reset(self):
+        self.assertRepairKeptInBootloader(mute=CMD_DEVICE_INFO)
+
+    def test_refused_start_before_a_bootrom_write_does_not_reset(self):
+        self.assertRepairKeptInBootloader(nack_start=True)
+
+    def test_wrong_bootrom_image_does_not_reset(self):
+        self.assertRepairKeptInBootloader(platform="pm5")
 
     def test_unlocked_bootrom(self):
         self.start()
