@@ -101,6 +101,7 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
     var tcpHost by rememberSaveable { mutableStateOf(model.tcpHost) }
     var tcpPort by rememberSaveable { mutableStateOf(model.tcpPort) }
     var confirmation by remember { mutableStateOf<Confirmation?>(null) }
+    var askOtherReader by rememberSaveable { mutableStateOf(false) }
 
     // after a flash, reboot or backup the reader is gone for a while: what it said stays in
     // force, so the chosen platform and its warnings do not change behind the user's back
@@ -146,7 +147,7 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
 
     fun plan(source: FlashSource) = FirmwarePlanner.plan(
         FlashJob(source, FlashOptions(unlock, force, skipFpga, skipBwm), target(), model.tcpHost, modelPort),
-        bundle, traits, wireless, icopyxBundled
+        bundle, traits, wireless, icopyxBundled, controller.bootromAtRisk
     )
 
     fun ask(plan: FlashPlan, through: String) {
@@ -192,7 +193,7 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
         } else {
             describe(way)
         }
-        ask(FirmwarePlanner.plan(job, bundle, traits, isWireless(way), icopyxBundled), through)
+        ask(FirmwarePlanner.plan(job, bundle, traits, isWireless(way), icopyxBundled, controller.bootromAtRisk), through)
     }
 
     // "the reader in use" may still be the wireless one that just refused, so a plugged one is named
@@ -203,7 +204,14 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
         return reader?.let { job.copy(target = FirmwareTarget.Usb(it.device)) }
     }
 
+    // a reset starts the bootrom, so nothing that ends in one runs while it is half written
+    fun refusedForBootrom(): Boolean {
+        if (controller.bootromAtRisk) model.notDone(FirmwarePlanner.BOOTROM_UNFINISHED_BLOCKER)
+        return controller.bootromAtRisk
+    }
+
     fun askReboot(way: FirmwareTarget = target()) {
+        if (refusedForBootrom()) return
         confirmation = Confirmation(
             title = "Reboot to bootloader?",
             text = "Reader: ${describe(way, Pm3OneShot.RebootToBootloader)}\n\n" +
@@ -221,6 +229,7 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
     }
 
     fun dump(operation: Pm3OneShot.DumpMemory, way: FirmwareTarget = target()) {
+        if (refusedForBootrom()) return
         val through = kept(way)
         controller.runOneShot(operation, through, model.tcpHost, modelPort)
     }
@@ -310,6 +319,21 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                         "The last bootrom write did not finish. Do not unplug the reader or press its button: " +
                             "flash the bootrom again first."
                     )
+                    Button(
+                        onClick = {
+                            unlock = true
+                            parts = FlashParts.BOOTROM
+                            val board = platform
+                            if (board != null) confirmFlash(FlashSource.Bundled(board.id, FlashParts.BOOTROM))
+                            else scope.launch { platformView.bringIntoView() }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Repair start-up code") }
+                    if (platform == null) Note(
+                        if (bundle != null) "Choose your board below first."
+                        else "Then choose your own bootrom.elf below."
+                    )
+                    TextButton(onClick = { askOtherReader = true }) { Text("This is another reader") }
                 }
                 JobSection(model, shareFile, ::action) { step ->
                     if (step == NextStep.CHOOSE_IMAGE && controller.firmware.job?.platform != null) "Check the platform"
@@ -415,6 +439,26 @@ internal fun FirmwareScreen(model: PocketModel, shareFile: (File) -> Unit, back:
                 }
             }
         }
+    }
+
+    if (askOtherReader) {
+        AlertDialog(
+            onDismissRequest = { askOtherReader = false },
+            title = { Text("A different reader?") },
+            text = {
+                Text(
+                    "Only say yes if this is not the reader whose start-up code was being written. " +
+                        "On that reader, anything but the repair can leave it unable to start."
+                )
+            },
+            dismissButton = { TextButton(onClick = { askOtherReader = false }) { Text("Cancel") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    askOtherReader = false
+                    controller.forgetBootromRisk()
+                }) { Text("It is another reader") }
+            }
+        )
     }
 
     confirmation?.let { pending ->

@@ -312,7 +312,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     val liveTune get() = controller.liveTune
     val hapticRadarEnabled get() = controller.hapticRadarEnabled
     val autopwnStage get() = controller.autopwnStage
-    val lastDumpIntel get() = controller.lastDumpIntel?.takeIf { workflow.lastDumpFile != null }
+    val lastDumpIntel
+        get() = controller.lastDumpIntel?.takeIf { workflow.lastDumpFile != null || workflow.lastHfDump != null }
     val lastAutoHarvestCount get() = controller.lastAutoHarvestCount
     /** Only for the card on screen: a saved dump of any other must not be offered for this one. */
     val knownVaultCard get() = controller.knownVaultCard?.takeIf { it.isOf(workflow.detectedTag) }
@@ -692,7 +693,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
     private fun notePhoneWrite(ok: Boolean, sourceName: String, task: dev.proxmark.pocket.nfc.PhoneNfcTask?) {
         // only a MIFARE Classic write copies the UID, so only its copy can be told apart from the blank
         val source = workflow.lastHfDump?.takeIf {
-            task is dev.proxmark.pocket.nfc.PhoneNfcTask.WriteMifareClassic && File(it.dumpFile).name == sourceName
+            task is dev.proxmark.pocket.nfc.PhoneNfcTask.WriteMifareClassic && task.writeBlock0Cuid &&
+                File(it.dumpFile).name == sourceName
         }
         controller.workflow = controller.workflow.copy(
             lastWriteSucceeded = ok,
@@ -1007,7 +1009,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
             return
         }
         controller.clearWorkflowTag()
-        controller.workflow = saved.toWorkflowContext(controller.workflow.capabilities)
+        controller.workflow = saved.toWorkflowContext(controller.workflow.capabilities).copy(
+            ev1Dump = saved.dumpFile?.takeIf { vaultPath(it).length() == 1152L }?.substringAfterLast('/')
+        )
         saved.dumpFile?.let { controller.analyzeDumpFileAsync(vaultPath(it)) }
         show(Page.HOME)
     }
@@ -1368,7 +1372,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val endpoint = try {
             NetworkEndpoint.parse(protocol, host, portText, path, bind)
         } catch (e: IllegalArgumentException) {
-            e.message?.let(::connectFailed)
+            e.message?.let { controller.addressRefused(it) { showDevices(PickerTab.TCP) } }
             return
         }
         openEndpoint(endpoint)
@@ -1379,7 +1383,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         if (busy || connected) return
         val port = portText.trim().toIntOrNull()
         if (port == null || port !in 1..65535) {
-            connectFailed("The port must be a number from 1 to 65535.")
+            controller.addressRefused("The port must be a number from 1 to 65535.") { showDevices(PickerTab.TCP) }
             return
         }
         listenPort = port.toString()
@@ -1684,7 +1688,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         )
         val wireless = FirmwareTargets.currentIsWireless(activeUsbDevice != null, transport)
         // the user's own files need neither the bundled images nor the iCopy-X client
-        val plan = FirmwarePlanner.plan(job, null, controller.readerTraits, wireless, icopyxBundled = false)
+        val plan = FirmwarePlanner.plan(job, null, controller.readerTraits, wireless,
+            icopyxBundled = false, bootromAtRisk = controller.bootromAtRisk)
         if (plan.blocker == null) {
             quickFlash = plan
             quickFlashReader = controller.readerKey

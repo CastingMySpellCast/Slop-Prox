@@ -343,14 +343,7 @@ object PhoneNfcOperations {
     ): PhoneNfcOpResult {
         val scan = PhoneNfcScanner.parseTag(tag)
         val mfc = MifareClassic.get(tag)
-            ?: return PhoneNfcOpResult(
-                ok = false,
-                headline = "MIFARE Classic Unsupported on Tag/Phone",
-                nextStep = "If this is a MIFARE Classic card, this phone cannot read it: use a Proxmark.",
-                logText = "[-] This tag is not MIFARE Classic, or this phone's NFC chipset does not expose Android MifareClassic Crypto1 support.\n" +
-                    "[=] Detected: ${scan.cardTypeHint} (UID ${scan.uidHex}, techs: ${scan.techNames.joinToString()})\n",
-                scan = scan
-            )
+            ?: return classicUnsupported(scan)
 
         val dictDir = File(pm3Dir, "dictionaries").apply { mkdirs() }
         val keys = PhoneNfcProtocol.loadPrioritizedMfcKeys(dictDir, task.dictName)
@@ -518,6 +511,18 @@ object PhoneNfcOperations {
         sameCard = true
     )
 
+    internal fun classicUnsupported(scan: PhoneNfcScanResult) = PhoneNfcOpResult(
+        ok = false,
+        // Every NTAG and Ultralight answers selection with SAK 00, and has a reader of its own.
+        headline = if (scan.sakHex == "00") "This is an NTAG / Ultralight tag, not a MIFARE Classic card"
+        else "MIFARE Classic Unsupported on Tag/Phone",
+        nextStep = if (scan.sakHex == "00") "Use Read NTAG (Back up a sticker or ticket) instead."
+        else "If this is a MIFARE Classic card, this phone cannot read it: use a Proxmark.",
+        logText = "[-] This tag is not MIFARE Classic, or this phone's NFC chipset does not expose Android MifareClassic Crypto1 support.\n" +
+            "[=] Detected: ${scan.cardTypeHint} (UID ${scan.uidHex}, techs: ${scan.techNames.joinToString()})\n",
+        scan = scan
+    )
+
     internal fun classicWriteOutcome(
         scan: PhoneNfcScanResult,
         task: PhoneNfcTask.WriteMifareClassic,
@@ -544,9 +549,12 @@ object PhoneNfcOperations {
                 else -> null
             }
         ).joinToString(" ")
+        // Everything but the UID is on the card: it is not a blank that takes one, and trying again changes nothing.
+        val keptUid = !report.cardGone && report.failed.map { it.block } == listOf(0)
         val headline = when {
             report.refusal != null -> "Nothing written: ${report.refusal}"
             report.cardGone -> "Card moved mid-write (${report.written.size} blocks written). Write again."
+            keptUid -> "Wrote ${report.written.size} blocks. The card did not take the UID."
             report.failed.isNotEmpty() -> "Wrote ${report.written.size} blocks, ${report.failed.size} failed"
             report.written.isEmpty() -> "Nothing written"
             else -> "Wrote ${report.written.size} blocks" +
@@ -555,6 +563,8 @@ object PhoneNfcOperations {
         }
         val tookUid = task.writeBlock0Cuid && 0 in report.written
         val next = when {
+            keptUid -> "This card is not a Gen2 / CUID blank, so its UID cannot be changed. Readers that check the UID " +
+                "will not accept it: use a Gen2 / CUID blank. A phone cannot unlock a Gen1a card; a Proxmark can."
             report.refusal != null -> "Use another card, or another dump."
             report.cardGone -> HOLD_STILL
             report.failed.isNotEmpty() -> "Write again with the card held still. The log names each block and why it failed."
@@ -721,6 +731,14 @@ object PhoneNfcOperations {
             Type2Ops.write(card, plan, onProgress)
         }
 
+        return type2WriteOutcome(scan, task, report)
+    }
+
+    internal fun type2WriteOutcome(
+        scan: PhoneNfcScanResult,
+        task: PhoneNfcTask.WriteNtagUltralight,
+        report: Type2WriteReport
+    ): PhoneNfcOpResult {
         val sb = StringBuilder()
         sb.appendLine("[=] Writing `${task.sourceName}` → ${report.target} · UID ${scan.uidHex}")
         report.refusal?.let { sb.appendLine("[-] $it") }
@@ -741,7 +759,8 @@ object PhoneNfcOperations {
             nextStep = when {
                 report.passwordRejected -> "Check the password before trying again: wrong attempts can lock a tag for good."
                 report.cardGone -> HOLD_STILL
-                report.ok -> "Try the copy on the reader it is for."
+                report.ok -> "Try the copy on the reader it is for. The tag keeps its own UID, so a reader that checks " +
+                    "the UID will not accept it."
                 report.refusal != null -> "Use another tag, or another dump."
                 else -> "The log names each page that was not written and why."
             }

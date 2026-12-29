@@ -796,7 +796,12 @@ class SessionController(
             lastKeyFile = null,
             lastTraceProtocol = null,
             hasRawLfSamples = false,
-            lastWriteSucceeded = false
+            lastWriteSucceeded = false,
+            expected = null,
+            verify = null,
+            scanMissed = false,
+            otherCardUid = null,
+            ev1Dump = null
         )
         lastDumpIntel = null
         lastAutoHarvestCount = 0
@@ -1933,7 +1938,7 @@ class SessionController(
                         analyzeDumpFileAsync(f)
                         knownVaultCard = null
                     } else {
-                        lastDumpIntel = null
+                        if (workflow.lastHfDump == null) lastDumpIntel = null
                         checkKnownVaultUidAsync(workflow.detectedTag?.uidOrId, hasCurrentDump = false)
                     }
 
@@ -2424,6 +2429,9 @@ class SessionController(
         unfinishedBootrom = false
     }
 
+    /** The user says the reader here is not the one whose bootrom was left half written. */
+    fun forgetBootromRisk() = setBootromRisk(false)
+
     private fun setBootromRisk(atRisk: Boolean) {
         bootromAtRisk = atRisk
         if (!atRisk) unfinishedBootrom = false
@@ -2616,6 +2624,12 @@ class SessionController(
     fun usbRefused(message: String, retry: () -> Unit) {
         connectFailed(message)
         failedAttempt = ConnectAttempt(TransportKind.USB_OTG, firmwareHelp = false, retry = retry)
+    }
+
+    /** What was typed cannot be connected to; [retry] goes back to where it was typed. */
+    fun addressRefused(message: String, retry: () -> Unit) {
+        connectFailed(message)
+        failedAttempt = ConnectAttempt(TransportKind.WIFI_TCP, firmwareHelp = false, retry = retry)
     }
 
     fun connectFailed(message: String) {

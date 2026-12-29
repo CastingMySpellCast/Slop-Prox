@@ -72,4 +72,33 @@ class WalkFindingsTest {
         assertTrue(autopwn.isDestructive)
         assertTrue(autopwn.warning!!.contains("replaces the saved"))
     }
+
+    @Test fun aGProxCardReadBackWithAnotherWordingIsStillTheCopy() {
+        val card = DetectedTag(
+            TagFamily.GPROXII, TagFrequency.LF_125, "Guardall G-Prox II", "FC 1 CN 2", "1234",
+            cloneCommand = "lf gproxii clone --xor 0 --fmt 26 --fc 1 --cn 2", readCommand = "lf gproxii reader"
+        )
+        val written = WorkflowContext(expected = card, lastCloneableLfTag = card)
+        val read = written.after("lf gproxii reader", "[+] G-Prox-II - Len: 26 FC: 1 Card: 2 xor: 0, Raw: 0a0b0c0d0e0f0a0b0c0d0e0f\n")
+        assertEquals(VerifyOutcome.MATCH, read.verify?.outcome)
+    }
+
+    @Test fun cardsBuiltNotToBeCopiedSaySo() {
+        for (family in listOf(TagFamily.EMV, TagFamily.SEOS, TagFamily.MIFARE_PLUS)) {
+            val tag = DetectedTag(family, TagFrequency.HF_13_56, family.label, "UID 01020304", "01020304")
+            assertNotNull(family.name, TagWorkflowEngine.cannotBeCopied(tag))
+        }
+    }
+
+    @Test fun aFailedRestoreOffersTheKeysTheBlankMayAlreadyHold() {
+        val dump = HfDumpArtifact(
+            TagFamily.MIFARE_CLASSIC, "MIFARE Classic 1K", "04A1B2C3", "d.bin", "k.bin", "--1k"
+        )
+        val blank = DetectedTag(TagFamily.MIFARE_CLASSIC, TagFrequency.HF_13_56, "MIFARE Classic 1K", "", "11223344")
+        val failed = WorkflowContext(detectedTag = blank, lastHfDump = dump)
+            .after("hf mf restore --1k -f d.bin -k k.bin", "[-] Write block 4 ( fail )\n", -1)
+        val again = failed.steps().single { it.id == "mf_restore_ka" }
+        assertEquals("hf mf restore --1k -f d.bin -k k.bin --ka", again.command)
+        assertTrue(again.isDestructive)
+    }
 }

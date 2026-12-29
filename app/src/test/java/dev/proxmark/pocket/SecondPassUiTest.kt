@@ -61,7 +61,7 @@ class SecondPassUiTest {
         show(WorkflowContext(detectedTag = em))
         ui.onNodeWithText("Swap Card & Write").performScrollTo().performClick()
         ui.onNodeWithText("cannot be undone", substring = true).assertExists()
-        ui.onNodeWithText("Take the original away", substring = true).assertExists()
+        ui.onNodeWithText("Take the original", substring = true).assertExists()
     }
 
     @Test fun savingACardAgainKeepsOneEntryAndItsDump() {

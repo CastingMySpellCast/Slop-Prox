@@ -203,14 +203,14 @@ internal fun ProxmarkLiveDeck(
             AntennaBarRow(
                 label = "LF 125 kHz",
                 mv = tel.lf125Mv,
-                grade = tel.lfGrade,
+                grade = tel.lfGrade.takeIf { tel.lf125Mv == tel.lfTuneMv } ?: AntennaGrade.UNKNOWN,
                 subtext = tel.lfOptimalKhz ?: tel.lf134Mv?.let { "134 kHz: %.2f V".format(Locale.US, it / 1000.0) },
                 accent = extras.statusConnected
             )
             AntennaBarRow(
                 label = "HF 13.56 MHz",
                 mv = tel.hfMv,
-                grade = tel.hfGrade,
+                grade = tel.hfGrade.takeIf { tel.hfMv == tel.hfTuneMv } ?: AntennaGrade.UNKNOWN,
                 subtext = null,
                 accent = colorScheme.primary
             )
