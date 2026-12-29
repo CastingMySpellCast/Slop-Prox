@@ -6,6 +6,8 @@ import dev.proxmark.pocket.ui.CheckRow
 import android.Manifest
 import android.app.Activity
 import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.nfc.cardemulation.CardEmulation
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.net.Uri
@@ -510,6 +512,21 @@ private fun openNfcSettings(context: Context) {
     runCatching { context.startActivity(Intent(Settings.ACTION_NFC_SETTINGS)) }
 }
 
+/**
+ * Other apps may claim the same NDEF AID. While Pocket is in front and emulating, ask Android to hand the
+ * reader to Pocket's service. Android only accepts this from the activity on screen.
+ */
+private fun preferPocketService(context: Context, prefer: Boolean) {
+    val activity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+        .filterIsInstance<Activity>().firstOrNull() ?: return
+    // Not every phone has card emulation, and then there is nothing to prefer.
+    runCatching {
+        val emulation = CardEmulation.getInstance(NfcAdapter.getDefaultAdapter(activity) ?: return)
+        if (prefer) emulation.setPreferredService(activity, ComponentName(activity, PocketHceService::class.java))
+        else emulation.unsetPreferredService(activity)
+    }
+}
+
 /** Shown on every page while this phone answers readers as a tag, which it goes on doing outside the app. */
 @Composable
 fun HceActiveBanner() {
@@ -519,10 +536,17 @@ fun HceActiveBanner() {
     // The notification is put back after its permission was granted, or after it was swiped away.
     DisposableEffect(context, owner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && PocketHceEngine.active) HceNotice.show(context)
+            if (event == Lifecycle.Event.ON_RESUME && PocketHceEngine.active) {
+                HceNotice.show(context)
+                preferPocketService(context, true)
+            }
+            if (event == Lifecycle.Event.ON_PAUSE) preferPocketService(context, false)
         }
         owner.lifecycle.addObserver(observer)
-        onDispose { owner.lifecycle.removeObserver(observer) }
+        onDispose {
+            owner.lifecycle.removeObserver(observer)
+            preferPocketService(context, false)
+        }
     }
     Surface(Modifier.fillMaxWidth(), color = colorScheme.primaryContainer) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
