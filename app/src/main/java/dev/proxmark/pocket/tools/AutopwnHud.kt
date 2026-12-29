@@ -77,7 +77,7 @@ object AutopwnHudParser {
             active = true,
             commandTitle = title,
             stageLabel = "Initializing RF & key check…",
-            detail = "WakeLock active · keeping phone performance cores awake",
+            detail = "The phone is kept awake while it works",
             cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1),
             startedAtMs = nowMs
         )
@@ -134,17 +134,17 @@ object AutopwnHudParser {
                     RANK_CHECK, "Stage 1 · Fast Key Check", "Testing personal + saved + default dictionary keys"
                 )
                 "darkside" in mode -> Triple(
-                    RANK_ATTACK, "Stage 2 · Darkside Attack", "Recovering a sector key via the NACK parity oracle"
+                    RANK_ATTACK, "Stage 2 · Darkside Attack", "Getting a first key from the card's error replies"
                 )
                 "static nested" in mode -> Triple(
-                    RANK_ATTACK, "Stage 2 · StaticNested", "Exploiting a static nonce PRNG on the phone CPU"
+                    RANK_ATTACK, "Stage 2 · StaticNested", "Working out keys from a card whose random number never changes"
                 )
                 "hardnested" in mode -> Triple(
                     RANK_ATTACK, "Stage 2 · Hardnested (${next.cpuCores} cores)",
-                    "Collecting encrypted nonces & solving on the phone CPU"
+                    "Collecting data from the card, then working out the key on the phone"
                 )
                 "nested" in mode -> Triple(
-                    RANK_ATTACK, "Stage 2 · Nested Attack", "Recovering remaining sector keys from a weak PRNG"
+                    RANK_ATTACK, "Stage 2 · Nested Attack", "Getting the other keys from the card's weak random numbers"
                 )
                 else -> null
             } ?: Triple(-1, "", "")

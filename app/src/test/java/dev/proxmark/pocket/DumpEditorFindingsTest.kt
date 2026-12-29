@@ -225,7 +225,7 @@ class DumpEditorFindingsTest {
 
     @Test fun syncingKeysFromAFileWithoutAnySaysSo() {
         open(file("hf-mf-04112233-dump.bin", ByteArray(1024)))
-        press("Sync keys → .dic")
+        press("Save keys to my list")
         ui.onNodeWithText("No keys were found", substring = true).assertExists()
     }
 }
