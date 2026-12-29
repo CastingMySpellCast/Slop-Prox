@@ -11,6 +11,7 @@ import dev.proxmark.pocket.nativebridge.WorkspaceEntry
 import dev.proxmark.pocket.nfc.PhoneNfcOpResult
 import dev.proxmark.pocket.nfc.PhoneNfcTask
 import dev.proxmark.pocket.tools.HfDumpArtifact
+import dev.proxmark.pocket.tools.KnownVaultCard
 import dev.proxmark.pocket.tools.PhoneNfcStepKind
 import dev.proxmark.pocket.tools.TagFamily
 import dev.proxmark.pocket.tools.TagWorkflowEngine
@@ -116,13 +117,56 @@ class CardStateFlowTest {
         PhoneNfcOpResult(ok = true, headline = "Read", logText = "", scan = scan(uid)), PhoneNfcTask.Identify
     )
 
+    private fun entry(uid: String) = SavedTag(
+        label = "Card", notes = "", family = TagFamily.MIFARE_CLASSIC, frequency = TagFrequency.HF_13_56,
+        title = "MIFARE Classic 1K", summaryBadge = "UID $uid", uidOrId = uid, mifareSizeFlag = "--1k",
+        dumpFile = "hf-mf-$uid-dump.bin"
+    )
+
+    @Test fun aWriteIsRememberedPastOtherCardsAndAnEmptyScreen() = ui.runOnIdle {
+        model.controller.workflow = dumped("04A1B2C3")
+        model.ingestPhoneNfcOpResult(
+            PhoneNfcOpResult(ok = false, headline = "", logText = "", scan = scan("11223344")),
+            phoneWrite("hf-mf-04A1B2C3-dump.bin")
+        )
+        model.loadSavedTagIntoWorkflow(entry("55667788"))
+        assertFalse(model.workflow.writtenSinceDump)
+        model.loadSavedTagIntoWorkflow(entry("04A1B2C3"))
+        assertTrue(model.workflow.writtenSinceDump)
+        // as after a restart: nothing on screen, only what the phone kept
+        model.controller.workflow = WorkflowContext()
+        model.loadSavedTagIntoWorkflow(entry("04A1B2C3"))
+        assertTrue(model.workflow.writtenSinceDump)
+    }
+
+    @Test fun aRetryHeldToAnotherCardIsNotTheReadThatWasAgreedTo() = ui.runOnIdle {
+        model.controller.workflow = dumped("04A1B2C3").copy(writtenSinceDump = true)
+        val copy = vault("hf-mf-04A1B2C3-phone-dump.bin").apply { writeBytes(ByteArray(1024)) }
+        fun read(askedUid: String?) = model.ingestPhoneNfcOpResult(
+            PhoneNfcOpResult(ok = true, headline = "Read", logText = "", scan = scan("04A1B2C3"), savedDumpFile = copy),
+            PhoneNfcTask.DumpMifareClassic(null, askedUid = askedUid)
+        )
+        // agreed to for another card, then held to the copy
+        val note = read("99999999")
+        assertTrue(note.orEmpty(), note.orEmpty().startsWith("This may be your copy"))
+        assertEquals("hf-mf-04A1B2C3-dump.bin", model.workflow.lastHfDump?.dumpFile)
+        assertNull(read("04A1B2C3"))
+        assertEquals(copy.name, model.workflow.lastHfDump?.dumpFile)
+    }
+
+    @Test fun aKnownDumpInAFolderOfItsOwnKeepsThatFolder() = ui.runOnIdle {
+        // one of the same name stands in the app's folder, which is not the one offered
+        val start = dumped("04A1B2C3").copy(lastDumpFile = null)
+        model.controller.workflow = start
+        val own = File(Pm3Resources.pm3Dir(ui.activity), "mine").apply { mkdirs() }
+        val dump = File(own, "hf-mf-04A1B2C3-dump.bin").apply { writeBytes(ByteArray(1024)) }
+        model.loadKnownVaultDump(KnownVaultCard("04A1B2C3", dump, null))
+        assertEquals(dump.absolutePath, model.workflow.lastHfDump?.dumpFile)
+        assertEquals(dump, model.vaultPath(model.workflow.lastDumpFile!!))
+    }
+
     @Test fun reloadingTheSavedCardFromTheWalletDoesNotForgetTheWrite() = ui.runOnIdle {
         model.controller.workflow = dumped("04A1B2C3").copy(writtenSinceDump = true)
-        fun entry(uid: String) = SavedTag(
-            label = "Card", notes = "", family = TagFamily.MIFARE_CLASSIC, frequency = TagFrequency.HF_13_56,
-            title = "MIFARE Classic 1K", summaryBadge = "UID $uid", uidOrId = uid, mifareSizeFlag = "--1k",
-            dumpFile = "hf-mf-$uid-dump.bin"
-        )
         model.loadSavedTagIntoWorkflow(entry("04A1B2C3"))
         assertTrue(model.workflow.writtenSinceDump)
         // another card is a fresh start

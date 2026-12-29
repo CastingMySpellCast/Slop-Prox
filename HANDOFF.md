@@ -32,7 +32,7 @@ python3 native/test/test_clone.py                      # the bundled pm3-clone.s
 ./gradlew assembleDebug                                # full app, needs the Android NDK
 ```
 
-There are 1308 app, 45 flashing, 13 client, 86 card data and 22 clone tests. CI runs these suites.
+There are 1314 app, 45 flashing, 13 client, 86 card data and 22 clone tests. CI runs these suites.
 26 of the app tests (`FlashPathTest`) skip unless the firmware has been built, which CI does.
 `differential.py`, `online.py` and `upstream.py` in `native/test/` need an Android system image and
 are not part of that. `online.py` and `online_cases.py` are a draft that was never reviewed or run.
@@ -48,9 +48,11 @@ Update a bootloader only when there is a reason to.
 ## The card to copy
 
 `WorkflowContext.lastHfDump` is the one dump waiting to be written to a blank, and nothing replaces it
-unless the user asks for that. A step that would is not highlighted and asks first. A Proxmark5 scan,
-which dumps on its own, does not take over the dump of another card, or of any card after a write
-(`writtenSinceDump`), since it may then be the copy. A part read by phone never replaces a whole one.
+unless the user asks for that. A step that would says so on its card, is not highlighted and asks first.
+A Proxmark5 scan, which dumps on its own, does not take over the dump of another card. After a write
+(`writtenSinceDump`) a dump with the same ID may be the copy, so only a confirmed read of that ID takes
+its place. The IDs written from or over are kept in the preferences (`written_card_ids`), so this holds
+after a restart once the saved card is loaded again. A part read by phone never replaces a whole one.
 
 ## Before the next release
 

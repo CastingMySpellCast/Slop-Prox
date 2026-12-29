@@ -4,6 +4,7 @@ import dev.proxmark.pocket.PhoneNfcScanResult
 import dev.proxmark.pocket.PhoneNfcScanner
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -177,13 +178,28 @@ class WorkflowSafetyTest {
             TagWorkflowEngine.adoptPhoneDump(copy, "hf-mf-DEADBEEF-phone-dump.bin", null, asked = true).lastHfDump?.dumpFile)
     }
 
+    @Test fun theNoteIsSaidOnlyWhenTheDumpWasReallyLeftAside() {
+        val copy = WorkflowContext(detectedTag = tag(), lastHfDump = artifact("DEADBEEF"), writtenSinceDump = true)
+        val spare = saved("spare.bin")
+        val left = ingest(copy, "hf mf dump -f spare", spare)
+        assertNotNull(TagWorkflowEngine.keptNote(copy, left, "hf mf dump -f spare", spare))
+        // another card's dump does become the card to copy
+        val other = copy.copy(detectedTag = tag(uid = "11223344"))
+        val taken = ingest(other, "hf mf dump -f spare", spare)
+        assertEquals("spare.bin", taken.lastHfDump?.dumpFile)
+        assertNull(TagWorkflowEngine.keptNote(other, taken, "hf mf dump -f spare", spare))
+    }
+
     @Test fun whatCanChangeACardIsRemembered() {
         for (command in listOf("hf mf restore --1k -f a", "hf mf cload -f a", "hf mf gsetblk --blk 1 -d 00",
-            "hf mfu setuid -u 04112233445566", "hf mf personalize -u", "script run hf_mf_format", "hf mf info; hf mf wipe")) {
+            "hf mfu setuid -u 04112233445566", "hf mf personalize -u", "script run hf_mf_format", "hf mf info; hf mf wipe",
+            // typed short, scripts not named after the card, and NDEF writes
+            "hf mf wrb --blk 1", "hf mf rest -f a", "script run mfc_hammerlite", "nfc mf cwrite -d 00")) {
             assertTrue(command, TagWorkflowEngine.mayChangeCard(command))
         }
         for (command in listOf("hf mf info", "hf search", "auto", "hf mf autopwn", "lf t55xx write -b 1 -d 00",
-            "script run lf_em4x05_dump", "hf mf restore -h")) {
+            "script run lf_em4x05_dump", "hf mf restore -h", "hf mf rdbl --blk 0", "hf mf gview", "hf 15 rdbl --blk 0",
+            "script run data_mf_bin2eml")) {
             assertFalse(command, TagWorkflowEngine.mayChangeCard(command))
         }
     }

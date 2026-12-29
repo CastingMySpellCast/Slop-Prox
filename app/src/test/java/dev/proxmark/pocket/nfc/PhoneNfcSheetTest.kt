@@ -19,6 +19,9 @@ import dev.proxmark.pocket.MainActivity
 import dev.proxmark.pocket.PhoneNfcScanResult
 import dev.proxmark.pocket.PhoneNfcScanner
 import dev.proxmark.pocket.PocketModel
+import dev.proxmark.pocket.tools.HfDumpArtifact
+import dev.proxmark.pocket.tools.TagFamily
+import dev.proxmark.pocket.tools.WorkflowContext
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -147,6 +150,37 @@ class PhoneNfcSheetTest {
         tap()
         ui.onNodeWithText("MIFARE Classic Unsupported on Tag/Phone").assertExists()
         ui.onNodeWithText("Resume from Sector 2 (1/16 saved)").assertExists()
+    }
+
+    @Test fun theSheetSaysWhyAReadWasNotTakenAsTheCardToCopy() {
+        open(PhoneNfcTask.DumpMifareClassic(null))
+        ui.runOnIdle {
+            val sheet = model.phoneNfcSheet!!
+            sheet.note = "This may be your copy, so the card to copy is still the dump read before."
+            sheet.result = PhoneNfcOpResult(ok = true, headline = "Read", logText = "")
+        }
+        ui.onNodeWithText("This may be your copy", substring = true).assertExists()
+    }
+
+    @Test fun resumingTheSavedCardsOwnReadDoesNotSpeakOfAnotherCard() {
+        ui.runOnIdle {
+            model.controller.workflow = WorkflowContext(
+                lastHfDump = HfDumpArtifact(TagFamily.MIFARE_CLASSIC, "MIFARE Classic 1K", "01020304", "x.bin")
+            )
+        }
+        val state = PartialMfcDumpState(
+            uidCompact = "01020304", sectorCount = 16, dumpBytes = ByteArray(1024), keyBin = ByteArray(192),
+            foundKeyAHex = List(16) { null }, foundKeyBHex = List(16) { null },
+            completedSectors = BooleanArray(16).also { it[0] = true }, discoveredKeys = emptySet(),
+            unknown = (64 until 1024).toSet()
+        )
+        open(PhoneNfcTask.DumpMifareClassic(null, resumeState = state))
+        ui.onNodeWithText("makes it the card to copy", substring = true).assertDoesNotExist()
+        ui.runOnIdle { model.activePhoneNfcTask = null }
+        ui.waitForIdle()
+        open(PhoneNfcTask.DumpMifareClassic(null))
+        ui.onNodeWithText("makes it the card to copy", substring = true).assertExists()
+        ui.runOnIdle { model.controller.workflow = WorkflowContext() }
     }
 
     @Test fun theHceSheetOpensOnWhatIsBeingServed() {

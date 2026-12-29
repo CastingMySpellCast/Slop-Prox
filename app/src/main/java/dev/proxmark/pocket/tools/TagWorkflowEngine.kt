@@ -279,8 +279,12 @@ object TagWorkflowEngine {
         val cmd = part.trim()
         // help text runs nothing
         if (cmd.split(whitespaceRe).any { it == "-h" || it == "--help" }) false
-        else if (cmd.startsWith("script run ")) cmd.removePrefix("script run ").trim().startsWith("hf_")
-        else cmd.startsWith("hf ") && (TagParser.isWriteCommand(cmd) || CommandRisk.lineNeedsConfirmation(cmd))
+        // what a script writes is its own business; these kinds are known not to touch an HF card
+        else if (cmd.startsWith("script run ")) {
+            val script = cmd.removePrefix("script run ").trim()
+            listOf("lf_", "data_", "mem_").none(script::startsWith)
+        } else (cmd.startsWith("hf ") || cmd.startsWith("nfc ")) && (TagParser.isWriteCommand(cmd) ||
+            TagParser.mayBeShortWrite(cmd) || CommandRisk.lineNeedsConfirmation(cmd))
     }
 
     /** Whether a dump of [card] may be of the copy made from the saved one: the same ID, after a write. */
@@ -288,8 +292,12 @@ object TagWorkflowEngine {
         ctx.writtenSinceDump && card != null && ctx.lastHfDump?.let { !isAnotherCard(it, card) } == true
 
     /** What to say when [command] saved a dump that was not taken as the card to copy, as it may be the copy. */
-    fun keptNote(before: WorkflowContext, command: String, rawOutput: String, asked: Boolean = false): String? {
+    fun keptNote(
+        before: WorkflowContext, after: WorkflowContext, command: String, rawOutput: String, asked: Boolean = false
+    ): String? {
         val saved = before.lastHfDump?.takeIf { before.writtenSinceDump && !asked } ?: return null
+        // another card's dump does become the card to copy
+        if (after.lastHfDump?.dumpFile != saved.dumpFile) return null
         val cmd = command.trim().lowercase()
         val dump = TagParser.extractSavedArtifacts(AnsiParser.stripAnsi(rawOutput), cmd).first ?: return null
         if (!TagParser.mayBeFrom(dump, writtenCard(saved))) return null

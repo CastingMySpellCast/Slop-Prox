@@ -43,8 +43,11 @@ sealed interface PhoneNfcTask {
         val dictName: String?,
         val exhaustiveKeyB: Boolean = false,
         val resumeState: PartialMfcDumpState? = null,
-        /** Started from a step that said its dump replaces the saved one. */
-        val asked: Boolean = false
+        /**
+         * The ID on screen when a step said its dump replaces the saved one. Only that card's read is agreed
+         * to: a retry may be held to another card.
+         */
+        val askedUid: String? = null
     ) : PhoneNfcTask {
         override val title = if (resumeState != null && resumeState.allSectorsRead && !resumeState.isComplete) {
             "Find missing MIFARE keys"
@@ -83,7 +86,7 @@ sealed interface PhoneNfcTask {
         }
     }
 
-    data class DumpNtagUltralight(val passwordHex: String?, val asked: Boolean = false) : PhoneNfcTask {
+    data class DumpNtagUltralight(val passwordHex: String?, val askedUid: String? = null) : PhoneNfcTask {
         override val title = "Back up a sticker or ticket"
         override val instruction = "Hold the NTAG21x or MIFARE Ultralight tag against the back of your phone to save all its pages."
     }

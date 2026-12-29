@@ -39,6 +39,7 @@ import dev.proxmark.pocket.tools.SavedTag
 import dev.proxmark.pocket.tools.ScriptLibrary
 import dev.proxmark.pocket.tools.StructuredDump
 import dev.proxmark.pocket.tools.CardVault
+import dev.proxmark.pocket.tools.TagParser
 import dev.proxmark.pocket.tools.TagWalletStore
 import dev.proxmark.pocket.tools.TagWorkflowEngine
 import dev.proxmark.pocket.tools.ToolCatalog
@@ -567,6 +568,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         val phoneKind = step.phoneNfcKind
         // the step said its dump replaces the saved one, and was confirmed before it got here
         val asked = step.readsCard && step.asksFirst
+        val askedUid = workflow.detectedTag?.uidOrId.takeIf { asked }
         if (phoneKind == null) {
             // these look at the next blank, which is not held against the last write
             if (!busy && step.id in setOf("mf_step2_blank", "mf_blank_check")) {
@@ -581,10 +583,10 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 phoneNfcSheet?.verify = true
             }
             dev.proxmark.pocket.tools.PhoneNfcStepKind.DUMP_MIFARE_CLASSIC -> {
-                activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.DumpMifareClassic(null, asked = asked)
+                activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.DumpMifareClassic(null, askedUid = askedUid)
             }
             dev.proxmark.pocket.tools.PhoneNfcStepKind.DUMP_NTAG -> {
-                activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.DumpNtagUltralight(null, asked = asked)
+                activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.DumpNtagUltralight(null, askedUid = askedUid)
             }
             dev.proxmark.pocket.tools.PhoneNfcStepKind.PROBE_DESFIRE_EMV -> {
                 activePhoneNfcTask = dev.proxmark.pocket.nfc.PhoneNfcTask.ProbeDesfireEmv
@@ -649,10 +651,12 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    /** Returns what the sheet should add to the result: why a saved dump did not become the card to copy. */
     fun ingestPhoneNfcOpResult(
         result: dev.proxmark.pocket.nfc.PhoneNfcOpResult,
         task: dev.proxmark.pocket.nfc.PhoneNfcTask? = null
-    ) {
+    ): String? {
+        var note: String? = null
         if (result.logText.isNotBlank()) {
             controller.appendOutput(result.logText)
             if (!busy) controller.setGuidedOutput(result.logText)
@@ -665,7 +669,7 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         // A write's scan is of the card as it was before the write, so it does not become the card on
         // screen; and while a command runs, the card on screen is the one it works on.
         // recorded even while a command runs: the card may have changed
-        if (written != null) controller.workflow = controller.workflow.copy(writtenSinceDump = true)
+        if (written != null) controller.noteCardWritten(written)
         if (written != null && !busy) notePhoneWrite(result.ok, written, task)
         result.scan?.takeIf { written == null && !busy }?.let { scan ->
             val synthetic = PhoneNfcScanner.toSyntheticScanOutput(scan.copy(ndefPreview = null))
@@ -673,8 +677,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 controller.workflow, "hf 14a info", synthetic, verifyRead = phoneNfcSheet?.verify == true
             )
             result.savedDumpFile?.let { f ->
-                val asked = (task as? dev.proxmark.pocket.nfc.PhoneNfcTask.DumpMifareClassic)?.asked == true ||
-                    (task as? dev.proxmark.pocket.nfc.PhoneNfcTask.DumpNtagUltralight)?.asked == true
+                val askedUid = (task as? dev.proxmark.pocket.nfc.PhoneNfcTask.DumpMifareClassic)?.askedUid
+                    ?: (task as? dev.proxmark.pocket.nfc.PhoneNfcTask.DumpNtagUltralight)?.askedUid
+                val asked = askedUid != null && sameCardId(askedUid, scan.uidHex)
                 nextWf = TagWorkflowEngine.adoptPhoneDump(
                     nextWf, f.name, result.savedKeyFile?.name, ev1 = f.length() == 1152L, asked = asked
                 )
@@ -682,10 +687,9 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
                 if (nextWf.lastDumpFile != f.name && kept != null) {
                     val why = if ("-partial" in f.name) "Only part of this card was read"
                         else "This may be your copy"
-                    controller.appendGuidedOutput(
-                        "\u001B[33m[!] $why, so the card to copy is still the dump of ${kept.title} " +
-                            "(UID ${kept.uidOrId}) read before. The new one is in the vault.\u001B[0m\n"
-                    )
+                    note = "$why, so the card to copy is still the dump of ${kept.title} " +
+                        "(UID ${kept.uidOrId}) read before. The new one is in the vault."
+                    controller.appendGuidedOutput("\u001B[33m[!] $note\u001B[0m\n")
                 }
             }
             controller.workflow = nextWf
@@ -699,6 +703,13 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         }
         resourcesDirty = true
         refreshResourcesState(force = true)
+        return note
+    }
+
+    // a random ID is a new one at each read, so two of them may well be the same card
+    private fun sameCardId(a: String, b: String): Boolean {
+        fun plain(uid: String) = uid.filter(Char::isLetterOrDigit).uppercase()
+        return plain(a) == plain(b) || TagParser.isRandomId(plain(a)) && TagParser.isRandomId(plain(b))
     }
 
     private fun notePhoneWrite(ok: Boolean, sourceName: String, task: dev.proxmark.pocket.nfc.PhoneNfcTask?) {
@@ -1081,8 +1092,8 @@ class PocketModel(app: Application) : AndroidViewModel(app) {
         controller.clearWorkflowTag()
         controller.workflow = saved.toWorkflowContext(controller.workflow.capabilities).copy(
             ev1Dump = saved.dumpFile?.takeIf { vaultPath(it).length() == 1152L }?.substringAfterLast('/'),
-            // the same card again: a written copy with its ID may still be about
-            writtenSinceDump = before.writtenSinceDump &&
+            // written from or over before, here or before a restart: a card with its ID may be the copy
+            writtenSinceDump = controller.wasWritten(saved.uidOrId) || before.writtenSinceDump &&
                 before.lastHfDump?.uidOrId.equals(saved.uidOrId, ignoreCase = true)
         )
         saved.dumpFile?.let { controller.analyzeDumpFileAsync(vaultPath(it)) }

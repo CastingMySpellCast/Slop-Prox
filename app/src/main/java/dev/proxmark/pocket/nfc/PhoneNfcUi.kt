@@ -441,6 +441,8 @@ internal class PhoneNfcSheetState(val request: PhoneNfcTask) {
     var task by mutableStateOf(request)
     var progress by mutableStateOf<String?>(null)
     var result by mutableStateOf<PhoneNfcOpResult?>(null)
+    /** Why the dump just saved did not become the card to copy. */
+    var note by mutableStateOf<String?>(null)
     /** Whether the next tag is acted on. A write waits for Start. */
     var armed by mutableStateOf(!writes(request))
     /** Between the tag being taken and its result: closing or recreating the sheet now would lose it. */
@@ -456,6 +458,7 @@ internal class PhoneNfcSheetState(val request: PhoneNfcTask) {
         task = next
         progress = null
         result = null
+        note = null
         claim = AtomicBoolean(false)
     }
 
@@ -641,8 +644,8 @@ internal fun PhoneNfcTaskSheet(
                 onProgress = { msg -> sheet.progress = msg },
                 onComplete = { res ->
                     sheet.progress = null
+                    sheet.note = model.ingestPhoneNfcOpResult(res, activeTask)
                     sheet.result = res
-                    model.ingestPhoneNfcOpResult(res, activeTask)
                 }
             )
         } else {
@@ -719,7 +722,11 @@ internal fun PhoneNfcTaskSheet(
 
                     // said wherever the read was started from, the guided step or not
                     val reads = activeTask is PhoneNfcTask.DumpMifareClassic || activeTask is PhoneNfcTask.DumpNtagUltralight
-                    model.workflow.lastHfDump?.takeIf { reads }?.let { saved ->
+                    // resuming the saved card's own read is not reading another card
+                    val resumed = (activeTask as? PhoneNfcTask.DumpMifareClassic)?.resumeState?.uidCompact
+                    model.workflow.lastHfDump?.takeIf {
+                        reads && !it.uidOrId.filter(Char::isLetterOrDigit).equals(resumed, ignoreCase = true)
+                    }?.let { saved ->
                         Text(
                             "A whole read of another card here makes it the card to copy, in place of the saved " +
                                 "${saved.title} (UID ${saved.uidOrId}).",
@@ -842,6 +849,7 @@ internal fun PhoneNfcTaskSheet(
                             color = if (res.ok) colorScheme.onPrimaryContainer else colorScheme.onErrorContainer
                         )
                     }
+                    sheet.note?.let { Text(it, style = typography.bodyMedium, color = colorScheme.error) }
                     res.nextStep?.let { Text(it, style = typography.bodyMedium) }
                     dumpIntel?.let { intel ->
                         dev.proxmark.pocket.DumpIntelCard(

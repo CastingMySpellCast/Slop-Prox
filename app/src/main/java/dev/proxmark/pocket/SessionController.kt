@@ -821,6 +821,25 @@ class SessionController(
         setGuidedOutput("")
     }
 
+    // IDs a write has run from or over, kept on the phone: a card with one may be a copy, or half of one
+    private fun cardNotes() = appContext.getSharedPreferences("pocket", Context.MODE_PRIVATE)
+    private fun plainId(uid: String) = uid.filter(Char::isLetterOrDigit).uppercase()
+
+    /** Whether a write ever ran from or over a card with [uid]. The demo keeps none. */
+    fun wasWritten(uid: String): Boolean =
+        !demo && plainId(uid) in cardNotes().getStringSet(WRITTEN_IDS, null).orEmpty()
+
+    /** [what] is about to change a card, a command line or the name of the file a phone writes. */
+    fun noteCardWritten(what: String) {
+        workflow = workflow.copy(writtenSinceDump = true)
+        if (demo) return
+        val ids = listOfNotNull(workflow.lastHfDump?.uidOrId) +
+            what.split(' ').mapNotNull { dev.proxmark.pocket.tools.TagParser.namedUid(it.trim('"', '\'')) }
+        if (ids.isEmpty()) return
+        val before = cardNotes().getStringSet(WRITTEN_IDS, null).orEmpty()
+        cardNotes().edit().putStringSet(WRITTEN_IDS, before + ids.map(::plainId)).apply()
+    }
+
     /** Loads a previously saved Vault dump for the currently scanned UID straight into Guided Flow. */
     fun loadKnownVaultDump(known: dev.proxmark.pocket.tools.KnownVaultCard) {
         val tag = workflow.detectedTag
@@ -833,19 +852,23 @@ class SessionController(
         val derived = if (known.keyFile == null && tag.family == dev.proxmark.pocket.tools.TagFamily.MIFARE_CLASSIC) {
             dev.proxmark.pocket.tools.VaultActions.keyFileBeside(known.dumpFile.absolutePath, tag.uidOrId)
         } else null
-        val keyFile = known.keyFile?.name ?: derived
+        // by name only where the name finds it: the person may have chosen a dump folder of their own
+        val home = dev.proxmark.pocket.nativebridge.Pm3Resources.pm3Dir(appContext)
+        fun kept(file: File) = if (file.parentFile == home) file.name else file.absolutePath
+        val dump = kept(known.dumpFile)
+        val keyFile = known.keyFile?.let(::kept) ?: derived
         // the dump already waiting to be copied stays as it was; another one starts afresh
         val same = workflow.lastHfDump?.let { File(it.dumpFile).name } == known.dumpFile.name
         workflow = workflow.copy(
-            writtenSinceDump = workflow.writtenSinceDump && same,
-            lastDumpFile = known.dumpFile.name,
+            writtenSinceDump = wasWritten(tag.uidOrId) || workflow.writtenSinceDump && same,
+            lastDumpFile = dump,
             ev1Dump = known.dumpFile.name.takeIf { known.dumpFile.length() == 1152L },
             lastKeyFile = keyFile ?: workflow.lastKeyFile,
             lastHfDump = dev.proxmark.pocket.tools.HfDumpArtifact(
                 family = tag.family,
                 title = tag.title,
                 uidOrId = tag.uidOrId,
-                dumpFile = known.dumpFile.name,
+                dumpFile = dump,
                 keyFile = keyFile,
                 mifareSizeFlag = tag.mifareSizeFlag
             )
@@ -1898,7 +1921,7 @@ class SessionController(
 
                     runningCommand = sub
                     // recorded before it runs: a lost link or Force reset ends this before its output is read
-                    if (TagWorkflowEngine.mayChangeCard(sub)) workflow = workflow.copy(writtenSinceDump = true)
+                    if (TagWorkflowEngine.mayChangeCard(sub)) noteCardWritten(sub)
                     // kept after the command: the client's exit can be heard only once it is over
                     quitAsked = subLower.substringBefore(' ') in setOf("quit", "exit")
                     if (subLower.startsWith("hw connect")) connectCmd = sub
@@ -1938,7 +1961,7 @@ class SessionController(
                         parseOffMain(gen, { telemetry }, { telemetry = it }) {
                             HardwareTelemetryParser.ingest(it, res.output, sub)
                         }
-                        val note = TagWorkflowEngine.keptNote(workflow, sub, res.output, asked)
+                        val before = workflow
                         parseOffMain(gen, { workflow }, { updated ->
                             workflow = updated.copy(
                                 capabilities = updated.capabilities.copy(
@@ -1948,6 +1971,7 @@ class SessionController(
                                 )
                             )
                         }) { TagWorkflowEngine.ingest(it, sub, res.output, res.status, asked = asked) }
+                        val note = TagWorkflowEngine.keptNote(before, workflow, sub, res.output, asked)
                         if (note != null && execGeneration == gen) {
                             val line = "\u001B[33m[!] $note\u001B[0m\n"
                             appendNotice(line)
@@ -2959,6 +2983,7 @@ class SessionController(
 
     companion object {
         private const val SCRIPT_STOP_GRACE_MS = 3_000L
+        private const val WRITTEN_IDS = "written_card_ids"
         private val CABLE_ADVICE =
             Regex("replug|unplug|button|plug (it|the reader) back", RegexOption.IGNORE_CASE)
         private val HW_CONNECT = Regex("^hw\\s+(c|co|con\\w*)(\\s|$)", RegexOption.IGNORE_CASE)

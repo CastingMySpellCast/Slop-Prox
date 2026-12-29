@@ -1208,6 +1208,15 @@ internal object TagParser {
         writeCommands.any { lowerCmd == it || lowerCmd.startsWith("$it ") } ||
             (lowerCmd.startsWith("lf ") && lowerCmd.split(' ').contains("clone"))
 
+    /** Whether [lowerCmd] may be one of these typed short: the client takes any unambiguous start of a word. */
+    fun mayBeShortWrite(lowerCmd: String): Boolean {
+        val words = lowerCmd.split(' ').filter { it.isNotEmpty() }
+        return writeCommands.any { command ->
+            val named = command.split(' ')
+            words.size >= named.size && named.indices.all { named[it].startsWith(words[it]) }
+        }
+    }
+
     // the client's own failure words, e.g. "Can't set magic card block" and "Write ( fail )"
     private val writeErrorRe = Regex(
         """\b(?:fail|failed|failure|error|cannot|can't|couldn't|could not|unable|abort|aborted|""" +
