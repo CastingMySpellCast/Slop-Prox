@@ -123,6 +123,27 @@ class ConsoleInputTest {
         controller.shutdown()
     }
 
+    @Test
+    fun aStoppedScriptThatAsksIsNotEndedWhileItWaitsForTheAnswer() {
+        // reads in a way the source check does not see, so Stop presses Enter and waits
+        script("late", "local read = io['re' .. 'ad']\nprint('working')\nread()\n" +
+            "io.write('Keep the backup? [y/n] ')\nio.flush()\nprint('got ' .. read())\n")
+        val controller = controller()
+        controller.executeCommand("script run late")
+        controller.awaitUntil("working") { "working" in output }
+        controller.cancel()
+        controller.awaitUntil("asked") { inputPrompt != null }
+        // well past the grace
+        repeat(200) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+            Thread.sleep(5)
+        }
+        assertTrue(controller.output, controller.sendInput("y"))
+        controller.awaitUntil("finished") { activeCommandLabel == null }
+        assertTrue(controller.output, "got y" in controller.output)
+        controller.shutdown()
+    }
+
     private fun answers(tail: String, command: String = "script run x") =
         InputPrompts.detect(tail, command)?.answers?.map { it.label to it.send }
 

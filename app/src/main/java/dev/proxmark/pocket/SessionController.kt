@@ -1523,13 +1523,20 @@ class SessionController(
     }
 
     // many scripts listen for Enter and finish tidily; one that does not is ended
+    // but not one that is asking: the grace starts over until the question has been answered
     private fun stopScriptAfterGrace() {
         val generation = execGeneration
-        scope.launch {
-            delay(SCRIPT_STOP_GRACE_MS)
-            if (cancelRequested && activeCommandLabel != null && execGeneration == generation) endScript()
+        stopGrace?.cancel()
+        stopGrace = scope.launch {
+            do {
+                delay(SCRIPT_STOP_GRACE_MS)
+                if (!cancelRequested || activeCommandLabel == null || execGeneration != generation) return@launch
+            } while (session.inputPrompt() != null)
+            endScript()
         }
     }
+
+    private var stopGrace: Job? = null
 
     private fun onlyTheButtonStops(command: String): Boolean =
         BUTTON_ONLY.any(command::startsWith) ||
@@ -2717,6 +2724,8 @@ class SessionController(
         val atLineStart = lineBuffer.cursorColumn == 0
         if (line.isNotEmpty()) appendOutput("\u001B[33m${if (atLineStart) "> " else ""}$line\u001B[0m\n")
         else if (!atLineStart) appendOutput("\n")
+        // the script now does what the answer asked for, and gets its time for that
+        if (stopGrace?.isActive == true) stopScriptAfterGrace()
         checkInput()
         return true
     }
